@@ -382,14 +382,22 @@ async def fetch_candles():
 
 @app.get("/api/chart")
 async def chart():
-    if not TD_KEY:
-        return {"ok": False, "error": "Add TWELVEDATA_API_KEY to .env to draw the chart here"}
     if CHART_CACHE["data"] and _time.time() - CHART_CACHE["at"] < CHART_REFRESH:
         return CHART_CACHE["data"]
     try:
-        candles = await fetch_candles()
-        data = {"ok": True, "symbol": CHART_SYMBOL, "candles": candles,
-                **sdp.compute(candles, max_sl=MAX_SL_PIPS), "updated": now()}
+        import strategies as SG
+        candles = await agents.live_candles(sys.modules[__name__])   # Twelve Data if a key is set, else free Yahoo data
+        lb = _leaderboard() or {}; strat = lb.get("active")
+        if strat in SG.LINEUP:
+            sigs = [x for x in SG.signals(strat, candles)]
+            markers = [{"time": x["time"], "position": "belowBar" if x["side"] == "BUY" else "aboveBar",
+                        "color": "#3dffa2" if x["side"] == "BUY" else "#ff4d6d",
+                        "shape": "arrowUp" if x["side"] == "BUY" else "arrowDown", "text": x["side"]} for x in sigs]
+            res = {"signals": sigs, "markers": sorted(markers, key=lambda m: m["time"]), "lines": [], "armed": None}
+        else:
+            res = sdp.compute(candles, max_sl=MAX_SL_PIPS)
+        data = {"ok": True, "symbol": "XAUUSD" if not TD_KEY else CHART_SYMBOL, "candles": candles, **res,
+                "strategy": strat or "Hazway SDP (no winner yet)", "updated": now()}
         CHART_CACHE.update(at=_time.time(), data=data)
         return data
     except Exception as e:

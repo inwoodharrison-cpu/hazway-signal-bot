@@ -162,7 +162,7 @@ tr.act td{background:rgba(255,209,102,.07)}
       <canvas id="map"></canvas>
       <div class="toast" id="toast"></div>
       <div class="view" id="vChart">
-        <div class="cbar"><button class="on" data-c="hz">HAZWAY SDP CHART</button><button data-c="tvw">TRADINGVIEW LIVE</button>
+        <div class="cbar"><button class="on" data-c="hz">HAZWAY LIVE CHART</button><button data-c="tvw">TRADINGVIEW LIVE</button>
           <span id="cinfo">loading…</span></div>
         <div id="hz" class="cpane"></div><div id="tvw" class="cpane" style="display:none"><div id="tv" style="height:100%"></div></div>
         <div id="cmsg" class="cmsg" style="display:none"></div>
@@ -613,7 +613,7 @@ async function loadChart(){
     const lastSig=d.signals[d.signals.length-1];
     if(lastSig){const L=(price,title,color)=>hzSigLines.push(hzCandles.createPriceLine({price,title,color,lineWidth:1,lineStyle:0,axisLabelVisible:true}));
       L(lastSig.entry,lastSig.side,"#dbe6ff");L(lastSig.sl,"SL","#ff4d6d");L(lastSig.tp1,"TP1","#3dffa2");L(lastSig.tp2,"TP2","#3dffa2")}
-    cinfo.innerHTML=`${esc(d.symbol)} · M5 · ${d.signals.length} signals${d.armed?` · <b style="color:${d.armed==="BUY"?"var(--g)":"var(--r)"}">${d.armed} SWEEP ARMED</b>`:""} · updated ${tm(d.updated)}`;
+    cinfo.innerHTML=`${esc(d.symbol)} · M5 · <b style="color:var(--gold)">${esc(d.strategy||"")}</b> · ${d.signals.length} signals${d.armed?` · <b style="color:${d.armed==="BUY"?"var(--g)":"var(--r)"}">${d.armed} SWEEP ARMED</b>`:""} · updated ${tm(d.updated)}`;
   }catch(e){cinfo.textContent="chart offline"}
 }
 document.querySelectorAll(".cbar button").forEach(b=>b.onclick=()=>{
