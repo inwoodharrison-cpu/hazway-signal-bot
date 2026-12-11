@@ -153,3 +153,28 @@ def tide_score(sig, tide):
     if tide["crowd"] == "CROWDED LONG" and sig["side"] == "BUY": return -1
     if tide["crowd"] == "CROWDED SHORT" and sig["side"] == "SELL": return -1
     return 0
+
+
+# ── FLOW: gold ETF buying / selling pressure (GLD + IAU) ──
+def etf_scan():
+    """Official daily holdings aren't freely downloadable, so this measures how hard the two biggest gold ETFs
+    are being bought or sold: 5-day Chaikin money flow and volume versus the 20-day average."""
+    import yfinance as yf
+    out = {"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "funds": []}
+    tot = 0.0
+    for t in ("GLD", "IAU"):
+        d = yf.download(t, period="3mo", interval="1d", progress=False, auto_adjust=False)
+        d.columns = [c[0] if isinstance(c, tuple) else c for c in d.columns]
+        d = d.dropna()
+        if len(d) < 25: continue
+        mfm = ((d.Close - d.Low) - (d.High - d.Close)) / (d.High - d.Low).replace(0, np.nan)
+        cmf = float((mfm * d.Volume).tail(5).sum() / d.Volume.tail(5).sum())
+        vol = float(d.Volume.iloc[-1] / d.Volume.tail(21).iloc[:-1].mean())
+        chg5 = float(d.Close.iloc[-1] / d.Close.iloc[-6] - 1) * 100
+        out["funds"].append({"ticker": t, "money_flow_5d": round(cmf, 2), "volume_vs_avg": round(vol, 2), "chg_5d_pct": round(chg5, 2),
+                             "read": "BUYING" if cmf > 0.1 else "SELLING" if cmf < -0.1 else "MIXED"})
+        tot += cmf
+    avg = tot / max(1, len(out["funds"]))
+    out["bias"] = "BULLISH" if avg > 0.1 else "BEARISH" if avg < -0.1 else "NEUTRAL"
+    out["why"] = " · ".join(f"{f['ticker']} {f['read'].lower()} (flow {f['money_flow_5d']:+.2f}, volume {f['volume_vs_avg']:.1f}x avg)" for f in out["funds"]) or "no ETF data"
+    return out

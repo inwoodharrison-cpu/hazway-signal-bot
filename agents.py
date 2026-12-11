@@ -110,6 +110,9 @@ def quant_score(sig, c, daily_above_200):
     mb = (INTEL.get("macro") or {}).get("bias", "NEUTRAL")
     if mb != "NEUTRAL":   # MACRO: inverse markets (dollar, yields, USD/JPY, USD/CHF)
         parts["Macro"] = 1 if (mb == "BULLISH") == (sig["side"] == "BUY") else -1
+    eb = (INTEL.get("etf") or {}).get("bias", "NEUTRAL")
+    if eb != "NEUTRAL":   # ETF flows: big gold ETFs being bought or sold
+        parts["ETF flows"] = 1 if (eb == "BULLISH") == (sig["side"] == "BUY") else -1
     if "entry" in sig and "sl" in sig:
         a_sc, a_why = intel.atlas_score(sig, INTEL.get("atlas"))
         if a_sc: parts["Levels"] = a_sc
@@ -402,15 +405,16 @@ INTEL = {}
 async def intel_loop(S):
     import intel
     await asyncio.sleep(15)
-    last = {"macro": 0, "atlas": 0, "tide": 0}
+    last = {"macro": 0, "atlas": 0, "tide": 0, "etf": 0}
     while True:
         open_, _ = market_status(); every = 300 if open_ else 1800
-        for key, fn, agent, gap in (("macro", intel.macro_scan, "macro", every), ("tide", intel.tide_scan, "tide", 6 * 3600)):
+        for key, fn, agent, gap in (("macro", intel.macro_scan, "macro", every), ("tide", intel.tide_scan, "tide", 6 * 3600),
+                                    ("etf", intel.etf_scan, "etf", 3600)):
             if time.time() - last[key] < gap: continue
             try:
                 S.mark(agent, "running", "scanning…", feed=False)
                 r = await asyncio.to_thread(fn); INTEL[key] = r; last[key] = time.time(); set_setting(S, key, r)
-                if key == "macro":
+                if key in ("macro", "etf"):
                     S.mark(agent, "ok", f"{r['bias']} for gold · {r['why']}", feed=r["bias"] != "NEUTRAL")
                 else:
                     S.mark(agent, "ok", f"{r['crowd']} · {r['why']} (report {r['report_date']})", feed=False)

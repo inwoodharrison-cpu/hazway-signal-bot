@@ -41,6 +41,7 @@ AGENTS = {
     "news":     {"name": "HERALD · NEWS DESK", "status": "idle", "last": None, "note": "reads Forex Factory + gold news every 5 min"},
     "macro":    {"name": "MACRO · INVERSE MARKETS", "status": "idle", "last": None, "note": "dollar, yields, USD/JPY, USD/CHF: momentum + key levels"},
     "atlas":    {"name": "ATLAS · KEY LEVELS", "status": "idle", "last": None, "note": "maps day/week highs-lows, opens, round numbers, 4h + daily trend"},
+    "etf":      {"name": "FLOW · GOLD ETF FLOWS", "status": "idle", "last": None, "note": "GLD + IAU buying or selling pressure, hourly"},
     "tide":     {"name": "TIDE · FUND POSITIONING", "status": "idle", "last": None, "note": "reads the weekly CFTC report on big funds in gold"},
     "vault":    {"name": "VAULT · 1-YEAR VALIDATOR", "status": "idle", "last": None, "note": "checks setups over the last year"},
     "coach":    {"name": "COACH · WEEKLY REPORT", "status": "idle", "last": None, "note": "posts results every Sunday 18:00 UK"},
@@ -504,10 +505,14 @@ async def chart(tf: int = 5):
                 if t >= t0:
                     called.append({"time": t, "side": r[0], "entry": r[1], "sl": r[2], "tp1": r[3], "tp2": r[4],
                                    "setup": r[5], "status": r[6] or "OPEN"})
+        R_OF = {"TP2": 2.5, "BE": 1.0, "SL": -1.0, "TP1": 1.0}
         for x in called:
+            risk_p = abs(x["entry"] - x["sl"]) / PIP if x["entry"] and x["sl"] else 0
+            r = R_OF.get(x["status"])
+            txt = f"CALLED {x['side']}" if r is None else f"{x['status']} {r:+.1f}R ({r * risk_p:+.0f} pips)" + (" so far" if x["status"] == "TP1" else "")
+            col = "#ffd166" if r is None else ("#3dffa2" if r > 0 else "#ff4d6d")
             res["markers"].append({"time": floor_t(x["time"]), "position": "belowBar" if x["side"] == "BUY" else "aboveBar",
-                                   "color": "#ffd166", "shape": "arrowUp" if x["side"] == "BUY" else "arrowDown",
-                                   "text": f"CALLED {x['side']} · {x['status']}"})
+                                   "color": col, "shape": "arrowUp" if x["side"] == "BUY" else "arrowDown", "text": txt})
         res["markers"] = sorted(res["markers"], key=lambda m: m["time"])
         live = next((x for x in called if x["status"] in ("OPEN", "TP1")), None)
         res["levels"] = [l for l in ((agents.INTEL.get("atlas") or {}).get("levels") or [])

@@ -143,6 +143,9 @@
 .rp-log{font-size:10.5px;color:#c3d2f7;margin-top:4px;line-height:1.45}
 .rp-log .ok{color:var(--g)}.rp-log .failed{color:var(--r)}.rp-log .running{color:var(--cy)}.rp-log .idle{color:var(--dim)}
 body.mobile .roomp{top:auto;bottom:8px;left:8px;right:8px;width:auto;max-height:70%}
+.vsw{display:inline-flex;margin-left:12px;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.vsw button{background:transparent;border:0;color:var(--b2);font:700 9px var(--disp);letter-spacing:.14em;padding:4px 9px;cursor:pointer}
+.vsw button.on{background:linear-gradient(180deg,#2c5cd6,#1b3f9e);color:#fff}
 tr.act td{background:rgba(255,209,102,.07)}
 #vRes,#vNews{overflow:auto;padding:10px}
 
@@ -217,7 +220,7 @@ body.mobile #cinfo{width:100%;font-size:9.5px}
   </div>
 
   <div class="frame mapwrap">
-    <div class="hd"><span class="dot"></span>HAZ-01 · TRADING FLOOR<span class="r ok">● LIVE FEED</span></div>
+    <div class="hd"><span class="dot"></span>HAZ-01 · TRADING FLOOR<span class="vsw"><button class="on" data-fv="floor">FLOOR</button><button data-fv="net">NETWORK</button></span><span class="r ok">● LIVE FEED</span></div>
     <div class="mapbox">
       <canvas id="map"></canvas>
       <div class="toast" id="toast"></div>
@@ -237,7 +240,7 @@ body.mobile #cinfo{width:100%;font-size:9.5px}
         <div class="k" style="margin:14px 2px 6px">MACRO · MARKETS THAT USUALLY MOVE AGAINST GOLD</div>
         <div class="champ" id="macroHead" style="margin:0 2px 8px"></div>
         <table><thead><tr><th>MARKET</th><th>LAST</th><th>4H</th><th>CORR. WITH GOLD (1M)</th><th>KEY LEVEL</th><th>FOR GOLD</th></tr></thead><tbody id="macroRows"></tbody></table>
-        <div class="k" style="margin:14px 2px 6px">ATLAS · GOLD KEY LEVELS &amp; TREND · TIDE · FUND POSITIONING</div>
+        <div class="k" style="margin:14px 2px 6px">ATLAS · KEY LEVELS &amp; TREND · FLOW · ETF FLOWS · TIDE · FUND POSITIONING</div>
         <div class="champ" id="atlasHead" style="margin:0 2px 8px"></div>
         <div class="k" style="margin:14px 2px 6px">HEADLINES HERALD IS READING</div>
         <table><thead><tr><th>SOURCE</th><th>HEADLINE</th><th>FOR GOLD</th></tr></thead><tbody id="newsRows"></tbody></table></div>
@@ -282,6 +285,7 @@ const CREW = {
   news:    {nick:"HERALD", role:"Scans Forex Factory + gold news · bull/bear call",col:"#ff8fb1", home:"core"},
   macro:   {nick:"MACRO",  role:"Dollar, yields, JPY, CHF · levels + momentum",col:"#7fb2ff", home:"core"},
   atlas:   {nick:"ATLAS",  role:"Key levels + 4h / daily trend",col:"#c7a6ff", home:"flow"},
+  etf:     {nick:"FLOW",   role:"Gold ETF buying / selling (GLD + IAU)",col:"#ffb38a", home:"lab"},
   tide:    {nick:"TIDE",   role:"Weekly fund positioning (CFTC)",col:"#66e0d0", home:"lab"},
   vault:   {nick:"VAULT",  role:"Checks setups over the last year",col:"#e8c37a", home:"chart"},
   coach:   {nick:"COACH",  role:"Posts weekly results to the group",col:"#7dffcf", home:"alerts"},
@@ -404,7 +408,61 @@ function hexA(h,a){const n=parseInt(h.slice(1),16);return `rgba(${n>>16},${n>>8&
 function roomActive(k){return Object.values(bots).some(b=>b.target===k&&b.status==="running"&&roomAt(b.x,b.y)===k)}
 function roomAt(x,y){for(const [k,r] of Object.entries(ROOMS)) if(x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h) return k; return null}
 
+let floorView="floor";try{floorView=localStorage.getItem("hazFloor")||"floor"}catch(e){}
+document.addEventListener("click",e=>{const b=e.target.closest(".vsw button");if(!b)return;floorView=b.dataset.fv;
+  document.querySelectorAll(".vsw button").forEach(x=>x.classList.toggle("on",x===b));try{localStorage.setItem("hazFloor",floorView)}catch(e){}});
+setTimeout(()=>document.querySelectorAll(".vsw button").forEach(x=>x.classList.toggle("on",x.dataset.fv===floorView)),0);
+const NET={hub:{x:500,y:300},nodes:{},pulses:[],lastNote:{}};
+function netLayout(){const ids=Object.keys(CREW),n=ids.length;ids.forEach((id,i)=>{const a=-Math.PI/2+i/n*Math.PI*2;
+  NET.nodes[id]={x:500+Math.cos(a)*360,y:300+Math.sin(a)*235}})}
+function netPulse(){for(const [id,a] of Object.entries(state.agents||{})){if(!NET.nodes[id])continue;
+  if(NET.lastNote[id]!==undefined&&NET.lastNote[id]!==a.note)NET.pulses.push({id,t:0,col:(CREW[id]||{}).col||"#fff",out:Math.random()<.3});NET.lastNote[id]=a.note}}
+function frameNet(t){
+  if(!Object.keys(NET.nodes).length)netLayout();
+  ctx.setTransform(DPR,0,0,DPR,0,0);if(bgLayer)ctx.drawImage(bgLayer,0,0,W,H);
+  ctx.fillStyle="rgba(2,5,18,.72)";ctx.fillRect(0,0,W,H);
+  ctx.save();ctx.translate(OX,OY);ctx.scale(S,S);
+  const H0=NET.hub,ag=state.agents||{};
+  // grid glow
+  ctx.strokeStyle="rgba(61,123,255,.06)";ctx.lineWidth=1;for(let r=80;r<460;r+=60){ctx.beginPath();ctx.ellipse(H0.x,H0.y,r*1.5,r,0,0,7);ctx.stroke()}
+  // links
+  for(const [id,p] of Object.entries(NET.nodes)){const c=CREW[id],a=ag[id]||{},on=a.status==="running"||a.status==="ok";
+    const g=ctx.createLinearGradient(p.x,p.y,H0.x,H0.y);g.addColorStop(0,hexA(c.col,on?.7:.25));g.addColorStop(1,"rgba(255,180,60,.15)");
+    ctx.strokeStyle=g;ctx.lineWidth=on?1.6:1;ctx.setLineDash(on?[]:[4,6]);ctx.beginPath();ctx.moveTo(p.x,p.y);
+    const mx=(p.x+H0.x)/2+(p.y-H0.y)*.12,my=(p.y+H0.y)/2-(p.x-H0.x)*.12;ctx.quadraticCurveTo(mx,my,H0.x,H0.y);ctx.stroke();ctx.setLineDash([]);
+    // idle data dots
+    if(on){const f=((t/2200)+p.x*.001)%1,q=bez(p,{x:mx,y:my},H0,f);ctx.fillStyle=hexA(c.col,.8);ctx.beginPath();ctx.arc(q.x,q.y,2,0,7);ctx.fill()}}
+  // pulses (fresh work)
+  for(const pl of NET.pulses){const p=NET.nodes[pl.id];if(!p)continue;const mx=(p.x+H0.x)/2+(p.y-H0.y)*.12,my=(p.y+H0.y)/2-(p.x-H0.x)*.12;
+    const f=pl.out?1-pl.t/70:pl.t/70,q=bez(p,{x:mx,y:my},H0,Math.min(1,Math.max(0,f)));
+    ctx.shadowColor=pl.col;ctx.shadowBlur=16;ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(q.x,q.y,4,0,7);ctx.fill();ctx.shadowBlur=0;pl.t++}
+  NET.pulses=NET.pulses.filter(p=>p.t<70);
+  // hub
+  const pul=4*Math.sin(t/300),hg=ctx.createRadialGradient(H0.x,H0.y,4,H0.x,H0.y,70+pul);
+  hg.addColorStop(0,"rgba(255,240,200,1)");hg.addColorStop(.3,"rgba(255,170,50,.8)");hg.addColorStop(1,"transparent");ctx.fillStyle=hg;ctx.beginPath();ctx.arc(H0.x,H0.y,70+pul,0,7);ctx.fill();
+  ctx.strokeStyle="rgba(255,190,80,.9)";ctx.lineWidth=2;for(let i=0;i<3;i++){ctx.save();ctx.translate(H0.x,H0.y);ctx.rotate(t/(1200+i*500)*(i%2?-1:1));ctx.beginPath();ctx.arc(0,0,46+i*9,i,i+4.2);ctx.stroke();ctx.restore()}
+  ctx.textAlign="center";ctx.fillStyle="#2a1600";ctx.font="900 13px Orbitron,ui-monospace,monospace";ctx.fillText("HAZWAY",H0.x,H0.y-2);
+  ctx.font="700 8px ui-monospace,monospace";ctx.fillText("CORE",H0.x,H0.y+10);
+  ctx.fillStyle="#ffd166";ctx.font="700 10px ui-monospace,monospace";
+  ctx.fillText((LIVE.price?"XAU "+LIVE.price.toFixed(2):"")+(LIVE.session?" · "+LIVE.session:""),H0.x,H0.y+92);
+  ctx.fillStyle="#ffe3a3";ctx.font="600 9px ui-monospace,monospace";ctx.fillText("calling: "+(LIVE.calling.join(", ")||"nothing").slice(0,70),H0.x,H0.y+106);ctx.textAlign="left";
+  // nodes
+  for(const [id,p] of Object.entries(NET.nodes)){const c=CREW[id],a=ag[id]||{},st=a.status||"idle";
+    const sc={ok:"#3dffa2",running:"#5ee7ff",failed:"#ff4d6d",idle:"#5f74a8",off:"#2b3656"}[st]||"#5f74a8";
+    const w=150,h=40,x=p.x-w/2,y=p.y-h/2;
+    ctx.fillStyle="rgba(4,10,32,.92)";rr(ctx,x,y,w,h,8);ctx.fill();
+    ctx.shadowColor=c.col;ctx.shadowBlur=st==="running"?18:6;ctx.strokeStyle=hexA(c.col,st==="idle"||st==="off"?.4:.9);ctx.lineWidth=1.5;rr(ctx,x,y,w,h,8);ctx.stroke();ctx.shadowBlur=0;
+    ctx.fillStyle=c.col;rr(ctx,x+7,y+8,24,24,6);ctx.globalAlpha=.25;ctx.fill();ctx.globalAlpha=1;
+    ctx.font="800 11px Orbitron,ui-monospace,monospace";ctx.fillStyle=c.col;ctx.fillText(c.nick.slice(0,1),x+15,y+24.5);
+    ctx.font="800 9.5px Orbitron,ui-monospace,monospace";ctx.fillText(c.nick,x+37,y+16);
+    ctx.fillStyle=sc;ctx.beginPath();ctx.arc(x+w-10,y+11,3.5,0,7);ctx.fill();
+    ctx.font="600 7.6px ui-monospace,monospace";ctx.fillStyle="#c3d2f7";const n=(a.note||c.role);ctx.fillText(n.length>28?n.slice(0,27)+"…":n,x+37,y+30)}
+  hud(t);ctx.restore();
+  ctx.fillStyle="rgba(0,0,0,.08)";for(let y=(t/40)%4;y<H;y+=4)ctx.fillRect(0,y,W,1);
+}
+function bez(a,c,b,f){const u=1-f;return{x:u*u*a.x+2*u*f*c.x+f*f*b.x,y:u*u*a.y+2*u*f*c.y+f*f*b.y}}
 function frame(t){
+  if(floorView==="net"){frameNet(t);return}
   ctx.setTransform(DPR,0,0,DPR,0,0);
   if(bgLayer) ctx.drawImage(bgLayer,0,0,W,H);
   for(const s of twinkles){ctx.globalAlpha=Math.max(0,Math.sin(t/700+s.p));ctx.fillStyle="#fff";ctx.fillRect(s.x,s.y,s.s,s.s)}ctx.globalAlpha=1;
@@ -629,7 +687,7 @@ function onAgentChange(id,a){
   if(i>0&&a.status==="running") sendPacket(FLOW[i-1][1],room,b.col);
 }
 function apply(d){
-  liveFrom(d);setTimeout(renderRoom,0);
+  liveFrom(d);setTimeout(renderRoom,0);netPulse();
   if(Math.random()<.35){const ids=Object.keys(d.agents).filter(k=>bots[k]&&bots[k].sayT<=0&&d.agents[k].note);
     const k=ids[Math.floor(Math.random()*ids.length)];if(k){bots[k].say=d.agents[k].note;bots[k].sayT=200}}
   for(const [id,a] of Object.entries(d.agents)){const b=bots[id];if(!b)continue;
@@ -714,6 +772,7 @@ function render(){
   atlasHead.innerHTML=(at?`<div class="cs"><b>Gold ${at.price}</b> · 4h trend <b class="${at.trend_4h==="UP"?"ok":"failed"}">${at.trend_4h}</b> · daily trend <b class="${at.trend_daily==="UP"?"ok":"failed"}">${at.trend_daily}</b><br>
     Support: <b class="ok">${at.support?esc(at.support.name)+" "+at.support.price:"—"}</b> · Resistance: <b class="failed">${at.resistance?esc(at.resistance.name)+" "+at.resistance.price:"—"}</b><br>
     <span style="color:var(--dim)">${(at.levels||[]).map(l=>esc(l.name)+" "+l.price).join(" · ")}</span></div>`:"")+
+    (it.etf?`<div class="cs" style="margin-top:8px"><b style="color:${bcol(it.etf.bias)}">FLOW (ETFs): ${esc(it.etf.bias)}</b> · ${esc(it.etf.why)}</div>`:"")+
     (td?`<div class="cs" style="margin-top:8px"><b style="color:${td.crowd==="BALANCED"?"#8db8ff":"var(--gold)"}">TIDE: ${esc(td.crowd)}</b> · ${esc(td.why)} (CFTC report ${esc(td.report_date)})</div>`:"")||`<div class="cn dim">SCANNING…</div>`;
   const rc=state.record||{};
   recHead.innerHTML=`<div class="k">LEDGER · LIVE TRACK RECORD${rc.since?" · since "+tm(rc.since):""}</div>
@@ -737,10 +796,11 @@ function sessionName(){const h=+new Date().toLocaleString("en-GB",{timeZone:"Eur
 /* ═════════ UI ═════════ */
 roster.addEventListener("click",e=>{const el=e.target.closest(".crew");if(el){selected=el.dataset.id;render()}});
 cv.addEventListener("click",e=>{const r=cv.getBoundingClientRect(),x=(e.clientX-r.left-OX)/S,y=(e.clientY-r.top-OY)/S;
+  if(floorView==="net"){const n=Object.entries(NET.nodes).find(([id,p])=>Math.abs(p.x-x)<75&&Math.abs(p.y-y)<20);if(n)openRoom(null,n[0]);return}
   const hit=Object.values(bots).find(b=>Math.abs(b.x-x)<14&&y<b.y+6&&y>b.y-46);
   if(hit){selected=hit.id;render();openRoom(null,hit.id);return}
   const room=roomAt(x,y);if(room)openRoom(room)});
-cv.addEventListener("mousemove",e=>{const r=cv.getBoundingClientRect(),x=(e.clientX-r.left-OX)/S,y=(e.clientY-r.top-OY)/S;cv.style.cursor=roomAt(x,y)?"pointer":"default"});
+cv.addEventListener("mousemove",e=>{const r=cv.getBoundingClientRect(),x=(e.clientX-r.left-OX)/S,y=(e.clientY-r.top-OY)/S;cv.style.cursor=floorView==="net"?(Object.values(NET.nodes).some(p=>Math.abs(p.x-x)<75&&Math.abs(p.y-y)<20)?"pointer":"default"):roomAt(x,y)?"pointer":"default"});
 /* ═════════ ROOM INSPECTOR: what each agent is doing right now ═════════ */
 let openRoomKey=null,openAgent=null;
 rpClose.onclick=()=>{roomp.classList.remove("show");openRoomKey=openAgent=null};
