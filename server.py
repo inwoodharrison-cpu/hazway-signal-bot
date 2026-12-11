@@ -39,6 +39,9 @@ AGENTS = {
     "risk":     {"name": "HEDGE · RISK DESK",       "status": "idle", "last": None, "note": "max stop 80 pips"},
     "researcher": {"name": "ALPHA · STRATEGY RESEARCHER", "status": "idle", "last": None, "note": "backtesting setups nonstop"},
     "news":     {"name": "HERALD · NEWS DESK", "status": "idle", "last": None, "note": "reads Forex Factory + gold news every 5 min"},
+    "macro":    {"name": "MACRO · INVERSE MARKETS", "status": "idle", "last": None, "note": "dollar, yields, USD/JPY, USD/CHF: momentum + key levels"},
+    "atlas":    {"name": "ATLAS · KEY LEVELS", "status": "idle", "last": None, "note": "maps day/week highs-lows, opens, round numbers, 4h + daily trend"},
+    "tide":     {"name": "TIDE · FUND POSITIONING", "status": "idle", "last": None, "note": "reads the weekly CFTC report on big funds in gold"},
     "vault":    {"name": "VAULT · 1-YEAR VALIDATOR", "status": "idle", "last": None, "note": "checks setups over the last year"},
     "coach":    {"name": "COACH · WEEKLY REPORT", "status": "idle", "last": None, "note": "posts results every Sunday 18:00 UK"},
     "archive":  {"name": "LEDGER · TRADE JOURNAL",        "status": "idle", "last": None, "note": "trade journal ready"},
@@ -300,6 +303,7 @@ async def _start():
     asyncio.create_task(agents.herald_loop(sys.modules[__name__]))
     asyncio.create_task(agents.vault_loop(sys.modules[__name__]))
     asyncio.create_task(agents.coach_loop(sys.modules[__name__]))
+    asyncio.create_task(agents.intel_loop(sys.modules[__name__]))
 
 def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")
@@ -385,7 +389,7 @@ def research_rows(n=30):
 def state():
     sigs = recent(30)
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]),
+    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "intel": agents.INTEL or None,
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
                       "sells": sum(s["side"] == "SELL" for s in sigs),
@@ -499,6 +503,8 @@ async def chart(tf: int = 5):
                                    "text": f"CALLED {x['side']} · {x['status']}"})
         res["markers"] = sorted(res["markers"], key=lambda m: m["time"])
         live = next((x for x in called if x["status"] in ("OPEN", "TP1")), None)
+        res["levels"] = [l for l in ((agents.INTEL.get("atlas") or {}).get("levels") or [])
+                         if bars and min(x["low"] for x in bars[-200:]) - 30 < l["price"] < max(x["high"] for x in bars[-200:]) + 30]
         data = {"ok": True, "symbol": "XAUUSD", "tf": tf, "candles": bars, **res,
                 "strategy": ", ".join(calling) if calling else "nothing calling this session",
                 "called": called, "last_call": live, "updated": now(),

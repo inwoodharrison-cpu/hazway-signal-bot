@@ -218,6 +218,11 @@ body.mobile #cinfo{width:100%;font-size:9.5px}
         <table><thead><tr><th>TIME (UK)</th><th>EVENT</th><th>IMPACT</th><th>FORECAST / PREV</th><th>WHAT IT MEANS FOR GOLD</th></tr></thead><tbody id="upRows"></tbody></table>
         <div class="k" style="margin:14px 2px 6px">RELEASED · LAST 24 HOURS</div>
         <table><thead><tr><th>TIME (UK)</th><th>EVENT</th><th>IMPACT</th><th>FORECAST</th><th>ACTUAL</th><th>FOR GOLD</th></tr></thead><tbody id="calRows"></tbody></table>
+        <div class="k" style="margin:14px 2px 6px">MACRO · MARKETS THAT USUALLY MOVE AGAINST GOLD</div>
+        <div class="champ" id="macroHead" style="margin:0 2px 8px"></div>
+        <table><thead><tr><th>MARKET</th><th>LAST</th><th>4H</th><th>CORR. WITH GOLD (1M)</th><th>KEY LEVEL</th><th>FOR GOLD</th></tr></thead><tbody id="macroRows"></tbody></table>
+        <div class="k" style="margin:14px 2px 6px">ATLAS · GOLD KEY LEVELS &amp; TREND · TIDE · FUND POSITIONING</div>
+        <div class="champ" id="atlasHead" style="margin:0 2px 8px"></div>
         <div class="k" style="margin:14px 2px 6px">HEADLINES HERALD IS READING</div>
         <table><thead><tr><th>SOURCE</th><th>HEADLINE</th><th>FOR GOLD</th></tr></thead><tbody id="newsRows"></tbody></table></div>
       <div class="view" id="vRes">
@@ -259,6 +264,9 @@ const CREW = {
   analyst: {nick:"QUANT",  role:"Scores every setup 0–10",col:"#b98cff", home:"lab"},
   researcher:{nick:"ALPHA", role:"Backtests 48 setups on 1m/5m/15m/1h nonstop",col:"#ffd166", home:"chart"},
   news:    {nick:"HERALD", role:"Scans Forex Factory + gold news · bull/bear call",col:"#ff8fb1", home:"core"},
+  macro:   {nick:"MACRO",  role:"Dollar, yields, JPY, CHF · levels + momentum",col:"#7fb2ff", home:"core"},
+  atlas:   {nick:"ATLAS",  role:"Key levels + 4h / daily trend",col:"#c7a6ff", home:"flow"},
+  tide:    {nick:"TIDE",   role:"Weekly fund positioning (CFTC)",col:"#66e0d0", home:"lab"},
   vault:   {nick:"VAULT",  role:"Checks setups over the last year",col:"#e8c37a", home:"chart"},
   coach:   {nick:"COACH",  role:"Posts weekly results to the group",col:"#7dffcf", home:"alerts"},
   archive: {nick:"LEDGER", role:"Tracks results · calibrates QUANT",col:"#8db8ff", home:"journal"},
@@ -682,6 +690,15 @@ function render(){
     :`<tr><td colspan="6" class="empty">${nw?"No USD high/medium events in range.":"Waiting for HERALD's first scan…"}</td></tr>`;
   newsRows.innerHTML=nw&&nw.headlines&&nw.headlines.length?nw.headlines.map(h=>`<tr><td style="color:var(--dim)">${esc(h.source)}</td><td style="white-space:normal">${esc(h.title)}</td><td>${lean(h.score)}</td></tr>`).join("")
     :`<tr><td colspan="3" class="empty">No headlines yet.</td></tr>`;
+  const it=state.intel||{}, mc=it.macro, at=it.atlas, td=it.tide;
+  macroHead.innerHTML=mc?`<div class="cn" style="color:${bcol(mc.bias)}">${esc(mc.bias)}</div><div class="cs">${esc(mc.why)}</div>`:`<div class="cn dim">SCANNING…</div>`;
+  macroRows.innerHTML=mc&&mc.markets?mc.markets.map(m=>`<tr><td style="font-weight:700">${esc(m.name)}</td><td>${m.last}</td><td class="${m.chg_4h_pct>0?"ok":m.chg_4h_pct<0?"failed":""}">${m.chg_4h_pct>0?"+":""}${m.chg_4h_pct}%</td>
+    <td>${m.corr_gold==null?"—":m.corr_gold}${m.inverse_now?' <b class="ok">inverse ✓</b>':' <span style="color:var(--dim)">(not now)</span>'}</td>
+    <td style="color:${m.level_state==="AT RESISTANCE"?"var(--r)":m.level_state==="AT SUPPORT"?"var(--g)":"var(--dim)"}">${esc(m.level_state)}${m.level?" · "+esc(m.level):""}</td><td>${lean(m.for_gold==="BULLISH"?1:m.for_gold==="BEARISH"?-1:0)}</td></tr>`).join(""):`<tr><td colspan="6" class="empty">Waiting for MACRO…</td></tr>`;
+  atlasHead.innerHTML=(at?`<div class="cs"><b>Gold ${at.price}</b> · 4h trend <b class="${at.trend_4h==="UP"?"ok":"failed"}">${at.trend_4h}</b> · daily trend <b class="${at.trend_daily==="UP"?"ok":"failed"}">${at.trend_daily}</b><br>
+    Support: <b class="ok">${at.support?esc(at.support.name)+" "+at.support.price:"—"}</b> · Resistance: <b class="failed">${at.resistance?esc(at.resistance.name)+" "+at.resistance.price:"—"}</b><br>
+    <span style="color:var(--dim)">${(at.levels||[]).map(l=>esc(l.name)+" "+l.price).join(" · ")}</span></div>`:"")+
+    (td?`<div class="cs" style="margin-top:8px"><b style="color:${td.crowd==="BALANCED"?"#8db8ff":"var(--gold)"}">TIDE: ${esc(td.crowd)}</b> · ${esc(td.why)} (CFTC report ${esc(td.report_date)})</div>`:"")||`<div class="cn dim">SCANNING…</div>`;
   const rc=state.record||{};
   recHead.innerHTML=`<div class="k">LEDGER · LIVE TRACK RECORD${rc.since?" · since "+tm(rc.since):""}</div>
     <div class="cn" style="color:${(rc.total_R||0)>0?"var(--g)":(rc.total_R||0)<0?"var(--r)":"#8db8ff"}">${rc.closed?((rc.total_R>0?"+":"")+rc.total_R+"R"):"NO CLOSED CALLS YET"}</div>
@@ -738,6 +755,7 @@ async function loadChart(){
     hzLines.forEach(l=>hzChart.removeSeries(l));hzLines=d.lines.map(l=>{const s=hzChart.addLineSeries({color:l.kind==="sup"?"rgba(61,255,162,.55)":"rgba(255,77,109,.55)",
       lineWidth:1,lineStyle:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:()=>null});s.setData(l.points);return s});
     hzSigLines.forEach(p=>hzCandles.removePriceLine(p));hzSigLines=[];
+    (d.levels||[]).forEach(l=>hzSigLines.push(hzCandles.createPriceLine({price:l.price,title:l.name,color:/high|Round/.test(l.name)?"rgba(255,140,160,.55)":/low/.test(l.name)?"rgba(120,255,190,.55)":"rgba(199,166,255,.6)",lineWidth:1,lineStyle:2,axisLabelVisible:false})));
     const lastSig=d.last_call||d.signals[d.signals.length-1];
     if(lastSig){const L=(price,title,color)=>hzSigLines.push(hzCandles.createPriceLine({price,title,color,lineWidth:1,lineStyle:0,axisLabelVisible:true}));
       L(lastSig.entry,(d.last_call?"CALLED ":"")+lastSig.side,d.last_call?"#ffd166":"#dbe6ff");L(lastSig.sl,"SL","#ff4d6d");L(lastSig.tp1,"TP1","#3dffa2");L(lastSig.tp2,"TP2","#3dffa2")}

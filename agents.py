@@ -20,7 +20,7 @@ import sdp
 
 LDN = dt.timezone.utc
 PIP = 0.10
-DEFAULTS = {"piv": 5, "sweep_lookback": 30, "min_score": 3, "max_per_day": 10, "strategy": None, "active": [], "by_session": {}, "entry_mode": {}, "leaderboard": None}
+DEFAULTS = {"piv": 5, "sweep_lookback": 30, "min_score": 3, "max_per_day": 10, "strategy": None, "active": [], "by_session": {}, "entry_mode": {}, "dropped": {}, "leaderboard": None}
 
 # ── market data ─────────────────────────────────────────────
 def _yf(period, interval, start=None, end=None):
@@ -106,6 +106,15 @@ def quant_score(sig, c, daily_above_200):
     rng = pd.Series([x["high"] - x["low"] for x in c[-1200:]])
     atr_now = rng.iloc[-14:].mean(); lo, hi = rng.rolling(14).mean().quantile([0.25, 0.85])
     parts["Volatility"] = 2 if lo <= atr_now <= hi else 0
+    import intel
+    mb = (INTEL.get("macro") or {}).get("bias", "NEUTRAL")
+    if mb != "NEUTRAL":   # MACRO: inverse markets (dollar, yields, USD/JPY, USD/CHF)
+        parts["Macro"] = 1 if (mb == "BULLISH") == (sig["side"] == "BUY") else -1
+    if "entry" in sig and "sl" in sig:
+        a_sc, a_why = intel.atlas_score(sig, INTEL.get("atlas"))
+        if a_sc: parts["Levels"] = a_sc
+        t_sc = intel.tide_score(sig, INTEL.get("tide"))
+        if t_sc: parts["Positioning"] = t_sc
     nb = (NEWS.get("bias") or "NEUTRAL")
     if nb != "NEUTRAL":   # HERALD's read: +1 with the news, -1 against it
         parts["News"] = 1 if (nb == "BULLISH") == (sig["side"] == "BUY") else -1
@@ -157,6 +166,27 @@ def ledger_calibrate(S, st):
         set_setting(S, "min_score", best)
     win = (df.R > 0).mean()
     return f"{len(df)} closed · {win:.0%} win · avg {df.R.mean():+.2f}R · QUANT minimum {best}/10"
+
+def base_strategy(setup):
+    return (setup or "").replace("SNIPER · ", "").split(" · ")[0]
+
+def ledger_drop(S):
+    """Bench any strategy that keeps losing on REAL calls: 5+ closed calls and -3R or worse -> benched 14 days."""
+    with S.db() as con:
+        rows = con.execute("SELECT setup, status FROM signals WHERE status IN ('TP2','BE','SL')").fetchall()
+    by = {}
+    for setup, st_ in rows:
+        k = base_strategy(setup); b = by.setdefault(k, [0, 0.0]); b[0] += 1; b[1] += R_OF[st_]
+    dropped = dict(get_settings(S).get("dropped") or {}); now = dt.datetime.now(dt.timezone.utc)
+    dropped = {k: v for k, v in dropped.items() if dt.datetime.fromisoformat(v) > now}
+    new = []
+    for k, (n, r) in by.items():
+        if n >= 5 and r <= -3 and k not in dropped:
+            dropped[k] = (now + dt.timedelta(days=14)).isoformat(timespec="seconds"); new.append(f"{k} ({n} calls, {r:+.1f}R)")
+    set_setting(S, "dropped", dropped)
+    for x in new:
+        S.mark("archive", "failed", f"benched for 14 days after losing live: {x}")
+    return dropped
 
 # ── ALPHA: nightly strategy tournament ─────────────────────
 def sim(c, sigs):
@@ -240,14 +270,15 @@ async def alpha_loop(S):
             board[name] = row
             rows = sorted(board.values(), key=lambda b: (b.get("qualified", False), b.get("total_R") or -1e9), reverse=True)
             rows = [r for r in rows if r["strategy"] in SG.LINEUP]          # drop retired names
-            for b in rows: b["vault"] = vault_ok(b["strategy"])
+            benched = set((st.get("dropped") or {}).keys())
+            for b in rows: b["vault"] = vault_ok(b["strategy"]); b["benched"] = b["strategy"] in benched
             # a separate line-up for each session: Asia, London, the overlap and New York
             by_session = {}
             for ses in SG.SESSIONS:
                 sR = lambda b: ((b.get("sessions") or {}).get(ses) or {}).get("R", 0)
                 # ALPHA decides: best 60-day results in this session. VAULT only vetoes when VAULT_MODE=veto
                 ok = (lambda b: vault_ok(b["strategy"], ses)) if VAULT_MODE == "veto" else (lambda b: True)
-                pick = sorted([b for b in rows if b.get("qualified") and ok(b) and sR(b) > 0 and
+                pick = sorted([b for b in rows if b.get("qualified") and ok(b) and sR(b) > 0 and not b["benched"] and
                                ((b.get("sessions") or {}).get(ses) or {}).get("trades", 0) >= 2], key=lambda b: -sR(b))
                 lst = [b["strategy"] for b in pick[:3]]
                 if not lst:   # never silent: VAULT's two best 10-year performers in this session
@@ -365,6 +396,37 @@ async def coach_loop(S):
             S.mark("coach", "failed", f"coach error: {str(e)[:120]}")
         await asyncio.sleep(300)
 
+# ── MACRO / ATLAS / TIDE: market intelligence ──────────────
+INTEL = {}
+
+async def intel_loop(S):
+    import intel
+    await asyncio.sleep(15)
+    last = {"macro": 0, "atlas": 0, "tide": 0}
+    while True:
+        open_, _ = market_status(); every = 300 if open_ else 1800
+        for key, fn, agent, gap in (("macro", intel.macro_scan, "macro", every), ("tide", intel.tide_scan, "tide", 6 * 3600)):
+            if time.time() - last[key] < gap: continue
+            try:
+                S.mark(agent, "running", "scanning…", feed=False)
+                r = await asyncio.to_thread(fn); INTEL[key] = r; last[key] = time.time(); set_setting(S, key, r)
+                if key == "macro":
+                    S.mark(agent, "ok", f"{r['bias']} for gold · {r['why']}", feed=r["bias"] != "NEUTRAL")
+                else:
+                    S.mark(agent, "ok", f"{r['crowd']} · {r['why']} (report {r['report_date']})", feed=False)
+            except Exception as e:
+                S.mark(agent, "failed", f"{key} scan error: {str(e)[:100]}")
+        if time.time() - last["atlas"] >= every:
+            try:
+                c = LAST.get("c") or to_candles(await asyncio.to_thread(_yf, "5d", "5m"))
+                r = await asyncio.to_thread(intel.atlas_scan, c); INTEL["atlas"] = r; last["atlas"] = time.time(); set_setting(S, "atlas", r)
+                sup, res = r.get("support"), r.get("resistance")
+                S.mark("atlas", "ok", f"gold {r['price']} · 4h {r['trend_4h']} · daily {r['trend_daily']} · support "
+                       f"{sup['name'] + ' ' + str(sup['price']) if sup else '—'} · resistance {res['name'] + ' ' + str(res['price']) if res else '—'}", feed=False)
+            except Exception as e:
+                S.mark("atlas", "failed", f"levels error: {str(e)[:100]}")
+        await asyncio.sleep(60)
+
 # ── HERALD: news desk, every 5 minutes ─────────────────────
 NEWS = {}
 
@@ -454,7 +516,8 @@ async def run(S):
                 daily_above = bool(dd.Close.iloc[-1] > dd.Close.rolling(200).mean().iloc[-1]); daily_at = time.time()
             # LEDGER: follow open calls, then calibrate
             await S.check_trades(c)
-            S.mark("archive", "ok", ledger_calibrate(S, st), feed=False)
+            dropped = ledger_drop(S)
+            S.mark("archive", "ok", ledger_calibrate(S, st) + (f" · benched: {len(dropped)}" if dropped else ""), feed=False)
             # SNIPER trades only ALPHA's current winner
             import strategies as SG
             last_price = c[-1]["close"]
