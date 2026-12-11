@@ -350,7 +350,22 @@ async def herald_loop(S):
             last_bias = n["bias"]
         except Exception as e:
             S.mark("news", "failed", f"news scan error: {str(e)[:120]}")
-        await asyncio.sleep(300)
+        await asyncio.sleep(300 if market_status()[0] else 1800)   # every 5 min open, 30 min when closed
+
+# ── market hours (gold: Sunday 18:00 to Friday 17:00 New York time, daily break 17:00-18:00) ──
+def market_status():
+    from zoneinfo import ZoneInfo
+    ny = dt.datetime.now(ZoneInfo("America/New_York"))
+    wd, h = ny.weekday(), ny.hour
+    closed = (wd == 5) or (wd == 6 and h < 18) or (wd == 4 and h >= 17) or (wd < 4 and h == 17)
+    if not closed:
+        return True, ""
+    nxt = ny.replace(hour=18, minute=0, second=0, microsecond=0)
+    if wd == 4 and h >= 17: nxt += dt.timedelta(days=2)
+    elif wd == 5: nxt += dt.timedelta(days=1)
+    left = nxt - ny; hrs = int(left.total_seconds() // 3600); mins = int(left.total_seconds() % 3600 // 60)
+    uk = nxt.astimezone(ZoneInfo("Europe/London"))
+    return False, f"market closed · reopens {uk:%a %H:%M} UK (in {hrs}h {mins}m)"
 
 # ── the crew loop ───────────────────────────────────────────
 async def run(S):
@@ -359,6 +374,11 @@ async def run(S):
     daily_above, daily_at = None, 0
     S.mark("listener", "running", "SNIPER on watch: checking gold every minute")
     while True:
+        is_open, why = market_status()
+        if not is_open:   # nothing to trade: stand down, check again in 5 minutes
+            for k in ("listener", "analyst", "risk"):
+                S.mark(k, "idle", why, feed=False)
+            await asyncio.sleep(300); continue
         try:
             st = get_settings(S)
             c = await live_candles(S)
