@@ -170,8 +170,9 @@ def group_msg(sig, ai):
     strat = str(sig.get("setup", "")).replace("SNIPER · ", "") or "Hazway SDP"
     try:
         import agents as _ag
-        if strat in _ag.VAULT["strategies"]:
-            lines += ["", "🏦 1-year test: " + ("✅ proven" if _ag.vault_ok(strat) else "⚠️ new edge, not proven over the last year")]
+        base_name = strat.split(" · ")[0]
+        if base_name in _ag.VAULT["strategies"]:
+            lines += ["", "🏦 1-year test: " + ("✅ proven" if _ag.vault_ok(base_name) else "⚠️ new edge, not proven over the last year")]
     except Exception:
         pass
     lines += ["", "Move SL to entry at TP1. Risk 1–2% per trade.", f"<i>Hazway · {strat} · not financial advice</i>"]
@@ -392,11 +393,12 @@ def state():
 
 CHART_CACHE = {}
 BASE_CACHE = {"at": 0, "c": None}
+ONE_MIN = {"at": 0, "c": None}
 
-async def fetch_candles():
+async def fetch_candles(interval="5min"):
     async with httpx.AsyncClient(timeout=20) as c:
         r = await c.get("https://api.twelvedata.com/time_series",
-                        params={"symbol": CHART_SYMBOL, "interval": "5min", "outputsize": 500,
+                        params={"symbol": CHART_SYMBOL, "interval": interval, "outputsize": 500,
                                 "timezone": "UTC", "apikey": TD_KEY})
         j = r.json()
     if j.get("status") != "ok":
@@ -407,6 +409,14 @@ async def fetch_candles():
         out.append({"time": int(t.timestamp()), "open": float(v["open"]), "high": float(v["high"]),
                     "low": float(v["low"]), "close": float(v["close"])})
     return out
+
+def _settings_get(k):
+    try:
+        with db() as con:
+            r = con.execute("SELECT v FROM settings WHERE k=?", (k,)).fetchone()
+        return json.loads(r[0]) if r else None
+    except Exception:
+        return None
 
 def _bars(c, tf):
     """5-min candles -> tf-min candles for display (keeps the bar that is still forming)."""
@@ -434,7 +444,7 @@ async def _base_candles():
 
 @app.get("/api/chart")
 async def chart(tf: int = 5):
-    tf = tf if tf in (5, 15, 60) else 5
+    tf = tf if tf in (1, 5, 15, 60) else 5
     hit = CHART_CACHE.get(tf)
     if hit and _time.time() - hit["at"] < 20:
         return hit["data"]
@@ -444,14 +454,24 @@ async def chart(tf: int = 5):
         lb = _leaderboard() or {}
         calling = [n for n in (lb.get("by_session") or {}).get(lb.get("session"), []) if n in SG.LINEUP] or \
                   [n for n in (lb.get("calling") or []) if n in SG.LINEUP]
-        bars = _bars(base, tf)
-        keep = {5: 1400, 15: 700, 60: 400}[tf]
+        if tf == 1:   # 1-minute view needs its own feed
+            if TD_KEY:
+                if not ONE_MIN["c"] or _time.time() - ONE_MIN["at"] > 300:   # 5-min cache: stays inside the free plan
+                    ONE_MIN.update(at=_time.time(), c=await fetch_candles("1min"))
+                bars = ONE_MIN["c"]
+            else:
+                bars = agents.to_candles(await asyncio.to_thread(agents._yf, "2d", "1m"))
+        else:
+            bars = _bars(base, tf)
+        keep = {1: 900, 5: 1400, 15: 700, 60: 400}[tf]
         bars = bars[-keep:]; t0 = bars[0]["time"]
         floor_t = lambda t: t - t % (tf * 60)
         sigs, markers = [], []
         for n in calling:
             short = n.split(" (")[0]
-            for x in SG.signals(n, base):
+            mode = ((_settings_get("entry_mode")) or {}).get(n, "market")
+            if mode != "market": short += " · Fib"
+            for x in SG.signals(n, base, mode):
                 if x["time"] < t0: continue
                 sigs.append({**x, "strategy": n})
                 markers.append({"time": floor_t(x["time"]), "position": "belowBar" if x["side"] == "BUY" else "aboveBar",

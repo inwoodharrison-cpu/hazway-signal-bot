@@ -188,6 +188,38 @@ for st_ in ("mid", "range"):
 for st_ in ("candle", "wide"):
     LINEUP[f"NY opening range 5m ({st_} stop)"] = (ny_orb, {"stop": st_}, 5)
 
-def signals(name, c):
+FIB_LEVELS = (0.236, 0.382, 0.5, 0.618, 0.705, 0.786)
+ENTRIES = {"market": None, **{f"fib{str(f)[2:]}": f for f in FIB_LEVELS}}
+ENTRY_LABEL = {"market": "market entry", **{f"fib{str(f)[2:]}": f"Fib {f} entry" for f in FIB_LEVELS}}
+
+def fib_entry(sigs, c, tf, f):
+    """Turn market signals into Fibonacci pull-back entries.
+    Swing = signal's stop to the furthest price of the move (last 20 bars of its timeframe).
+    Entry = that swing's f retracement; filled only if price pulls back within 3 bars of the
+    signal's timeframe (at least an hour on 5m). Stop unchanged, so risk shrinks and TPs stay 2R / 3R."""
+    idx = {x["time"]: i for i, x in enumerate(c)}
+    look = max(20, 20 * tf // 5); wait = max(12, 3 * tf // 5); out = []
+    for s in sigs:
+        i = idx.get(s["time"])
+        if i is None: continue
+        buy = s["side"] == "BUY"; sl = s["sl"]
+        ext = max(x["high"] for x in c[max(0, i - look):i + 1]) if buy else min(x["low"] for x in c[max(0, i - look):i + 1])
+        lvl = ext - f * (ext - sl) if buy else ext + f * (sl - ext)
+        lvl = min(lvl, s["entry"]) if buy else max(lvl, s["entry"])
+        for j in range(i + 1, min(i + 1 + wait, len(c))):
+            x = c[j]
+            if (x["low"] <= lvl) if buy else (x["high"] >= lvl):
+                stopped = (x["low"] <= sl) if buy else (x["high"] >= sl)
+                t = c[j - 1]["time"] if stopped else x["time"]      # stop in the fill bar counts as a loss
+                n = make(t, s["side"], lvl, sl)
+                if n: out.append(n)
+                break
+            if (x["low"] <= sl) if buy else (x["high"] >= sl): break   # stopped before filling: no trade
+    return out
+
+def signals(name, c, entry="market"):
     f, kw, tf = LINEUP[name]
-    return [x for x in f(resample(c, tf), **kw) if x and x["risk_pips"] <= STOP_CAP[tf]]
+    sig = [x for x in f(resample(c, tf), **kw) if x and x["risk_pips"] <= STOP_CAP[tf]]
+    if ENTRIES.get(entry):
+        sig = [x for x in fib_entry(sig, c, tf, ENTRIES[entry]) if x["risk_pips"] <= STOP_CAP[tf]]
+    return sig

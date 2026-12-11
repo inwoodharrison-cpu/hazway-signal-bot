@@ -20,7 +20,7 @@ import sdp
 
 LDN = dt.timezone.utc
 PIP = 0.10
-DEFAULTS = {"piv": 5, "sweep_lookback": 30, "min_score": 3, "max_per_day": 10, "strategy": None, "active": [], "by_session": {}, "leaderboard": None}
+DEFAULTS = {"piv": 5, "sweep_lookback": 30, "min_score": 3, "max_per_day": 10, "strategy": None, "active": [], "by_session": {}, "entry_mode": {}, "leaderboard": None}
 
 # ── market data ─────────────────────────────────────────────
 def _yf(period, interval):
@@ -145,19 +145,33 @@ def sim(c, sigs):
         Rs.append(((pnl - 0.25) / risk, s["time"]))
     return Rs
 
-def test_variant(name, c, cut):
-    import strategies as SG
-    rs = sim(c, SG.signals(name, c))
+def _stats(rs, cut):
     tune = [r for r, t in rs if t < cut]; chk = [r for r, t in rs if t >= cut]; allr = [r for r, _ in rs]
     avg = lambda x: float(np.mean(x)) if x else None
-    # profitable overall and not losing lately; few enough hurdles that something usually qualifies
     q = len(allr) >= 8 and len(chk) >= 2 and float(np.sum(allr)) > 0 and avg(chk) >= 0
-    return {"strategy": name, "trades": len(allr),
-            "win_rate": round(float(np.mean([r > 0 for r in allr])), 3) if allr else None,
+    return {"trades": len(allr), "win_rate": round(float(np.mean([r > 0 for r in allr])), 3) if allr else None,
             "avg_R": round(avg(allr), 3) if allr else None, "total_R": round(float(np.sum(allr)), 1) if allr else 0.0,
             "first40_avg_R": round(avg(tune), 3) if tune else None, "last20_avg_R": round(avg(chk), 3) if chk else None,
-            "qualified": q, "tested": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-            "sessions": _by_session(rs)}
+            "qualified": q}
+
+def test_variant(name, c, cut):
+    """Backtest one strategy with a market entry and with Fibonacci pull-back entries (0.236 to 0.786).
+    A Fib entry is only adopted if it beats the market entry (more total R, still qualifies, 8+ trades)."""
+    import strategies as SG
+    runs = {}
+    for mode in SG.ENTRIES:
+        rs = sim(c, SG.signals(name, c, mode))
+        runs[mode] = (rs, _stats(rs, cut))
+    best = "market"
+    for mode in [m for m in SG.ENTRIES if m != "market"]:
+        st_ = runs[mode][1]
+        if st_["trades"] >= 8 and st_["total_R"] > runs[best][1]["total_R"] and (st_["qualified"] or not runs[best][1]["qualified"]):
+            best = mode
+    rs, out = runs[best]
+    return {"strategy": name, **out, "entry": best, "entry_label": SG.ENTRY_LABEL[best],
+            "market_R": runs["market"][1]["total_R"],
+            "fib_R": {SG.ENTRY_LABEL[m].replace(" entry", ""): runs[m][1]["total_R"] for m in SG.ENTRIES if m != "market"},
+            "tested": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "sessions": _by_session(rs)}
 
 def _by_session(rs):
     import strategies as SG
@@ -202,12 +216,14 @@ async def alpha_loop(S):
                     lst = proven[:2]
                 by_session[ses] = lst
             set_setting(S, "by_session", by_session)
+            set_setting(S, "entry_mode", {b["strategy"]: b.get("entry", "market") for b in rows})
             top = by_session[SG.session_of(time.time())]
             winner = top[0] if top else None
             prev = st["strategy"]; prev_top = st.get("active") or []
             set_setting(S, "leaderboard", {"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "days": 60, "rows": rows})
             set_setting(S, "strategy", winner); set_setting(S, "active", top)
-            verdict = (f"{name}: {row['trades']} trades, {row['total_R']:+.1f}R" +
+            verdict = (f"{name} ({row['entry_label']}): {row['trades']} trades, {row['total_R']:+.1f}R" +
+                       (f" · Fib beat market ({row['market_R']:+.1f}R)" if row["entry"] != "market" else "") +
                        (" ✓ qualifies" if row["qualified"] else " ✗ fails the 40/20-day test"))
             if top != prev_top:
                 S.mark("researcher", "ok", "SNIPER now calls: " + (", ".join(top) if top else "nothing (none qualifies)"))
@@ -356,7 +372,7 @@ async def run(S):
             active = [n for n in (bys.get(now_ses) or []) if n in SG.LINEUP]
             fresh = []
             for n in {m for lst in bys.values() for m in lst if m in SG.LINEUP}:
-                fresh += [{**x, "strat": n} for x in SG.signals(n, c) if (n, x["time"]) not in seen
+                fresh += [{**x, "strat": n} for x in SG.signals(n, c, (st.get("entry_mode") or {}).get(n, "market")) if (n, x["time"]) not in seen
                           and time.time() - x["time"] < 35 * 60 and n in (bys.get(SG.session_of(x["time"])) or [])]
             fresh.sort(key=lambda x: x["time"])
             S.mark("listener", "ok", f"gold {last_price:.2f} · {now_ses} session · calling: {', '.join(active) if active else 'nothing (no strategy qualified)'}", feed=False)
@@ -368,7 +384,7 @@ async def run(S):
             for s in fresh:
                 seen.add((s["strat"], s["time"]))
                 sig = {"symbol": "XAUUSD", "tf": str(SG.LINEUP[s["strat"]][2]), "side": s["side"], "entry": s["entry"], "sl": s["sl"],
-                       "tp1": s["tp1"], "tp2": s["tp2"], "risk_pips": s["risk_pips"], "setup": f"SNIPER · {s['strat']}",
+                       "tp1": s["tp1"], "tp2": s["tp2"], "risk_pips": s["risk_pips"], "setup": f"SNIPER · {s['strat']}" + ("" if (st.get("entry_mode") or {}).get(s["strat"], "market") == "market" else " · " + SG.ENTRY_LABEL[(st.get("entry_mode") or {})[s["strat"]]]),
                        "time": s["time"]}
                 S.mark("listener", "running", f"setup found: {s['side']} @ {s['entry']}")
                 why = hedge(S, sig, st)
@@ -382,4 +398,4 @@ async def run(S):
                 await S.process(sig, json.dumps(sig), quant=(sc, parts))
         except Exception as e:
             S.mark("listener", "failed", f"crew loop error: {str(e)[:120]}")
-        await asyncio.sleep(120 if S.TD_KEY else 60)
+        await asyncio.sleep(180 if S.TD_KEY else 60)   # 180s keeps Twelve Data's free 800 credits/day
