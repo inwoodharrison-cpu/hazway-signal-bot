@@ -545,6 +545,9 @@ async def run(S):
                        "tp1": s["tp1"], "tp2": s["tp2"], "risk_pips": s["risk_pips"], "setup": f"SNIPER · {s['strat']}" + ("" if (st.get("entry_mode") or {}).get(s["strat"], "market") == "market" else " · " + SG.ENTRY_LABEL[(st.get("entry_mode") or {})[s["strat"]]]),
                        "time": s["time"]}
                 S.mark("listener", "running", f"setup found: {s['side']} @ {s['entry']}")
+                px = c[-1]["close"]; buy = s["side"] == "BUY"
+                if (px >= s["tp1"] or px <= s["sl"]) if buy else (px <= s["tp1"] or px >= s["sl"]):
+                    S.mark("listener", "ok", f"{s['side']} @ {s['entry']} skipped: price {px:.2f} already hit TP1 or the stop"); continue
                 why = hedge(S, sig, st)
                 if why:
                     S.mark("risk", "failed", f"blocked {s['side']}: {why}"); continue
@@ -556,4 +559,4 @@ async def run(S):
                 await S.process(sig, json.dumps(sig), quant=(sc, parts))
         except Exception as e:
             S.mark("listener", "failed", f"crew loop error: {str(e)[:120]}")
-        await asyncio.sleep(180 if S.TD_KEY else 60)   # 180s keeps Twelve Data's free 800 credits/day
+        await asyncio.sleep(110 if S.TD_KEY else 60)   # 1 Twelve Data call per check: ~785/day, inside the free 800
