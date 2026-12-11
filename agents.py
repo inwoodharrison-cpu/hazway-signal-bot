@@ -243,9 +243,9 @@ async def vault_loop(S):
             passed = len(VAULT["strategies"]) and sum(v["pass"] for v in VAULT["strategies"].values())
             calling = [n for lst in (st.get("by_session") or {}).values() for n in lst]
             unproven = sorted({n for n in calling if not vault_ok(n)})
-            note = (f"{passed}/{len(VAULT['strategies'])} setups proven over 10 years · "
-                    + (("vetoing " if VAULT_MODE == "veto" else "warning: ") + f"{len(unproven)} of ALPHA's picks lost over 10 years ({', '.join(unproven[:2])})"
-                       if unproven else "all of ALPHA's picks are proven over 10 years"))
+            note = (f"{passed}/{len(VAULT['strategies'])} setups proven over the last year · "
+                    + (("vetoing " if VAULT_MODE == "veto" else "warning: ") + f"{len(unproven)} of ALPHA's picks lost over the last year ({', '.join(unproven[:2])})"
+                       if unproven else "all of ALPHA's picks are proven over the last year"))
             S.mark("vault", "ok", note, feed=False)
         except Exception as e:
             S.mark("vault", "failed", f"vault error: {str(e)[:120]}")

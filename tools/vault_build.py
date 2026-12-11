@@ -44,10 +44,13 @@ def run_year(args):
 if __name__ == "__main__":
     d = load(sys.argv[1])
     jobs = []
-    for y in range(2015, 2026):
-        part = d[(d.index >= f"{y-1}-12-01") & (d.index < f"{y+1}-01-01")]   # one month warm-up
-        if len(part) < 5000: continue
-        jobs.append((y, candles(part), int(pd.Timestamp(f"{y}-01-01", tz="UTC").timestamp())))
+    # the most recent 12 months of 5-min history we hold (split into 4 quarters), one month warm-up each
+    end = d.index.max().normalize(); start = end - pd.DateOffset(months=12)
+    for q in range(4):
+        a = start + pd.DateOffset(months=3 * q); b = a + pd.DateOffset(months=3)
+        part = d[(d.index >= a - pd.DateOffset(months=1)) & (d.index < b)]
+        if len(part) < 2000: continue
+        jobs.append((f"Q{q+1} {a:%b %Y}", candles(part), int(a.timestamp())))
     with Pool(2) as p:
         res = dict(p.map(run_year, jobs))
     vault = {}
@@ -56,17 +59,17 @@ if __name__ == "__main__":
         tot = sum(v["R"] for v in yrs.values()); n = sum(v["trades"] for v in yrs.values())
         act = [v for v in yrs.values() if v["trades"] >= 5]
         up = sum(v["R"] > 0 for v in act)
-        ok = n >= 50 and tot > 0 and len(act) > 0 and up >= len(act) / 2
+        ok = n >= 15 and tot > 0 and len(act) > 0 and up >= len(act) / 2
         ses = {}
         for y in res:
             for k, (n_, r_) in res[y][name][2].items():
                 a = ses.setdefault(k, {"trades": 0, "R": 0.0}); a["trades"] += n_; a["R"] += r_
-        ses = {k: {"trades": v["trades"], "R": round(v["R"], 1), "pass": bool(v["trades"] >= 20 and v["R"] > 0)} for k, v in ses.items()}
+        ses = {k: {"trades": v["trades"], "R": round(v["R"], 1), "pass": bool(v["trades"] >= 6 and v["R"] > 0)} for k, v in ses.items()}
         vault[name] = {"sessions": ses, "years": yrs, "trades": n, "total_R": round(tot, 1), "avg_R": round(tot / n, 3) if n else None,
                        "years_up": int(up), "years_active": len(act), "pass": bool(ok)}
-        print(f"{name:40s} {n:6d} trades {tot:+8.1f}R  up {up}/{len(act)} yrs  {'PASS' if ok else 'VETO'}  " +
+        print(f"{name:40s} {n:6d} trades {tot:+8.1f}R  up {up}/{len(act)} qtrs  {'PASS' if ok else 'VETO'}  " +
               " ".join(f"{k}:{v['R']:+.0f}R/{v['trades']}" for k, v in ses.items()), flush=True)
     meta = {"built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-            "data": "XAUUSD 5-min, Jan 2015 - Feb 2025, rebased monthly to $3,700",
-            "rule": "pass = at least 50 trades, profitable over 10 years, and up in at least half the active years"}
+            "data": "XAUUSD 5-min, the latest 12 months we hold, rebased monthly to $3,700",
+            "rule": "pass = at least 15 trades, profitable over the year, and up in at least half the quarters"}
     json.dump({"meta": meta, "strategies": vault}, open(__file__.rsplit("/tools/", 1)[0] + "/vault.json", "w"), indent=1)

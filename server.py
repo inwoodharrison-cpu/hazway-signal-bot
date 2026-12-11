@@ -39,7 +39,7 @@ AGENTS = {
     "risk":     {"name": "HEDGE · RISK DESK",       "status": "idle", "last": None, "note": "max stop 80 pips"},
     "researcher": {"name": "ALPHA · STRATEGY RESEARCHER", "status": "idle", "last": None, "note": "backtesting setups nonstop"},
     "news":     {"name": "HERALD · NEWS DESK", "status": "idle", "last": None, "note": "reads Forex Factory + gold news every 5 min"},
-    "vault":    {"name": "VAULT · 10-YEAR VALIDATOR", "status": "idle", "last": None, "note": "vetoes setups that lose over 10 years"},
+    "vault":    {"name": "VAULT · 1-YEAR VALIDATOR", "status": "idle", "last": None, "note": "checks setups over the last year"},
     "coach":    {"name": "COACH · WEEKLY REPORT", "status": "idle", "last": None, "note": "posts results every Sunday 18:00 UK"},
     "archive":  {"name": "LEDGER · TRADE JOURNAL",        "status": "idle", "last": None, "note": "trade journal ready"},
 }
@@ -171,7 +171,7 @@ def group_msg(sig, ai):
     try:
         import agents as _ag
         if strat in _ag.VAULT["strategies"]:
-            lines += ["", "🏦 10-year test: " + ("✅ proven" if _ag.vault_ok(strat) else "⚠️ new edge, not proven long-term")]
+            lines += ["", "🏦 1-year test: " + ("✅ proven" if _ag.vault_ok(strat) else "⚠️ new edge, not proven over the last year")]
     except Exception:
         pass
     lines += ["", "Move SL to entry at TP1. Risk 1–2% per trade.", f"<i>Hazway · {strat} · not financial advice</i>"]
@@ -390,7 +390,8 @@ def state():
                       "sells": sum(s["side"] == "SELL" for s in sigs),
                       "avg_score": round(sum(s["score"] for s in scored) / len(scored), 1) if scored else None}}
 
-CHART_CACHE = {"at": 0, "data": None}
+CHART_CACHE = {}
+BASE_CACHE = {"at": 0, "c": None}
 
 async def fetch_candles():
     async with httpx.AsyncClient(timeout=20) as c:
@@ -407,29 +408,59 @@ async def fetch_candles():
                     "low": float(v["low"]), "close": float(v["close"])})
     return out
 
+def _bars(c, tf):
+    """5-min candles -> tf-min candles for display (keeps the bar that is still forming)."""
+    if tf == 5: return c
+    out, cur = [], None
+    for x in c:
+        b = x["time"] - x["time"] % (tf * 60)
+        if cur and cur["time"] == b:
+            cur["high"] = max(cur["high"], x["high"]); cur["low"] = min(cur["low"], x["low"]); cur["close"] = x["close"]
+        else:
+            cur = {"time": b, "open": x["open"], "high": x["high"], "low": x["low"], "close": x["close"]}; out.append(cur)
+    return out
+
+async def _base_candles():
+    if BASE_CACHE["c"] and _time.time() - BASE_CACHE["at"] < (CHART_REFRESH if TD_KEY else 20):
+        return BASE_CACHE["c"]
+    if TD_KEY and agents.LAST["c"] and _time.time() - agents.LAST["at"] < 150:
+        c = agents.LAST["c"]                      # reuse the crew's real-time candles (saves API credits)
+    elif TD_KEY:
+        c = await fetch_candles()
+    else:                                         # free Yahoo feed, including the candle still forming
+        c = agents.to_candles(await asyncio.to_thread(agents._yf, "1mo", "5m"))
+    BASE_CACHE.update(at=_time.time(), c=c)
+    return c
+
 @app.get("/api/chart")
-async def chart():
-    if CHART_CACHE["data"] and _time.time() - CHART_CACHE["at"] < (CHART_REFRESH if TD_KEY else 20):
-        return CHART_CACHE["data"]
+async def chart(tf: int = 5):
+    tf = tf if tf in (5, 15, 60) else 5
+    hit = CHART_CACHE.get(tf)
+    if hit and _time.time() - hit["at"] < 20:
+        return hit["data"]
     try:
         import strategies as SG
-        if TD_KEY and agents.LAST["c"] and _time.time() - agents.LAST["at"] < 150:
-            candles = agents.LAST["c"]                  # reuse the crew's real-time candles (saves API credits)
-        elif TD_KEY:
-            candles = await fetch_candles()
-        else:   # free Yahoo feed, including the candle that is still forming
-            candles = agents.to_candles(await asyncio.to_thread(agents._yf, "5d", "5m"))
-        lb = _leaderboard() or {}; strat = lb.get("active")
-        if strat in SG.LINEUP:
-            sigs = [x for x in SG.signals(strat, candles)]
-            markers = [{"time": x["time"], "position": "belowBar" if x["side"] == "BUY" else "aboveBar",
-                        "color": "#3dffa2" if x["side"] == "BUY" else "#ff4d6d",
-                        "shape": "arrowUp" if x["side"] == "BUY" else "arrowDown", "text": x["side"]} for x in sigs]
-            res = {"signals": sigs, "markers": sorted(markers, key=lambda m: m["time"]), "lines": [], "armed": None}
-        else:
-            res = sdp.compute(candles, max_sl=MAX_SL_PIPS)
-        # trades the crew actually called: arrows on the chart + entry/SL/TP lines for the latest open one
-        called, t0 = [], candles[0]["time"]
+        base = await _base_candles()
+        lb = _leaderboard() or {}
+        calling = [n for n in (lb.get("by_session") or {}).get(lb.get("session"), []) if n in SG.LINEUP] or \
+                  [n for n in (lb.get("calling") or []) if n in SG.LINEUP]
+        bars = _bars(base, tf)
+        keep = {5: 1400, 15: 700, 60: 400}[tf]
+        bars = bars[-keep:]; t0 = bars[0]["time"]
+        floor_t = lambda t: t - t % (tf * 60)
+        sigs, markers = [], []
+        for n in calling:
+            short = n.split(" (")[0]
+            for x in SG.signals(n, base):
+                if x["time"] < t0: continue
+                sigs.append({**x, "strategy": n})
+                markers.append({"time": floor_t(x["time"]), "position": "belowBar" if x["side"] == "BUY" else "aboveBar",
+                                "color": "#3dffa2" if x["side"] == "BUY" else "#ff4d6d",
+                                "shape": "arrowUp" if x["side"] == "BUY" else "arrowDown", "text": f"{x['side']} · {short}"})
+        sigs.sort(key=lambda x: x["time"])
+        res = {"signals": sigs, "markers": markers, "lines": [], "armed": None}
+        # trades the crew actually called: gold arrows + entry/SL/TP lines for the latest open one
+        called = []
         with db() as con:
             for r in con.execute("SELECT side, entry, sl, tp1, tp2, setup, status, raw FROM signals ORDER BY id DESC LIMIT 50"):
                 try: t = int(json.loads(r[7] or "{}").get("time") or 0)
@@ -437,21 +468,21 @@ async def chart():
                 if t >= t0:
                     called.append({"time": t, "side": r[0], "entry": r[1], "sl": r[2], "tp1": r[3], "tp2": r[4],
                                    "setup": r[5], "status": r[6] or "OPEN"})
-        times = {x["time"] for x in candles}
         for x in called:
-            tt = max((t for t in times if t <= x["time"]), default=None)
-            if tt: res["markers"].append({"time": tt, "position": "belowBar" if x["side"] == "BUY" else "aboveBar",
-                                          "color": "#ffd166", "shape": "arrowUp" if x["side"] == "BUY" else "arrowDown",
-                                          "text": f"CALLED {x['side']} · {x['status']}"})
+            res["markers"].append({"time": floor_t(x["time"]), "position": "belowBar" if x["side"] == "BUY" else "aboveBar",
+                                   "color": "#ffd166", "shape": "arrowUp" if x["side"] == "BUY" else "arrowDown",
+                                   "text": f"CALLED {x['side']} · {x['status']}"})
         res["markers"] = sorted(res["markers"], key=lambda m: m["time"])
         live = next((x for x in called if x["status"] in ("OPEN", "TP1")), None)
-        data = {"ok": True, "symbol": "XAUUSD" if not TD_KEY else CHART_SYMBOL, "candles": candles, **res,
-                "strategy": strat or "Hazway SDP (no winner yet)", "called": called, "last_call": live, "updated": now()}
-        CHART_CACHE.update(at=_time.time(), data=data)
+        data = {"ok": True, "symbol": "XAUUSD", "tf": tf, "candles": bars, **res,
+                "strategy": ", ".join(calling) if calling else "nothing calling this session",
+                "called": called, "last_call": live, "updated": now(),
+                "feed": "Twelve Data (real time)" if TD_KEY else "Yahoo (about 10 min behind)"}
+        CHART_CACHE[tf] = {"at": _time.time(), "data": data}
         return data
     except Exception as e:
-        if CHART_CACHE["data"]:
-            return CHART_CACHE["data"]
+        if hit:
+            return hit["data"]
         return {"ok": False, "error": f"chart data: {e}"}
 
 @app.get("/static/lwc.js")
