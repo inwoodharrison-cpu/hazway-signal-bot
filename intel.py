@@ -84,11 +84,15 @@ def macro_scan():
 
 
 # ── ATLAS ────────────────────────────────────────────────────
-def atlas_scan(c5):
-    """c5: recent 5-min candles. Uses Yahoo daily bars for the higher-timeframe picture."""
+def atlas_scan(c5, daily_candles=None):
+    """c5: recent 5-min candles. daily_candles: spot daily bars (Twelve Data) if available, else Yahoo futures."""
     d = pd.DataFrame(c5); d.index = pd.to_datetime(d.time, unit="s", utc=True)
     price = float(d.close.iloc[-1])
-    daily = _yf("GC=F", "2y", "1d")
+    if daily_candles:
+        daily = pd.DataFrame(daily_candles); daily.index = pd.to_datetime(daily.time, unit="s", utc=True)
+        daily = daily.rename(columns={"open": "Open", "high": "High", "low": "Low", "close": "Close"})
+    else:
+        daily = _yf("GC=F", "2y", "1d")
     lv = []
     if len(daily) > 2:
         pdh, pdl = daily.High.iloc[-2], daily.Low.iloc[-2]

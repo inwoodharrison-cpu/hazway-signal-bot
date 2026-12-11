@@ -423,7 +423,14 @@ async def intel_loop(S):
         if time.time() - last["atlas"] >= every:
             try:
                 c = LAST.get("c") or to_candles(await asyncio.to_thread(_yf, "5d", "5m"))
-                r = await asyncio.to_thread(intel.atlas_scan, c); INTEL["atlas"] = r; last["atlas"] = time.time(); set_setting(S, "atlas", r)
+                dc = None
+                if S.TD_KEY:
+                    try: dc = await S.fetch_candles("1day", 400)       # spot daily bars: levels match members' charts
+                    except Exception: dc = None
+                    if not LAST.get("c"):
+                        try: c = await S.fetch_candles("5min", 500)
+                        except Exception: pass
+                r = await asyncio.to_thread(intel.atlas_scan, c, dc); INTEL["atlas"] = r; last["atlas"] = time.time(); set_setting(S, "atlas", r)
                 sup, res = r.get("support"), r.get("resistance")
                 S.mark("atlas", "ok", f"gold {r['price']} · 4h {r['trend_4h']} · daily {r['trend_daily']} · support "
                        f"{sup['name'] + ' ' + str(sup['price']) if sup else '—'} · resistance {res['name'] + ' ' + str(res['price']) if res else '—'}", feed=False)
