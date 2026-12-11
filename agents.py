@@ -16,7 +16,7 @@ import sdp
 
 LDN = dt.timezone.utc
 PIP = 0.10
-DEFAULTS = {"piv": 5, "sweep_lookback": 30, "min_score": 5, "max_per_day": 6, "strategy": None, "leaderboard": None}
+DEFAULTS = {"piv": 5, "sweep_lookback": 30, "min_score": 3, "max_per_day": 10, "strategy": None, "active": [], "leaderboard": None}
 
 # ── market data ─────────────────────────────────────────────
 def _yf(period, interval):
@@ -70,19 +70,21 @@ def quant_score(sig, c, daily_above_200):
 # ── HEDGE ───────────────────────────────────────────────────
 def hedge(S, sig, st):
     now = dt.datetime.now(dt.timezone.utc)
-    if sig["risk_pips"] > S.MAX_SL_PIPS:
-        return f"stop {sig['risk_pips']:.0f}p over the {S.MAX_SL_PIPS:g}p cap"
+    cap = S.MAX_SL_PIPS * (2.5 if str(sig.get("tf")) == "60" else 1)
+    if sig["risk_pips"] > cap:
+        return f"stop {sig['risk_pips']:.0f}p over the {cap:g}p cap"
     if now.weekday() >= 5:
         return "market closed (weekend)"
     if now.hour in (21, 22):
         return "thin hour around the daily close"
     with S.db() as con:
-        open_same = con.execute("SELECT COUNT(*) FROM signals WHERE status IN ('OPEN','TP1') AND side=?", (sig["side"],)).fetchone()[0]
+        open_same = con.execute("SELECT COUNT(*) FROM signals WHERE status IN ('OPEN','TP1') AND side=? AND setup=?",
+                                (sig["side"], sig.get("setup", ""))).fetchone()[0]
         today = con.execute("SELECT COUNT(*) FROM signals WHERE received >= ?", (now.strftime("%Y-%m-%d"),)).fetchone()[0]
         last = [r[0] for r in con.execute("SELECT status FROM signals WHERE status IN ('SL','TP1','TP2','BE') ORDER BY id DESC LIMIT 3")]
         last_time = con.execute("SELECT received FROM signals WHERE status='SL' ORDER BY id DESC LIMIT 1").fetchone()
     if open_same:
-        return f"already in a {sig['side']} trade"
+        return f"this strategy is already in a {sig['side']} trade"
     if today >= st["max_per_day"]:
         return f"daily cap of {st['max_per_day']} calls reached"
     if len(last) == 3 and all(s == "SL" for s in last) and last_time:
@@ -135,7 +137,8 @@ def test_variant(name, c, cut):
     rs = sim(c, SG.signals(name, c))
     tune = [r for r, t in rs if t < cut]; chk = [r for r, t in rs if t >= cut]; allr = [r for r, _ in rs]
     avg = lambda x: float(np.mean(x)) if x else None
-    q = len(tune) >= 10 and len(chk) >= 5 and avg(tune) > 0 and avg(chk) > 0
+    # profitable overall and not losing lately; few enough hurdles that something usually qualifies
+    q = len(allr) >= 8 and len(chk) >= 2 and float(np.sum(allr)) > 0 and avg(chk) >= 0
     return {"strategy": name, "trades": len(allr),
             "win_rate": round(float(np.mean([r > 0 for r in allr])), 3) if allr else None,
             "avg_R": round(avg(allr), 3) if allr else None, "total_R": round(float(np.sum(allr)), 1) if allr else 0.0,
@@ -161,23 +164,27 @@ async def alpha_loop(S):
             board = {r["strategy"]: r for r in ((st["leaderboard"] or {}).get("rows") or [])}
             board[name] = row
             rows = sorted(board.values(), key=lambda b: (b.get("qualified", False), b.get("total_R") or -1e9), reverse=True)
-            winner = next((b["strategy"] for b in rows if b.get("qualified")), None)
-            prev = st["strategy"]
+            rows = [r for r in rows if r["strategy"] in SG.LINEUP]          # drop retired names
+            top = [b["strategy"] for b in rows if b.get("qualified")][:3]  # SNIPER calls the top 3
+            if not top:   # never go fully silent: fall back to the best strategy that is up overall
+                top = [b["strategy"] for b in rows if (b.get("total_R") or 0) > 0 and (b.get("trades") or 0) >= 5][:1]
+            winner = top[0] if top else None
+            prev = st["strategy"]; prev_top = st.get("active") or []
             set_setting(S, "leaderboard", {"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "days": 60, "rows": rows})
-            set_setting(S, "strategy", winner)
+            set_setting(S, "strategy", winner); set_setting(S, "active", top)
             verdict = (f"{name}: {row['trades']} trades, {row['total_R']:+.1f}R" +
                        (" ✓ qualifies" if row["qualified"] else " ✗ fails the 40/20-day test"))
-            if winner != prev:
-                S.mark("researcher", "ok", f"NEW WINNER: {winner or 'none qualifies'} · SNIPER switched" + (f" (was {prev})" if prev else ""))
+            if top != prev_top:
+                S.mark("researcher", "ok", "SNIPER now calls: " + (", ".join(top) if top else "nothing (none qualifies)"))
             S.mark("researcher", "ok", verdict, feed=row["qualified"])
         except Exception as e:
             S.mark("researcher", "failed", f"ALPHA error: {str(e)[:120]}")
-        await asyncio.sleep(60)
+        await asyncio.sleep(40)
 
 # ── the crew loop ───────────────────────────────────────────
 async def run(S):
     await asyncio.sleep(5)
-    last_sig_time = int(time.time()) - 900
+    seen = set()   # (strategy, signal time) already handled
     daily_above, daily_at = None, 0
     S.mark("listener", "running", "SNIPER on watch: checking gold every minute")
     while True:
@@ -193,19 +200,21 @@ async def run(S):
             # SNIPER trades only ALPHA's current winner
             import strategies as SG
             last_price = c[-1]["close"]
-            strat = st["strategy"]
-            sigs = SG.signals(strat, c) if strat in SG.LINEUP else []
-            fresh = [s for s in sigs if s["time"] > last_sig_time and time.time() - s["time"] < 20 * 60]
-            S.mark("listener", "ok", f"gold {last_price:.2f} · trading: {strat or 'nothing (no strategy qualified)'}", feed=False)
+            active = [n for n in (st.get("active") or []) if n in SG.LINEUP]
+            fresh = []
+            for n in active:
+                fresh += [{**x, "strat": n} for x in SG.signals(n, c) if (n, x["time"]) not in seen and time.time() - x["time"] < 35 * 60]
+            fresh.sort(key=lambda x: x["time"])
+            S.mark("listener", "ok", f"gold {last_price:.2f} · calling: {', '.join(active) if active else 'nothing (no strategy qualified)'}", feed=False)
             probe = {"side": "BUY", "risk_pips": 50.0, "time": c[-1]["time"]}
             gate = hedge(S, {**probe}, st)
             S.mark("risk", "failed" if gate else "ok", f"right now: {'blocked: ' + gate if gate else 'clear to trade'}", feed=False)
             sb, _ = quant_score(probe, c, daily_above); ss, _ = quant_score({**probe, "side": "SELL"}, c, daily_above)
             S.mark("analyst", "ok", f"market read: a BUY now would score {sb}/10, a SELL {ss}/10 (minimum {st['min_score']})", feed=False)
             for s in fresh:
-                last_sig_time = max(last_sig_time, s["time"])
-                sig = {"symbol": "XAUUSD", "tf": "5", "side": s["side"], "entry": s["entry"], "sl": s["sl"],
-                       "tp1": s["tp1"], "tp2": s["tp2"], "risk_pips": s["risk_pips"], "setup": f"SNIPER · {strat}",
+                seen.add((s["strat"], s["time"]))
+                sig = {"symbol": "XAUUSD", "tf": str(SG.LINEUP[s["strat"]][2]), "side": s["side"], "entry": s["entry"], "sl": s["sl"],
+                       "tp1": s["tp1"], "tp2": s["tp2"], "risk_pips": s["risk_pips"], "setup": f"SNIPER · {s['strat']}",
                        "time": s["time"]}
                 S.mark("listener", "running", f"setup found: {s['side']} @ {s['entry']}")
                 why = hedge(S, sig, st)

@@ -200,10 +200,10 @@ tr.act td{background:rgba(255,209,102,.07)}
 <script>
 /* ═════════ CREW & STATION LAYOUT ═════════ */
 const CREW = {
-  listener:{nick:"SNIPER", role:"Watches gold 24/7 · trades ALPHA's winner",  col:"#5ee7ff", home:"flow"},
+  listener:{nick:"SNIPER", role:"Watches gold 24/7 · calls ALPHA's top 3",  col:"#5ee7ff", home:"flow"},
   risk:    {nick:"HEDGE",  role:"Blocks risky calls · stops, streaks, caps",   col:"#ffc94d", home:"risk"},
   analyst: {nick:"QUANT",  role:"Scores every setup 0–10",col:"#b98cff", home:"lab"},
-  researcher:{nick:"ALPHA", role:"Backtests 22 strategies nonstop · picks the winner",col:"#ffd166", home:"chart"},
+  researcher:{nick:"ALPHA", role:"Backtests 28 setups on 5m/15m/1h nonstop",col:"#ffd166", home:"chart"},
   archive: {nick:"LEDGER", role:"Tracks results · calibrates QUANT",col:"#8db8ff", home:"journal"},
   notifier:{nick:"TICKER", role:"Posts approved calls to Telegram",     col:"#3dffa2", home:"alerts"},
 };
@@ -551,18 +551,18 @@ function render(){
     <td>${esc(s.sl)} <small style="color:var(--dim)">${esc(s.risk_pips)}p</small></td><td>${esc(s.tp1)}<br>${esc(s.tp2)}</td>
     <td class="${esc(s.verdict)}">${esc(s.verdict)} ${s.score?`<small>${s.score}/10</small>`:""}</td><td style="color:#c3d2f7;white-space:pre-wrap">${esc(s.review)}</td></tr>`).join("")
     :`<tr><td colspan="7" class="empty">The journal is empty. Signals land here as they fire.</td></tr>`;
-  const lb=state.leaderboard, lr=(lb&&lb.rows)||[], act=lb&&lb.active, tot=22;
-  hStrat.innerHTML=`TRADING <b>${esc(act||"NOTHING YET")}</b>`; hStrat.classList.toggle("gold",!!act);
+  const lb=state.leaderboard, lr=(lb&&lb.rows)||[], act=lb&&lb.active, tot=(lb&&lb.total)||28, calling=(lb&&lb.calling)||[];
+  hStrat.innerHTML=`CALLING <b>${calling.length?calling.length+" STRATEG"+(calling.length>1?"IES":"Y"):"NOTHING YET"}</b>`; hStrat.classList.toggle("gold",!!act);
   const best=lr[0], mx=Math.max(1,...lr.map(r=>Math.abs(r.total_R||0)));
-  champ.innerHTML=act?`<div class="k">SNIPER IS TRADING</div><div class="cn">${esc(act)}</div>
+  champ.innerHTML=act?`<div class="k">SNIPER IS CALLING ${calling.length} STRATEG${calling.length>1?"IES":"Y"}</div><div class="cn">${esc(act)}</div>${calling.slice(1).map(n=>`<div style="color:#ffe3a3;font-weight:700;margin:2px 0">+ ${esc(n)}</div>`).join("")}
      <div class="cs">${best.trades} trades · ${(best.win_rate*100).toFixed(0)}% winners · <b class="ok">${best.total_R>0?"+":""}${best.total_R}R</b> in 60 days · still profitable on the last 20 days (${best.last20_avg_R>0?"+":""}${best.last20_avg_R}R a trade)</div>`
     :`<div class="k">SNIPER IS TRADING</div><div class="cn dim">NOTHING YET</div><div class="cs">ALPHA has tested ${lr.length} of ${tot} strategies. A strategy must make money on the first 40 days <i>and</i> the last 20 before SNIPER trades it, so no calls go out on a losing system.</div>`;
-  lbRows.innerHTML=lr.length?lr.map((r,i)=>`<tr class="${r.strategy===act?"act":""}"><td>${i+1}</td><td style="color:${r.strategy===act?"#ffd166":"#dbe6ff"};font-weight:700">${esc(r.strategy)}</td><td>${r.trades??"—"}</td>
+  lbRows.innerHTML=lr.length?lr.map((r,i)=>`<tr class="${calling.includes(r.strategy)?"act":""}"><td>${i+1}</td><td style="color:${calling.includes(r.strategy)?"#ffd166":"#dbe6ff"};font-weight:700">${esc(r.strategy)}</td><td>${r.trades??"—"}</td>
     <td>${r.win_rate==null?"—":(r.win_rate*100).toFixed(0)+"%"}</td>
     <td><div class="rbar"><i class="${(r.total_R||0)>=0?"pos":"neg"}" style="width:${Math.abs(r.total_R||0)/mx*100}%"></i><span>${(r.total_R||0)>0?"+":""}${r.total_R??0}R</span></div></td>
     <td class="${(r.first40_avg_R||0)>0?"ok":"failed"}">${r.first40_avg_R==null?"—":(r.first40_avg_R>0?"+":"")+r.first40_avg_R}</td>
     <td class="${(r.last20_avg_R||0)>0?"ok":"failed"}">${r.last20_avg_R==null?"—":(r.last20_avg_R>0?"+":"")+r.last20_avg_R}</td>
-    <td>${r.strategy===act?'<span class="badge ok">TRADING</span>':r.qualified?'<span class="badge">QUALIFIED</span>':'<span class="badge failed">REJECTED</span>'}</td></tr>`).join("")
+    <td>${calling.includes(r.strategy)?'<span class="badge ok">CALLING</span>':r.qualified?'<span class="badge">QUALIFIED</span>':'<span class="badge failed">REJECTED</span>'}</td></tr>`).join("")
     :`<tr><td colspan="8" class="empty">ALPHA is starting its first round of backtests…</td></tr>`;
   const rs=state.research||[];
   resRows.innerHTML=rs.length?rs.map(r=>`<tr><td>${esc(r.date_tested)}</td><td style="color:#ffd166;font-weight:700">${esc(r.strategy)}</td><td>${esc(r.market)}</td>
@@ -610,10 +610,10 @@ async function loadChart(){
     hzLines.forEach(l=>hzChart.removeSeries(l));hzLines=d.lines.map(l=>{const s=hzChart.addLineSeries({color:l.kind==="sup"?"rgba(61,255,162,.55)":"rgba(255,77,109,.55)",
       lineWidth:1,lineStyle:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:()=>null});s.setData(l.points);return s});
     hzSigLines.forEach(p=>hzCandles.removePriceLine(p));hzSigLines=[];
-    const lastSig=d.signals[d.signals.length-1];
+    const lastSig=d.last_call||d.signals[d.signals.length-1];
     if(lastSig){const L=(price,title,color)=>hzSigLines.push(hzCandles.createPriceLine({price,title,color,lineWidth:1,lineStyle:0,axisLabelVisible:true}));
-      L(lastSig.entry,lastSig.side,"#dbe6ff");L(lastSig.sl,"SL","#ff4d6d");L(lastSig.tp1,"TP1","#3dffa2");L(lastSig.tp2,"TP2","#3dffa2")}
-    cinfo.innerHTML=`${esc(d.symbol)} · M5 · <b style="color:var(--gold)">${esc(d.strategy||"")}</b> · ${d.signals.length} signals${d.armed?` · <b style="color:${d.armed==="BUY"?"var(--g)":"var(--r)"}">${d.armed} SWEEP ARMED</b>`:""} · updated ${tm(d.updated)}`;
+      L(lastSig.entry,(d.last_call?"CALLED ":"")+lastSig.side,d.last_call?"#ffd166":"#dbe6ff");L(lastSig.sl,"SL","#ff4d6d");L(lastSig.tp1,"TP1","#3dffa2");L(lastSig.tp2,"TP2","#3dffa2")}
+    cinfo.innerHTML=`${esc(d.symbol)} · M5 · <b style="color:var(--gold)">${esc(d.strategy||"")}</b> · ${d.signals.length} setups · ${(d.called||[]).length} called${d.last_call?` · <b style="color:var(--gold)">LIVE ${esc(d.last_call.side)} @ ${esc(d.last_call.entry)}</b>`:""}${d.armed?` · <b style="color:${d.armed==="BUY"?"var(--g)":"var(--r)"}">${d.armed} SWEEP ARMED</b>`:""} · updated ${tm(d.updated)}`;
   }catch(e){cinfo.textContent="chart offline"}
 }
 document.querySelectorAll(".cbar button").forEach(b=>b.onclick=()=>{

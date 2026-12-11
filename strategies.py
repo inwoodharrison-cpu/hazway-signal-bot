@@ -7,7 +7,8 @@ import numpy as np, pandas as pd
 import sdp
 
 PIP = 0.10
-MIN_PIPS, MAX_PIPS = 15, 80
+MIN_PIPS, MAX_PIPS = 15, 400
+STOP_CAP = {5: 80, 15: 80, 60: 200}   # max stop in pips per timeframe (1h bars need room)
 
 def frame(c):
     d = pd.DataFrame(c); d.index = pd.to_datetime(d["time"], unit="s", utc=True)
@@ -37,6 +38,17 @@ def to15(d):
     g = d.resample("15min", label="left", closed="left").agg({"open": "first", "high": "max", "low": "min", "close": "last", "time": "last"}).dropna()
     return g   # 'time' = start of the last 5-min candle in the bar, so live freshness works
 
+def resample(c, tf):
+    """5-min candles -> tf-min candles. 'time' = start of the last 5-min candle in the bar,
+    so entries line up with the 5-min data used for testing and live tracking."""
+    if tf == 5: return c
+    d = frame(c)
+    g = d.resample(f"{tf}min", label="left", closed="left").agg(
+        {"open": "first", "high": "max", "low": "min", "close": "last", "time": ["last", "count"]}).dropna()
+    g.columns = ["open", "high", "low", "close", "time", "n"]
+    if len(g) and g.n.iat[-1] < tf // 5: g = g.iloc[:-1]
+    return [{"time": int(r.time), "open": r.open, "high": r.high, "low": r.low, "close": r.close} for r in g.itertuples()]
+
 # 1) Hazway SDP: trendline sweep + structure flip
 def sdp_sweep(c, piv=5, sweep=30):
     return sdp.compute(c, piv=piv, sweep_lookback=sweep, max_sl=MAX_PIPS)["signals"]
@@ -56,7 +68,7 @@ def ema_pullback(c, fast=21, slow=55):
 
 # 3) Donchian breakout with 200-EMA filter (15m)
 def donchian(c, n=20):
-    d = to15(frame(c)); a = atr(d); e200 = d.close.ewm(span=200, adjust=False).mean()
+    d = frame(c); a = atr(d); e200 = d.close.ewm(span=200, adjust=False).mean()
     hi, lo = d.high.rolling(n).max().shift(), d.low.rolling(n).min().shift()
     sig = []
     for i in np.where((d.close > hi) & (d.close > e200))[0]:
@@ -85,7 +97,7 @@ def asia_breakout(c, stop="mid"):
 
 # 5) RSI(2) mean reversion with 200-EMA filter (15m)
 def rsi2(c, lo=10, hi=90):
-    d = to15(frame(c)); a = atr(d); e200 = d.close.ewm(span=200, adjust=False).mean()
+    d = frame(c); a = atr(d); e200 = d.close.ewm(span=200, adjust=False).mean()
     ch = d.close.diff(); g = ch.clip(lower=0).ewm(alpha=0.5, adjust=False).mean(); l = (-ch.clip(upper=0)).ewm(alpha=0.5, adjust=False).mean()
     r = 100 - 100 / (1 + g / l.replace(0, np.nan))
     sig = []
@@ -110,21 +122,22 @@ def ny_orb(c, stop="candle"):
         sig.append(make(o.time, "BUY" if buy else "SELL", o.close, sl))
     return [s for s in sig if s]
 
-LINEUP = {}
-for p_ in (3, 5, 7):
-    for sw in (20, 30, 45):
-        LINEUP[f"Hazway SDP (swing {p_}, sweep {sw})"] = (sdp_sweep, {"piv": p_, "sweep": sw})
-for f_, s_ in ((9, 21), (21, 55), (34, 89)):
-    LINEUP[f"EMA pullback {f_}/{s_}"] = (ema_pullback, {"fast": f_, "slow": s_})
-for n in (20, 40, 80):
-    LINEUP[f"Donchian 15m ({n})"] = (donchian, {"n": n})
+TF = {5: "5m", 15: "15m", 60: "1h"}
+LINEUP = {}   # name -> (function, params, timeframe in minutes)
+for tf, lab in TF.items():
+    for p_, sw in ((5, 30), (7, 45)):
+        LINEUP[f"Hazway SDP {lab} (swing {p_})"] = (sdp_sweep, {"piv": p_, "sweep": sw}, tf)
+    for f_, s_ in ((21, 55), (34, 89)):
+        LINEUP[f"EMA pullback {lab} ({f_}/{s_})"] = (ema_pullback, {"fast": f_, "slow": s_}, tf)
+    for n in (20, 40):
+        LINEUP[f"Donchian breakout {lab} ({n})"] = (donchian, {"n": n}, tf)
+    for lo_, hi_ in ((5, 95), (10, 90)):
+        LINEUP[f"RSI(2) reversion {lab} ({lo_}/{hi_})"] = (rsi2, {"lo": lo_, "hi": hi_}, tf)
 for st_ in ("mid", "range"):
-    LINEUP[f"Asia breakout ({'tight' if st_=='mid' else 'wide'} stop)"] = (asia_breakout, {"stop": st_})
-for lo_, hi_ in ((5, 95), (10, 90), (20, 80)):
-    LINEUP[f"RSI(2) reversion {lo_}/{hi_}"] = (rsi2, {"lo": lo_, "hi": hi_})
+    LINEUP[f"Asia breakout 5m ({'tight' if st_ == 'mid' else 'wide'} stop)"] = (asia_breakout, {"stop": st_}, 5)
 for st_ in ("candle", "wide"):
-    LINEUP[f"NY opening range ({st_})"] = (ny_orb, {"stop": st_})
+    LINEUP[f"NY opening range 5m ({st_} stop)"] = (ny_orb, {"stop": st_}, 5)
 
 def signals(name, c):
-    f, kw = LINEUP[name]
-    return f(c, **kw)
+    f, kw, tf = LINEUP[name]
+    return [x for x in f(resample(c, tf), **kw) if x and x["risk_pips"] <= STOP_CAP[tf]]

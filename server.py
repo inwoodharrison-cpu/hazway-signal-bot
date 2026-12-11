@@ -156,14 +156,16 @@ def fmt(x):
 def group_msg(sig, ai):
     buy = sig["side"] == "BUY"
     head = "🟢 <b>BUY GOLD NOW</b>" if buy else "🔴 <b>SELL GOLD NOW</b>"
-    lines = [f"🟡 <b>{GROUP_NAME}</b>", "", f"{head}  ·  XAUUSD · M{sig['tf']}", "",
+    tf = {"5": "5m", "15": "15m", "60": "1h"}.get(str(sig["tf"]), f"{sig['tf']}m")
+    lines = [f"🟡 <b>{GROUP_NAME}</b>", "", f"{head}  ·  XAUUSD · {tf}", "",
              f"📍 Entry zone:  <code>{fmt(entry_zone(sig)[0])} – {fmt(entry_zone(sig)[1])}</code>",
              f"🛑 Stop loss:  <code>{fmt(sig['sl'])}</code>  ({float(sig['risk_pips']):.0f} pips)",
              f"🎯 TP1:  <code>{fmt(sig['tp1'])}</code>  (1:2)",
              f"🎯 TP2:  <code>{fmt(sig['tp2'])}</code>  (1:3)"]
     if GROUP_SHOW_AI and ai.get("score"):
         lines += ["", f"🤖 Quant rating: <b>{ai['score']}/10</b>"]
-    lines += ["", "Move SL to entry at TP1. Risk 1–2% per trade.", "<i>Hazway SDP · not financial advice</i>"]
+    strat = str(sig.get("setup", "")).replace("SNIPER · ", "") or "Hazway SDP"
+    lines += ["", "Move SL to entry at TP1. Risk 1–2% per trade.", f"<i>Hazway · {strat} · not financial advice</i>"]
     return "\n".join(lines)
 
 def admin_msg(sig, ai, posted):
@@ -204,10 +206,11 @@ async def notify(sig: dict, ai: dict, sid: int):
 async def process(sig: dict, raw: str, quant=None):
     history = recent(5)
     mark("risk", "running", f"checking stop {sig['risk_pips']}p")
-    if float(sig["risk_pips"]) > MAX_SL_PIPS:
-        mark("risk", "failed", f"blocked: stop {sig['risk_pips']}p > {MAX_SL_PIPS:g}p cap")
+    cap = MAX_SL_PIPS * (2.5 if str(sig.get("tf")) == "60" else 1)
+    if float(sig["risk_pips"]) > cap:
+        mark("risk", "failed", f"blocked: stop {sig['risk_pips']}p > {cap:g}p cap")
         return
-    mark("risk", "ok", f"stop {sig['risk_pips']}p within {MAX_SL_PIPS:g}p cap")
+    mark("risk", "ok", f"stop {sig['risk_pips']}p within {cap:g}p cap")
     if quant:
         sc, parts = quant
         ai = {"score": sc, "verdict": "TAKE" if sc >= 7 else "CAUTION",
@@ -344,8 +347,12 @@ def _leaderboard():
         with db() as con:
             r = con.execute("SELECT v FROM settings WHERE k='leaderboard'").fetchone()
             w = con.execute("SELECT v FROM settings WHERE k='strategy'").fetchone()
+            a = con.execute("SELECT v FROM settings WHERE k='active'").fetchone()
         lb = json.loads(r[0]) if r else None
-        if lb: lb["active"] = json.loads(w[0]) if w else None
+        if lb:
+            lb["active"] = json.loads(w[0]) if w else None
+            lb["calling"] = json.loads(a[0]) if a else []
+            import strategies as SG; lb["total"] = len(SG.LINEUP)
         return lb
     except Exception:
         return None
@@ -400,8 +407,25 @@ async def chart():
             res = {"signals": sigs, "markers": sorted(markers, key=lambda m: m["time"]), "lines": [], "armed": None}
         else:
             res = sdp.compute(candles, max_sl=MAX_SL_PIPS)
+        # trades the crew actually called: arrows on the chart + entry/SL/TP lines for the latest open one
+        called, t0 = [], candles[0]["time"]
+        with db() as con:
+            for r in con.execute("SELECT side, entry, sl, tp1, tp2, setup, status, raw FROM signals ORDER BY id DESC LIMIT 50"):
+                try: t = int(json.loads(r[7] or "{}").get("time") or 0)
+                except Exception: t = 0
+                if t >= t0:
+                    called.append({"time": t, "side": r[0], "entry": r[1], "sl": r[2], "tp1": r[3], "tp2": r[4],
+                                   "setup": r[5], "status": r[6] or "OPEN"})
+        times = {x["time"] for x in candles}
+        for x in called:
+            tt = max((t for t in times if t <= x["time"]), default=None)
+            if tt: res["markers"].append({"time": tt, "position": "belowBar" if x["side"] == "BUY" else "aboveBar",
+                                          "color": "#ffd166", "shape": "arrowUp" if x["side"] == "BUY" else "arrowDown",
+                                          "text": f"CALLED {x['side']} · {x['status']}"})
+        res["markers"] = sorted(res["markers"], key=lambda m: m["time"])
+        live = next((x for x in called if x["status"] in ("OPEN", "TP1")), None)
         data = {"ok": True, "symbol": "XAUUSD" if not TD_KEY else CHART_SYMBOL, "candles": candles, **res,
-                "strategy": strat or "Hazway SDP (no winner yet)", "updated": now()}
+                "strategy": strat or "Hazway SDP (no winner yet)", "called": called, "last_call": live, "updated": now()}
         CHART_CACHE.update(at=_time.time(), data=data)
         return data
     except Exception as e:
