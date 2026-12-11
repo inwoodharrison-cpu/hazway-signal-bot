@@ -65,7 +65,10 @@ def quant_score(sig, c, daily_above_200):
     rng = pd.Series([x["high"] - x["low"] for x in c[-1200:]])
     atr_now = rng.iloc[-14:].mean(); lo, hi = rng.rolling(14).mean().quantile([0.25, 0.85])
     parts["Volatility"] = 2 if lo <= atr_now <= hi else 0
-    return sum(parts.values()), parts
+    nb = (NEWS.get("bias") or "NEUTRAL")
+    if nb != "NEUTRAL":   # HERALD's read: +1 with the news, -1 against it
+        parts["News"] = 1 if (nb == "BULLISH") == (sig["side"] == "BUY") else -1
+    return max(0, min(10, sum(parts.values()))), parts
 
 # ── HEDGE ───────────────────────────────────────────────────
 def hedge(S, sig, st):
@@ -77,6 +80,8 @@ def hedge(S, sig, st):
         return "market closed (weekend)"
     if now.hour in (21, 22):
         return "thin hour around the daily close"
+    if NEWS.get("blackout"):
+        return "news: " + (NEWS.get("blackout_why") or "high-impact release")
     with S.db() as con:
         open_same = con.execute("SELECT COUNT(*) FROM signals WHERE status IN ('OPEN','TP1') AND side=? AND setup=?",
                                 (sig["side"], sig.get("setup", ""))).fetchone()[0]
@@ -180,6 +185,29 @@ async def alpha_loop(S):
         except Exception as e:
             S.mark("researcher", "failed", f"ALPHA error: {str(e)[:120]}")
         await asyncio.sleep(40)
+
+# ── HERALD: news desk, every 5 minutes ─────────────────────
+NEWS = {}
+
+async def herald_loop(S):
+    import news
+    await asyncio.sleep(10)
+    last_bias = None
+    while True:
+        try:
+            S.mark("news", "running", "scanning Forex Factory + gold headlines", feed=False)
+            n = await news.scan(S)
+            NEWS.clear(); NEWS.update(n); set_setting(S, "news", n)
+            nxt = f" · next: {n['next_high']['title']} in {n['mins_to_next']} min" if n.get("next_high") else ""
+            note = f"{n['bias']} for gold ({n['score']:+}) · {n['why']}{nxt}"
+            if n["blackout"]: note = f"STAND ASIDE: {n['blackout_why']} · " + note
+            S.mark("news", "failed" if n["blackout"] else "ok", note, feed=(n["bias"] != last_bias or n["blackout"]))
+            if not n["sources"]:
+                S.mark("news", "failed", "no news source reachable right now")
+            last_bias = n["bias"]
+        except Exception as e:
+            S.mark("news", "failed", f"news scan error: {str(e)[:120]}")
+        await asyncio.sleep(300)
 
 # ── the crew loop ───────────────────────────────────────────
 async def run(S):

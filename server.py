@@ -37,7 +37,8 @@ AGENTS = {
     "notifier": {"name": "TICKER · ALERT DISPATCH","status": "idle" if TG_TOKEN else "off", "last": None,
                  "note": ("ready · group linked" if os.getenv("TELEGRAM_GROUP_ID") else "ready") if TG_TOKEN else "no TELEGRAM_BOT_TOKEN"},
     "risk":     {"name": "HEDGE · RISK DESK",       "status": "idle", "last": None, "note": "max stop 80 pips"},
-    "researcher": {"name": "ALPHA · STRATEGY RESEARCHER", "status": "idle", "last": None, "note": "re-tunes SDP nightly at 22:30 UTC"},
+    "researcher": {"name": "ALPHA · STRATEGY RESEARCHER", "status": "idle", "last": None, "note": "backtesting setups nonstop"},
+    "news":     {"name": "HERALD · NEWS DESK", "status": "idle", "last": None, "note": "reads Forex Factory + gold news every 5 min"},
     "archive":  {"name": "LEDGER · TRADE JOURNAL",        "status": "idle", "last": None, "note": "trade journal ready"},
 }
 EVENTS = deque(maxlen=60)   # task feed for the dashboard
@@ -287,6 +288,7 @@ async def _start():
     import sys, agents
     asyncio.create_task(agents.run(sys.modules[__name__]))
     asyncio.create_task(agents.alpha_loop(sys.modules[__name__]))
+    asyncio.create_task(agents.herald_loop(sys.modules[__name__]))
 
 def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")
@@ -365,7 +367,7 @@ def research_rows(n=30):
 def state():
     sigs = recent(30)
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(),
+    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None,
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
                       "sells": sum(s["side"] == "SELL" for s in sigs),

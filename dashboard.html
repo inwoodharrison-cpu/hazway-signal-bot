@@ -121,7 +121,7 @@
 .rbar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px}.rbar i.pos{background:linear-gradient(90deg,#1c7a52,#3dffa2)}.rbar i.neg{background:linear-gradient(90deg,#7a1c2c,#ff5470)}
 .rbar span{position:relative;padding-left:6px;font-size:11px;line-height:16px;font-weight:700}
 tr.act td{background:rgba(255,209,102,.07)}
-#vRes{overflow:auto;padding:10px}
+#vRes,#vNews{overflow:auto;padding:10px}
 </style>
 </head>
 <body>
@@ -131,6 +131,7 @@ tr.act td{background:rgba(255,209,102,.07)}
   <span class="chip gold">XAUUSD · M5</span>
   <span class="chip" id="session">SESSION —</span>
   <span class="chip" id="tvlink">TRADINGVIEW <b>WAITING</b></span>
+  <span class="chip" id="hNews" title="HERALD's news call for gold">NEWS <b>—</b></span>
   <span class="chip gold" id="hStrat" title="The strategy SNIPER is trading, picked by ALPHA">TRADING <b>—</b></span>
   <div class="spacer"></div>
   <span class="chip hide-s">SIGNALS <b id="hTotal">0</b></span>
@@ -167,6 +168,11 @@ tr.act td{background:rgba(255,209,102,.07)}
         <div id="hz" class="cpane"></div><div id="tvw" class="cpane" style="display:none"><div id="tv" style="height:100%"></div></div>
         <div id="cmsg" class="cmsg" style="display:none"></div>
       </div>
+      <div class="view" id="vNews"><div class="champ" id="newsHead"></div>
+        <div class="k" style="margin:10px 2px 6px">FOREX FACTORY · USD HIGH / MEDIUM IMPACT</div>
+        <table><thead><tr><th>TIME (UK)</th><th>EVENT</th><th>IMPACT</th><th>FORECAST</th><th>ACTUAL</th><th>FOR GOLD</th></tr></thead><tbody id="calRows"></tbody></table>
+        <div class="k" style="margin:14px 2px 6px">HEADLINES HERALD IS READING</div>
+        <table><thead><tr><th>SOURCE</th><th>HEADLINE</th><th>FOR GOLD</th></tr></thead><tbody id="newsRows"></tbody></table></div>
       <div class="view" id="vRes">
         <div class="champ" id="champ"></div>
         <table><thead><tr><th>#</th><th>STRATEGY</th><th>TRADES</th><th>WIN %</th><th>TOTAL R (60 DAYS)</th><th>FIRST 40 D</th><th>LAST 20 D</th><th>STATUS</th></tr></thead><tbody id="lbRows"></tbody></table>
@@ -191,6 +197,7 @@ tr.act td{background:rgba(255,209,102,.07)}
     <button data-v="vChart">▲ CHART</button>
     <button data-v="vLog">≡ JOURNAL</button>
     <button data-v="vRes">✦ ALPHA LAB</button>
+    <button data-v="vNews">✦ NEWS</button>
   </div>
   <button class="sim" id="sim">▶ SIMULATE SIGNAL</button>
 </footer>
@@ -204,6 +211,7 @@ const CREW = {
   risk:    {nick:"HEDGE",  role:"Blocks risky calls · stops, streaks, caps",   col:"#ffc94d", home:"risk"},
   analyst: {nick:"QUANT",  role:"Scores every setup 0–10",col:"#b98cff", home:"lab"},
   researcher:{nick:"ALPHA", role:"Backtests 28 setups on 5m/15m/1h nonstop",col:"#ffd166", home:"chart"},
+  news:    {nick:"HERALD", role:"Scans Forex Factory + gold news · bull/bear call",col:"#ff8fb1", home:"core"},
   archive: {nick:"LEDGER", role:"Tracks results · calibrates QUANT",col:"#8db8ff", home:"journal"},
   notifier:{nick:"TICKER", role:"Posts approved calls to Telegram",     col:"#3dffa2", home:"alerts"},
 };
@@ -211,7 +219,7 @@ const ROOMS = {
   flow:   {x:40, y:40, w:260,h:200,label:"ORDER FLOW",   col:"#5ee7ff"},
   risk:   {x:380,y:70, w:240,h:140,label:"RISK DESK",    col:"#ffc94d"},
   lab:    {x:700,y:40, w:260,h:200,label:"QUANT LAB",    col:"#b98cff"},
-  core:   {x:390,y:250,w:220,h:140,label:"GOLD CORE",    col:"#ffb52e"},
+  core:   {x:390,y:250,w:220,h:140,label:"NEWS DESK",    col:"#ffb52e"},
   journal:{x:40, y:400,w:260,h:200,label:"TRADE JOURNAL",col:"#8db8ff"},
   chart:  {x:380,y:430,w:240,h:140,label:"ALPHA LAB",    col:"#ffd166"},
   alerts: {x:700,y:400,w:260,h:200,label:"ALERT DESK",   col:"#3dffa2"},
@@ -564,6 +572,20 @@ function render(){
     <td class="${(r.last20_avg_R||0)>0?"ok":"failed"}">${r.last20_avg_R==null?"—":(r.last20_avg_R>0?"+":"")+r.last20_avg_R}</td>
     <td>${calling.includes(r.strategy)?'<span class="badge ok">CALLING</span>':r.qualified?'<span class="badge">QUALIFIED</span>':'<span class="badge failed">REJECTED</span>'}</td></tr>`).join("")
     :`<tr><td colspan="8" class="empty">ALPHA is starting its first round of backtests…</td></tr>`;
+  const nw=state.news, lean=v=>v>0?'<b class="ok">▲ BULLISH</b>':v<0?'<b class="failed">▼ BEARISH</b>':'<span style="color:var(--dim)">—</span>';
+  const bcol=b=>b==="BULLISH"?"var(--g)":b==="BEARISH"?"var(--r)":"#8db8ff";
+  hNews.innerHTML=`NEWS <b style="color:${bcol(nw&&nw.bias)}">${nw?esc(nw.bias):"—"}</b>`;
+  newsHead.innerHTML=nw?`<div class="k">HERALD'S CALL FOR GOLD · updated ${tm(nw.at)}</div><div class="cn" style="color:${bcol(nw.bias)}">${esc(nw.bias)} <small style="font-size:12px;color:#c3d2f7">score ${nw.score>0?"+":""}${nw.score}</small></div>
+      <div class="cs">${esc(nw.why)}${nw.next_high?` · next big release: <b>${esc(nw.next_high.title)}</b> in ${nw.mins_to_next} min`:""}</div>
+      ${nw.blackout?`<div class="cs" style="color:var(--r);font-weight:700;margin-top:4px">⚠ STANDING ASIDE: ${esc(nw.blackout_why)}. HEDGE is blocking new calls.</div>`:""}
+      <div class="cs" style="color:var(--dim);margin-top:4px">Sources live: ${esc((nw.sources||[]).join(", ")||"none")}</div>`
+    :`<div class="k">HERALD'S CALL FOR GOLD</div><div class="cn dim">SCANNING…</div>`;
+  const ev2=nw?[...(nw.released||[]),...(nw.upcoming||[])]:[];
+  const ukt=t=>new Date(t).toLocaleString("en-GB",{timeZone:"Europe/London",weekday:"short",hour:"2-digit",minute:"2-digit"});
+  calRows.innerHTML=ev2.length?ev2.map(e=>`<tr><td>${ukt(e.time)}</td><td style="font-weight:700">${esc(e.title)}</td><td style="color:${e.impact==="High"?"var(--r)":"var(--gold)"}">${esc(e.impact)}</td><td>${esc(e.forecast||"—")}</td><td>${esc(e.actual||"—")}</td><td>${e.actual?lean(e.score||0):'<span style="color:var(--dim)">upcoming</span>'}</td></tr>`).join("")
+    :`<tr><td colspan="6" class="empty">${nw?"No USD high/medium events in range.":"Waiting for HERALD's first scan…"}</td></tr>`;
+  newsRows.innerHTML=nw&&nw.headlines&&nw.headlines.length?nw.headlines.map(h=>`<tr><td style="color:var(--dim)">${esc(h.source)}</td><td style="white-space:normal">${esc(h.title)}</td><td>${lean(h.score)}</td></tr>`).join("")
+    :`<tr><td colspan="3" class="empty">No headlines yet.</td></tr>`;
   const rs=state.research||[];
   resRows.innerHTML=rs.length?rs.map(r=>`<tr><td>${esc(r.date_tested)}</td><td style="color:#ffd166;font-weight:700">${esc(r.strategy)}</td><td>${esc(r.market)}</td>
     <td>${r.sharpe_is==null?"—":(+r.sharpe_is).toFixed(2)}</td><td class="${(+r.sharpe_oos)>1.04?"ok":(+r.sharpe_oos)<0.3?"failed":""}">${r.sharpe_oos==null?"—":(+r.sharpe_oos).toFixed(2)}</td>
