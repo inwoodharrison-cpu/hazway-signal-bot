@@ -16,7 +16,7 @@ import sdp
 
 LDN = dt.timezone.utc
 PIP = 0.10
-DEFAULTS = {"piv": 5, "sweep_lookback": 30, "min_score": 5, "max_per_day": 6}
+DEFAULTS = {"piv": 5, "sweep_lookback": 30, "min_score": 5, "max_per_day": 6, "strategy": None, "leaderboard": None}
 
 # ── market data ─────────────────────────────────────────────
 def _yf(period, interval):
@@ -110,48 +110,75 @@ def ledger_calibrate(S, st):
     win = (df.R > 0).mean()
     return f"{len(df)} closed · {win:.0%} win · avg {df.R.mean():+.2f}R · QUANT minimum {best}/10"
 
-# ── ALPHA: nightly re-tune with a later-period check ───────
-def sim(c, res):
+# ── ALPHA: nightly strategy tournament ─────────────────────
+def sim(c, sigs):
     idx = {x["time"]: i for i, x in enumerate(c)}; Rs = []
-    for s in res["signals"]:
+    for s in sigs:
+        if s["time"] not in idx: continue
         i0 = idx[s["time"]]; buy = s["side"] == "BUY"; e, sl = s["entry"], s["sl"]; risk = abs(e - sl)
-        stop, half, pnl = sl, False, 0.0
+        stop, half, pnl, done = sl, False, 0.0, False
         for x in c[i0 + 1:i0 + 289]:
             if (x["low"] <= stop) if buy else (x["high"] >= stop):
-                pnl += (0.5 if half else 1) * ((stop - e) if buy else (e - stop)); break
+                pnl += (0.5 if half else 1) * ((stop - e) if buy else (e - stop)); done = True; break
             if not half and ((x["high"] >= s["tp1"]) if buy else (x["low"] <= s["tp1"])):
                 pnl += 0.5 * abs(s["tp1"] - e); half = True; stop = e
             if half and ((x["high"] >= s["tp2"]) if buy else (x["low"] <= s["tp2"])):
-                pnl += 0.5 * abs(s["tp2"] - e); break
-        Rs.append((pnl - 0.25) / risk)
-    return np.array(Rs)
+                pnl += 0.5 * abs(s["tp2"] - e); done = True; break
+        if not done:
+            last = c[min(i0 + 288, len(c) - 1)]["close"]
+            pnl += (0.5 if half else 1) * ((last - e) if buy else (e - last))
+        Rs.append(((pnl - 0.25) / risk, s["time"]))
+    return Rs
 
-def alpha_retune(S, st):
-    d = _yf("60d", "5m"); c = to_candles(d)
-    cut = int(len(c) * 2 / 3); tune, check = c[:cut], c[cut - 300:]
-    def score(cs, piv, sw):
-        r = sim(cs, sdp.compute(cs, piv=piv, sweep_lookback=sw, max_sl=S.MAX_SL_PIPS)); return r
-    cur = (st["piv"], st["sweep_lookback"]); best, best_r = cur, score(tune, *cur)
-    base = best_r.mean() if len(best_r) else -9
-    for piv in (3, 5, 7):
-        for sw in (20, 30, 45):
-            r = score(tune, piv, sw)
-            if len(r) >= 15 and r.mean() > max(base, best_r.mean() if len(best_r) else -9) + 0.05:
-                best, best_r = (piv, sw), r
-    if best == cur:
-        return f"kept swing {cur[0]}, sweep {cur[1]} (avg {base:+.2f}R on 40 days)"
-    chk = score(check, *best); chk_cur = score(check, *cur)
-    if len(chk) >= 5 and chk.mean() > 0 and chk.mean() > (chk_cur.mean() if len(chk_cur) else -9):
-        set_setting(S, "piv", best[0]); set_setting(S, "sweep_lookback", best[1])
-        return f"switched to swing {best[0]}, sweep {best[1]}: {best_r.mean():+.2f}R tuning, {chk.mean():+.2f}R check"
-    return f"tested swing {best[0]}, sweep {best[1]} but the later check failed; kept {cur}"
+def test_variant(name, c, cut):
+    import strategies as SG
+    rs = sim(c, SG.signals(name, c))
+    tune = [r for r, t in rs if t < cut]; chk = [r for r, t in rs if t >= cut]; allr = [r for r, _ in rs]
+    avg = lambda x: float(np.mean(x)) if x else None
+    q = len(tune) >= 10 and len(chk) >= 5 and avg(tune) > 0 and avg(chk) > 0
+    return {"strategy": name, "trades": len(allr),
+            "win_rate": round(float(np.mean([r > 0 for r in allr])), 3) if allr else None,
+            "avg_R": round(avg(allr), 3) if allr else None, "total_R": round(float(np.sum(allr)), 1) if allr else 0.0,
+            "first40_avg_R": round(avg(tune), 3) if tune else None, "last20_avg_R": round(avg(chk), 3) if chk else None,
+            "qualified": q, "tested": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+
+async def alpha_loop(S):
+    """ALPHA never stops: one strategy variant every minute, data refreshed hourly, winner re-picked after every test."""
+    import strategies as SG
+    await asyncio.sleep(20)
+    c, cut, data_at, i = None, None, 0, 0
+    names = list(SG.LINEUP)
+    while True:
+        try:
+            if c is None or time.time() - data_at > 3600:
+                S.mark("researcher", "running", "refreshing 60 days of 5-minute gold data")
+                c = to_candles(await asyncio.to_thread(_yf, "60d", "5m"))
+                cut = c[int(len(c) * 2 / 3)]["time"]; data_at = time.time()
+            name = names[i % len(names)]; i += 1
+            S.mark("researcher", "running", f"backtesting {name} ({i % len(names) or len(names)}/{len(names)})", feed=False)
+            row = await asyncio.to_thread(test_variant, name, c, cut)
+            st = get_settings(S)
+            board = {r["strategy"]: r for r in ((st["leaderboard"] or {}).get("rows") or [])}
+            board[name] = row
+            rows = sorted(board.values(), key=lambda b: (b.get("qualified", False), b.get("total_R") or -1e9), reverse=True)
+            winner = next((b["strategy"] for b in rows if b.get("qualified")), None)
+            prev = st["strategy"]
+            set_setting(S, "leaderboard", {"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "days": 60, "rows": rows})
+            set_setting(S, "strategy", winner)
+            verdict = (f"{name}: {row['trades']} trades, {row['total_R']:+.1f}R" +
+                       (" ✓ qualifies" if row["qualified"] else " ✗ fails the 40/20-day test"))
+            if winner != prev:
+                S.mark("researcher", "ok", f"NEW WINNER: {winner or 'none qualifies'} · SNIPER switched" + (f" (was {prev})" if prev else ""))
+            S.mark("researcher", "ok", verdict, feed=row["qualified"])
+        except Exception as e:
+            S.mark("researcher", "failed", f"ALPHA error: {str(e)[:120]}")
+        await asyncio.sleep(60)
 
 # ── the crew loop ───────────────────────────────────────────
 async def run(S):
     await asyncio.sleep(5)
     last_sig_time = int(time.time()) - 900
     daily_above, daily_at = None, 0
-    last_alpha_day = None
     S.mark("listener", "running", "SNIPER on watch: checking gold every minute")
     while True:
         try:
@@ -163,16 +190,22 @@ async def run(S):
             # LEDGER: follow open calls, then calibrate
             await S.check_trades(c)
             S.mark("archive", "ok", ledger_calibrate(S, st), feed=False)
-            # SNIPER
-            res = sdp.compute(c, piv=st["piv"], sweep_lookback=st["sweep_lookback"], max_sl=200)
-            fresh = [s for s in res["signals"] if s["time"] > last_sig_time and time.time() - s["time"] < 20 * 60]
+            # SNIPER trades only ALPHA's current winner
+            import strategies as SG
             last_price = c[-1]["close"]
-            S.mark("listener", "ok", f"gold {last_price:.2f} · " + (f"{res['armed']} sweep armed" if res["armed"] else "no sweep armed")
-                   + f" · swing {st['piv']}/sweep {st['sweep_lookback']}", feed=False)
+            strat = st["strategy"]
+            sigs = SG.signals(strat, c) if strat in SG.LINEUP else []
+            fresh = [s for s in sigs if s["time"] > last_sig_time and time.time() - s["time"] < 20 * 60]
+            S.mark("listener", "ok", f"gold {last_price:.2f} · trading: {strat or 'nothing (no strategy qualified)'}", feed=False)
+            probe = {"side": "BUY", "risk_pips": 50.0, "time": c[-1]["time"]}
+            gate = hedge(S, {**probe}, st)
+            S.mark("risk", "failed" if gate else "ok", f"right now: {'blocked: ' + gate if gate else 'clear to trade'}", feed=False)
+            sb, _ = quant_score(probe, c, daily_above); ss, _ = quant_score({**probe, "side": "SELL"}, c, daily_above)
+            S.mark("analyst", "ok", f"market read: a BUY now would score {sb}/10, a SELL {ss}/10 (minimum {st['min_score']})", feed=False)
             for s in fresh:
                 last_sig_time = max(last_sig_time, s["time"])
                 sig = {"symbol": "XAUUSD", "tf": "5", "side": s["side"], "entry": s["entry"], "sl": s["sl"],
-                       "tp1": s["tp1"], "tp2": s["tp2"], "risk_pips": s["risk_pips"], "setup": "SNIPER · sweep + flip",
+                       "tp1": s["tp1"], "tp2": s["tp2"], "risk_pips": s["risk_pips"], "setup": f"SNIPER · {strat}",
                        "time": s["time"]}
                 S.mark("listener", "running", f"setup found: {s['side']} @ {s['entry']}")
                 why = hedge(S, sig, st)
@@ -184,13 +217,6 @@ async def run(S):
                 if sc < st["min_score"]:
                     S.mark("analyst", "failed", f"{s['side']} {sc}/10 below minimum {st['min_score']}: not sent"); continue
                 await S.process(sig, json.dumps(sig), quant=(sc, parts))
-            # ALPHA nightly, 22:30 UTC
-            now = dt.datetime.now(dt.timezone.utc)
-            if now.hour == 22 and now.minute >= 30 and last_alpha_day != now.date():
-                last_alpha_day = now.date()
-                S.mark("researcher", "running", "nightly re-tune on the last 60 days")
-                msg = await asyncio.to_thread(alpha_retune, S, st)
-                S.mark("researcher", "ok", msg)
         except Exception as e:
             S.mark("listener", "failed", f"crew loop error: {str(e)[:120]}")
         await asyncio.sleep(120 if S.TD_KEY else 60)

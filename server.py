@@ -66,6 +66,7 @@ with db() as con:
         id INTEGER PRIMARY KEY AUTOINCREMENT, received TEXT, symbol TEXT, tf TEXT, side TEXT,
         entry REAL, sl REAL, tp1 REAL, tp2 REAL, risk_pips REAL, setup TEXT,
         score INTEGER, verdict TEXT, review TEXT, raw TEXT)""")
+    con.execute("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT)")
     con.execute("""CREATE TABLE IF NOT EXISTS research(
         id INTEGER PRIMARY KEY AUTOINCREMENT, date_tested TEXT, strategy TEXT, settings TEXT, source TEXT,
         market TEXT, sharpe_is REAL, sharpe_oos REAL, return_oos REAL, maxdd_oos REAL, trades INTEGER, verdict TEXT)""")
@@ -281,6 +282,7 @@ async def tracker_loop():
 async def _start():
     import sys, agents
     asyncio.create_task(agents.run(sys.modules[__name__]))
+    asyncio.create_task(agents.alpha_loop(sys.modules[__name__]))
 
 def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")
@@ -336,6 +338,17 @@ async def research(req: Request):
     mark("researcher", "ok", f"{r.get('strategy')}: {r.get('verdict')}" + (" ⭐" if good else ""))
     return {"ok": True}
 
+def _leaderboard():
+    try:
+        with db() as con:
+            r = con.execute("SELECT v FROM settings WHERE k='leaderboard'").fetchone()
+            w = con.execute("SELECT v FROM settings WHERE k='strategy'").fetchone()
+        lb = json.loads(r[0]) if r else None
+        if lb: lb["active"] = json.loads(w[0]) if w else None
+        return lb
+    except Exception:
+        return None
+
 def research_rows(n=30):
     with db() as con:
         return [dict(x) for x in con.execute("SELECT * FROM research ORDER BY id DESC LIMIT ?", (n,))]
@@ -344,7 +357,7 @@ def research_rows(n=30):
 def state():
     sigs = recent(30)
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "tradingview": TV, "research": research_rows(),
+    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
                       "sells": sum(s["side"] == "SELL" for s in sigs),

@@ -115,6 +115,13 @@
   .nav button.on{background:linear-gradient(180deg,#2c5cd6,#1b3f9e);color:#fff}
   .sim{margin-left:auto;border:1px solid var(--gold);color:var(--gold);border-radius:6px;background:rgba(255,201,77,.08)}
   .sim:hover{background:rgba(255,201,77,.18)}
+.champ{margin:4px 2px 12px;padding:14px 16px;border:1px solid #6b5520;border-radius:10px;background:linear-gradient(135deg,rgba(255,209,102,.12),rgba(10,22,58,.6));box-shadow:0 0 24px rgba(255,209,102,.08) inset}
+.champ .cn{font:800 18px var(--disp);letter-spacing:.06em;color:#ffd166;margin:4px 0}.champ .cn.dim{color:#5f74a8}.champ .cs{color:#c3d2f7;font-size:12px;line-height:1.5}
+.rbar{position:relative;height:16px;min-width:140px;background:rgba(255,255,255,.04);border-radius:4px;overflow:hidden}
+.rbar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px}.rbar i.pos{background:linear-gradient(90deg,#1c7a52,#3dffa2)}.rbar i.neg{background:linear-gradient(90deg,#7a1c2c,#ff5470)}
+.rbar span{position:relative;padding-left:6px;font-size:11px;line-height:16px;font-weight:700}
+tr.act td{background:rgba(255,209,102,.07)}
+#vRes{overflow:auto;padding:10px}
 </style>
 </head>
 <body>
@@ -124,6 +131,7 @@
   <span class="chip gold">XAUUSD · M5</span>
   <span class="chip" id="session">SESSION —</span>
   <span class="chip" id="tvlink">TRADINGVIEW <b>WAITING</b></span>
+  <span class="chip gold" id="hStrat" title="The strategy SNIPER is trading, picked by ALPHA">TRADING <b>—</b></span>
   <div class="spacer"></div>
   <span class="chip hide-s">SIGNALS <b id="hTotal">0</b></span>
   <span class="chip" id="clock">—</span>
@@ -159,7 +167,11 @@
         <div id="hz" class="cpane"></div><div id="tvw" class="cpane" style="display:none"><div id="tv" style="height:100%"></div></div>
         <div id="cmsg" class="cmsg" style="display:none"></div>
       </div>
-      <div class="view" id="vRes"><table><thead><tr><th>TESTED</th><th>STRATEGY</th><th>MARKET THEN</th><th>SHARPE 15–20</th><th>SHARPE 21–25</th><th>RETURN/YR</th><th>VERDICT</th></tr></thead><tbody id="resRows"></tbody></table></div>
+      <div class="view" id="vRes">
+        <div class="champ" id="champ"></div>
+        <table><thead><tr><th>#</th><th>STRATEGY</th><th>TRADES</th><th>WIN %</th><th>TOTAL R (60 DAYS)</th><th>FIRST 40 D</th><th>LAST 20 D</th><th>STATUS</th></tr></thead><tbody id="lbRows"></tbody></table>
+        <div class="k" style="margin:14px 2px 6px">NIGHTLY DEEP RESEARCH · 10-YEAR TESTS</div>
+        <table><thead><tr><th>TESTED</th><th>STRATEGY</th><th>MARKET THEN</th><th>SHARPE 15–20</th><th>SHARPE 21–25</th><th>RETURN/YR</th><th>VERDICT</th></tr></thead><tbody id="resRows"></tbody></table></div>
       <div class="view" id="vLog"><table><thead><tr><th>TIME</th><th>SIDE</th><th>ENTRY / ZONE</th><th>STOP</th><th>TP1 / TP2</th><th>QUANT</th><th>REVIEW</th></tr></thead><tbody id="rows"></tbody></table></div>
     </div>
   </div>
@@ -178,7 +190,7 @@
     <button class="on" data-v="map">◫ FLOOR</button>
     <button data-v="vChart">▲ CHART</button>
     <button data-v="vLog">≡ JOURNAL</button>
-    <button data-v="vRes">✦ RESEARCH</button>
+    <button data-v="vRes">✦ ALPHA LAB</button>
   </div>
   <button class="sim" id="sim">▶ SIMULATE SIGNAL</button>
 </footer>
@@ -188,10 +200,10 @@
 <script>
 /* ═════════ CREW & STATION LAYOUT ═════════ */
 const CREW = {
-  listener:{nick:"SNIPER", role:"Watches gold 24/7 · finds SDP setups",  col:"#5ee7ff", home:"flow"},
+  listener:{nick:"SNIPER", role:"Watches gold 24/7 · trades ALPHA's winner",  col:"#5ee7ff", home:"flow"},
   risk:    {nick:"HEDGE",  role:"Blocks risky calls · stops, streaks, caps",   col:"#ffc94d", home:"risk"},
   analyst: {nick:"QUANT",  role:"Scores every setup 0–10",col:"#b98cff", home:"lab"},
-  researcher:{nick:"ALPHA", role:"Re-tunes the rules nightly",col:"#ffd166", home:"chart"},
+  researcher:{nick:"ALPHA", role:"Backtests 22 strategies nonstop · picks the winner",col:"#ffd166", home:"chart"},
   archive: {nick:"LEDGER", role:"Tracks results · calibrates QUANT",col:"#8db8ff", home:"journal"},
   notifier:{nick:"TICKER", role:"Posts approved calls to Telegram",     col:"#3dffa2", home:"alerts"},
 };
@@ -539,6 +551,19 @@ function render(){
     <td>${esc(s.sl)} <small style="color:var(--dim)">${esc(s.risk_pips)}p</small></td><td>${esc(s.tp1)}<br>${esc(s.tp2)}</td>
     <td class="${esc(s.verdict)}">${esc(s.verdict)} ${s.score?`<small>${s.score}/10</small>`:""}</td><td style="color:#c3d2f7;white-space:pre-wrap">${esc(s.review)}</td></tr>`).join("")
     :`<tr><td colspan="7" class="empty">The journal is empty. Signals land here as they fire.</td></tr>`;
+  const lb=state.leaderboard, lr=(lb&&lb.rows)||[], act=lb&&lb.active, tot=22;
+  hStrat.innerHTML=`TRADING <b>${esc(act||"NOTHING YET")}</b>`; hStrat.classList.toggle("gold",!!act);
+  const best=lr[0], mx=Math.max(1,...lr.map(r=>Math.abs(r.total_R||0)));
+  champ.innerHTML=act?`<div class="k">SNIPER IS TRADING</div><div class="cn">${esc(act)}</div>
+     <div class="cs">${best.trades} trades · ${(best.win_rate*100).toFixed(0)}% winners · <b class="ok">${best.total_R>0?"+":""}${best.total_R}R</b> in 60 days · still profitable on the last 20 days (${best.last20_avg_R>0?"+":""}${best.last20_avg_R}R a trade)</div>`
+    :`<div class="k">SNIPER IS TRADING</div><div class="cn dim">NOTHING YET</div><div class="cs">ALPHA has tested ${lr.length} of ${tot} strategies. A strategy must make money on the first 40 days <i>and</i> the last 20 before SNIPER trades it, so no calls go out on a losing system.</div>`;
+  lbRows.innerHTML=lr.length?lr.map((r,i)=>`<tr class="${r.strategy===act?"act":""}"><td>${i+1}</td><td style="color:${r.strategy===act?"#ffd166":"#dbe6ff"};font-weight:700">${esc(r.strategy)}</td><td>${r.trades??"—"}</td>
+    <td>${r.win_rate==null?"—":(r.win_rate*100).toFixed(0)+"%"}</td>
+    <td><div class="rbar"><i class="${(r.total_R||0)>=0?"pos":"neg"}" style="width:${Math.abs(r.total_R||0)/mx*100}%"></i><span>${(r.total_R||0)>0?"+":""}${r.total_R??0}R</span></div></td>
+    <td class="${(r.first40_avg_R||0)>0?"ok":"failed"}">${r.first40_avg_R==null?"—":(r.first40_avg_R>0?"+":"")+r.first40_avg_R}</td>
+    <td class="${(r.last20_avg_R||0)>0?"ok":"failed"}">${r.last20_avg_R==null?"—":(r.last20_avg_R>0?"+":"")+r.last20_avg_R}</td>
+    <td>${r.strategy===act?'<span class="badge ok">TRADING</span>':r.qualified?'<span class="badge">QUALIFIED</span>':'<span class="badge failed">REJECTED</span>'}</td></tr>`).join("")
+    :`<tr><td colspan="8" class="empty">ALPHA is starting its first round of backtests…</td></tr>`;
   const rs=state.research||[];
   resRows.innerHTML=rs.length?rs.map(r=>`<tr><td>${esc(r.date_tested)}</td><td style="color:#ffd166;font-weight:700">${esc(r.strategy)}</td><td>${esc(r.market)}</td>
     <td>${r.sharpe_is==null?"—":(+r.sharpe_is).toFixed(2)}</td><td class="${(+r.sharpe_oos)>1.04?"ok":(+r.sharpe_oos)<0.3?"failed":""}">${r.sharpe_oos==null?"—":(+r.sharpe_oos).toFixed(2)}</td>
