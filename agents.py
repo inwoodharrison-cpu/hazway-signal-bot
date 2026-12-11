@@ -191,7 +191,10 @@ async def alpha_loop(S):
             by_session = {}
             for ses in SG.SESSIONS:
                 sR = lambda b: ((b.get("sessions") or {}).get(ses) or {}).get("R", 0)
-                pick = sorted([b for b in rows if b.get("qualified") and vault_ok(b["strategy"], ses) and sR(b) > 0], key=lambda b: -sR(b))
+                # ALPHA decides: best 60-day results in this session. VAULT only vetoes when VAULT_MODE=veto
+                ok = (lambda b: vault_ok(b["strategy"], ses)) if VAULT_MODE == "veto" else (lambda b: True)
+                pick = sorted([b for b in rows if b.get("qualified") and ok(b) and sR(b) > 0 and
+                               ((b.get("sessions") or {}).get(ses) or {}).get("trades", 0) >= 2], key=lambda b: -sR(b))
                 lst = [b["strategy"] for b in pick[:3]]
                 if not lst:   # never silent: VAULT's two best 10-year performers in this session
                     proven = sorted((n for n in VAULT["strategies"] if n in SG.LINEUP and vault_ok(n, ses)),
@@ -220,6 +223,7 @@ def _vault():
     except Exception:
         return {"strategies": {}}
 VAULT = _vault()
+VAULT_MODE = os.getenv("VAULT_MODE", "warn")   # warn = label only (ALPHA decides) · veto = block 10-year losers
 
 def vault_ok(name, session=None):
     v = VAULT["strategies"].get(name)
@@ -237,8 +241,11 @@ async def vault_loop(S):
             q = [r["strategy"] for r in rows if r.get("qualified")]
             vetoed = [n for n in q if not vault_ok(n)]
             passed = len(VAULT["strategies"]) and sum(v["pass"] for v in VAULT["strategies"].values())
+            calling = [n for lst in (st.get("by_session") or {}).values() for n in lst]
+            unproven = sorted({n for n in calling if not vault_ok(n)})
             note = (f"{passed}/{len(VAULT['strategies'])} setups proven over 10 years · "
-                    + (f"vetoed {len(vetoed)} of ALPHA's 60-day winners: {', '.join(vetoed[:2])}" if vetoed else "no vetoes on ALPHA's current winners"))
+                    + (("vetoing " if VAULT_MODE == "veto" else "warning: ") + f"{len(unproven)} of ALPHA's picks lost over 10 years ({', '.join(unproven[:2])})"
+                       if unproven else "all of ALPHA's picks are proven over 10 years"))
             S.mark("vault", "ok", note, feed=False)
         except Exception as e:
             S.mark("vault", "failed", f"vault error: {str(e)[:120]}")

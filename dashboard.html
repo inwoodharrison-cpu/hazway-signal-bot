@@ -214,7 +214,7 @@ const CREW = {
   listener:{nick:"SNIPER", role:"Watches gold 24/7 · calls ALPHA's top 3",  col:"#5ee7ff", home:"flow"},
   risk:    {nick:"HEDGE",  role:"Blocks risky calls · stops, streaks, caps",   col:"#ffc94d", home:"risk"},
   analyst: {nick:"QUANT",  role:"Scores every setup 0–10",col:"#b98cff", home:"lab"},
-  researcher:{nick:"ALPHA", role:"Backtests 28 setups on 5m/15m/1h nonstop",col:"#ffd166", home:"chart"},
+  researcher:{nick:"ALPHA", role:"Backtests 37 setups on 5m/15m/1h nonstop",col:"#ffd166", home:"chart"},
   news:    {nick:"HERALD", role:"Scans Forex Factory + gold news · bull/bear call",col:"#ff8fb1", home:"core"},
   vault:   {nick:"VAULT",  role:"Vetoes setups that lost over 10 years",col:"#e8c37a", home:"chart"},
   coach:   {nick:"COACH",  role:"Posts weekly results to the group",col:"#7dffcf", home:"alerts"},
@@ -604,7 +604,7 @@ function render(){
     <td>${esc(s.sl)} <small style="color:var(--dim)">${esc(s.risk_pips)}p</small></td><td>${esc(s.tp1)}<br>${esc(s.tp2)}</td>
     <td class="${esc(s.verdict)}">${esc(s.verdict)} ${s.score?`<small>${s.score}/10</small>`:""}</td><td style="color:#c3d2f7;white-space:pre-wrap">${esc(s.review)}</td></tr>`).join("")
     :`<tr><td colspan="7" class="empty">The journal is empty. Signals land here as they fire.</td></tr>`;
-  const lb=state.leaderboard, lr=(lb&&lb.rows)||[], act=lb&&lb.active, tot=(lb&&lb.total)||28, calling=(lb&&lb.calling)||[];
+  const lb=state.leaderboard, lr=(lb&&lb.rows)||[], act=lb&&lb.active, tot=(lb&&lb.total)||37, calling=(lb&&lb.calling)||[];
   hStrat.innerHTML=`CALLING <b>${calling.length?calling.length+" STRATEG"+(calling.length>1?"IES":"Y"):"NOTHING YET"}</b>`; hStrat.classList.toggle("gold",!!act);
   const best=lr[0], mx=Math.max(1,...lr.map(r=>Math.abs(r.total_R||0)));
   champ.innerHTML=act?`<div class="k">SNIPER IS CALLING ${calling.length} STRATEG${calling.length>1?"IES":"Y"}</div><div class="cn">${esc(act)}</div>${calling.slice(1).map(n=>`<div style="color:#ffe3a3;font-weight:700;margin:2px 0">+ ${esc(n)}</div>`).join("")}

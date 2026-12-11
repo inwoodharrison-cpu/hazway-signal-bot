@@ -131,6 +131,44 @@ def ny_orb(c, stop="candle"):
         sig.append(make(o.time, "BUY" if buy else "SELL", o.close, sl))
     return [s for s in sig if s]
 
+# 7) Bollinger squeeze breakout: bands at their tightest in 100 bars, then a close outside them
+def bb_squeeze(c, n=20):
+    d = frame(c); a = atr(d); m = d.close.rolling(n).mean(); sd = d.close.rolling(n).std()
+    up, lo = m + 2 * sd, m - 2 * sd; width = (up - lo) / m
+    sq = width.shift() <= width.rolling(100).min().shift() * 1.1
+    sig = []
+    for i in np.where(sq & (d.close > up))[0]:
+        sig.append(make(d.time.iat[i], "BUY", d.close.iat[i], m.iat[i] - 0.2 * a.iat[i]))
+    for i in np.where(sq & (d.close < lo))[0]:
+        sig.append(make(d.time.iat[i], "SELL", d.close.iat[i], m.iat[i] + 0.2 * a.iat[i]))
+    return spaced([s for s in sig if s])
+
+# 8) Previous-day high / low sweep and reclaim (liquidity grab)
+def pdh_sweep(c, buf=0.3):
+    d = frame(c); a = atr(d); day = d.index.normalize()
+    dd = d.groupby(day).agg(h=("high", "max"), l=("low", "min"))
+    ph = pd.Series(day, index=d.index).map(dd.h.shift()); pl = pd.Series(day, index=d.index).map(dd.l.shift())
+    sig = []
+    sell = (d.high > ph) & (d.close < ph) ; buy = (d.low < pl) & (d.close > pl)
+    for i in np.where(sell)[0]:
+        sig.append(make(d.time.iat[i], "SELL", d.close.iat[i], d.high.iat[i] + buf * a.iat[i]))
+    for i in np.where(buy)[0]:
+        sig.append(make(d.time.iat[i], "BUY", d.close.iat[i], d.low.iat[i] - buf * a.iat[i]))
+    return spaced([s for s in sig if s], gap=12 * 300)
+
+# 9) MACD cross in the direction of the 200 EMA
+def macd_trend(c, fast=12, slow=26):
+    d = frame(c); a = atr(d); e200 = d.close.ewm(span=200, adjust=False).mean()
+    macd = d.close.ewm(span=fast, adjust=False).mean() - d.close.ewm(span=slow, adjust=False).mean(); sg = macd.ewm(span=9, adjust=False).mean()
+    xu = (macd > sg) & (macd.shift() <= sg.shift()) & (macd < 0) & (d.close > e200)
+    xd = (macd < sg) & (macd.shift() >= sg.shift()) & (macd > 0) & (d.close < e200)
+    sig = []
+    for i in np.where(xu)[0]:
+        sig.append(make(d.time.iat[i], "BUY", d.close.iat[i], d.low.iloc[max(0, i - 10):i + 1].min() - 0.2 * a.iat[i]))
+    for i in np.where(xd)[0]:
+        sig.append(make(d.time.iat[i], "SELL", d.close.iat[i], d.high.iloc[max(0, i - 10):i + 1].max() + 0.2 * a.iat[i]))
+    return spaced([s for s in sig if s])
+
 TF = {5: "5m", 15: "15m", 60: "1h"}
 LINEUP = {}   # name -> (function, params, timeframe in minutes)
 for tf, lab in TF.items():
@@ -142,6 +180,9 @@ for tf, lab in TF.items():
         LINEUP[f"Donchian breakout {lab} ({n})"] = (donchian, {"n": n}, tf)
     for lo_, hi_ in ((5, 95), (10, 90)):
         LINEUP[f"RSI(2) reversion {lab} ({lo_}/{hi_})"] = (rsi2, {"lo": lo_, "hi": hi_}, tf)
+    LINEUP[f"Bollinger squeeze {lab}"] = (bb_squeeze, {"n": 20}, tf)
+    LINEUP[f"Prev-day high/low sweep {lab}"] = (pdh_sweep, {"buf": 0.3}, tf)
+    LINEUP[f"MACD trend {lab}"] = (macd_trend, {}, tf)
 for st_ in ("mid", "range"):
     LINEUP[f"Asia breakout 5m ({'tight' if st_ == 'mid' else 'wide'} stop)"] = (asia_breakout, {"stop": st_}, 5)
 for st_ in ("candle", "wide"):

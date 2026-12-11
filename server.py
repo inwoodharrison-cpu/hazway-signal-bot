@@ -168,6 +168,12 @@ def group_msg(sig, ai):
     if GROUP_SHOW_AI and ai.get("score"):
         lines += ["", f"🤖 Quant rating: <b>{ai['score']}/10</b>"]
     strat = str(sig.get("setup", "")).replace("SNIPER · ", "") or "Hazway SDP"
+    try:
+        import agents as _ag
+        if strat in _ag.VAULT["strategies"]:
+            lines += ["", "🏦 10-year test: " + ("✅ proven" if _ag.vault_ok(strat) else "⚠️ new edge, not proven long-term")]
+    except Exception:
+        pass
     lines += ["", "Move SL to entry at TP1. Risk 1–2% per trade.", f"<i>Hazway · {strat} · not financial advice</i>"]
     return "\n".join(lines)
 

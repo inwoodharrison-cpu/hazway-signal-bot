@@ -1,6 +1,6 @@
 {
  "meta": {
-  "built": "2026-12-11T21:34:57+00:00",
+  "built": "2026-12-11T21:42:24+00:00",
   "data": "XAUUSD 5-min, Jan 2015 - Feb 2025, rebased monthly to $3,700",
   "rule": "pass = at least 50 trades, profitable over 10 years, and up in at least half the active years"
  },
@@ -603,6 +603,234 @@
    "years_active": 11,
    "pass": false
   },
+  "Bollinger squeeze 5m": {
+   "sessions": {
+    "ASIA": {
+     "trades": 3043,
+     "R": -438.1,
+     "pass": false
+    },
+    "NEW YORK": {
+     "trades": 1218,
+     "R": -285.1,
+     "pass": false
+    },
+    "OVERLAP": {
+     "trades": 313,
+     "R": -27.4,
+     "pass": false
+    },
+    "LONDON": {
+     "trades": 467,
+     "R": -0.4,
+     "pass": false
+    }
+   },
+   "years": {
+    "2015": {
+     "trades": 498,
+     "R": -85.2
+    },
+    "2016": {
+     "trades": 545,
+     "R": -31.5
+    },
+    "2017": {
+     "trades": 521,
+     "R": -40.7
+    },
+    "2018": {
+     "trades": 525,
+     "R": -89.2
+    },
+    "2019": {
+     "trades": 433,
+     "R": -54.8
+    },
+    "2020": {
+     "trades": 529,
+     "R": -120.5
+    },
+    "2021": {
+     "trades": 499,
+     "R": -70.1
+    },
+    "2022": {
+     "trades": 493,
+     "R": -96.1
+    },
+    "2023": {
+     "trades": 435,
+     "R": -61.7
+    },
+    "2024": {
+     "trades": 479,
+     "R": -72.5
+    },
+    "2025": {
+     "trades": 84,
+     "R": -28.7
+    }
+   },
+   "trades": 5041,
+   "total_R": -751.0,
+   "avg_R": -0.149,
+   "years_up": 0,
+   "years_active": 11,
+   "pass": false
+  },
+  "Prev-day high/low sweep 5m": {
+   "sessions": {
+    "ASIA": {
+     "trades": 2183,
+     "R": -87.0,
+     "pass": false
+    },
+    "LONDON": {
+     "trades": 1656,
+     "R": -108.1,
+     "pass": false
+    },
+    "OVERLAP": {
+     "trades": 1698,
+     "R": -164.1,
+     "pass": false
+    },
+    "NEW YORK": {
+     "trades": 1194,
+     "R": -251.3,
+     "pass": false
+    }
+   },
+   "years": {
+    "2015": {
+     "trades": 597,
+     "R": -8.3
+    },
+    "2016": {
+     "trades": 629,
+     "R": -33.9
+    },
+    "2017": {
+     "trades": 689,
+     "R": -129.7
+    },
+    "2018": {
+     "trades": 689,
+     "R": -2.6
+    },
+    "2019": {
+     "trades": 552,
+     "R": -21.9
+    },
+    "2020": {
+     "trades": 657,
+     "R": -116.1
+    },
+    "2021": {
+     "trades": 726,
+     "R": -57.5
+    },
+    "2022": {
+     "trades": 665,
+     "R": -112.9
+    },
+    "2023": {
+     "trades": 724,
+     "R": -86.5
+    },
+    "2024": {
+     "trades": 696,
+     "R": -40.7
+    },
+    "2025": {
+     "trades": 107,
+     "R": -0.3
+    }
+   },
+   "trades": 6731,
+   "total_R": -610.4,
+   "avg_R": -0.091,
+   "years_up": 0,
+   "years_active": 11,
+   "pass": false
+  },
+  "MACD trend 5m": {
+   "sessions": {
+    "LONDON": {
+     "trades": 1957,
+     "R": 34.5,
+     "pass": true
+    },
+    "ASIA": {
+     "trades": 4145,
+     "R": -214.1,
+     "pass": false
+    },
+    "OVERLAP": {
+     "trades": 1045,
+     "R": -32.8,
+     "pass": false
+    },
+    "NEW YORK": {
+     "trades": 1512,
+     "R": -246.0,
+     "pass": false
+    }
+   },
+   "years": {
+    "2015": {
+     "trades": 885,
+     "R": -105.2
+    },
+    "2016": {
+     "trades": 797,
+     "R": -37.1
+    },
+    "2017": {
+     "trades": 964,
+     "R": 1.7
+    },
+    "2018": {
+     "trades": 944,
+     "R": -86.0
+    },
+    "2019": {
+     "trades": 879,
+     "R": -23.5
+    },
+    "2020": {
+     "trades": 694,
+     "R": 42.2
+    },
+    "2021": {
+     "trades": 783,
+     "R": -53.5
+    },
+    "2022": {
+     "trades": 797,
+     "R": -15.5
+    },
+    "2023": {
+     "trades": 919,
+     "R": -99.9
+    },
+    "2024": {
+     "trades": 851,
+     "R": -91.3
+    },
+    "2025": {
+     "trades": 146,
+     "R": 9.7
+    }
+   },
+   "trades": 8659,
+   "total_R": -458.4,
+   "avg_R": -0.053,
+   "years_up": 3,
+   "years_active": 11,
+   "pass": false
+  },
   "Hazway SDP 15m (swing 5)": {
    "sessions": {
     "LONDON": {
@@ -1198,6 +1426,234 @@
    "total_R": -607.5,
    "avg_R": -0.055,
    "years_up": 2,
+   "years_active": 11,
+   "pass": false
+  },
+  "Bollinger squeeze 15m": {
+   "sessions": {
+    "ASIA": {
+     "trades": 1042,
+     "R": -126.0,
+     "pass": false
+    },
+    "OVERLAP": {
+     "trades": 159,
+     "R": -31.2,
+     "pass": false
+    },
+    "LONDON": {
+     "trades": 427,
+     "R": 19.2,
+     "pass": true
+    },
+    "NEW YORK": {
+     "trades": 56,
+     "R": -13.5,
+     "pass": false
+    }
+   },
+   "years": {
+    "2015": {
+     "trades": 184,
+     "R": -6.6
+    },
+    "2016": {
+     "trades": 159,
+     "R": -35.7
+    },
+    "2017": {
+     "trades": 196,
+     "R": -8.8
+    },
+    "2018": {
+     "trades": 184,
+     "R": -5.8
+    },
+    "2019": {
+     "trades": 185,
+     "R": -1.5
+    },
+    "2020": {
+     "trades": 135,
+     "R": -22.6
+    },
+    "2021": {
+     "trades": 154,
+     "R": 9.3
+    },
+    "2022": {
+     "trades": 168,
+     "R": -38.4
+    },
+    "2023": {
+     "trades": 145,
+     "R": -44.9
+    },
+    "2024": {
+     "trades": 156,
+     "R": 10.1
+    },
+    "2025": {
+     "trades": 18,
+     "R": -6.5
+    }
+   },
+   "trades": 1684,
+   "total_R": -151.4,
+   "avg_R": -0.09,
+   "years_up": 2,
+   "years_active": 11,
+   "pass": false
+  },
+  "Prev-day high/low sweep 15m": {
+   "sessions": {
+    "ASIA": {
+     "trades": 2157,
+     "R": 1.0,
+     "pass": true
+    },
+    "OVERLAP": {
+     "trades": 1152,
+     "R": -86.6,
+     "pass": false
+    },
+    "NEW YORK": {
+     "trades": 977,
+     "R": -164.7,
+     "pass": false
+    },
+    "LONDON": {
+     "trades": 1411,
+     "R": -87.4,
+     "pass": false
+    }
+   },
+   "years": {
+    "2015": {
+     "trades": 496,
+     "R": 50.5
+    },
+    "2016": {
+     "trades": 497,
+     "R": 29.1
+    },
+    "2017": {
+     "trades": 675,
+     "R": -119.4
+    },
+    "2018": {
+     "trades": 673,
+     "R": 9.3
+    },
+    "2019": {
+     "trades": 523,
+     "R": 3.7
+    },
+    "2020": {
+     "trades": 439,
+     "R": -29.4
+    },
+    "2021": {
+     "trades": 593,
+     "R": -54.6
+    },
+    "2022": {
+     "trades": 539,
+     "R": -123.3
+    },
+    "2023": {
+     "trades": 635,
+     "R": -56.7
+    },
+    "2024": {
+     "trades": 544,
+     "R": -39.6
+    },
+    "2025": {
+     "trades": 83,
+     "R": -7.6
+    }
+   },
+   "trades": 5697,
+   "total_R": -338.0,
+   "avg_R": -0.059,
+   "years_up": 4,
+   "years_active": 11,
+   "pass": false
+  },
+  "MACD trend 15m": {
+   "sessions": {
+    "LONDON": {
+     "trades": 426,
+     "R": -14.4,
+     "pass": false
+    },
+    "ASIA": {
+     "trades": 920,
+     "R": -24.9,
+     "pass": false
+    },
+    "NEW YORK": {
+     "trades": 211,
+     "R": -7.1,
+     "pass": false
+    },
+    "OVERLAP": {
+     "trades": 178,
+     "R": -3.0,
+     "pass": false
+    }
+   },
+   "years": {
+    "2015": {
+     "trades": 184,
+     "R": 25.2
+    },
+    "2016": {
+     "trades": 153,
+     "R": -9.4
+    },
+    "2017": {
+     "trades": 212,
+     "R": 16.7
+    },
+    "2018": {
+     "trades": 236,
+     "R": -3.1
+    },
+    "2019": {
+     "trades": 217,
+     "R": -30.7
+    },
+    "2020": {
+     "trades": 102,
+     "R": -17.4
+    },
+    "2021": {
+     "trades": 149,
+     "R": -31.1
+    },
+    "2022": {
+     "trades": 141,
+     "R": 7.6
+    },
+    "2023": {
+     "trades": 181,
+     "R": -6.0
+    },
+    "2024": {
+     "trades": 141,
+     "R": 0.8
+    },
+    "2025": {
+     "trades": 19,
+     "R": -1.9
+    }
+   },
+   "trades": 1735,
+   "total_R": -49.3,
+   "avg_R": -0.028,
+   "years_up": 4,
    "years_active": 11,
    "pass": false
   },
@@ -1798,6 +2254,234 @@
    "years_up": 2,
    "years_active": 11,
    "pass": false
+  },
+  "Bollinger squeeze 1h": {
+   "sessions": {
+    "OVERLAP": {
+     "trades": 225,
+     "R": 0.8,
+     "pass": true
+    },
+    "ASIA": {
+     "trades": 101,
+     "R": 12.2,
+     "pass": true
+    },
+    "LONDON": {
+     "trades": 139,
+     "R": -7.8,
+     "pass": false
+    },
+    "NEW YORK": {
+     "trades": 50,
+     "R": -1.5,
+     "pass": false
+    }
+   },
+   "years": {
+    "2015": {
+     "trades": 44,
+     "R": 14.1
+    },
+    "2016": {
+     "trades": 47,
+     "R": -4.3
+    },
+    "2017": {
+     "trades": 62,
+     "R": -5.1
+    },
+    "2018": {
+     "trades": 55,
+     "R": -5.0
+    },
+    "2019": {
+     "trades": 60,
+     "R": 11.5
+    },
+    "2020": {
+     "trades": 46,
+     "R": -3.4
+    },
+    "2021": {
+     "trades": 37,
+     "R": -2.0
+    },
+    "2022": {
+     "trades": 40,
+     "R": 3.9
+    },
+    "2023": {
+     "trades": 55,
+     "R": -1.8
+    },
+    "2024": {
+     "trades": 56,
+     "R": -4.0
+    },
+    "2025": {
+     "trades": 13,
+     "R": -0.3
+    }
+   },
+   "trades": 515,
+   "total_R": 3.6,
+   "avg_R": 0.007,
+   "years_up": 3,
+   "years_active": 11,
+   "pass": false
+  },
+  "Prev-day high/low sweep 1h": {
+   "sessions": {
+    "ASIA": {
+     "trades": 1989,
+     "R": 8.2,
+     "pass": true
+    },
+    "OVERLAP": {
+     "trades": 1353,
+     "R": -30.7,
+     "pass": false
+    },
+    "NEW YORK": {
+     "trades": 950,
+     "R": -83.4,
+     "pass": false
+    },
+    "LONDON": {
+     "trades": 1379,
+     "R": -59.6,
+     "pass": false
+    }
+   },
+   "years": {
+    "2015": {
+     "trades": 532,
+     "R": 75.1
+    },
+    "2016": {
+     "trades": 507,
+     "R": 28.7
+    },
+    "2017": {
+     "trades": 651,
+     "R": -42.4
+    },
+    "2018": {
+     "trades": 625,
+     "R": 0.8
+    },
+    "2019": {
+     "trades": 509,
+     "R": -4.8
+    },
+    "2020": {
+     "trades": 470,
+     "R": -51.7
+    },
+    "2021": {
+     "trades": 600,
+     "R": -13.3
+    },
+    "2022": {
+     "trades": 536,
+     "R": -44.6
+    },
+    "2023": {
+     "trades": 629,
+     "R": -93.8
+    },
+    "2024": {
+     "trades": 530,
+     "R": -28.8
+    },
+    "2025": {
+     "trades": 82,
+     "R": 9.2
+    }
+   },
+   "trades": 5671,
+   "total_R": -165.6,
+   "avg_R": -0.029,
+   "years_up": 4,
+   "years_active": 11,
+   "pass": false
+  },
+  "MACD trend 1h": {
+   "sessions": {
+    "ASIA": {
+     "trades": 216,
+     "R": 25.5,
+     "pass": true
+    },
+    "OVERLAP": {
+     "trades": 78,
+     "R": 3.7,
+     "pass": true
+    },
+    "LONDON": {
+     "trades": 131,
+     "R": 5.1,
+     "pass": true
+    },
+    "NEW YORK": {
+     "trades": 37,
+     "R": 0.7,
+     "pass": true
+    }
+   },
+   "years": {
+    "2015": {
+     "trades": 43,
+     "R": 2.7
+    },
+    "2016": {
+     "trades": 39,
+     "R": 3.4
+    },
+    "2017": {
+     "trades": 46,
+     "R": 20.7
+    },
+    "2018": {
+     "trades": 71,
+     "R": -5.8
+    },
+    "2019": {
+     "trades": 52,
+     "R": -3.7
+    },
+    "2020": {
+     "trades": 34,
+     "R": 4.3
+    },
+    "2021": {
+     "trades": 49,
+     "R": -1.6
+    },
+    "2022": {
+     "trades": 38,
+     "R": 9.9
+    },
+    "2023": {
+     "trades": 49,
+     "R": 16.2
+    },
+    "2024": {
+     "trades": 37,
+     "R": -12.2
+    },
+    "2025": {
+     "trades": 4,
+     "R": 1.1
+    }
+   },
+   "trades": 462,
+   "total_R": 35.0,
+   "avg_R": 0.076,
+   "years_up": 6,
+   "years_active": 10,
+   "pass": true
   },
   "Asia breakout 5m (tight stop)": {
    "sessions": {
