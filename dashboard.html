@@ -178,7 +178,9 @@ tr.act td{background:rgba(255,209,102,.07)}
         <div id="cmsg" class="cmsg" style="display:none"></div>
       </div>
       <div class="view" id="vNews"><div class="champ" id="newsHead"></div>
-        <div class="k" style="margin:10px 2px 6px">FOREX FACTORY · USD HIGH / MEDIUM IMPACT</div>
+        <div class="k" style="margin:10px 2px 6px">🔴 UPCOMING RED FOLDER &amp; USD NEWS · FOREX FACTORY</div>
+        <table><thead><tr><th>TIME (UK)</th><th>EVENT</th><th>IMPACT</th><th>FORECAST / PREV</th><th>WHAT IT MEANS FOR GOLD</th></tr></thead><tbody id="upRows"></tbody></table>
+        <div class="k" style="margin:14px 2px 6px">RELEASED · LAST 24 HOURS</div>
         <table><thead><tr><th>TIME (UK)</th><th>EVENT</th><th>IMPACT</th><th>FORECAST</th><th>ACTUAL</th><th>FOR GOLD</th></tr></thead><tbody id="calRows"></tbody></table>
         <div class="k" style="margin:14px 2px 6px">HEADLINES HERALD IS READING</div>
         <table><thead><tr><th>SOURCE</th><th>HEADLINE</th><th>FOR GOLD</th></tr></thead><tbody id="newsRows"></tbody></table></div>
@@ -219,7 +221,7 @@ const CREW = {
   listener:{nick:"SNIPER", role:"Watches gold 24/7 · calls ALPHA's top 3",  col:"#5ee7ff", home:"flow"},
   risk:    {nick:"HEDGE",  role:"Blocks risky calls · stops, streaks, caps",   col:"#ffc94d", home:"risk"},
   analyst: {nick:"QUANT",  role:"Scores every setup 0–10",col:"#b98cff", home:"lab"},
-  researcher:{nick:"ALPHA", role:"Backtests 37 setups on 5m/15m/1h nonstop",col:"#ffd166", home:"chart"},
+  researcher:{nick:"ALPHA", role:"Backtests 48 setups on 1m/5m/15m/1h nonstop",col:"#ffd166", home:"chart"},
   news:    {nick:"HERALD", role:"Scans Forex Factory + gold news · bull/bear call",col:"#ff8fb1", home:"core"},
   vault:   {nick:"VAULT",  role:"Checks setups over the last year",col:"#e8c37a", home:"chart"},
   coach:   {nick:"COACH",  role:"Posts weekly results to the group",col:"#7dffcf", home:"alerts"},
@@ -609,7 +611,7 @@ function render(){
     <td>${esc(s.sl)} <small style="color:var(--dim)">${esc(s.risk_pips)}p</small></td><td>${esc(s.tp1)}<br>${esc(s.tp2)}</td>
     <td class="${esc(s.verdict)}">${esc(s.verdict)} ${s.score?`<small>${s.score}/10</small>`:""}</td><td style="color:#c3d2f7;white-space:pre-wrap">${esc(s.review)}</td></tr>`).join("")
     :`<tr><td colspan="7" class="empty">The journal is empty. Signals land here as they fire.</td></tr>`;
-  const lb=state.leaderboard, lr=(lb&&lb.rows)||[], act=lb&&lb.active, tot=(lb&&lb.total)||37, calling=(lb&&lb.calling)||[];
+  const lb=state.leaderboard, lr=(lb&&lb.rows)||[], act=lb&&lb.active, tot=(lb&&lb.total)||48, calling=(lb&&lb.calling)||[];
   hStrat.innerHTML=`CALLING <b>${calling.length?calling.length+" STRATEG"+(calling.length>1?"IES":"Y"):"NOTHING YET"}</b>`; hStrat.classList.toggle("gold",!!act);
   const best=lr[0], mx=Math.max(1,...lr.map(r=>Math.abs(r.total_R||0)));
   champ.innerHTML=act?`<div class="k">SNIPER IS CALLING ${calling.length} STRATEG${calling.length>1?"IES":"Y"}</div><div class="cn">${esc(act)}</div>${calling.slice(1).map(n=>`<div style="color:#ffe3a3;font-weight:700;margin:2px 0">+ ${esc(n)}</div>`).join("")}
@@ -633,7 +635,12 @@ function render(){
       ${nw.blackout?`<div class="cs" style="color:var(--r);font-weight:700;margin-top:4px">⚠ STANDING ASIDE: ${esc(nw.blackout_why)}. HEDGE is blocking new calls.</div>`:""}
       <div class="cs" style="color:var(--dim);margin-top:4px">Sources live: ${esc((nw.sources||[]).join(", ")||"none")}</div>`
     :`<div class="k">HERALD'S CALL FOR GOLD</div><div class="cn dim">SCANNING…</div>`;
-  const ev2=nw?[...(nw.released||[]),...(nw.upcoming||[])]:[];
+  const ev2=nw?[...(nw.released||[])]:[];
+  const upl=(nw&&nw.upcoming)||[];
+  upRows.innerHTML=upl.length?upl.map(e=>`<tr${e.impact==="High"?' style="background:rgba(255,77,109,.08)"':""}><td>${new Date(e.time).toLocaleString("en-GB",{timeZone:"Europe/London",weekday:"short",hour:"2-digit",minute:"2-digit"})}</td>
+    <td style="font-weight:700">${esc(e.country)} · ${esc(e.title)}</td><td style="white-space:nowrap;color:${e.impact==="High"?"var(--r)":e.impact==="Medium"?"#ffa94d":"var(--gold)"}">${esc(e.impact_label||e.impact)}</td>
+    <td>${esc(e.forecast||"—")} / ${esc(e.previous||"—")}</td><td style="white-space:normal;color:${/BULLISH/.test(e.expect||"")?"var(--g)":/BEARISH/.test(e.expect||"")?"var(--r)":"#c3d2f7"}">${esc(e.expect||"")}</td></tr>`).join("")
+    :`<tr><td colspan="5" class="empty">${nw?"Next week's calendar appears on Forex Factory over the weekend.":"Waiting for HERALD's first scan…"}</td></tr>`;
   const ukt=t=>new Date(t).toLocaleString("en-GB",{timeZone:"Europe/London",weekday:"short",hour:"2-digit",minute:"2-digit"});
   calRows.innerHTML=ev2.length?ev2.map(e=>`<tr><td>${ukt(e.time)}</td><td style="font-weight:700">${esc(e.title)}</td><td style="color:${e.impact==="High"?"var(--r)":"var(--gold)"}">${esc(e.impact)}</td><td>${esc(e.forecast||"—")}</td><td>${esc(e.actual||"—")}</td><td>${e.actual?lean(e.score||0):'<span style="color:var(--dim)">upcoming</span>'}</td></tr>`).join("")
     :`<tr><td colspan="6" class="empty">${nw?"No USD high/medium events in range.":"Waiting for HERALD's first scan…"}</td></tr>`;

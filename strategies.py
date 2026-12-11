@@ -8,7 +8,7 @@ import sdp
 
 PIP = 0.10
 MIN_PIPS, MAX_PIPS = 15, 400
-STOP_CAP = {5: 80, 15: 80, 60: 200}   # max stop in pips per timeframe (1h bars need room)
+STOP_CAP = {1: 80, 5: 80, 15: 80, 60: 200}   # max stop in pips per timeframe (1h bars need room)
 
 SESSIONS = ["ASIA", "LONDON", "OVERLAP", "NEW YORK"]
 
@@ -169,7 +169,7 @@ def macd_trend(c, fast=12, slow=26):
         sig.append(make(d.time.iat[i], "SELL", d.close.iat[i], d.high.iloc[max(0, i - 10):i + 1].max() + 0.2 * a.iat[i]))
     return spaced([s for s in sig if s])
 
-TF = {5: "5m", 15: "15m", 60: "1h"}
+TF = {1: "1m", 5: "5m", 15: "15m", 60: "1h"}
 LINEUP = {}   # name -> (function, params, timeframe in minutes)
 for tf, lab in TF.items():
     for p_, sw in ((5, 30), (7, 45)):
@@ -217,9 +217,15 @@ def fib_entry(sigs, c, tf, f):
             if (x["low"] <= sl) if buy else (x["high"] >= sl): break   # stopped before filling: no trade
     return out
 
-def signals(name, c, entry="market"):
+def tf_of(name):
+    return LINEUP[name][2]
+
+def signals(name, c, entry="market", c1=None):
+    """c = 5-min candles; c1 = 1-min candles (needed only for 1m strategies)."""
     f, kw, tf = LINEUP[name]
-    sig = [x for x in f(resample(c, tf), **kw) if x and x["risk_pips"] <= STOP_CAP[tf]]
+    base = c1 if tf == 1 else c
+    if not base: return []
+    sig = [x for x in f(base if tf == 1 else resample(base, tf), **kw) if x and x["risk_pips"] <= STOP_CAP[tf]]
     if ENTRIES.get(entry):
-        sig = [x for x in fib_entry(sig, c, tf, ENTRIES[entry]) if x["risk_pips"] <= STOP_CAP[tf]]
+        sig = [x for x in fib_entry(sig, base, 5 if tf == 1 else tf, ENTRIES[entry]) if x["risk_pips"] <= STOP_CAP[tf]]
     return sig

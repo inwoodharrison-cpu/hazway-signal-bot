@@ -47,6 +47,22 @@ def headline_score(t):
     # moves described for the dollar or yields flip the reading for gold
     return max(-2, min(2, b - s))
 
+IMPACT = {"High": "🔴 HIGH · red folder", "Medium": "🟠 MEDIUM", "Low": "🟡 LOW", "Holiday": "⚪ HOLIDAY"}
+
+def expectation(ev):
+    """What the forecast implies for gold if the number lands as expected (forecast vs previous)."""
+    f, p = _num(ev.get("forecast")), _num(ev.get("previous"))
+    name = ev.get("title", "").lower()
+    if ev.get("country") != "USD": return "moves gold only through the dollar"
+    if f is None or p is None or f == p:
+        return "no change expected: the surprise vs forecast will decide the move"
+    up = f > p
+    if any(k in name for k in USD_UP_BULLISH): bull = up
+    elif any(k in name for k in USD_UP_BEARISH): bull = not up
+    else: return "direction unclear for gold"
+    return ("leans BULLISH for gold if it prints as forecast" if bull else "leans BEARISH for gold if it prints as forecast") + \
+           "; a bigger surprise the other way flips it"
+
 def calendar_bias(ev):
     """+1 bullish gold / -1 bearish / 0 for a released USD event with an actual and forecast."""
     a, f = _num(ev.get("actual")), _num(ev.get("forecast"))
@@ -115,8 +131,14 @@ async def scan(S):
     usd = [e for e in cal if e["country"] == "USD" and e["impact"] in ("High", "Medium")]
     released = [e for e in usd if e["actual"] and dt.datetime.fromisoformat(e["time"]) > now - dt.timedelta(hours=24)]
     for e in released: e["score"] = calendar_bias(e) * (2 if e["impact"] == "High" else 1)
-    upcoming = sorted([e for e in usd if dt.datetime.fromisoformat(e["time"]) > now - dt.timedelta(minutes=5)],
-                      key=lambda e: e["time"])[:8]
+    # everything still to come this week: all USD events plus any other currency's red folder
+    ahead = [e for e in cal if dt.datetime.fromisoformat(e["time"]) > now - dt.timedelta(minutes=5)
+             and (e["country"] == "USD" or e["impact"] == "High")]
+    for e in ahead:
+        e["impact_label"] = IMPACT.get(e["impact"], e["impact"]); e["expect"] = expectation(e)
+    upcoming = sorted([e for e in ahead if e["impact"] in ("High", "Medium") or e["country"] == "USD"],
+                      key=lambda e: (e["time"], e["impact"] != "High"))[:20]
+    red = [e for e in upcoming if e["impact"] == "High"]
     nxt = next((e for e in upcoming if e["impact"] == "High"), None)
     mins_to_next = (dt.datetime.fromisoformat(nxt["time"]) - now).total_seconds() / 60 if nxt else None
     last_high = max((dt.datetime.fromisoformat(e["time"]) for e in usd if e["impact"] == "High"
@@ -134,7 +156,7 @@ async def scan(S):
     blackout = (mins_to_next is not None and 0 <= mins_to_next <= 30) or (mins_since is not None and mins_since <= 15)
     return {"at": now.isoformat(timespec="seconds"), "bias": bias, "score": round(raw, 1), "why": why,
             "sources": sources_ok, "headlines": sorted(heads, key=lambda i: -abs(i["score"]))[:12],
-            "released": released[:8], "upcoming": upcoming,
+            "released": released[:8], "upcoming": upcoming, "red_folder": red[:10],
             "next_high": nxt, "mins_to_next": round(mins_to_next) if mins_to_next is not None else None,
             "blackout": blackout,
             "blackout_why": (f"{nxt['title']} in {round(mins_to_next)} min" if mins_to_next is not None and 0 <= mins_to_next <= 30

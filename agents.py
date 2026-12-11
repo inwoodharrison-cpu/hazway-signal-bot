@@ -23,9 +23,10 @@ PIP = 0.10
 DEFAULTS = {"piv": 5, "sweep_lookback": 30, "min_score": 3, "max_per_day": 10, "strategy": None, "active": [], "by_session": {}, "entry_mode": {}, "leaderboard": None}
 
 # ── market data ─────────────────────────────────────────────
-def _yf(period, interval):
+def _yf(period, interval, start=None, end=None):
     import yfinance as yf
-    d = yf.download("GC=F", period=period, interval=interval, progress=False, auto_adjust=False)
+    kw = {"start": start, "end": end} if start else {"period": period}
+    d = yf.download("GC=F", interval=interval, progress=False, auto_adjust=False, **kw)
     d.columns = [c[0] if isinstance(c, tuple) else c for c in d.columns]
     d = d[["Open", "High", "Low", "Close"]].dropna()
     d.index = pd.to_datetime(d.index, utc=True)
@@ -35,18 +36,46 @@ def to_candles(d):
     return [{"time": int(t.timestamp()), "open": float(r.Open), "high": float(r.High),
              "low": float(r.Low), "close": float(r.Close)} for t, r in d.iterrows()]
 
-LAST = {"at": 0, "c": None, "err": None}   # latest Twelve Data candles, shared with the chart to save API credits
+def yf_1m_month():
+    """~29 days of 1-minute gold (Yahoo serves 1m in 7-day pieces)."""
+    end = dt.datetime.now(dt.timezone.utc); parts = []
+    for k in range(4):
+        a = end - dt.timedelta(days=7 * (k + 1) - 0.01); b = end - dt.timedelta(days=7 * k)
+        try: parts.append(_yf(None, "1m", a.strftime("%Y-%m-%d"), (b + dt.timedelta(days=1)).strftime("%Y-%m-%d")))
+        except Exception: pass
+    d = pd.concat(parts).sort_index(); d = d[~d.index.duplicated()]
+    return to_candles(d)
+
+def agg5(c1):
+    """1-min candles -> complete 5-min candles."""
+    out, cur = [], None
+    for x in c1:
+        b = x["time"] - x["time"] % 300
+        if cur and cur["time"] == b:
+            cur["high"] = max(cur["high"], x["high"]); cur["low"] = min(cur["low"], x["low"]); cur["close"] = x["close"]; cur["n"] += 1
+        else:
+            cur = {**x, "time": b, "n": 1}; out.append(cur)
+    if out and out[-1]["n"] < 5: out.pop()
+    return [{k: v for k, v in x.items() if k != "n"} for x in out]
+
+LAST = {"at": 0, "c": None, "c1": None, "err": None}   # latest Twelve Data candles, shared with the chart to save API credits
 
 async def live_candles(S):
     if S.TD_KEY:
-        try:
-            c = await S.fetch_candles()           # Twelve Data, real time, already in candle form
-            LAST.update(at=time.time(), c=c, err=None)
+        try:   # one Twelve Data call: 5,000 one-minute candles (~3.5 days); 5-min candles are built from them
+            c1 = await S.fetch_candles("1min", 5000)
+            c = agg5(c1)
+            LAST.update(at=time.time(), c=c, c1=c1, err=None)
             return c
         except Exception as e:                    # bad key / out of credits: fall back to Yahoo, keep working
             LAST["err"] = str(e)[:160]
             S.mark("listener", "failed", f"Twelve Data refused ({str(e)[:70]}) · using Yahoo instead")
     d = await asyncio.to_thread(_yf, "5d", "5m")
+    try:
+        d1 = await asyncio.to_thread(_yf, "2d", "1m")
+        LAST.update(c1=to_candles(d1.iloc[:-1]))
+    except Exception:
+        pass
     return to_candles(d.iloc[:-1])                 # drop the forming candle
 
 # ── settings (kept in the database so LEDGER / ALPHA changes survive restarts) ──
@@ -158,14 +187,16 @@ def _stats(rs, cut):
             "first40_avg_R": round(avg(tune), 3) if tune else None, "last20_avg_R": round(avg(chk), 3) if chk else None,
             "qualified": q}
 
-def test_variant(name, c, cut):
+def test_variant(name, c, cut, c1=None, cut1=None):
     """Backtest one strategy with a market entry and with Fibonacci pull-back entries (0.236 to 0.786).
     A Fib entry is only adopted if it beats the market entry (more total R, still qualifies, 8+ trades)."""
     import strategies as SG
     runs = {}
+    one = SG.tf_of(name) == 1
+    base, k = (c1, cut1) if one else (c, cut)
     for mode in SG.ENTRIES:
-        rs = sim(c, SG.signals(name, c, mode))
-        runs[mode] = (rs, _stats(rs, cut))
+        rs = sim(base, SG.signals(name, c, mode, c1)) if base else []
+        runs[mode] = (rs, _stats(rs, k))
     best = "market"
     for mode in [m for m in SG.ENTRIES if m != "market"]:
         st_ = runs[mode][1]
@@ -189,6 +220,7 @@ async def alpha_loop(S):
     import strategies as SG
     await asyncio.sleep(20)
     c, cut, data_at, i = None, None, 0, 0
+    c1, cut1 = None, None
     names = list(SG.LINEUP)
     while True:
         try:
@@ -196,9 +228,13 @@ async def alpha_loop(S):
                 S.mark("researcher", "running", "refreshing 60 days of 5-minute gold data")
                 c = to_candles(await asyncio.to_thread(_yf, "60d", "5m"))
                 cut = c[int(len(c) * 2 / 3)]["time"]; data_at = time.time()
+                try:
+                    c1 = await asyncio.to_thread(yf_1m_month); cut1 = c1[int(len(c1) * 2 / 3)]["time"]
+                except Exception:
+                    c1, cut1 = None, None
             name = names[i % len(names)]; i += 1
             S.mark("researcher", "running", f"backtesting {name} ({i % len(names) or len(names)}/{len(names)})", feed=False)
-            row = await asyncio.to_thread(test_variant, name, c, cut)
+            row = await asyncio.to_thread(test_variant, name, c, cut, c1, cut1)
             st = get_settings(S)
             board = {r["strategy"]: r for r in ((st["leaderboard"] or {}).get("rows") or [])}
             board[name] = row
@@ -332,6 +368,36 @@ async def coach_loop(S):
 # ── HERALD: news desk, every 5 minutes ─────────────────────
 NEWS = {}
 
+def _uk(t):
+    from zoneinfo import ZoneInfo
+    return dt.datetime.fromisoformat(t).astimezone(ZoneInfo("Europe/London"))
+
+async def herald_alerts(S, n):
+    """Red-folder heads-up 30 min before each high-impact USD release, and a 07:00 UK list of today's red folders."""
+    if not (S.TG_TOKEN and S.TG_GROUP): return
+    from zoneinfo import ZoneInfo
+    st = get_settings(S); sent = set(st.get("herald_sent") or []); now = dt.datetime.now(dt.timezone.utc)
+    head = f"🟡 <b>{S.GROUP_NAME}</b>\n\n"
+    for e in n.get("red_folder") or []:
+        if e["country"] != "USD": continue
+        mins = (dt.datetime.fromisoformat(e["time"]) - now).total_seconds() / 60
+        key = "pre:" + e["time"] + e["title"]
+        if 0 < mins <= 30 and key not in sent:
+            await S.tg_send(S.TG_GROUP, head + f"⚠️ <b>RED FOLDER NEWS IN {round(mins)} MIN</b>\n\n"
+                f"🇺🇸 <b>{e['title']}</b> · {_uk(e['time']):%H:%M} UK\nForecast <code>{e['forecast'] or '—'}</code> · previous <code>{e['previous'] or '—'}</code>\n"
+                f"📈 {e['expect']}\n\n⏸ The crew stands aside from 30 min before to 15 min after.\n<i>Hazway · HERALD news desk</i>")
+            sent.add(key); S.mark("news", "ok", f"posted red-folder warning: {e['title']}")
+    uk = dt.datetime.now(ZoneInfo("Europe/London")); dkey = "day:" + uk.date().isoformat()
+    today = [e for e in (n.get("red_folder") or []) if _uk(e["time"]).date() == uk.date()]
+    if uk.hour >= 7 and dkey not in sent and uk.weekday() < 5:
+        if today:
+            lines = [f"{_uk(e['time']):%H:%M}  {e['country']}  <b>{e['title']}</b>  (f {e['forecast'] or '—'} / p {e['previous'] or '—'})" for e in today]
+            await S.tg_send(S.TG_GROUP, head + "📅 <b>TODAY'S RED FOLDER NEWS</b> (UK time)\n\n" + "\n".join(lines) +
+                            "\n\nExpect sharp moves on gold around these times.\n<i>Hazway · HERALD news desk</i>")
+            S.mark("news", "ok", f"posted today's {len(today)} red-folder events")
+        sent.add(dkey)
+    set_setting(S, "herald_sent", sorted(sent)[-200:])
+
 async def herald_loop(S):
     import news
     await asyncio.sleep(10)
@@ -347,6 +413,7 @@ async def herald_loop(S):
             S.mark("news", "failed" if n["blackout"] else "ok", note, feed=(n["bias"] != last_bias or n["blackout"]))
             if not n["sources"]:
                 S.mark("news", "failed", "no news source reachable right now")
+            await herald_alerts(S, n)
             last_bias = n["bias"]
         except Exception as e:
             S.mark("news", "failed", f"news scan error: {str(e)[:120]}")
@@ -396,7 +463,7 @@ async def run(S):
             active = [n for n in (bys.get(now_ses) or []) if n in SG.LINEUP]
             fresh = []
             for n in {m for lst in bys.values() for m in lst if m in SG.LINEUP}:
-                fresh += [{**x, "strat": n} for x in SG.signals(n, c, (st.get("entry_mode") or {}).get(n, "market")) if (n, x["time"]) not in seen
+                fresh += [{**x, "strat": n} for x in SG.signals(n, c, (st.get("entry_mode") or {}).get(n, "market"), LAST.get("c1")) if (n, x["time"]) not in seen
                           and time.time() - x["time"] < 35 * 60 and n in (bys.get(SG.session_of(x["time"])) or [])]
             fresh.sort(key=lambda x: x["time"])
             S.mark("listener", "ok", f"gold {last_price:.2f} · {now_ses} session · calling: {', '.join(active) if active else 'nothing (no strategy qualified)'}", feed=False)

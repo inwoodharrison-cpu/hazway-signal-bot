@@ -25,7 +25,7 @@ DB_PATH         = os.getenv("DB_PATH", "signals.db")
 HERE            = Path(__file__).parent
 TD_KEY          = os.getenv("TWELVEDATA_API_KEY", "").strip().strip("\"'").replace("apikey=", "").strip()      # free key: twelvedata.com
 CHART_SYMBOL    = os.getenv("CHART_SYMBOL", "XAU/USD")
-CHART_REFRESH   = int(os.getenv("CHART_REFRESH", "120"))   # seconds; 120 keeps the free plan under its daily limit
+CHART_REFRESH   = int(os.getenv("CHART_REFRESH", "300"))   # seconds; 120 keeps the free plan under its daily limit
 
 app = FastAPI(title="Hazway SDP Bot")
 
@@ -159,7 +159,7 @@ def fmt(x):
 def group_msg(sig, ai):
     buy = sig["side"] == "BUY"
     head = "🟢 <b>BUY GOLD NOW</b>" if buy else "🔴 <b>SELL GOLD NOW</b>"
-    tf = {"5": "5m", "15": "15m", "60": "1h"}.get(str(sig["tf"]), f"{sig['tf']}m")
+    tf = {"1": "1m", "5": "5m", "15": "15m", "60": "1h"}.get(str(sig["tf"]), f"{sig['tf']}m")
     lines = [f"🟡 <b>{GROUP_NAME}</b>", "", f"{head}  ·  XAUUSD · {tf}", "",
              f"📍 Entry zone:  <code>{fmt(entry_zone(sig)[0])} – {fmt(entry_zone(sig)[1])}</code>",
              f"🛑 Stop loss:  <code>{fmt(sig['sl'])}</code>  ({float(sig['risk_pips']):.0f} pips)",
@@ -395,10 +395,10 @@ CHART_CACHE = {}
 BASE_CACHE = {"at": 0, "c": None}
 ONE_MIN = {"at": 0, "c": None}
 
-async def fetch_candles(interval="5min"):
+async def fetch_candles(interval="5min", size=500):
     async with httpx.AsyncClient(timeout=20) as c:
         r = await c.get("https://api.twelvedata.com/time_series",
-                        params={"symbol": CHART_SYMBOL, "interval": interval, "outputsize": 500,
+                        params={"symbol": CHART_SYMBOL, "interval": interval, "outputsize": size,
                                 "timezone": "UTC", "apikey": TD_KEY})
         j = r.json()
     if j.get("status") != "ok":
@@ -433,7 +433,7 @@ def _bars(c, tf):
 async def _base_candles():
     if BASE_CACHE["c"] and _time.time() - BASE_CACHE["at"] < (CHART_REFRESH if TD_KEY else 20):
         return BASE_CACHE["c"]
-    if TD_KEY and agents.LAST["c"] and _time.time() - agents.LAST["at"] < 150:
+    if TD_KEY and agents.LAST["c"] and _time.time() - agents.LAST["at"] < 400:
         c = agents.LAST["c"]                      # reuse the crew's real-time candles (saves API credits)
     else:
         c = None
@@ -461,9 +461,7 @@ async def chart(tf: int = 5):
             bars = None
             if TD_KEY:
                 try:
-                    if not ONE_MIN["c"] or _time.time() - ONE_MIN["at"] > 300:   # 5-min cache: stays inside the free plan
-                        ONE_MIN.update(at=_time.time(), c=await fetch_candles("1min"))
-                    bars = ONE_MIN["c"]
+                    bars = agents.LAST.get("c1") or None      # the crew's real-time 1-min candles
                 except Exception:
                     bars = None
             if bars is None:
@@ -478,7 +476,7 @@ async def chart(tf: int = 5):
             short = n.split(" (")[0]
             mode = ((_settings_get("entry_mode")) or {}).get(n, "market")
             if mode != "market": short += " · Fib"
-            for x in SG.signals(n, base, mode):
+            for x in SG.signals(n, base, mode, agents.LAST.get("c1")):
                 if x["time"] < t0: continue
                 sigs.append({**x, "strategy": n})
                 markers.append({"time": floor_t(x["time"]), "position": "belowBar" if x["side"] == "BUY" else "aboveBar",
