@@ -435,10 +435,13 @@ async def _base_candles():
         return BASE_CACHE["c"]
     if TD_KEY and agents.LAST["c"] and _time.time() - agents.LAST["at"] < 150:
         c = agents.LAST["c"]                      # reuse the crew's real-time candles (saves API credits)
-    elif TD_KEY:
-        c = await fetch_candles()
-    else:                                         # free Yahoo feed, including the candle still forming
-        c = agents.to_candles(await asyncio.to_thread(agents._yf, "1mo", "5m"))
+    else:
+        c = None
+        if TD_KEY:
+            try: c = await fetch_candles()
+            except Exception as e: agents.LAST["err"] = str(e)[:160]
+        if c is None:                             # free Yahoo feed, including the candle still forming
+            c = agents.to_candles(await asyncio.to_thread(agents._yf, "1mo", "5m"))
     BASE_CACHE.update(at=_time.time(), c=c)
     return c
 
@@ -455,11 +458,15 @@ async def chart(tf: int = 5):
         calling = [n for n in (lb.get("by_session") or {}).get(lb.get("session"), []) if n in SG.LINEUP] or \
                   [n for n in (lb.get("calling") or []) if n in SG.LINEUP]
         if tf == 1:   # 1-minute view needs its own feed
+            bars = None
             if TD_KEY:
-                if not ONE_MIN["c"] or _time.time() - ONE_MIN["at"] > 300:   # 5-min cache: stays inside the free plan
-                    ONE_MIN.update(at=_time.time(), c=await fetch_candles("1min"))
-                bars = ONE_MIN["c"]
-            else:
+                try:
+                    if not ONE_MIN["c"] or _time.time() - ONE_MIN["at"] > 300:   # 5-min cache: stays inside the free plan
+                        ONE_MIN.update(at=_time.time(), c=await fetch_candles("1min"))
+                    bars = ONE_MIN["c"]
+                except Exception:
+                    bars = None
+            if bars is None:
                 bars = agents.to_candles(await asyncio.to_thread(agents._yf, "2d", "1m"))
         else:
             bars = _bars(base, tf)
@@ -497,7 +504,8 @@ async def chart(tf: int = 5):
         data = {"ok": True, "symbol": "XAUUSD", "tf": tf, "candles": bars, **res,
                 "strategy": ", ".join(calling) if calling else "nothing calling this session",
                 "called": called, "last_call": live, "updated": now(),
-                "feed": "Twelve Data (real time)" if TD_KEY else "Yahoo (about 10 min behind)"}
+                "feed": "Twelve Data (real time)" if TD_KEY and not agents.LAST.get("err") else
+                        ("Yahoo (Twelve Data key rejected)" if TD_KEY else "Yahoo (about 10 min behind)")}
         CHART_CACHE[tf] = {"at": _time.time(), "data": data}
         return data
     except Exception as e:

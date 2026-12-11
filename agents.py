@@ -35,13 +35,17 @@ def to_candles(d):
     return [{"time": int(t.timestamp()), "open": float(r.Open), "high": float(r.High),
              "low": float(r.Low), "close": float(r.Close)} for t, r in d.iterrows()]
 
-LAST = {"at": 0, "c": None}   # latest Twelve Data candles, shared with the chart to save API credits
+LAST = {"at": 0, "c": None, "err": None}   # latest Twelve Data candles, shared with the chart to save API credits
 
 async def live_candles(S):
     if S.TD_KEY:
-        c = await S.fetch_candles()               # Twelve Data, real time, already in candle form
-        LAST.update(at=time.time(), c=c)
-        return c
+        try:
+            c = await S.fetch_candles()           # Twelve Data, real time, already in candle form
+            LAST.update(at=time.time(), c=c, err=None)
+            return c
+        except Exception as e:                    # bad key / out of credits: fall back to Yahoo, keep working
+            LAST["err"] = str(e)[:160]
+            S.mark("listener", "failed", f"Twelve Data refused ({str(e)[:70]}) · using Yahoo instead")
     d = await asyncio.to_thread(_yf, "5d", "5m")
     return to_candles(d.iloc[:-1])                 # drop the forming candle
 
