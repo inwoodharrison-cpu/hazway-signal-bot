@@ -1,22 +1,26 @@
 """
-The Hazway crew, working 24/7 on the server. One loop, one job per agent:
+The Hazway crew, working 24/7 on the server:
 
-  SNIPER  watches gold every minute and finds Hazway SDP setups (sdp.py) itself
-  HEDGE   blocks risky calls: stop too wide, thin hours, stacked trades, daily cap, losing streaks
-  QUANT   scores each setup 0-10 (trend, higher-timeframe trend, session, stop size, volatility)
-  LEDGER  follows every call to TP1 / TP2 / SL / breakeven and calibrates QUANT's minimum score
-  TICKER  posts approved calls to Telegram (only when the bot token is set)
-  ALPHA   re-tunes SDP's settings nightly on the last 60 days; adopts them only if a later check agrees
+  SNIPER  checks gold every minute and calls ALPHA's top 3 strategies
+  ALPHA   backtests 28 setups (5m / 15m / 1h) on the last 60 days, nonstop, and ranks them
+  VAULT   vetoes any setup that lost money over 10 years of gold (vault.json)
+  HERALD  reads Forex Factory + gold headlines every 5 minutes: bullish / bearish / stand aside
+  HEDGE   blocks risky calls: stop too wide, thin hours, big news, stacked trades, daily cap, losing streaks
+  QUANT   scores each setup 0-10 (trend, daily trend, session, stop size, volatility, news)
+  LEDGER  follows every call to TP1 / TP2 / SL / breakeven, keeps the track record, calibrates QUANT
+  TICKER  posts approved calls to Telegram
+  COACH   posts the weekly results to the group every Sunday 18:00 UK
 
-Prices: Twelve Data (TWELVEDATA_API_KEY) if set, otherwise Yahoo Finance gold futures (GC=F, free, a few minutes delayed).
+Prices: Twelve Data (TWELVEDATA_API_KEY) if set, real time; otherwise Yahoo Finance gold futures (free, ~10 min behind).
 """
+from pathlib import Path
 import asyncio, datetime as dt, json, time, os
 import numpy as np, pandas as pd
 import sdp
 
 LDN = dt.timezone.utc
 PIP = 0.10
-DEFAULTS = {"piv": 5, "sweep_lookback": 30, "min_score": 3, "max_per_day": 10, "strategy": None, "active": [], "leaderboard": None}
+DEFAULTS = {"piv": 5, "sweep_lookback": 30, "min_score": 3, "max_per_day": 10, "strategy": None, "active": [], "by_session": {}, "leaderboard": None}
 
 # ── market data ─────────────────────────────────────────────
 def _yf(period, interval):
@@ -31,9 +35,13 @@ def to_candles(d):
     return [{"time": int(t.timestamp()), "open": float(r.Open), "high": float(r.High),
              "low": float(r.Low), "close": float(r.Close)} for t, r in d.iterrows()]
 
+LAST = {"at": 0, "c": None}   # latest Twelve Data candles, shared with the chart to save API credits
+
 async def live_candles(S):
     if S.TD_KEY:
-        return await S.fetch_candles()            # Twelve Data, already in candle form
+        c = await S.fetch_candles()               # Twelve Data, real time, already in candle form
+        LAST.update(at=time.time(), c=c)
+        return c
     d = await asyncio.to_thread(_yf, "5d", "5m")
     return to_candles(d.iloc[:-1])                 # drop the forming candle
 
@@ -148,7 +156,15 @@ def test_variant(name, c, cut):
             "win_rate": round(float(np.mean([r > 0 for r in allr])), 3) if allr else None,
             "avg_R": round(avg(allr), 3) if allr else None, "total_R": round(float(np.sum(allr)), 1) if allr else 0.0,
             "first40_avg_R": round(avg(tune), 3) if tune else None, "last20_avg_R": round(avg(chk), 3) if chk else None,
-            "qualified": q, "tested": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+            "qualified": q, "tested": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+            "sessions": _by_session(rs)}
+
+def _by_session(rs):
+    import strategies as SG
+    out = {}
+    for r, t in rs:
+        a = out.setdefault(SG.session_of(t), {"trades": 0, "R": 0.0}); a["trades"] += 1; a["R"] += r
+    return {k: {"trades": v["trades"], "R": round(v["R"], 1)} for k, v in out.items()}
 
 async def alpha_loop(S):
     """ALPHA never stops: one strategy variant every minute, data refreshed hourly, winner re-picked after every test."""
@@ -170,9 +186,20 @@ async def alpha_loop(S):
             board[name] = row
             rows = sorted(board.values(), key=lambda b: (b.get("qualified", False), b.get("total_R") or -1e9), reverse=True)
             rows = [r for r in rows if r["strategy"] in SG.LINEUP]          # drop retired names
-            top = [b["strategy"] for b in rows if b.get("qualified")][:3]  # SNIPER calls the top 3
-            if not top:   # never go fully silent: fall back to the best strategy that is up overall
-                top = [b["strategy"] for b in rows if (b.get("total_R") or 0) > 0 and (b.get("trades") or 0) >= 5][:1]
+            for b in rows: b["vault"] = vault_ok(b["strategy"])
+            # a separate line-up for each session: Asia, London, the overlap and New York
+            by_session = {}
+            for ses in SG.SESSIONS:
+                sR = lambda b: ((b.get("sessions") or {}).get(ses) or {}).get("R", 0)
+                pick = sorted([b for b in rows if b.get("qualified") and vault_ok(b["strategy"], ses) and sR(b) > 0], key=lambda b: -sR(b))
+                lst = [b["strategy"] for b in pick[:3]]
+                if not lst:   # never silent: VAULT's two best 10-year performers in this session
+                    proven = sorted((n for n in VAULT["strategies"] if n in SG.LINEUP and vault_ok(n, ses)),
+                                    key=lambda n: -VAULT["strategies"][n]["sessions"][ses]["R"])
+                    lst = proven[:2]
+                by_session[ses] = lst
+            set_setting(S, "by_session", by_session)
+            top = by_session[SG.session_of(time.time())]
             winner = top[0] if top else None
             prev = st["strategy"]; prev_top = st.get("active") or []
             set_setting(S, "leaderboard", {"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "days": 60, "rows": rows})
@@ -185,6 +212,95 @@ async def alpha_loop(S):
         except Exception as e:
             S.mark("researcher", "failed", f"ALPHA error: {str(e)[:120]}")
         await asyncio.sleep(40)
+
+# ── VAULT: 10-year veto on ALPHA's picks ────────────────────
+def _vault():
+    try:
+        return json.load(open(Path(__file__).with_name("vault.json")))
+    except Exception:
+        return {"strategies": {}}
+VAULT = _vault()
+
+def vault_ok(name, session=None):
+    v = VAULT["strategies"].get(name)
+    if not (v and v.get("pass")): return False
+    if session is None: return True
+    s = (v.get("sessions") or {}).get(session)
+    return bool(s and s.get("pass"))
+
+async def vault_loop(S):
+    await asyncio.sleep(30)
+    while True:
+        try:
+            st = get_settings(S)
+            rows = ((st.get("leaderboard") or {}).get("rows") or [])
+            q = [r["strategy"] for r in rows if r.get("qualified")]
+            vetoed = [n for n in q if not vault_ok(n)]
+            passed = len(VAULT["strategies"]) and sum(v["pass"] for v in VAULT["strategies"].values())
+            note = (f"{passed}/{len(VAULT['strategies'])} setups proven over 10 years · "
+                    + (f"vetoed {len(vetoed)} of ALPHA's 60-day winners: {', '.join(vetoed[:2])}" if vetoed else "no vetoes on ALPHA's current winners"))
+            S.mark("vault", "ok", note, feed=False)
+        except Exception as e:
+            S.mark("vault", "failed", f"vault error: {str(e)[:120]}")
+        await asyncio.sleep(120)
+
+# ── LEDGER track record ─────────────────────────────────────
+def track_record(S):
+    with S.db() as con:
+        rows = con.execute("SELECT status, setup, received FROM signals").fetchall()
+    closed = [r for r in rows if r[0] in R_OF]
+    by = {}
+    for st_, setup, _ in closed:
+        k = (setup or "").replace("SNIPER · ", "") or "TradingView"
+        b = by.setdefault(k, {"calls": 0, "R": 0.0, "wins": 0}); b["calls"] += 1; b["R"] += R_OF[st_]; b["wins"] += R_OF[st_] > 0
+    wins = sum(R_OF[r[0]] > 0 for r in closed); tot = sum(R_OF[r[0]] for r in closed)
+    return {"calls": len(rows), "open": sum(r[0] in ("OPEN", "TP1") for r in rows), "closed": len(closed),
+            "tp2": sum(r[0] == "TP2" for r in closed), "be": sum(r[0] == "BE" for r in closed), "sl": sum(r[0] == "SL" for r in closed),
+            "win_rate": round(wins / len(closed), 3) if closed else None, "total_R": round(tot, 1),
+            "since": min((r[2] for r in rows), default=None),
+            "by_strategy": sorted(({"strategy": k, **{**v, "R": round(v["R"], 1)}} for k, v in by.items()), key=lambda x: -x["R"])}
+
+# ── COACH: weekly report to the group, Sundays 18:00 UK ─────
+def week_report(S):
+    since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=7)).isoformat()
+    with S.db() as con:
+        rows = con.execute("SELECT status, setup, side FROM signals WHERE received >= ?", (since,)).fetchall()
+    closed = [r for r in rows if r[0] in R_OF]; tot = sum(R_OF[r[0]] for r in closed)
+    lines = [f"🟡 <b>{S.GROUP_NAME}</b>", "", "📊 <b>WEEKLY RESULTS</b>", ""]
+    if not rows:
+        lines += ["No calls this week: nothing met the crew's rules.", "We only call setups that pass every check."]
+    else:
+        lines += [f"Calls: <b>{len(rows)}</b>  ·  closed: {len(closed)}  ·  still open: {len(rows) - len(closed)}",
+                  f"🎯 Full target (TP2): {sum(r[0] == 'TP2' for r in closed)}",
+                  f"➖ Breakeven after TP1: {sum(r[0] == 'BE' for r in closed)}",
+                  f"🛑 Stopped out: {sum(r[0] == 'SL' for r in closed)}",
+                  "", f"Result: <b>{tot:+.1f}R</b>  (R = what each trade risked)"]
+    rec = track_record(S)
+    if rec["closed"]:
+        lines += ["", f"All-time: {rec['closed']} closed calls · {rec['win_rate'] * 100:.0f}% winners · {rec['total_R']:+.1f}R"]
+    lines += ["", "<i>Hazway · results are tracked automatically · not financial advice</i>"]
+    return "\n".join(lines)
+
+async def coach_loop(S):
+    from zoneinfo import ZoneInfo
+    await asyncio.sleep(40)
+    while True:
+        try:
+            uk = dt.datetime.now(ZoneInfo("Europe/London")); st = get_settings(S)
+            due = uk.weekday() == 6 and uk.hour >= 18 and st.get("coach_last") != uk.date().isoformat()
+            if due:
+                st_set = uk.date().isoformat(); set_setting(S, "coach_last", st_set)
+                if S.TG_TOKEN and S.TG_GROUP:
+                    await S.tg_send(S.TG_GROUP, week_report(S))
+                    S.mark("coach", "ok", "posted the weekly results to the group")
+                else:
+                    S.mark("coach", "failed", "weekly report ready but Telegram isn't set up")
+            else:
+                days = (6 - uk.weekday()) % 7
+                S.mark("coach", "idle", f"next weekly report: Sunday 18:00 UK" + (" (today)" if days == 0 and uk.hour < 18 else ""), feed=False)
+        except Exception as e:
+            S.mark("coach", "failed", f"coach error: {str(e)[:120]}")
+        await asyncio.sleep(300)
 
 # ── HERALD: news desk, every 5 minutes ─────────────────────
 NEWS = {}
@@ -228,12 +344,15 @@ async def run(S):
             # SNIPER trades only ALPHA's current winner
             import strategies as SG
             last_price = c[-1]["close"]
-            active = [n for n in (st.get("active") or []) if n in SG.LINEUP]
+            bys = st.get("by_session") or {}
+            now_ses = SG.session_of(time.time())
+            active = [n for n in (bys.get(now_ses) or []) if n in SG.LINEUP]
             fresh = []
-            for n in active:
-                fresh += [{**x, "strat": n} for x in SG.signals(n, c) if (n, x["time"]) not in seen and time.time() - x["time"] < 35 * 60]
+            for n in {m for lst in bys.values() for m in lst if m in SG.LINEUP}:
+                fresh += [{**x, "strat": n} for x in SG.signals(n, c) if (n, x["time"]) not in seen
+                          and time.time() - x["time"] < 35 * 60 and n in (bys.get(SG.session_of(x["time"])) or [])]
             fresh.sort(key=lambda x: x["time"])
-            S.mark("listener", "ok", f"gold {last_price:.2f} · calling: {', '.join(active) if active else 'nothing (no strategy qualified)'}", feed=False)
+            S.mark("listener", "ok", f"gold {last_price:.2f} · {now_ses} session · calling: {', '.join(active) if active else 'nothing (no strategy qualified)'}", feed=False)
             probe = {"side": "BUY", "risk_pips": 50.0, "time": c[-1]["time"]}
             gate = hedge(S, {**probe}, st)
             S.mark("risk", "failed" if gate else "ok", f"right now: {'blocked: ' + gate if gate else 'clear to trade'}", feed=False)

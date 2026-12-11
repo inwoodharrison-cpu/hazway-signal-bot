@@ -10,6 +10,15 @@ PIP = 0.10
 MIN_PIPS, MAX_PIPS = 15, 400
 STOP_CAP = {5: 80, 15: 80, 60: 200}   # max stop in pips per timeframe (1h bars need room)
 
+SESSIONS = ["ASIA", "LONDON", "OVERLAP", "NEW YORK"]
+
+def session_of(ts):
+    """Trading session for a unix time, by UK clock: Asia 21-07, London 07-12, LDN/NY overlap 12-16, New York 16-21."""
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+    h = _dt.datetime.fromtimestamp(ts, ZoneInfo("Europe/London")).hour
+    return "LONDON" if 7 <= h < 12 else "OVERLAP" if 12 <= h < 16 else "NEW YORK" if 16 <= h < 21 else "ASIA"
+
 def frame(c):
     d = pd.DataFrame(c); d.index = pd.to_datetime(d["time"], unit="s", utc=True)
     return d

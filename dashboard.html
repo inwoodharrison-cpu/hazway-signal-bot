@@ -120,6 +120,10 @@
 .rbar{position:relative;height:16px;min-width:140px;background:rgba(255,255,255,.04);border-radius:4px;overflow:hidden}
 .rbar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px}.rbar i.pos{background:linear-gradient(90deg,#1c7a52,#3dffa2)}.rbar i.neg{background:linear-gradient(90deg,#7a1c2c,#ff5470)}
 .rbar span{position:relative;padding-left:6px;font-size:11px;line-height:16px;font-weight:700}
+.sesgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+.ses{border:1px solid #2c3a66;border-radius:8px;padding:8px;font-size:11px;color:#c3d2f7;line-height:1.5}
+.ses.on{border-color:#ffd166;box-shadow:0 0 12px rgba(255,209,102,.25);color:#ffe3a3}
+@media(max-width:700px){.sesgrid{grid-template-columns:repeat(2,1fr)}}
 tr.act td{background:rgba(255,209,102,.07)}
 #vRes,#vNews{overflow:auto;padding:10px}
 </style>
@@ -127,7 +131,7 @@ tr.act td{background:rgba(255,209,102,.07)}
 <body>
 <header>
   <div class="logo">HAZWAY</div>
-  <span class="chip hide-s">SDP TRADING STATION</span>
+  <span class="chip hide-s">AI TRADING STATION</span>
   <span class="chip gold">XAUUSD · M5</span>
   <span class="chip" id="session">SESSION —</span>
   <span class="chip" id="tvlink">TRADINGVIEW <b>WAITING</b></span>
@@ -175,10 +179,10 @@ tr.act td{background:rgba(255,209,102,.07)}
         <table><thead><tr><th>SOURCE</th><th>HEADLINE</th><th>FOR GOLD</th></tr></thead><tbody id="newsRows"></tbody></table></div>
       <div class="view" id="vRes">
         <div class="champ" id="champ"></div>
-        <table><thead><tr><th>#</th><th>STRATEGY</th><th>TRADES</th><th>WIN %</th><th>TOTAL R (60 DAYS)</th><th>FIRST 40 D</th><th>LAST 20 D</th><th>STATUS</th></tr></thead><tbody id="lbRows"></tbody></table>
+        <table><thead><tr><th>#</th><th>STRATEGY</th><th>TRADES</th><th>WIN %</th><th>TOTAL R (60 DAYS)</th><th>FIRST 40 D</th><th>LAST 20 D</th><th>10 YEARS</th><th>STATUS</th></tr></thead><tbody id="lbRows"></tbody></table>
         <div class="k" style="margin:14px 2px 6px">NIGHTLY DEEP RESEARCH · 10-YEAR TESTS</div>
         <table><thead><tr><th>TESTED</th><th>STRATEGY</th><th>MARKET THEN</th><th>SHARPE 15–20</th><th>SHARPE 21–25</th><th>RETURN/YR</th><th>VERDICT</th></tr></thead><tbody id="resRows"></tbody></table></div>
-      <div class="view" id="vLog"><table><thead><tr><th>TIME</th><th>SIDE</th><th>ENTRY / ZONE</th><th>STOP</th><th>TP1 / TP2</th><th>QUANT</th><th>REVIEW</th></tr></thead><tbody id="rows"></tbody></table></div>
+      <div class="view" id="vLog"><div class="champ" id="recHead" style="margin:10px"></div><table><thead><tr><th>TIME</th><th>SIDE</th><th>ENTRY / ZONE</th><th>STOP</th><th>TP1 / TP2</th><th>QUANT</th><th>REVIEW</th></tr></thead><tbody id="rows"></tbody></table></div>
     </div>
   </div>
 
@@ -212,6 +216,8 @@ const CREW = {
   analyst: {nick:"QUANT",  role:"Scores every setup 0–10",col:"#b98cff", home:"lab"},
   researcher:{nick:"ALPHA", role:"Backtests 28 setups on 5m/15m/1h nonstop",col:"#ffd166", home:"chart"},
   news:    {nick:"HERALD", role:"Scans Forex Factory + gold news · bull/bear call",col:"#ff8fb1", home:"core"},
+  vault:   {nick:"VAULT",  role:"Vetoes setups that lost over 10 years",col:"#e8c37a", home:"chart"},
+  coach:   {nick:"COACH",  role:"Posts weekly results to the group",col:"#7dffcf", home:"alerts"},
   archive: {nick:"LEDGER", role:"Tracks results · calibrates QUANT",col:"#8db8ff", home:"journal"},
   notifier:{nick:"TICKER", role:"Posts approved calls to Telegram",     col:"#3dffa2", home:"alerts"},
 };
@@ -255,7 +261,18 @@ function packetPos(p){let d=p.d;for(let i=0;i<p.seg.length;i++){if(d<=p.seg[i]){
 /* ═════════ CANVAS ═════════ */
 const cv=document.getElementById("map"),ctx=cv.getContext("2d");
 let S=1,OX=0,OY=0,W=0,H=0,DPR=1,bgLayer=null,twinkles=[],shoot=null;
-const candles=[];{let p=100;for(let i=0;i<26;i++){const o=p;p+= (Math.random()-.48)*6;candles.push({o,c:p,h:Math.max(o,p)+Math.random()*3,l:Math.min(o,p)-Math.random()*3})}}
+let candles=[];{let p=100;for(let i=0;i<26;i++){const o=p;p+= (Math.random()-.48)*6;candles.push({o,c:p,h:Math.max(o,p)+Math.random()*3,l:Math.min(o,p)-Math.random()*3})}}
+const LIVE={price:null,prev:null,session:"",news:"NEUTRAL",hedge:"",quant:"",calling:[],flash:0};
+async function floorCandles(){try{const d=await (await fetch("/api/chart")).json();if(d.ok&&d.candles.length){
+  candles=d.candles.slice(-36).map(c=>({o:c.open,c:c.close,h:c.high,l:c.low}));const p=d.candles[d.candles.length-1].close;
+  if(LIVE.price!=null&&p!==LIVE.price){LIVE.prev=LIVE.price;LIVE.flash=60}LIVE.price=p}}catch(e){}}
+floorCandles();setInterval(floorCandles,20000);
+function liveFrom(st){const a=st.agents||{},n=st.news,lb=st.leaderboard||{};
+  const m=(a.listener?.note||"").match(/gold ([\d.]+)/);if(m&&LIVE.price==null)LIVE.price=+m[1];
+  LIVE.session=lb.session||"";LIVE.news=n?.bias||"NEUTRAL";LIVE.blackout=!!n?.blackout;
+  LIVE.hedge=a.risk?.status==="failed"?"BLOCKED":"CLEAR";LIVE.hedgeWhy=(a.risk?.note||"").replace(/^right now: (blocked: )?/,"");
+  const q=(a.analyst?.note||"").match(/BUY now would score (\d+)\/10, a SELL (\d+)/);LIVE.quant=q?[+q[1],+q[2]]:null;
+  LIVE.calling=(lb.by_session||{})[lb.session]||[];LIVE.events=(st.events||[]).slice(0,8)}
 setInterval(()=>{const o=candles[candles.length-1].c,c=o+(Math.random()-.48)*6;candles.push({o,c,h:Math.max(o,c)+Math.random()*3,l:Math.min(o,c)-Math.random()*3});candles.shift()},1600);
 
 function resize(){
@@ -369,7 +386,32 @@ function frame(t){
   const list=Object.values(bots).sort((a,b)=>a.y-b.y);
   for(const b of list) drawBot(b,t);
   for(const b of list) if(b.sayT>0) bubble(b);
+  hud(t);
   ctx.restore();
+  // CRT scanlines + vignette
+  ctx.fillStyle="rgba(0,0,0,.08)";for(let y=(t/40)%4;y<H;y+=4)ctx.fillRect(0,y,W,1);
+  const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.35,W/2,H/2,Math.max(W,H)*.75);vg.addColorStop(0,"transparent");vg.addColorStop(1,"rgba(0,0,8,.55)");ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);
+}
+function hud(t){
+  // live room read-outs
+  const tag=(x,y,txt,col,big)=>{ctx.font=(big?"800 13px":"700 8.5px")+" Orbitron,ui-monospace,monospace";const w=ctx.measureText(txt).width+12,h=big?20:14;
+    ctx.fillStyle="rgba(2,6,20,.8)";rr(ctx,x,y,w,h,4);ctx.fill();ctx.strokeStyle=hexA(col,.6);ctx.lineWidth=1;ctx.stroke();
+    ctx.shadowColor=col;ctx.shadowBlur=big?10:0;ctx.fillStyle=col;ctx.fillText(txt,x+6,y+(big?14.5:10));ctx.shadowBlur=0;return w};
+  const R=ROOMS;
+  if(LIVE.price!=null){const up=LIVE.prev==null||LIVE.price>=LIVE.prev,col=LIVE.flash>0?(up?"#3dffa2":"#ff4d6d"):"#ffd166";
+    tag(R.flow.x+14,R.flow.y+R.flow.h-32,"XAU "+LIVE.price.toFixed(2)+(LIVE.prev!=null?(up?" ▲":" ▼"):""),col,true);if(LIVE.flash>0)LIVE.flash--}
+  if(LIVE.session)tag(R.flow.x+14,R.flow.y+R.flow.h-50,"● "+LIVE.session+" SESSION","#5ee7ff");
+  if(LIVE.hedge)tag(R.risk.x+R.risk.w/2-34,R.risk.y+R.risk.h-26,LIVE.hedge==="CLEAR"?"✔ CLEAR":"⛔ BLOCKED",LIVE.hedge==="CLEAR"?"#3dffa2":"#ff4d6d",true);
+  if(LIVE.quant){tag(R.lab.x+14,R.lab.y+R.lab.h-26,"BUY "+LIVE.quant[0]+"/10","#3dffa2");tag(R.lab.x+R.lab.w-74,R.lab.y+R.lab.h-26,"SELL "+LIVE.quant[1]+"/10","#ff4d6d")}
+  const nc=LIVE.news==="BULLISH"?"#3dffa2":LIVE.news==="BEARISH"?"#ff4d6d":"#8db8ff";
+  ctx.textAlign="center";ctx.font="800 12px Orbitron,ui-monospace,monospace";ctx.shadowColor=nc;ctx.shadowBlur=12+6*Math.sin(t/300);ctx.fillStyle=nc;
+  ctx.fillText((LIVE.blackout?"⚠ NEWS · STAND ASIDE":"NEWS: "+LIVE.news),R.core.x+R.core.w/2,R.core.y+R.core.h-12);ctx.shadowBlur=0;ctx.textAlign="left";
+  if(LIVE.calling.length){ctx.font="700 8px ui-monospace,monospace";LIVE.calling.slice(0,3).forEach((n,i)=>{ctx.fillStyle="#ffe3a3";ctx.fillText("▸ "+n,R.chart.x+16,R.chart.y+R.chart.h-30+i*11)})}
+  // ticker tape across the bottom of the floor
+  const tape=(LIVE.events||[]).map(e=>((CREW[e.agent]||{}).nick||e.agent)+": "+e.note).join("   ◆   ")||"HAZWAY CREW ON WATCH";
+  ctx.fillStyle="rgba(2,6,20,.85)";ctx.fillRect(20,621,960,16);ctx.strokeStyle="rgba(255,209,102,.4)";ctx.strokeRect(20.5,621.5,959,15);
+  ctx.save();ctx.beginPath();ctx.rect(22,621,956,16);ctx.clip();ctx.font="600 9.5px ui-monospace,monospace";ctx.fillStyle="#ffd166";
+  const tw=ctx.measureText(tape+"   ◆   ").width,off=(t/25)%tw;for(let x=22-off;x<980;x+=tw)ctx.fillText(tape+"   ◆   ",x,632.5);ctx.restore();
 }
 
 /* ═════════ ROOM PROPS ═════════ */
@@ -520,6 +562,9 @@ function onAgentChange(id,a){
   if(i>0&&a.status==="running") sendPacket(FLOW[i-1][1],room,b.col);
 }
 function apply(d){
+  liveFrom(d);
+  if(Math.random()<.35){const ids=Object.keys(d.agents).filter(k=>bots[k]&&bots[k].sayT<=0&&d.agents[k].note);
+    const k=ids[Math.floor(Math.random()*ids.length)];if(k){bots[k].say=d.agents[k].note;bots[k].sayT=200}}
   for(const [id,a] of Object.entries(d.agents)){const b=bots[id];if(!b)continue;
     if(Date.now()<simUntil){b.lastSeen=a.last;continue}
     if(b.lastSeen!==null&&(a.last!==b.lastSeen||a.status!==b.status))onAgentChange(id,a);else b.status=a.status;b.lastSeen=a.last}
@@ -565,13 +610,16 @@ function render(){
   champ.innerHTML=act?`<div class="k">SNIPER IS CALLING ${calling.length} STRATEG${calling.length>1?"IES":"Y"}</div><div class="cn">${esc(act)}</div>${calling.slice(1).map(n=>`<div style="color:#ffe3a3;font-weight:700;margin:2px 0">+ ${esc(n)}</div>`).join("")}
      <div class="cs">${best.trades} trades · ${(best.win_rate*100).toFixed(0)}% winners · <b class="ok">${best.total_R>0?"+":""}${best.total_R}R</b> in 60 days · still profitable on the last 20 days (${best.last20_avg_R>0?"+":""}${best.last20_avg_R}R a trade)</div>`
     :`<div class="k">SNIPER IS TRADING</div><div class="cn dim">NOTHING YET</div><div class="cs">ALPHA has tested ${lr.length} of ${tot} strategies. A strategy must make money on the first 40 days <i>and</i> the last 20 before SNIPER trades it, so no calls go out on a losing system.</div>`;
+  const bys=(lb&&lb.by_session)||{}, cur=lb&&lb.session;
+  if(Object.keys(bys).length) champ.innerHTML+=`<div class="sesgrid">${["ASIA","LONDON","OVERLAP","NEW YORK"].map(k=>`<div class="ses ${k===cur?"on":""}"><div class="k">${k}${k===cur?" · LIVE NOW":""}</div>${(bys[k]||[]).map(n=>`<div>${esc(n)}</div>`).join("")||'<div style="color:var(--dim)">nothing proven</div>'}</div>`).join("")}</div>`;
   lbRows.innerHTML=lr.length?lr.map((r,i)=>`<tr class="${calling.includes(r.strategy)?"act":""}"><td>${i+1}</td><td style="color:${calling.includes(r.strategy)?"#ffd166":"#dbe6ff"};font-weight:700">${esc(r.strategy)}</td><td>${r.trades??"—"}</td>
     <td>${r.win_rate==null?"—":(r.win_rate*100).toFixed(0)+"%"}</td>
     <td><div class="rbar"><i class="${(r.total_R||0)>=0?"pos":"neg"}" style="width:${Math.abs(r.total_R||0)/mx*100}%"></i><span>${(r.total_R||0)>0?"+":""}${r.total_R??0}R</span></div></td>
     <td class="${(r.first40_avg_R||0)>0?"ok":"failed"}">${r.first40_avg_R==null?"—":(r.first40_avg_R>0?"+":"")+r.first40_avg_R}</td>
     <td class="${(r.last20_avg_R||0)>0?"ok":"failed"}">${r.last20_avg_R==null?"—":(r.last20_avg_R>0?"+":"")+r.last20_avg_R}</td>
+    <td>${r.vault?'<b class="ok">✓ PROVEN</b>':'<span class="failed">✗ VETO</span>'}</td>
     <td>${calling.includes(r.strategy)?'<span class="badge ok">CALLING</span>':r.qualified?'<span class="badge">QUALIFIED</span>':'<span class="badge failed">REJECTED</span>'}</td></tr>`).join("")
-    :`<tr><td colspan="8" class="empty">ALPHA is starting its first round of backtests…</td></tr>`;
+    :`<tr><td colspan="9" class="empty">ALPHA is starting its first round of backtests…</td></tr>`;
   const nw=state.news, lean=v=>v>0?'<b class="ok">▲ BULLISH</b>':v<0?'<b class="failed">▼ BEARISH</b>':'<span style="color:var(--dim)">—</span>';
   const bcol=b=>b==="BULLISH"?"var(--g)":b==="BEARISH"?"var(--r)":"#8db8ff";
   hNews.innerHTML=`NEWS <b style="color:${bcol(nw&&nw.bias)}">${nw?esc(nw.bias):"—"}</b>`;
@@ -586,6 +634,12 @@ function render(){
     :`<tr><td colspan="6" class="empty">${nw?"No USD high/medium events in range.":"Waiting for HERALD's first scan…"}</td></tr>`;
   newsRows.innerHTML=nw&&nw.headlines&&nw.headlines.length?nw.headlines.map(h=>`<tr><td style="color:var(--dim)">${esc(h.source)}</td><td style="white-space:normal">${esc(h.title)}</td><td>${lean(h.score)}</td></tr>`).join("")
     :`<tr><td colspan="3" class="empty">No headlines yet.</td></tr>`;
+  const rc=state.record||{};
+  recHead.innerHTML=`<div class="k">LEDGER · LIVE TRACK RECORD${rc.since?" · since "+tm(rc.since):""}</div>
+    <div class="cn" style="color:${(rc.total_R||0)>0?"var(--g)":(rc.total_R||0)<0?"var(--r)":"#8db8ff"}">${rc.closed?((rc.total_R>0?"+":"")+rc.total_R+"R"):"NO CLOSED CALLS YET"}</div>
+    <div class="cs">${rc.calls||0} calls · ${rc.open||0} open · ${rc.closed||0} closed${rc.closed?` · ${(rc.win_rate*100).toFixed(0)}% winners · 🎯 TP2 ${rc.tp2} · ➖ BE ${rc.be} · 🛑 SL ${rc.sl}`:""}</div>
+    ${(rc.by_strategy||[]).length?`<div class="cs" style="margin-top:4px">${rc.by_strategy.map(b=>`${esc(b.strategy)}: ${b.calls} calls, <b class="${b.R>0?"ok":"failed"}">${b.R>0?"+":""}${b.R}R</b>`).join(" · ")}</div>`:""}
+    <div class="cs" style="color:var(--dim);margin-top:4px">Give it 2–4 weeks of real calls before trusting the numbers.</div>`;
   const rs=state.research||[];
   resRows.innerHTML=rs.length?rs.map(r=>`<tr><td>${esc(r.date_tested)}</td><td style="color:#ffd166;font-weight:700">${esc(r.strategy)}</td><td>${esc(r.market)}</td>
     <td>${r.sharpe_is==null?"—":(+r.sharpe_is).toFixed(2)}</td><td class="${(+r.sharpe_oos)>1.04?"ok":(+r.sharpe_oos)<0.3?"failed":""}">${r.sharpe_oos==null?"—":(+r.sharpe_oos).toFixed(2)}</td>

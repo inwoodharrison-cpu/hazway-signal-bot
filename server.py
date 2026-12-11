@@ -39,6 +39,8 @@ AGENTS = {
     "risk":     {"name": "HEDGE · RISK DESK",       "status": "idle", "last": None, "note": "max stop 80 pips"},
     "researcher": {"name": "ALPHA · STRATEGY RESEARCHER", "status": "idle", "last": None, "note": "backtesting setups nonstop"},
     "news":     {"name": "HERALD · NEWS DESK", "status": "idle", "last": None, "note": "reads Forex Factory + gold news every 5 min"},
+    "vault":    {"name": "VAULT · 10-YEAR VALIDATOR", "status": "idle", "last": None, "note": "vetoes setups that lose over 10 years"},
+    "coach":    {"name": "COACH · WEEKLY REPORT", "status": "idle", "last": None, "note": "posts results every Sunday 18:00 UK"},
     "archive":  {"name": "LEDGER · TRADE JOURNAL",        "status": "idle", "last": None, "note": "trade journal ready"},
 }
 EVENTS = deque(maxlen=60)   # task feed for the dashboard
@@ -289,6 +291,8 @@ async def _start():
     asyncio.create_task(agents.run(sys.modules[__name__]))
     asyncio.create_task(agents.alpha_loop(sys.modules[__name__]))
     asyncio.create_task(agents.herald_loop(sys.modules[__name__]))
+    asyncio.create_task(agents.vault_loop(sys.modules[__name__]))
+    asyncio.create_task(agents.coach_loop(sys.modules[__name__]))
 
 def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")
@@ -344,16 +348,23 @@ async def research(req: Request):
     mark("researcher", "ok", f"{r.get('strategy')}: {r.get('verdict')}" + (" ⭐" if good else ""))
     return {"ok": True}
 
+def SG_session():
+    import strategies as SG, time as t
+    return SG.session_of(t.time())
+
 def _leaderboard():
     try:
         with db() as con:
             r = con.execute("SELECT v FROM settings WHERE k='leaderboard'").fetchone()
             w = con.execute("SELECT v FROM settings WHERE k='strategy'").fetchone()
             a = con.execute("SELECT v FROM settings WHERE k='active'").fetchone()
+            bs = con.execute("SELECT v FROM settings WHERE k='by_session'").fetchone()
         lb = json.loads(r[0]) if r else None
         if lb:
             lb["active"] = json.loads(w[0]) if w else None
             lb["calling"] = json.loads(a[0]) if a else []
+            lb["by_session"] = json.loads(bs[0]) if bs else {}
+            lb["session"] = SG_session()
             import strategies as SG; lb["total"] = len(SG.LINEUP)
         return lb
     except Exception:
@@ -367,7 +378,7 @@ def research_rows(n=30):
 def state():
     sigs = recent(30)
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None,
+    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
                       "sells": sum(s["side"] == "SELL" for s in sigs),
@@ -396,7 +407,9 @@ async def chart():
         return CHART_CACHE["data"]
     try:
         import strategies as SG
-        if TD_KEY:
+        if TD_KEY and agents.LAST["c"] and _time.time() - agents.LAST["at"] < 150:
+            candles = agents.LAST["c"]                  # reuse the crew's real-time candles (saves API credits)
+        elif TD_KEY:
             candles = await fetch_candles()
         else:   # free Yahoo feed, including the candle that is still forming
             candles = agents.to_candles(await asyncio.to_thread(agents._yf, "5d", "5m"))
