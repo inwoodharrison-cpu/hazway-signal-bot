@@ -383,7 +383,7 @@ async def fetch_candles():
 
 @app.get("/api/chart")
 async def chart():
-    if CHART_CACHE["data"] and _time.time() - CHART_CACHE["at"] < CHART_REFRESH:
+    if CHART_CACHE["data"] and _time.time() - CHART_CACHE["at"] < (CHART_REFRESH if TD_KEY else 20):
         return CHART_CACHE["data"]
     try:
         import strategies as SG
