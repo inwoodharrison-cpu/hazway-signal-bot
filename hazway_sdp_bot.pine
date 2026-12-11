@@ -1,0 +1,153 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────
+//  HAZWAY SDP BOT  ·  XAUUSD signal engine
+//  Trendline liquidity sweep  →  structure flip  →  signal
+//  Max 80-pip stop. Sends JSON to your webhook via alert().
+// ─────────────────────────────────────────────────────────────
+indicator("Hazway SDP Bot", overlay = true, max_lines_count = 100, max_labels_count = 300)
+
+// ── Inputs ───────────────────────────────────────────────────
+grpS = "Structure"
+pivLen        = input.int(5, "Swing length (bars each side)", minval = 2, group = grpS)
+sweepLookback = input.int(30, "Sweep stays valid for (bars)", minval = 5, group = grpS)
+
+grpR = "Risk"
+pipSize   = input.float(0.10, "Pip size (gold = 0.10)", step = 0.01, group = grpR)
+maxSlPips = input.float(80, "Max stop loss (pips)", group = grpR)
+bufPips   = input.float(5, "Stop buffer beyond sweep (pips)", group = grpR)
+rr1       = input.float(2.0, "TP1 (R multiple)", step = 0.5, group = grpR)
+rr2       = input.float(3.0, "TP2 (R multiple)", step = 0.5, group = grpR)
+
+grpF = "Filters"
+useSess = input.bool(true, "Only trade inside session", group = grpF)
+sess    = input.session("0700-2000", "Session (London time)", group = grpF)
+
+grpW = "Webhook"
+secret = input.string("change-me", "Webhook secret (must match server)", group = grpW)
+
+grpV = "Visuals"
+showTL = input.bool(true, "Draw trendlines", group = grpV)
+bullCol = input.color(color.new(#00ff9c, 0), "Buy colour", group = grpV)
+bearCol = input.color(color.new(#ff3b5c, 0), "Sell colour", group = grpV)
+
+// ── Swings ───────────────────────────────────────────────────
+ph = ta.pivothigh(high, pivLen, pivLen)
+pl = ta.pivotlow(low, pivLen, pivLen)
+
+var float lastHigh = na
+var int   lastHighBar = na
+var float prevHigh = na
+var int   prevHighBar = na
+var float lastLow = na
+var int   lastLowBar = na
+var float prevLow = na
+var int   prevLowBar = na
+
+if not na(ph)
+    prevHigh    := lastHigh
+    prevHighBar := lastHighBar
+    lastHigh    := ph
+    lastHighBar := bar_index - pivLen
+
+if not na(pl)
+    prevLow    := lastLow
+    prevLowBar := lastLowBar
+    lastLow    := pl
+    lastLowBar := bar_index - pivLen
+
+// ── Trendlines through the last two swings ───────────────────
+f_tl(float p1, int b1, float p2, int b2) =>
+    float v = na
+    if not na(p1) and not na(p2) and b2 != b1
+        v := p2 + (p2 - p1) / (b2 - b1) * (bar_index - b2)
+    v
+
+supportTL = f_tl(prevLow, prevLowBar, lastLow, lastLowBar)     // liquidity rests below
+resistTL  = f_tl(prevHigh, prevHighBar, lastHigh, lastHighBar) // liquidity rests above
+
+var line supLine = na
+var line resLine = na
+if showTL and not na(pl) and not na(prevLow)
+    line.delete(supLine)
+    supLine := line.new(prevLowBar, prevLow, lastLowBar, lastLow, extend = extend.right, color = color.new(bullCol, 55), style = line.style_dashed)
+if showTL and not na(ph) and not na(prevHigh)
+    line.delete(resLine)
+    resLine := line.new(prevHighBar, prevHigh, lastHighBar, lastHigh, extend = extend.right, color = color.new(bearCol, 55), style = line.style_dashed)
+
+// ── Liquidity sweeps ─────────────────────────────────────────
+var int   bullSweepBar = na
+var float bullSweepLow = na
+var int   bearSweepBar = na
+var float bearSweepHigh = na
+
+bullActive = not na(bullSweepBar) and bar_index - bullSweepBar <= sweepLookback
+bearActive = not na(bearSweepBar) and bar_index - bearSweepBar <= sweepLookback
+
+// Price trades through the support trendline = sell-side liquidity taken
+if not na(supportTL) and low < supportTL and bar_index > lastLowBar + pivLen
+    if bullActive
+        bullSweepLow := math.min(bullSweepLow, low)
+    else
+        bullSweepBar := bar_index
+        bullSweepLow := low
+
+// Price trades through the resistance trendline = buy-side liquidity taken
+if not na(resistTL) and high > resistTL and bar_index > lastHighBar + pivLen
+    if bearActive
+        bearSweepHigh := math.max(bearSweepHigh, high)
+    else
+        bearSweepBar  := bar_index
+        bearSweepHigh := high
+
+bullActive := not na(bullSweepBar) and bar_index - bullSweepBar <= sweepLookback
+bearActive := not na(bearSweepBar) and bar_index - bearSweepBar <= sweepLookback
+
+// ── Structure flips ──────────────────────────────────────────
+inSess = not useSess or not na(time(timeframe.period, sess, "Europe/London"))
+
+bullFlip = bullActive and not na(lastHigh) and ta.crossover(close, lastHigh)
+bearFlip = bearActive and not na(lastLow)  and ta.crossunder(close, lastLow)
+
+f_json(string side, float entry, float sl, float tp1, float tp2, float riskPips) =>
+    '{"secret":"' + secret + '","symbol":"' + syminfo.ticker + '","tf":"' + timeframe.period +
+     '","side":"' + side + '","entry":' + str.tostring(entry, format.mintick) +
+     ',"sl":' + str.tostring(sl, format.mintick) + ',"tp1":' + str.tostring(tp1, format.mintick) +
+     ',"tp2":' + str.tostring(tp2, format.mintick) + ',"risk_pips":' + str.tostring(riskPips, "#.0") +
+     ',"setup":"trendline sweep + structure flip","time":' + str.tostring(time_close) + '}'
+
+if barstate.isconfirmed and inSess and bullFlip
+    entry = close
+    sl    = bullSweepLow - bufPips * pipSize
+    risk  = entry - sl
+    rp    = risk / pipSize
+    if rp <= maxSlPips and risk > 0
+        tp1 = entry + risk * rr1
+        tp2 = entry + risk * rr2
+        label.new(bar_index, low, "BUY\nSL " + str.tostring(sl, format.mintick) + "\nTP " + str.tostring(tp1, format.mintick),
+                  style = label.style_label_up, color = bullCol, textcolor = color.black, size = size.small)
+        alert(f_json("BUY", entry, sl, tp1, tp2, rp), alert.freq_once_per_bar_close)
+    else
+        label.new(bar_index, low, "skip\n" + str.tostring(rp, "#") + "p", style = label.style_label_up,
+                  color = color.new(color.gray, 60), textcolor = color.white, size = size.tiny)
+    bullSweepBar := na
+    bullSweepLow := na
+
+if barstate.isconfirmed and inSess and bearFlip
+    entry = close
+    sl    = bearSweepHigh + bufPips * pipSize
+    risk  = sl - entry
+    rp    = risk / pipSize
+    if rp <= maxSlPips and risk > 0
+        tp1 = entry - risk * rr1
+        tp2 = entry - risk * rr2
+        label.new(bar_index, high, "SELL\nSL " + str.tostring(sl, format.mintick) + "\nTP " + str.tostring(tp1, format.mintick),
+                  style = label.style_label_down, color = bearCol, textcolor = color.white, size = size.small)
+        alert(f_json("SELL", entry, sl, tp1, tp2, rp), alert.freq_once_per_bar_close)
+    else
+        label.new(bar_index, high, "skip\n" + str.tostring(rp, "#") + "p", style = label.style_label_down,
+                  color = color.new(color.gray, 60), textcolor = color.white, size = size.tiny)
+    bearSweepBar  := na
+    bearSweepHigh := na
+
+// Background tint while a sweep is armed
+bgcolor(bullActive ? color.new(bullCol, 94) : bearActive ? color.new(bearCol, 94) : na)

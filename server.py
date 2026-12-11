@@ -1,0 +1,382 @@
+"""
+HAZWAY SDP BOT — webhook server
+TradingView alert  ->  /webhook  ->  Claude analyst  ->  Telegram  ->  dashboard
+"""
+import os, json, sqlite3, asyncio, datetime as dt
+from collections import deque
+from pathlib import Path
+
+import httpx
+from fastapi import FastAPI, Request, HTTPException
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
+import time as _time
+import sdp
+from dotenv import load_dotenv
+
+load_dotenv()
+
+SECRET          = os.getenv("WEBHOOK_SECRET", "change-me")
+ANTHROPIC_KEY   = os.getenv("ANTHROPIC_API_KEY", "")
+CLAUDE_MODEL    = os.getenv("CLAUDE_MODEL", "claude-sonnet-5-5")
+TG_TOKEN        = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TG_CHAT         = os.getenv("TELEGRAM_CHAT_ID", "")
+DB_PATH         = os.getenv("DB_PATH", "signals.db")
+HERE            = Path(__file__).parent
+TD_KEY          = os.getenv("TWELVEDATA_API_KEY", "")      # free key: twelvedata.com
+CHART_SYMBOL    = os.getenv("CHART_SYMBOL", "XAU/USD")
+CHART_REFRESH   = int(os.getenv("CHART_REFRESH", "120"))   # seconds; 120 keeps the free plan under its daily limit
+
+app = FastAPI(title="Hazway SDP Bot")
+
+# ── agent status board (what the dashboard shows) ─────────────
+AGENTS = {
+    "listener": {"name": "SNIPER · ENTRY SCOUT", "status": "idle", "last": None, "note": "waiting for TradingView"},
+    "analyst":  {"name": "QUANT · CLAUDE ANALYST",   "status": "idle" if ANTHROPIC_KEY else "off", "last": None,
+                 "note": "ready" if ANTHROPIC_KEY else "no ANTHROPIC_API_KEY"},
+    "notifier": {"name": "TICKER · ALERT DISPATCH","status": "idle" if TG_TOKEN else "off", "last": None,
+                 "note": ("ready · group linked" if os.getenv("TELEGRAM_GROUP_ID") else "ready") if TG_TOKEN else "no TELEGRAM_BOT_TOKEN"},
+    "risk":     {"name": "HEDGE · RISK DESK",       "status": "idle", "last": None, "note": "max stop 80 pips"},
+    "researcher": {"name": "ALPHA · STRATEGY RESEARCHER", "status": "idle", "last": None, "note": "waiting for tonight's research"},
+    "archive":  {"name": "LEDGER · TRADE JOURNAL",        "status": "idle", "last": None, "note": "trade journal ready"},
+}
+EVENTS = deque(maxlen=60)   # task feed for the dashboard
+MAX_SL_PIPS = float(os.getenv("MAX_SL_PIPS", "80"))
+# TradingView's published webhook senders (tradingview.com/support/solutions/43000529348)
+TV_IPS = {"52.89.214.238", "34.212.75.30", "54.218.53.128", "52.32.178.7"}
+TV_IP_ONLY = os.getenv("TV_IP_ONLY", "0") == "1"
+SEEN = deque(maxlen=200)   # duplicate guard
+TV = {"last_alert": None, "from_tradingview": None}
+
+def mark(agent, status, note):
+    AGENTS[agent].update(status=status, note=note[:140], last=now())
+    EVENTS.appendleft({"t": now(), "agent": agent, "status": status, "note": note[:140]})
+
+def now():
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+# ── storage ───────────────────────────────────────────────────
+def db():
+    con = sqlite3.connect(DB_PATH)
+    con.row_factory = sqlite3.Row
+    return con
+
+with db() as con:
+    con.execute("""CREATE TABLE IF NOT EXISTS signals(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, received TEXT, symbol TEXT, tf TEXT, side TEXT,
+        entry REAL, sl REAL, tp1 REAL, tp2 REAL, risk_pips REAL, setup TEXT,
+        score INTEGER, verdict TEXT, review TEXT, raw TEXT)""")
+    con.execute("""CREATE TABLE IF NOT EXISTS research(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, date_tested TEXT, strategy TEXT, settings TEXT, source TEXT,
+        market TEXT, sharpe_is REAL, sharpe_oos REAL, return_oos REAL, maxdd_oos REAL, trades INTEGER, verdict TEXT)""")
+    cols = {r[1] for r in con.execute("PRAGMA table_info(signals)")}
+    if "status" not in cols: con.execute("ALTER TABLE signals ADD COLUMN status TEXT DEFAULT 'OPEN'")
+    if "tg_msg_id" not in cols: con.execute("ALTER TABLE signals ADD COLUMN tg_msg_id INTEGER")
+    if "upd_bar" not in cols: con.execute("ALTER TABLE signals ADD COLUMN upd_bar INTEGER")
+
+def recent(n=20):
+    with db() as con:
+        return [dict(r) for r in con.execute("SELECT * FROM signals ORDER BY id DESC LIMIT ?", (n,))]
+
+# ── Claude analyst ────────────────────────────────────────────
+ANALYST_PROMPT = """You are the analyst for the Hazway SDP gold strategy.
+Rules of the strategy: price sweeps trendline liquidity, then structure flips; entry on the flip close;
+stop beyond the sweep with a hard cap of 80 pips; TP1 2R, TP2 3R.
+
+New signal:
+{signal}
+
+Most recent previous signals (newest first):
+{history}
+
+Judge this signal only from the data given. Reply with JSON only, no prose around it:
+{{"score": <1-10 setup quality>, "verdict": "<TAKE | CAUTION | SKIP>",
+  "review": "<3 short lines: what's good, what's risky (e.g. stop near the 80-pip cap, signal against the last few, late in session), and how to manage it>"}}"""
+
+async def analyse(sig: dict, history: list) -> dict:
+    if not ANTHROPIC_KEY:
+        return {"score": None, "verdict": "—", "review": "Claude analyst off (add ANTHROPIC_API_KEY)."}
+    mark("analyst", "running", f"reviewing {sig['side']} {sig['symbol']}")
+    hist = [{k: h[k] for k in ("received", "side", "entry", "sl", "risk_pips", "verdict")} for h in history[:5]]
+    try:
+        async with httpx.AsyncClient(timeout=60) as c:
+            r = await c.post("https://api.anthropic.com/v1/messages",
+                headers={"x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01",
+                         "content-type": "application/json"},
+                json={"model": CLAUDE_MODEL, "max_tokens": 400,
+                      "messages": [{"role": "user", "content": ANALYST_PROMPT.format(
+                          signal=json.dumps(sig), history=json.dumps(hist))}]})
+            r.raise_for_status()
+            text = "".join(b.get("text", "") for b in r.json()["content"])
+            out = json.loads(text[text.find("{"): text.rfind("}") + 1])
+        mark("analyst", "ok", f"{out.get('verdict')} · score {out.get('score')}")
+        return out
+    except Exception as e:
+        mark("analyst", "failed", f"routine failed: {e}")
+        return {"score": None, "verdict": "—", "review": f"Analyst error: {e}"}
+
+# ── Telegram: private admin alert + public signals group ──────
+TG_GROUP        = os.getenv("TELEGRAM_GROUP_ID", "")          # e.g. -1001234567890
+GROUP_NAME      = os.getenv("GROUP_NAME", "HAZWAY GOLD SIGNALS VIP")
+GROUP_SKIP      = {v.strip().upper() for v in os.getenv("GROUP_SKIP_VERDICTS", "SKIP").split(",") if v.strip()}
+GROUP_SHOW_AI   = os.getenv("GROUP_SHOW_AI", "1") == "1"
+PIP             = float(os.getenv("PIP_SIZE", "0.10"))
+TG_API          = os.getenv("TELEGRAM_API", "https://api.telegram.org")
+ZONE_PCT        = float(os.getenv("ENTRY_ZONE_PCT", "0.25"))   # entry zone = 25% of the stop distance, toward the stop
+
+def entry_zone(sig):
+    e, w = float(sig["entry"]), abs(float(sig["entry"]) - float(sig["sl"])) * ZONE_PCT
+    return (e - w, e) if sig["side"] == "BUY" else (e, e + w)
+
+async def tg_send(chat, text, reply_to=None):
+    global TG_GROUP
+    body = {"chat_id": chat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
+    if reply_to:
+        body["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.post(f"{TG_API}/bot{TG_TOKEN}/sendMessage", json=body)
+        j = r.json()
+        new_id = (j.get("parameters") or {}).get("migrate_to_chat_id")
+        if not j.get("ok") and new_id:          # group was upgraded to a supergroup: follow it
+            if str(chat) == str(TG_GROUP):
+                TG_GROUP = str(new_id)
+                mark("notifier", "ok", f"group upgraded: new id {new_id} (update TELEGRAM_GROUP_ID)")
+            body["chat_id"] = new_id
+            r = await c.post(f"{TG_API}/bot{TG_TOKEN}/sendMessage", json=body)
+            j = r.json()
+    if not j.get("ok"):
+        raise RuntimeError(j.get("description", "telegram error"))
+    return j["result"]["message_id"]
+
+def fmt(x):
+    return f"{float(x):.2f}"
+
+def group_msg(sig, ai):
+    buy = sig["side"] == "BUY"
+    head = "🟢 <b>BUY GOLD NOW</b>" if buy else "🔴 <b>SELL GOLD NOW</b>"
+    lines = [f"🟡 <b>{GROUP_NAME}</b>", "", f"{head}  ·  XAUUSD · M{sig['tf']}", "",
+             f"📍 Entry zone:  <code>{fmt(entry_zone(sig)[0])} – {fmt(entry_zone(sig)[1])}</code>",
+             f"🛑 Stop loss:  <code>{fmt(sig['sl'])}</code>  ({float(sig['risk_pips']):.0f} pips)",
+             f"🎯 TP1:  <code>{fmt(sig['tp1'])}</code>  (1:2)",
+             f"🎯 TP2:  <code>{fmt(sig['tp2'])}</code>  (1:3)"]
+    if GROUP_SHOW_AI and ai.get("score"):
+        lines += ["", f"🤖 Quant rating: <b>{ai['score']}/10</b>"]
+    lines += ["", "Move SL to entry at TP1. Risk 1–2% per trade.", "<i>Hazway SDP · not financial advice</i>"]
+    return "\n".join(lines)
+
+def admin_msg(sig, ai, posted):
+    arrow = "🟢 BUY" if sig["side"] == "BUY" else "🔴 SELL"
+    return (f"<b>{arrow} {sig['symbol']} · {sig['tf']}m</b>\n"
+            f"Entry <code>{sig['entry']}</code> · zone <code>{fmt(entry_zone(sig)[0])}–{fmt(entry_zone(sig)[1])}</code>\nSL <code>{sig['sl']}</code> ({sig['risk_pips']} pips)\n"
+            f"TP1 <code>{sig['tp1']}</code>\nTP2 <code>{sig['tp2']}</code>\n\n"
+            f"🤖 <b>{ai.get('verdict')}</b> · score {ai.get('score')}/10\n{ai.get('review')}\n\n"
+            f"Group: {posted}\n<i>Hazway SDP Bot</i>")
+
+async def notify(sig: dict, ai: dict, sid: int):
+    if not TG_TOKEN:
+        return
+    posted = "not configured"
+    if TG_GROUP:
+        if (ai.get("verdict") or "").upper() in GROUP_SKIP:
+            posted = f"held back (Quant said {ai.get('verdict')})"
+            mark("notifier", "ok", f"held back from group: Quant {ai.get('verdict')}")
+        else:
+            try:
+                mid = await tg_send(TG_GROUP, group_msg(sig, ai))
+                with db() as con:
+                    con.execute("UPDATE signals SET tg_msg_id=? WHERE id=?", (mid, sid))
+                posted = "posted ✅"
+                mark("notifier", "ok", f"posted {sig['side']} to {GROUP_NAME.title()}")
+            except Exception as e:
+                posted = f"FAILED: {e}"
+                mark("notifier", "failed", f"group post failed: {e}")
+    if TG_CHAT:
+        try:
+            await tg_send(TG_CHAT, admin_msg(sig, ai, posted))
+            if not TG_GROUP: mark("notifier", "ok", f"sent {sig['side']} {sig['symbol']} to you")
+        except Exception as e:
+            mark("notifier", "failed", f"private alert failed: {e}")
+
+# ── pipeline ──────────────────────────────────────────────────
+async def process(sig: dict, raw: str):
+    history = recent(5)
+    mark("risk", "running", f"checking stop {sig['risk_pips']}p")
+    if float(sig["risk_pips"]) > MAX_SL_PIPS:
+        mark("risk", "failed", f"blocked: stop {sig['risk_pips']}p > {MAX_SL_PIPS:g}p cap")
+        return
+    mark("risk", "ok", f"stop {sig['risk_pips']}p within {MAX_SL_PIPS:g}p cap")
+    ai = await analyse(sig, history)
+    with db() as con:
+        cur = con.execute("""INSERT INTO signals(received,symbol,tf,side,entry,sl,tp1,tp2,risk_pips,setup,score,verdict,review,raw,status)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'OPEN')""",
+                    (now(), sig["symbol"], sig["tf"], sig["side"], sig["entry"], sig["sl"], sig["tp1"],
+                     sig["tp2"], sig["risk_pips"], sig.get("setup", ""), ai.get("score"),
+                     ai.get("verdict"), ai.get("review"), raw))
+        sid = cur.lastrowid
+    mark("archive", "ok", f"logged {sig['side']} {sig['symbol']} @ {sig['entry']}")
+    await notify(sig, ai, sid)
+
+# ── trade tracker: replies in the group when TP1 / TP2 / SL is hit ──
+async def check_trades(candles):
+    with db() as con:
+        rows = [dict(r) for r in con.execute("SELECT * FROM signals WHERE status IN ('OPEN','TP1') ORDER BY id")]
+    for s in rows:
+        t0 = dt.datetime.fromisoformat(s["received"]).timestamp()
+        after = [c for c in candles if c["time"] + 300 > t0 and c["time"] > (s["upd_bar"] or 0)]  # only bars since the last update
+        buy = s["side"] == "BUY"
+        stop = s["entry"] if s["status"] == "TP1" else s["sl"]   # SL moves to entry after TP1
+        new, note, bar = None, None, None
+        for c in after:
+            bar = c["time"]
+            hit_sl = c["low"] <= stop if buy else c["high"] >= stop
+            hit_tp1 = c["high"] >= s["tp1"] if buy else c["low"] <= s["tp1"]
+            hit_tp2 = c["high"] >= s["tp2"] if buy else c["low"] <= s["tp2"]
+            if hit_sl:   # checked first: same-bar ties count as the stop (conservative)
+                if s["status"] == "TP1":
+                    new, note = "BE", "🔒 Price back to entry. TP1 banked, rest closed at breakeven."
+                else:
+                    new, note = "SL", f"❌ Stop loss hit (−{s['risk_pips']:.0f} pips). On to the next one."
+                break
+            if hit_tp2:
+                new, note = "TP2", f"🎯🎯 <b>TP2 HIT</b>  +{abs(s['tp2'] - s['entry']) / PIP:.0f} pips. Full target smashed 💰"
+                break
+            if hit_tp1 and s["status"] == "OPEN":
+                new, note = "TP1", f"✅ <b>TP1 HIT</b>  +{abs(s['tp1'] - s['entry']) / PIP:.0f} pips. Move SL to entry 🔒"
+                break
+        if not new:
+            continue
+        with db() as con:
+            con.execute("UPDATE signals SET status=?, upd_bar=? WHERE id=?", (new, bar, s["id"]))
+        mark("archive", "ok", f"signal #{s['id']} {s['side']} → {new}")
+        if TG_TOKEN and TG_GROUP and s.get("tg_msg_id"):
+            try:
+                await tg_send(TG_GROUP, f"{note}\n<i>{s['side']} XAUUSD @ {fmt(s['entry'])}</i>", reply_to=s["tg_msg_id"])
+                mark("notifier", "ok", f"group update: #{s['id']} {new}")
+            except Exception as e:
+                mark("notifier", "failed", f"group update failed: {e}")
+
+async def tracker_loop():
+    while True:
+        await asyncio.sleep(CHART_REFRESH)
+        if not TD_KEY:
+            continue
+        try:
+            d = await chart()
+            if d.get("ok"):
+                await check_trades(d["candles"])
+        except Exception as e:
+            mark("archive", "failed", f"tracker: {e}")
+
+@app.on_event("startup")
+async def _start():
+    asyncio.create_task(tracker_loop())
+
+def client_ip(req: Request) -> str:
+    fwd = req.headers.get("x-forwarded-for", "")
+    return fwd.split(",")[0].strip() if fwd else (req.client.host if req.client else "")
+
+@app.post("/webhook")
+async def webhook(req: Request):
+    ip = client_ip(req)
+    if TV_IP_ONLY and ip not in TV_IPS:
+        mark("listener", "failed", f"blocked sender {ip} (not TradingView)")
+        raise HTTPException(403, "not tradingview")
+    raw = (await req.body()).decode("utf-8", "replace").strip()   # TradingView posts text/plain
+    try:
+        sig = json.loads(raw)
+    except json.JSONDecodeError:
+        mark("listener", "failed", "bad JSON from TradingView")
+        raise HTTPException(400, "bad json")
+    if sig.pop("secret", None) != SECRET:
+        mark("listener", "failed", "wrong secret — check the indicator input")
+        raise HTTPException(401, "bad secret")
+    missing = [k for k in ("symbol", "tf", "side", "entry", "sl", "tp1", "tp2", "risk_pips") if k not in sig]
+    if missing:
+        raise HTTPException(400, f"missing {missing}")
+    key = (sig["symbol"], sig["side"], sig.get("time"), sig["entry"])
+    if key in SEEN:
+        return {"ok": True, "duplicate": True}
+    SEEN.append(key)
+    TV.update(last_alert=now(), from_tradingview=ip in TV_IPS)
+    mark("listener", "ok", f"got {sig['side']} {sig['symbol']} @ {sig['entry']}" + ("" if ip in TV_IPS else " (test)"))
+    asyncio.create_task(process(sig, json.dumps(sig)))   # answer TradingView fast (3s limit)
+    return {"ok": True}
+
+@app.post("/api/research")
+async def research(req: Request):
+    """The nightly researcher posts one tested strategy here (same secret as TradingView)."""
+    try:
+        r = json.loads((await req.body()).decode())
+    except json.JSONDecodeError:
+        raise HTTPException(400, "bad json")
+    if r.pop("secret", None) != SECRET:
+        raise HTTPException(401, "bad secret")
+    mark("researcher", "running", f"testing {str(r.get('strategy', ''))[:60]}")
+    f = lambda k: r.get(k)
+    with db() as con:
+        con.execute("""INSERT INTO research(date_tested,strategy,settings,source,market,sharpe_is,sharpe_oos,return_oos,maxdd_oos,trades,verdict)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                    (f("date_tested") or now()[:10], f("strategy"), f("settings"), f("source"), f("market_when_tested"),
+                     f("sharpe_2015_20"), f("sharpe_2021_25"), f("return_yr_2021_25"), f("worst_drop_2021_25"), f("trades"), f("verdict")))
+    good = (r.get("sharpe_2021_25") or 0) > 1.04
+    mark("researcher", "ok", f"{r.get('strategy')}: {r.get('verdict')}" + (" ⭐" if good else ""))
+    return {"ok": True}
+
+def research_rows(n=30):
+    with db() as con:
+        return [dict(x) for x in con.execute("SELECT * FROM research ORDER BY id DESC LIMIT ?", (n,))]
+
+@app.get("/api/state")
+def state():
+    sigs = recent(30)
+    scored = [s for s in sigs if s["score"] is not None]
+    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "tradingview": TV, "research": research_rows(),
+            "stats": {"total": len(sigs),
+                      "buys": sum(s["side"] == "BUY" for s in sigs),
+                      "sells": sum(s["side"] == "SELL" for s in sigs),
+                      "avg_score": round(sum(s["score"] for s in scored) / len(scored), 1) if scored else None}}
+
+CHART_CACHE = {"at": 0, "data": None}
+
+async def fetch_candles():
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.get("https://api.twelvedata.com/time_series",
+                        params={"symbol": CHART_SYMBOL, "interval": "5min", "outputsize": 500,
+                                "timezone": "UTC", "apikey": TD_KEY})
+        j = r.json()
+    if j.get("status") != "ok":
+        raise RuntimeError(j.get("message", "data error"))
+    out = []
+    for v in reversed(j["values"]):
+        t = dt.datetime.strptime(v["datetime"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc)
+        out.append({"time": int(t.timestamp()), "open": float(v["open"]), "high": float(v["high"]),
+                    "low": float(v["low"]), "close": float(v["close"])})
+    return out
+
+@app.get("/api/chart")
+async def chart():
+    if not TD_KEY:
+        return {"ok": False, "error": "Add TWELVEDATA_API_KEY to .env to draw the chart here"}
+    if CHART_CACHE["data"] and _time.time() - CHART_CACHE["at"] < CHART_REFRESH:
+        return CHART_CACHE["data"]
+    try:
+        candles = await fetch_candles()
+        data = {"ok": True, "symbol": CHART_SYMBOL, "candles": candles,
+                **sdp.compute(candles, max_sl=MAX_SL_PIPS), "updated": now()}
+        CHART_CACHE.update(at=_time.time(), data=data)
+        return data
+    except Exception as e:
+        if CHART_CACHE["data"]:
+            return CHART_CACHE["data"]
+        return {"ok": False, "error": f"chart data: {e}"}
+
+@app.get("/static/lwc.js")
+def lwc():
+    return FileResponse(HERE / "static" / "lightweight-charts.js", media_type="application/javascript")
+
+@app.get("/", response_class=HTMLResponse)
+def dashboard():
+    return (HERE / "dashboard.html").read_text()
+
+@app.get("/health")
+def health():
+    return JSONResponse({"ok": True})
