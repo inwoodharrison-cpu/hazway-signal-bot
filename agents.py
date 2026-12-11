@@ -300,7 +300,7 @@ async def alpha_loop(S):
                        (f" · Fib beat market ({row['market_R']:+.1f}R)" if row["entry"] != "market" else "") +
                        (" ✓ qualifies" if row["qualified"] else " ✗ fails the 40/20-day test"))
             if top != prev_top:
-                S.mark("researcher", "ok", "SNIPER now calls: " + (", ".join(top) if top else "nothing (none qualifies)"))
+                S.mark("researcher", "ok", "SCANNER now calls: " + (", ".join(top) if top else "nothing (none qualifies)"))
             S.mark("researcher", "ok", verdict, feed=row["qualified"])
         except Exception as e:
             S.mark("researcher", "failed", f"ALPHA error: {str(e)[:120]}")
@@ -334,8 +334,8 @@ async def vault_loop(S):
             calling = [n for lst in (st.get("by_session") or {}).values() for n in lst]
             unproven = sorted({n for n in calling if not vault_ok(n)})
             note = (f"{passed}/{len(VAULT['strategies'])} setups proven over the last year · "
-                    + (("vetoing " if VAULT_MODE == "veto" else "warning: ") + f"{len(unproven)} of ALPHA's picks lost over the last year ({', '.join(unproven[:2])})"
-                       if unproven else "all of ALPHA's picks are proven over the last year"))
+                    + (("vetoing " if VAULT_MODE == "veto" else "warning: ") + f"{len(unproven)} of the BACKTESTER's picks lost over the last year ({', '.join(unproven[:2])})"
+                       if unproven else "all of the BACKTESTER's picks are proven over the last year"))
             S.mark("vault", "ok", note, feed=False)
         except Exception as e:
             S.mark("vault", "failed", f"vault error: {str(e)[:120]}")
@@ -451,7 +451,7 @@ async def herald_alerts(S, n):
         if 0 < mins <= 30 and key not in sent:
             await S.tg_send(S.TG_GROUP, head + f"⚠️ <b>RED FOLDER NEWS IN {round(mins)} MIN</b>\n\n"
                 f"🇺🇸 <b>{e['title']}</b> · {_uk(e['time']):%H:%M} UK\nForecast <code>{e['forecast'] or '—'}</code> · previous <code>{e['previous'] or '—'}</code>\n"
-                f"📈 {e['expect']}\n\n⏸ The crew stands aside from 30 min before to 15 min after.\n<i>Hazway · HERALD news desk</i>")
+                f"📈 {e['expect']}\n\n⏸ The crew stands aside from 30 min before to 15 min after.\n<i>Hazway · News Watch</i>")
             sent.add(key); S.mark("news", "ok", f"posted red-folder warning: {e['title']}")
     uk = dt.datetime.now(ZoneInfo("Europe/London")); dkey = "day:" + uk.date().isoformat()
     today = [e for e in (n.get("red_folder") or []) if _uk(e["time"]).date() == uk.date()]
@@ -459,7 +459,7 @@ async def herald_alerts(S, n):
         if today:
             lines = [f"{_uk(e['time']):%H:%M}  {e['country']}  <b>{e['title']}</b>  (f {e['forecast'] or '—'} / p {e['previous'] or '—'})" for e in today]
             await S.tg_send(S.TG_GROUP, head + "📅 <b>TODAY'S RED FOLDER NEWS</b> (UK time)\n\n" + "\n".join(lines) +
-                            "\n\nExpect sharp moves on gold around these times.\n<i>Hazway · HERALD news desk</i>")
+                            "\n\nExpect sharp moves on gold around these times.\n<i>Hazway · News Watch</i>")
             S.mark("news", "ok", f"posted today's {len(today)} red-folder events")
         sent.add(dkey)
     set_setting(S, "herald_sent", sorted(sent)[-200:])
@@ -505,7 +505,7 @@ async def run(S):
     await asyncio.sleep(5)
     seen = set()   # (strategy, signal time) already handled
     daily_above, daily_at = None, 0
-    S.mark("listener", "running", "SNIPER on watch: checking gold every minute")
+    S.mark("listener", "running", "SCANNER on watch: checking gold every minute")
     while True:
         is_open, why = market_status()
         if not is_open:   # nothing to trade: stand down, check again in 5 minutes

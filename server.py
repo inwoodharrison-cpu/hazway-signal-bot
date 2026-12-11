@@ -31,21 +31,21 @@ app = FastAPI(title="Hazway SDP Bot")
 
 # ── agent status board (what the dashboard shows) ─────────────
 AGENTS = {
-    "listener": {"name": "SNIPER · ENTRY SCOUT", "status": "idle", "last": None, "note": "waiting for TradingView"},
-    "analyst":  {"name": "QUANT · SIGNAL SCORER",   "status": "idle", "last": None,
+    "listener": {"name": "SCANNER · FINDS SETUPS", "status": "idle", "last": None, "note": "waiting for TradingView"},
+    "analyst":  {"name": "SCORER · RATES SETUPS 0-10",   "status": "idle", "last": None,
                  "note": "scores setups 0-10" + (" + Claude review" if ANTHROPIC_KEY else " (Claude review off)")},
-    "notifier": {"name": "TICKER · ALERT DISPATCH","status": "idle" if TG_TOKEN else "off", "last": None,
+    "notifier": {"name": "TELEGRAM · POSTS CALLS","status": "idle" if TG_TOKEN else "off", "last": None,
                  "note": ("ready · group linked" if os.getenv("TELEGRAM_GROUP_ID") else "ready") if TG_TOKEN else "no TELEGRAM_BOT_TOKEN"},
-    "risk":     {"name": "HEDGE · RISK DESK",       "status": "idle", "last": None, "note": "max stop 80 pips"},
-    "researcher": {"name": "ALPHA · STRATEGY RESEARCHER", "status": "idle", "last": None, "note": "backtesting setups nonstop"},
-    "news":     {"name": "HERALD · NEWS DESK", "status": "idle", "last": None, "note": "reads Forex Factory + gold news every 5 min"},
-    "macro":    {"name": "MACRO · INVERSE MARKETS", "status": "idle", "last": None, "note": "dollar, yields, USD/JPY, USD/CHF: momentum + key levels"},
-    "atlas":    {"name": "ATLAS · KEY LEVELS", "status": "idle", "last": None, "note": "maps day/week highs-lows, opens, round numbers, 4h + daily trend"},
-    "etf":      {"name": "FLOW · GOLD ETF FLOWS", "status": "idle", "last": None, "note": "GLD + IAU buying or selling pressure, hourly"},
-    "tide":     {"name": "TIDE · FUND POSITIONING", "status": "idle", "last": None, "note": "reads the weekly CFTC report on big funds in gold"},
-    "vault":    {"name": "VAULT · 1-YEAR VALIDATOR", "status": "idle", "last": None, "note": "checks setups over the last year"},
-    "coach":    {"name": "COACH · WEEKLY REPORT", "status": "idle", "last": None, "note": "posts results every Sunday 18:00 UK"},
-    "archive":  {"name": "LEDGER · TRADE JOURNAL",        "status": "idle", "last": None, "note": "trade journal ready"},
+    "risk":     {"name": "RISK GUARD · BLOCKS BAD TRADES",       "status": "idle", "last": None, "note": "max stop 80 pips"},
+    "researcher": {"name": "BACKTESTER · RANKS STRATEGIES", "status": "idle", "last": None, "note": "backtesting setups nonstop"},
+    "news":     {"name": "NEWS WATCH · FOREX FACTORY + HEADLINES", "status": "idle", "last": None, "note": "reads Forex Factory + gold news every 5 min"},
+    "macro":    {"name": "INVERSE WATCH · DOLLAR, YIELDS, JPY, CHF", "status": "idle", "last": None, "note": "dollar, yields, USD/JPY, USD/CHF: momentum + key levels"},
+    "atlas":    {"name": "LEVEL MAPPER · SUPPORT + RESISTANCE", "status": "idle", "last": None, "note": "maps day/week highs-lows, opens, round numbers, 4h + daily trend"},
+    "etf":      {"name": "ETF FLOWS · GLD + IAU", "status": "idle", "last": None, "note": "GLD + IAU buying or selling pressure, hourly"},
+    "tide":     {"name": "FUND TRACKER · CFTC POSITIONING", "status": "idle", "last": None, "note": "reads the weekly CFTC report on big funds in gold"},
+    "vault":    {"name": "VALIDATOR · 1-YEAR CHECK", "status": "idle", "last": None, "note": "checks setups over the last year"},
+    "coach":    {"name": "WEEKLY REPORT · SUNDAY RESULTS", "status": "idle", "last": None, "note": "posts results every Sunday 18:00 UK"},
+    "archive":  {"name": "TRADE TRACKER · RESULTS + LEARNING",        "status": "idle", "last": None, "note": "trade journal ready"},
 }
 EVENTS = deque(maxlen=60)   # task feed for the dashboard
 MAX_SL_PIPS = float(os.getenv("MAX_SL_PIPS", "80"))
