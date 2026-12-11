@@ -23,7 +23,7 @@ TG_TOKEN        = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TG_CHAT         = os.getenv("TELEGRAM_CHAT_ID", "")
 DB_PATH         = os.getenv("DB_PATH", "signals.db")
 HERE            = Path(__file__).parent
-TD_KEY          = os.getenv("TWELVEDATA_API_KEY", "")      # free key: twelvedata.com
+TD_KEY          = os.getenv("TWELVEDATA_API_KEY", "").strip().strip("\"'").replace("apikey=", "").strip()      # free key: twelvedata.com
 CHART_SYMBOL    = os.getenv("CHART_SYMBOL", "XAU/USD")
 CHART_REFRESH   = int(os.getenv("CHART_REFRESH", "120"))   # seconds; 120 keeps the free plan under its daily limit
 
