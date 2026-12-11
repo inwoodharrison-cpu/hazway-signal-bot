@@ -202,6 +202,11 @@ async def notify(sig: dict, ai: dict, sid: int):
         mark("notifier", "idle", f"would post {sig['side']} @ {sig['entry']} (add TELEGRAM_BOT_TOKEN to go live)")
         return
     posted = "not configured"
+    spot_ok = bool(TD_KEY) and not agents.LAST.get("err") and agents.LAST.get("c") is not None
+    if TG_GROUP and not spot_ok and not sig.get("tv"):
+        # Yahoo gives gold FUTURES prices, ~10 min late: levels can sit $10-30 away from members' XAUUSD charts
+        mark("notifier", "failed", f"held back {sig['side']} @ {sig['entry']}: not on real-time spot prices yet (fix the Twelve Data key)")
+        return
     if TG_GROUP:
         if (ai.get("verdict") or "").upper() in GROUP_SKIP:
             posted = f"held back (Quant said {ai.get('verdict')})"
@@ -341,6 +346,7 @@ async def webhook(req: Request):
     SEEN.append(key)
     TV.update(last_alert=now(), from_tradingview=ip in TV_IPS)
     mark("listener", "ok", f"got {sig['side']} {sig['symbol']} @ {sig['entry']}" + ("" if ip in TV_IPS else " (test)"))
+    sig["tv"] = True                                       # TradingView prices are your broker-style spot prices
     asyncio.create_task(process(sig, json.dumps(sig)))   # answer TradingView fast (3s limit)
     return {"ok": True}
 
