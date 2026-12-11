@@ -61,9 +61,9 @@ if __name__ == "__main__":
         for y in res:
             for k, (n_, r_) in res[y][name][2].items():
                 a = ses.setdefault(k, {"trades": 0, "R": 0.0}); a["trades"] += n_; a["R"] += r_
-        ses = {k: {"trades": v["trades"], "R": round(v["R"], 1), "pass": v["trades"] >= 20 and v["R"] > 0} for k, v in ses.items()}
+        ses = {k: {"trades": v["trades"], "R": round(v["R"], 1), "pass": bool(v["trades"] >= 20 and v["R"] > 0)} for k, v in ses.items()}
         vault[name] = {"sessions": ses, "years": yrs, "trades": n, "total_R": round(tot, 1), "avg_R": round(tot / n, 3) if n else None,
-                       "years_up": up, "years_active": len(act), "pass": ok}
+                       "years_up": int(up), "years_active": len(act), "pass": bool(ok)}
         print(f"{name:40s} {n:6d} trades {tot:+8.1f}R  up {up}/{len(act)} yrs  {'PASS' if ok else 'VETO'}  " +
               " ".join(f"{k}:{v['R']:+.0f}R/{v['trades']}" for k, v in ses.items()), flush=True)
     meta = {"built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
