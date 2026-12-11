@@ -128,6 +128,21 @@
 .tfs{display:inline-flex;gap:2px;margin:0 8px;border:1px solid #2c5cd6;border-radius:6px;overflow:hidden}
 .cbar .tfs button{background:transparent;border:0;border-radius:0;color:#8db8ff;font:700 10px var(--disp,monospace);padding:5px 9px;cursor:pointer}
 .cbar .tfs button.on{background:#2c5cd6;color:#fff}
+.roomp{position:absolute;top:10px;right:10px;width:min(380px,calc(100% - 20px));max-height:calc(100% - 20px);display:none;flex-direction:column;z-index:5;
+  background:rgba(4,10,32,.96);border:1px solid var(--b);border-radius:10px;box-shadow:0 0 30px rgba(61,123,255,.35)}
+.roomp.show{display:flex}
+.rp-hd{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);font:800 11px var(--disp);letter-spacing:.12em}
+.rp-hd small{color:var(--g);font-family:var(--mono)}
+.rp-hd button{background:none;border:1px solid var(--line);color:var(--b2);border-radius:4px;cursor:pointer;padding:2px 8px}
+.rp-body{overflow:auto;padding:10px 12px}
+.rp-x{background:rgba(255,209,102,.06);border:1px solid rgba(255,209,102,.25);border-radius:8px;padding:8px 10px;margin-bottom:10px;color:#dbe6ff;line-height:1.6;font-size:11px}
+.rp-ag{border:1px solid rgba(29,63,154,.6);border-radius:8px;padding:9px 10px;margin-bottom:10px}
+.rp-top{display:flex;justify-content:space-between;align-items:center;font:800 12px var(--disp);letter-spacing:.1em}
+.rp-role{color:var(--dim);font-size:10px;margin:2px 0 6px}
+.rp-now{color:#fff;background:rgba(61,123,255,.1);border-radius:6px;padding:6px 8px;line-height:1.5}
+.rp-log{font-size:10.5px;color:#c3d2f7;margin-top:4px;line-height:1.45}
+.rp-log .ok{color:var(--g)}.rp-log .failed{color:var(--r)}.rp-log .running{color:var(--cy)}.rp-log .idle{color:var(--dim)}
+body.mobile .roomp{top:auto;bottom:8px;left:8px;right:8px;width:auto;max-height:70%}
 tr.act td{background:rgba(255,209,102,.07)}
 #vRes,#vNews{overflow:auto;padding:10px}
 
@@ -206,6 +221,7 @@ body.mobile #cinfo{width:100%;font-size:9.5px}
     <div class="mapbox">
       <canvas id="map"></canvas>
       <div class="toast" id="toast"></div>
+      <div class="roomp" id="roomp"><div class="rp-hd"><span id="rpTitle"></span><button id="rpClose">✕</button></div><div class="rp-body" id="rpBody"></div></div>
       <div class="view" id="vChart">
         <div class="cbar"><button class="on" data-c="hz">HAZWAY LIVE CHART</button><button data-c="tvw">TRADINGVIEW LIVE</button>
           <span class="tfs"><button data-tf="1">1m</button><button class="on" data-tf="5">5m</button><button data-tf="15">15m</button><button data-tf="60">1h</button></span>
@@ -613,7 +629,7 @@ function onAgentChange(id,a){
   if(i>0&&a.status==="running") sendPacket(FLOW[i-1][1],room,b.col);
 }
 function apply(d){
-  liveFrom(d);
+  liveFrom(d);setTimeout(renderRoom,0);
   if(Math.random()<.35){const ids=Object.keys(d.agents).filter(k=>bots[k]&&bots[k].sayT<=0&&d.agents[k].note);
     const k=ids[Math.floor(Math.random()*ids.length)];if(k){bots[k].say=d.agents[k].note;bots[k].sayT=200}}
   for(const [id,a] of Object.entries(d.agents)){const b=bots[id];if(!b)continue;
@@ -721,7 +737,34 @@ function sessionName(){const h=+new Date().toLocaleString("en-GB",{timeZone:"Eur
 /* ═════════ UI ═════════ */
 roster.addEventListener("click",e=>{const el=e.target.closest(".crew");if(el){selected=el.dataset.id;render()}});
 cv.addEventListener("click",e=>{const r=cv.getBoundingClientRect(),x=(e.clientX-r.left-OX)/S,y=(e.clientY-r.top-OY)/S;
-  const hit=Object.values(bots).find(b=>Math.abs(b.x-x)<14&&y<b.y+6&&y>b.y-46);if(hit){selected=hit.id;render()}});
+  const hit=Object.values(bots).find(b=>Math.abs(b.x-x)<14&&y<b.y+6&&y>b.y-46);
+  if(hit){selected=hit.id;render();openRoom(null,hit.id);return}
+  const room=roomAt(x,y);if(room)openRoom(room)});
+cv.addEventListener("mousemove",e=>{const r=cv.getBoundingClientRect(),x=(e.clientX-r.left-OX)/S,y=(e.clientY-r.top-OY)/S;cv.style.cursor=roomAt(x,y)?"pointer":"default"});
+/* ═════════ ROOM INSPECTOR: what each agent is doing right now ═════════ */
+let openRoomKey=null,openAgent=null;
+rpClose.onclick=()=>{roomp.classList.remove("show");openRoomKey=openAgent=null};
+function openRoom(k,agent){openRoomKey=k;openAgent=agent||null;roomp.classList.add("show");renderRoom()}
+const ago=t=>{if(!t)return"—";const s=Math.max(0,(Date.now()-new Date(t))/1000);return s<60?Math.round(s)+"s ago":s<3600?Math.round(s/60)+" min ago":Math.round(s/3600)+"h ago"};
+function roomExtra(k){const st=state,lb=st.leaderboard||{},it=st.intel||{},nw=st.news,rc=st.record||{};
+  if(k==="flow"){const at=it.atlas;return `<div class="rp-x"><b>Gold ${LIVE.price?LIVE.price.toFixed(2):"—"}</b> · ${esc(lb.session||"")} session<br>Calling now: <b style="color:var(--gold)">${esc(((lb.by_session||{})[lb.session]||[]).join(", ")||"nothing")}</b>${at?`<br>Support ${esc(at.support?.name||"—")} ${at.support?.price||""} · Resistance ${esc(at.resistance?.name||"—")} ${at.resistance?.price||""} · 4h ${at.trend_4h} · daily ${at.trend_daily}`:""}</div>`}
+  if(k==="risk"){const d=st.agents.risk||{};return `<div class="rp-x">Gate right now: <b class="${d.status==="failed"?"failed":"ok"}">${d.status==="failed"?"BLOCKED":"CLEAR"}</b><br>Rules: stop cap 80 pips (200 on 1h) · no trading 22:00–23:00 UK · stand aside 30 min before / 15 after red-folder USD news · max 10 calls a day · one open trade per strategy and side · 2-hour pause after 3 stops in a row</div>`}
+  if(k==="lab"){const q=LIVE.quant,td=it.tide;return `<div class="rp-x">${q?`A BUY now would score <b class="ok">${q[0]}/10</b>, a SELL <b class="failed">${q[1]}/10</b>`:""}<br>Scores: trend · daily trend · session · stop size · volatility · news · macro · key levels · fund positioning${td?`<br>TIDE: <b>${esc(td.crowd)}</b> · ${esc(td.why)}`:""}</div>`}
+  if(k==="core"){const mc=it.macro;return `<div class="rp-x">HERALD: <b>${esc(nw?.bias||"—")}</b> · ${esc(nw?.why||"")}${nw?.next_high?`<br>Next red folder: <b>${esc(nw.next_high.title)}</b> in ${nw.mins_to_next} min`:""}${mc?`<br>MACRO: <b>${esc(mc.bias)}</b> · ${esc(mc.why)}<br>${(mc.markets||[]).map(m=>`${esc(m.name)} ${m.last} (${m.chg_4h_pct>0?"+":""}${m.chg_4h_pct}%) ${esc(m.level_state)}`).join(" · ")}`:""}</div>`}
+  if(k==="chart"){const rows=(lb.rows||[]).slice(0,5);return `<div class="rp-x">Tested ${(lb.rows||[]).length} of ${lb.total||48} setups · top 5 right now:<br>${rows.map((r,i)=>`${i+1}. <b>${esc(r.strategy)}</b> ${r.entry&&r.entry!=="market"?"("+esc(r.entry_label)+") ":""}${r.total_R>0?"+":""}${r.total_R}R ${r.vault?"✓":"⚠"}`).join("<br>")||"warming up…"}</div>`}
+  if(k==="journal"){return `<div class="rp-x">${rc.calls||0} calls · ${rc.open||0} open · ${rc.closed||0} closed${rc.closed?` · ${(rc.win_rate*100).toFixed(0)}% winners · ${rc.total_R>0?"+":""}${rc.total_R}R`:""}</div>`}
+  if(k==="alerts"){return `<div class="rp-x">Telegram: <b>${(st.agents.notifier||{}).status==="off"?"not connected":"linked to the group"}</b> · posts approved calls, TP/SL updates, red-folder warnings, weekly results</div>`}
+  return ""}
+function renderRoom(){if(!roomp.classList.contains("show"))return;
+  const ids=openAgent?[openAgent]:Object.keys(CREW).filter(id=>CREW[id].home===openRoomKey);
+  const R=openRoomKey?ROOMS[openRoomKey]:ROOMS[CREW[openAgent].home];
+  rpTitle.innerHTML=`<span style="color:${R.col}">◉ ${esc(R.label)}</span> <small>· live</small>`;
+  const lg=state.agent_log||{};
+  rpBody.innerHTML=roomExtra(openRoomKey||CREW[openAgent].home)+ids.map(id=>{const c=CREW[id],a=(state.agents||{})[id]||{},log=lg[id]||[];
+    return `<div class="rp-ag"><div class="rp-top"><b style="color:${c.col}">${c.nick}</b><span class="badge ${esc(a.status||"idle")}">${esc((a.status||"idle").toUpperCase())}</span></div>
+      <div class="rp-role">${esc(c.role)}</div>
+      <div class="rp-now"><span class="k">RIGHT NOW · ${ago(a.last)}</span><br>${esc(a.note||"waiting…")}</div>
+      ${log.length?`<div class="k" style="margin-top:6px">RECENT ACTIONS</div>${log.slice(0,8).map(l=>`<div class="rp-log"><span class="${esc(l.status)}">●</span> <span class="k">${tm(l.t)}${l.n>1?" ×"+l.n:""}</span> ${esc(l.note)}</div>`).join("")}`:""}</div>`}).join("")}
 document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{document.querySelectorAll(".seg button").forEach(x=>x.classList.remove("on"));b.classList.add("on");filter=b.dataset.f;render()});
 let tvMade=false;
 document.querySelectorAll(".nav button").forEach(b=>b.onclick=()=>{

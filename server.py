@@ -54,8 +54,15 @@ TV_IP_ONLY = os.getenv("TV_IP_ONLY", "0") == "1"
 SEEN = deque(maxlen=200)   # duplicate guard
 TV = {"last_alert": None, "from_tradingview": None}
 
+AGENT_LOG = {}   # per agent: its last 15 distinct actions, including routine ones
+
 def mark(agent, status, note, feed=True):
     AGENTS[agent].update(status=status, note=note[:160], last=now())
+    log = AGENT_LOG.setdefault(agent, deque(maxlen=15))
+    if log and log[0]["note"] == note[:220]:
+        log[0].update(t=now(), status=status, n=log[0].get("n", 1) + 1)   # same action again: just bump the time
+    else:
+        log.appendleft({"t": now(), "status": status, "note": note[:220], "n": 1})
     if feed:
         EVENTS.appendleft({"t": now(), "agent": agent, "status": status, "note": note[:160]})
 
@@ -389,7 +396,7 @@ def research_rows(n=30):
 def state():
     sigs = recent(30)
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "intel": agents.INTEL or None,
+    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()},
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
                       "sells": sum(s["side"] == "SELL" for s in sigs),
