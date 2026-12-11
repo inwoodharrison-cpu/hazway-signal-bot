@@ -387,7 +387,10 @@ async def chart():
         return CHART_CACHE["data"]
     try:
         import strategies as SG
-        candles = await agents.live_candles(sys.modules[__name__])   # Twelve Data if a key is set, else free Yahoo data
+        if TD_KEY:
+            candles = await fetch_candles()
+        else:   # free Yahoo feed, including the candle that is still forming
+            candles = agents.to_candles(await asyncio.to_thread(agents._yf, "5d", "5m"))
         lb = _leaderboard() or {}; strat = lb.get("active")
         if strat in SG.LINEUP:
             sigs = [x for x in SG.signals(strat, candles)]

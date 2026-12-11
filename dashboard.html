@@ -590,7 +590,7 @@ document.querySelectorAll(".nav button").forEach(b=>b.onclick=()=>{
 });
 /* ═════════ HAZWAY CHART (same logic as the Pine indicator) ═════════ */
 let hzChart=null,hzCandles,hzLines=[],hzSigLines=[],chartTimer=null,cmode="hz";
-function openChart(){ if(cmode==="hz"){ if(!hzChart) makeChart(); loadChart(); clearInterval(chartTimer); chartTimer=setInterval(loadChart,60000);} }
+function openChart(){ if(cmode==="hz"){ if(!hzChart) makeChart(); loadChart(); clearInterval(chartTimer); chartTimer=setInterval(loadChart,20000);} }
 function makeChart(){
   const el=document.getElementById("hz");
   hzChart=LightweightCharts.createChart(el,{autoSize:true,
