@@ -31,12 +31,12 @@ app = FastAPI(title="Hazway SDP Bot")
 # ── agent status board (what the dashboard shows) ─────────────
 AGENTS = {
     "listener": {"name": "SNIPER · ENTRY SCOUT", "status": "idle", "last": None, "note": "waiting for TradingView"},
-    "analyst":  {"name": "QUANT · CLAUDE ANALYST",   "status": "idle" if ANTHROPIC_KEY else "off", "last": None,
-                 "note": "ready" if ANTHROPIC_KEY else "no ANTHROPIC_API_KEY"},
+    "analyst":  {"name": "QUANT · SIGNAL SCORER",   "status": "idle", "last": None,
+                 "note": "scores setups 0-10" + (" + Claude review" if ANTHROPIC_KEY else " (Claude review off)")},
     "notifier": {"name": "TICKER · ALERT DISPATCH","status": "idle" if TG_TOKEN else "off", "last": None,
                  "note": ("ready · group linked" if os.getenv("TELEGRAM_GROUP_ID") else "ready") if TG_TOKEN else "no TELEGRAM_BOT_TOKEN"},
     "risk":     {"name": "HEDGE · RISK DESK",       "status": "idle", "last": None, "note": "max stop 80 pips"},
-    "researcher": {"name": "ALPHA · STRATEGY RESEARCHER", "status": "idle", "last": None, "note": "waiting for tonight's research"},
+    "researcher": {"name": "ALPHA · STRATEGY RESEARCHER", "status": "idle", "last": None, "note": "re-tunes SDP nightly at 22:30 UTC"},
     "archive":  {"name": "LEDGER · TRADE JOURNAL",        "status": "idle", "last": None, "note": "trade journal ready"},
 }
 EVENTS = deque(maxlen=60)   # task feed for the dashboard
@@ -47,9 +47,10 @@ TV_IP_ONLY = os.getenv("TV_IP_ONLY", "0") == "1"
 SEEN = deque(maxlen=200)   # duplicate guard
 TV = {"last_alert": None, "from_tradingview": None}
 
-def mark(agent, status, note):
-    AGENTS[agent].update(status=status, note=note[:140], last=now())
-    EVENTS.appendleft({"t": now(), "agent": agent, "status": status, "note": note[:140]})
+def mark(agent, status, note, feed=True):
+    AGENTS[agent].update(status=status, note=note[:160], last=now())
+    if feed:
+        EVENTS.appendleft({"t": now(), "agent": agent, "status": status, "note": note[:160]})
 
 def now():
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
@@ -173,6 +174,7 @@ def admin_msg(sig, ai, posted):
 
 async def notify(sig: dict, ai: dict, sid: int):
     if not TG_TOKEN:
+        mark("notifier", "idle", f"would post {sig['side']} @ {sig['entry']} (add TELEGRAM_BOT_TOKEN to go live)")
         return
     posted = "not configured"
     if TG_GROUP:
@@ -197,14 +199,23 @@ async def notify(sig: dict, ai: dict, sid: int):
             mark("notifier", "failed", f"private alert failed: {e}")
 
 # ── pipeline ──────────────────────────────────────────────────
-async def process(sig: dict, raw: str):
+async def process(sig: dict, raw: str, quant=None):
     history = recent(5)
     mark("risk", "running", f"checking stop {sig['risk_pips']}p")
     if float(sig["risk_pips"]) > MAX_SL_PIPS:
         mark("risk", "failed", f"blocked: stop {sig['risk_pips']}p > {MAX_SL_PIPS:g}p cap")
         return
     mark("risk", "ok", f"stop {sig['risk_pips']}p within {MAX_SL_PIPS:g}p cap")
-    ai = await analyse(sig, history)
+    if quant:
+        sc, parts = quant
+        ai = {"score": sc, "verdict": "TAKE" if sc >= 7 else "CAUTION",
+              "review": "QUANT: " + ", ".join(f"{k} {v}/2" for k, v in parts.items())}
+        if ANTHROPIC_KEY:
+            c = await analyse(sig, history)
+            if c.get("review"):
+                ai["review"] += "\nClaude: " + str(c["review"])
+    else:
+        ai = await analyse(sig, history)
     with db() as con:
         cur = con.execute("""INSERT INTO signals(received,symbol,tf,side,entry,sl,tp1,tp2,risk_pips,setup,score,verdict,review,raw,status)
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'OPEN')""",
@@ -268,7 +279,8 @@ async def tracker_loop():
 
 @app.on_event("startup")
 async def _start():
-    asyncio.create_task(tracker_loop())
+    import sys, agents
+    asyncio.create_task(agents.run(sys.modules[__name__]))
 
 def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")
@@ -308,8 +320,11 @@ async def research(req: Request):
         r = json.loads((await req.body()).decode())
     except json.JSONDecodeError:
         raise HTTPException(400, "bad json")
-    if r.pop("secret", None) != SECRET:
-        raise HTTPException(401, "bad secret")
+    key = os.getenv("RESEARCH_KEY", "")
+    if not key:
+        raise HTTPException(403, "research inbox closed: set RESEARCH_KEY")
+    if r.pop("key", None) != key:
+        raise HTTPException(401, "bad key")
     mark("researcher", "running", f"testing {str(r.get('strategy', ''))[:60]}")
     f = lambda k: r.get(k)
     with db() as con:
