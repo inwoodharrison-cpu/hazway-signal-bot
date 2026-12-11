@@ -130,6 +130,41 @@
 .cbar .tfs button.on{background:#2c5cd6;color:#fff}
 tr.act td{background:rgba(255,209,102,.07)}
 #vRes,#vNews{overflow:auto;padding:10px}
+
+/* ── view modes ── */
+.modebtn{cursor:pointer;color:#fff;border-color:var(--b)} .modebtn:hover{background:rgba(61,123,255,.2)}
+body.desktop{overflow:auto}
+body.desktop .grid{grid-template-columns:268px 1fr 300px!important;min-width:1150px;overflow:visible}
+body.desktop header .hide-s{display:inline-block!important}
+body.mobile{overflow:auto;height:auto;min-height:100%}
+body.mobile header{flex-wrap:wrap;gap:6px;padding:8px 10px;position:sticky;top:0;z-index:20}
+body.mobile header .chip{font-size:9px;padding:3px 7px}
+body.mobile header .hide-s,body.mobile #tvlink,body.mobile #clock,body.mobile header .chip.gold:not(#hStrat){display:none}
+body.mobile .logo{font-size:18px}
+body.mobile .spacer{display:none}
+body.mobile .grid{display:flex;flex-direction:column;overflow:visible;padding:8px;gap:8px}
+body.mobile .mapwrap{order:-1;height:64vh;min-height:420px}
+body.mobile .col{display:contents}
+body.mobile .roster{order:1;flex:none;max-height:none}
+body.mobile #roster{display:flex;overflow-x:auto;scroll-snap-type:x mandatory}
+body.mobile .crew{min-width:230px;scroll-snap-align:start;border-bottom:0;border-right:1px solid rgba(29,63,154,.45)}
+body.mobile .col>.frame:not(.roster){order:2}
+body.mobile .col:last-child>.frame{order:3;height:50vh}
+body.mobile .stats{grid-template-columns:repeat(4,1fr)}
+body.mobile .stat b{font-size:18px}
+body.mobile .seg{display:none}
+body.mobile footer{position:sticky;bottom:0;z-index:20;padding:6px 8px calc(6px + env(safe-area-inset-bottom));background:rgba(3,8,26,.95);border-top:1px solid var(--line)}
+body.mobile .nav{flex:1}
+body.mobile .nav button{flex:1;padding:12px 4px;font-size:9px;letter-spacing:.06em}
+body.mobile .sim{display:none}
+body.mobile .view{padding-bottom:20px}
+body.mobile .view table{display:block;overflow-x:auto;white-space:nowrap}
+body.mobile .view td[style*="white-space:normal"]{white-space:normal;min-width:220px}
+body.mobile .champ .cn{font-size:15px}
+body.mobile .sesgrid{grid-template-columns:repeat(2,1fr)}
+body.mobile .cbar{gap:4px}
+body.mobile .cbar button{padding:6px 8px;font-size:9px}
+body.mobile #cinfo{width:100%;font-size:9.5px}
 </style>
 </head>
 <body>
@@ -145,6 +180,7 @@ tr.act td{background:rgba(255,209,102,.07)}
   <span class="chip hide-s">SIGNALS <b id="hTotal">0</b></span>
   <span class="chip" id="clock">—</span>
   <span class="chip live" id="live">LIVE</span>
+  <span class="chip modebtn" id="modeBtn" title="Switch between desktop and mobile layout">📱 MOBILE</span>
 </header>
 
 <div class="grid">
@@ -730,6 +766,13 @@ setInterval(()=>{clock.textContent=new Date().toLocaleTimeString([], {timeZone:"
   const [n,c]=sessionName();session.innerHTML=`SESSION <b style="color:${c}">${n}</b>`},1000);
 async function poll(){try{const r=await fetch("/api/state");apply(await r.json());live.textContent="LIVE";live.style.color=""}
   catch(e){live.textContent="OFFLINE";live.style.color="var(--r)"}}
+function setMode(m,save){document.body.classList.remove("mobile","desktop");document.body.classList.add(m);
+  modeBtn.textContent=m==="mobile"?"🖥 DESKTOP":"📱 MOBILE";
+  if(save){try{localStorage.setItem("hazMode",m)}catch(e){}}
+  setTimeout(()=>{resize();if(typeof hzChart!=="undefined"&&hzChart){const el=document.getElementById("hz");hzChart.resize(el.clientWidth,el.clientHeight)}},60)}
+let savedMode=null;try{savedMode=localStorage.getItem("hazMode")}catch(e){}
+setMode(savedMode||(innerWidth<820?"mobile":"desktop"),false);
+modeBtn.onclick=()=>setMode(document.body.classList.contains("mobile")?"desktop":"mobile",true);
 resize();requestAnimationFrame(loop);poll();setInterval(poll,3000);
 </script>
 </body>
