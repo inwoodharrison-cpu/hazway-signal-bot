@@ -256,6 +256,10 @@ async def alpha_loop(S):
     c1, cut1 = None, None
     names = list(SG.LINEUP)
     while True:
+        is_open, why = market_status()
+        if not is_open:   # gold closed: no new prices, so nothing new to test
+            S.mark("researcher", "idle", why + " · results kept, resumes at the open", feed=False)
+            await asyncio.sleep(300); continue
         try:
             if c is None or time.time() - data_at > 3600:
                 S.mark("researcher", "running", "refreshing 60 days of 5-minute gold data")
@@ -325,6 +329,8 @@ def vault_ok(name, session=None):
 async def vault_loop(S):
     await asyncio.sleep(30)
     while True:
+        if not market_status()[0]:
+            S.mark("vault", "idle", market_status()[1], feed=False); await asyncio.sleep(300); continue
         try:
             st = get_settings(S)
             rows = ((st.get("leaderboard") or {}).get("rows") or [])
@@ -407,7 +413,11 @@ async def intel_loop(S):
     await asyncio.sleep(15)
     last = {"macro": 0, "atlas": 0, "tide": 0, "etf": 0}
     while True:
-        open_, _ = market_status(); every = 300 if open_ else 1800
+        open_, why = market_status(); every = 300
+        if not open_:   # gold closed: inverse markets, levels, ETF flows and positioning wait for the open
+            for k in ("macro", "atlas", "etf", "tide"):
+                S.mark(k, "idle", why + " · last reading kept", feed=False)
+            await asyncio.sleep(300); continue
         for key, fn, agent, gap in (("macro", intel.macro_scan, "macro", every), ("tide", intel.tide_scan, "tide", 6 * 3600),
                                     ("etf", intel.etf_scan, "etf", 3600)):
             if time.time() - last[key] < gap: continue
