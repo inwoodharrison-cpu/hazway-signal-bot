@@ -171,6 +171,7 @@ body{background:#04050a}
 <script>
 const A={ // desk zones, colours and roles
   listener:["SCANNER","#22d3ee","Finds setups every minute","STRATEGY"], researcher:["BACKTESTER","#e8b931","Tests 48 setups × 7 entries nonstop","STRATEGY"],
+  optimizer:["OPTIMIZER","#fde047","vectorbt: thousands of combos/hour","STRATEGY"],
   vault:["VALIDATOR","#d6b56d","Checks picks over the last year","STRATEGY"], copy:["COPY SCOUT","#f472b6","Follows proven traders","INTELLIGENCE"],
   structure:["STRUCTURE","#38bdf8","H4 · H1 · M15 · M5 structure","INTELLIGENCE"],
   liquidity:["LIQUIDITY","#f59e0b","Equal highs/lows, session levels, sweeps","INTELLIGENCE"],
@@ -230,6 +231,7 @@ function metric(k,s){const a=s.agents[k]||{},n=a.note||"",lb=s.leaderboard||{},i
   case"smc":{const m=it.smc||{};return `<h5>Live order blocks & fair value gaps (unfilled)</h5><div style="margin-bottom:10px;color:#8b919c">${esc(m.why||"")}</div>`+
     T(["ZONE","FROM","TO","DIRECTION"],(m.zones||[]).map(z=>[esc(z.type),z.bot,z.top,`<span class="${z.dir==="BULL"?"buy":"sell"}">${z.dir}</span>`]))}
   case"coach":return["SUN","18:00 UK"];
+    case"optimizer":{const x=m(/tested ([\d,]+) combos/);return[x?x[1]:"—","COMBOS / RUN"]}
     case"structure":return[(it.structure||{}).bias||"—",`${(it.structure||{}).aligned||0}/4 ALIGNED`];
     case"liquidity":return[(it.liquidity||{}).bias||"—","SWEEP BIAS"];
     case"smc":return[`${((it.smc||{}).zones||[]).length}`,"LIVE ZONES"]}return["—",""]}
@@ -258,7 +260,7 @@ function backSil(c){return `<svg class="back" viewBox="0 0 92 70"><defs><radialG
   <path d="M6 70 C8 50 24 42 46 42 C68 42 84 50 86 70Z" fill="#07080b"/><path d="M6 70 C8 50 24 42 46 42 C68 42 84 50 86 70Z" fill="url(#rim${c.slice(1)})" opacity=".5"/>
   <ellipse cx="46" cy="28" rx="15" ry="17" fill="#08090c"/><path d="M31 26 Q46 4 61 26" fill="none" stroke="${c}" stroke-opacity=".7" stroke-width="1.6"/>
   <path d="M30 30 Q29 22 33 16" stroke="${c}" stroke-opacity=".5" stroke-width="2" fill="none"/><path d="M62 30 Q63 22 59 16" stroke="${c}" stroke-opacity=".5" stroke-width="2" fill="none"/></svg>`}
-const ROWS=[["MARKET INTELLIGENCE",["news","macro","etf","tide","copy"],"back"],["PRICE ACTION",["structure","liquidity","smc","atlas"],"back"],["STRATEGY  ·  DECISION",["researcher","vault","listener","risk","analyst"],"mid"],["EXECUTION",["notifier","manager","archive","coach"],"front"]];
+const ROWS=[["MARKET INTELLIGENCE",["news","macro","etf","tide","copy"],"back"],["PRICE ACTION",["structure","liquidity","smc","atlas"],"back"],["STRATEGY  ·  DECISION",["optimizer","researcher","vault","listener","risk","analyst"],"mid"],["EXECUTION",["notifier","manager","archive","coach"],"front"]];
 function renderFloor(s){floor.innerHTML=ROWS.map(([cap,ids,cls])=>`<div class="zonecap">${cap}</div><div class="row ${cls}">${ids.filter(k=>s.agents[k]).map(k=>{
    const v=A[k],a=s.agents[k],[mv,ml]=metric(k,s);
    return `<div class="ws desk${hot[k]>Date.now()?" hot":""}" style="--c:${v[1]}" data-k="${k}">

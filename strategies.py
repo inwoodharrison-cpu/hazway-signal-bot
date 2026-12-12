@@ -248,3 +248,21 @@ def describe(name):
     for k, v in DESC.items():
         if name.startswith(k): return v
     return ""
+
+
+# ── tuned variants found by the OPTIMIZER (vectorbt) and handed to the Backtester ──
+FAMILY = {"ema": (ema_pullback, lambda p: {"fast": p[0], "slow": p[1]}, "EMA pullback"),
+          "donchian": (donchian, lambda p: {"n": p[0]}, "Donchian breakout"),
+          "rsi2": (rsi2, lambda p: {"lo": p[0], "hi": p[1]}, "RSI(2) reversion"),
+          "macd": (macd_trend, lambda p: {"fast": p[0], "slow": p[1]}, "MACD trend"),
+          "bb": (bb_squeeze, lambda p: {"n": p[0]}, "Bollinger squeeze")}
+
+def register_tuned(items):
+    """items: [(family, params, tf)] -> adds '<Family> <tf> (<params>) ⚡' to LINEUP; returns the names."""
+    names = []
+    for fam, params, tf in items:
+        if fam not in FAMILY: continue
+        fn, kw, label = FAMILY[fam]
+        name = f"{label} {TF[tf]} ({'/'.join(str(x) for x in params)}) ⚡"
+        LINEUP[name] = (fn, kw(list(params)), tf); names.append(name)
+    return names

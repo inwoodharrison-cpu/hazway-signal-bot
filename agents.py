@@ -264,6 +264,8 @@ async def alpha_loop(S):
     await asyncio.sleep(20)
     c, cut, data_at, i = None, None, 0, 0
     c1, cut1 = None, None
+    try: SG.register_tuned([(f, p, tf) for f, p, tf in (get_settings(S).get("tuned") or [])])
+    except Exception: pass
     names = list(SG.LINEUP)
     while True:
         is_open, why = market_status()
@@ -275,6 +277,19 @@ async def alpha_loop(S):
                 S.mark("researcher", "running", "refreshing 60 days of 5-minute gold data")
                 c = to_candles(await asyncio.to_thread(_yf, "60d", "5m"))
                 cut = c[int(len(c) * 2 / 3)]["time"]; data_at = time.time()
+                # OPTIMIZER: vectorbt scouts thousands of combos, best ones join the Backtester's line-up
+                try:
+                    import sweep
+                    S.mark("optimizer", "running", "vectorbt: sweeping thousands of parameter combos…")
+                    best, tried, sec = await asyncio.to_thread(sweep.run, c)
+                    tuned = [(f, list(p), tf) for f, p, tf, *_ in best]
+                    set_setting(S, "tuned", tuned)
+                    new_names = SG.register_tuned(tuned)
+                    names = list(dict.fromkeys(new_names + [n for n in SG.LINEUP if "⚡" not in n]))
+                    i = 0
+                    S.mark("optimizer", "ok", f"tested {tried:,} combos in {sec}s · handed {len(new_names)} to the Backtester: " + ", ".join(new_names[:3]))
+                except Exception as e:
+                    S.mark("optimizer", "failed", f"optimizer error: {str(e)[:100]}")
                 try:
                     c1 = await asyncio.to_thread(yf_1m_month); cut1 = c1[int(len(c1) * 2 / 3)]["time"]
                 except Exception:

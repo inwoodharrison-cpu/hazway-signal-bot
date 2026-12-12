@@ -42,6 +42,7 @@ AGENTS = {
     "macro":    {"name": "INVERSE WATCH · DOLLAR, YIELDS, JPY, CHF", "status": "idle", "last": None, "note": "dollar, yields, USD/JPY, USD/CHF: momentum + key levels"},
     "atlas":    {"name": "LEVEL MAPPER · SUPPORT + RESISTANCE", "status": "idle", "last": None, "note": "maps day/week highs-lows, opens, round numbers, 4h + daily trend"},
     "etf":      {"name": "ETF FLOWS · GLD + IAU", "status": "idle", "last": None, "note": "GLD + IAU buying or selling pressure, hourly"},
+    "optimizer":{"name": "OPTIMIZER · VECTORBT SWEEPS", "status": "idle", "last": None, "note": "tests thousands of parameter combos hourly"},
     "structure":{"name": "STRUCTURE · H4 / H1 / M15 / M5", "status": "idle", "last": None, "note": "market structure, BOS and CHoCH on four timeframes"},
     "liquidity":{"name": "LIQUIDITY · POOLS + SWEEPS", "status": "idle", "last": None, "note": "equal highs/lows, session highs/lows, sweeps"},
     "smc":      {"name": "SMC · ORDER BLOCKS + FVGs", "status": "idle", "last": None, "note": "unfilled fair value gaps and order blocks, M15 + H1"},
