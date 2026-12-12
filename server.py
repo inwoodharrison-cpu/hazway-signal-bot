@@ -173,6 +173,21 @@ async def tg_send(chat, text, reply_to=None):
 def fmt(x):
     return f"{float(x):.2f}"
 
+FX = {"at": 0, "v": 1.27}
+
+def gbpusd():
+    """GBP/USD, refreshed hourly from Yahoo; falls back to the last known rate."""
+    if _time.time() - FX["at"] > 3600:
+        FX["at"] = _time.time()
+        try:
+            import yfinance as yf
+            x = yf.download("GBPUSD=X", period="5d", interval="1d", progress=False, auto_adjust=False)
+            x.columns = [c[0] if isinstance(c, tuple) else c for c in x.columns]
+            FX["v"] = float(x.Close.dropna().iloc[-1])
+        except Exception:
+            pass
+    return FX["v"]
+
 def group_msg(sig, ai):
     buy = sig["side"] == "BUY"
     head = "🟢 <b>BUY GOLD NOW</b>" if buy else "🔴 <b>SELL GOLD NOW</b>"
@@ -192,8 +207,9 @@ def group_msg(sig, ai):
     if w.get("mc"): lines.append(f"• {w['mc']}")
     dist = abs(float(sig["entry"]) - float(sig["sl"]))
     if dist > 0:   # position size for 1% risk (1 lot = 100 oz)
-        lot = lambda bal: max(0.01, round(bal * 0.01 / (dist * 100), 2))
-        lines += ["", f"📐 <b>Size for 1% risk:</b> $1k → {lot(1000)} lots · $5k → {lot(5000)} · $10k → {lot(10000)} · $25k → {lot(25000)}"]
+        fx = gbpusd()   # accounts in pounds; gold moves are in dollars (1 lot = 100 oz = $100 per $1 move)
+        lot = lambda bal: max(0.01, round(bal * 0.01 * fx / (dist * 100), 2))
+        lines += ["", f"📐 <b>Size for 1% risk:</b> £1k → {lot(1000)} lots · £5k → {lot(5000)} · £10k → {lot(10000)} · £25k → {lot(25000)}"]
     if w.get("against"):
         lines += ["", "⚠️ <b>Watch out:</b>"] + [f"• {x}" for x in w["against"][:2]]
     if GROUP_SHOW_AI and ai.get("score"):
