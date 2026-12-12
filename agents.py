@@ -783,7 +783,7 @@ async def telegram_loop(S):
         if not S.TG_TOKEN:
             await asyncio.sleep(60); continue
         try:
-            async with httpx.AsyncClient(timeout=40) as cl:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(45, connect=15)) as cl:
                 r = (await cl.get(f"{S.TG_API}/bot{S.TG_TOKEN}/getUpdates", params={"timeout": 25, **({"offset": offset} if offset else {}),
                      "allowed_updates": json.dumps(["message"])})).json()
             for u in r.get("result", []):
@@ -823,8 +823,10 @@ async def telegram_loop(S):
                                         f"The £10,000 paper account is at £{pa['balance']:,.0f} ({pa['pct']:+.1f}%), {pa['week']:+,.0f} this week.", reply_to=mid)
                 elif cmd in ("/start", "/help"):
                     await S.tg_send(chat, "Send /lot and your account size in £ (like /lot 5000) for your lot size on the current trade, or /stats to see how we're doing.", reply_to=mid)
+        except httpx.TimeoutException:
+            continue                                   # normal for long-polling: just ask again
         except Exception as e:
-            S.mark("notifier", "failed", f"telegram updates error: {str(e)[:80]}", feed=False)
+            S.mark("notifier", "failed", f"telegram updates error: {type(e).__name__} {str(e)[:80]}", feed=False)
             await asyncio.sleep(10)
 
 # ── THE COUNCIL: votes, Head Trader, Regime Detector, trade reviews ──
