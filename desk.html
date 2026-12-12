@@ -34,11 +34,11 @@
 .pt{display:flex;gap:8px;align-items:center;padding:6px 9px;border-bottom:1px solid var(--l);font:800 8.5px var(--ui);letter-spacing:.14em}
 .pt:before{content:"";width:5px;height:5px;border-radius:50%;background:var(--gold);box-shadow:0 0 6px var(--gold)}
 .pt span{font-weight:500;color:var(--dd);letter-spacing:.08em}.pt .r{margin-left:auto;color:var(--d);font-family:var(--mono);letter-spacing:0;font-weight:500}
-.react{display:grid;grid-template-columns:200px 1fr 210px;height:470px}
+.react{display:grid;grid-template-columns:200px 1fr 210px;height:540px}
 .bank .tile{margin:6px;border:1px solid var(--l2);background:#060812;padding:5px 7px;height:63px;position:relative}
 .tile .k{display:flex;justify-content:space-between;font:700 8px var(--ui);letter-spacing:.12em;color:var(--d)}.tile .k b{font:600 9px var(--mono);letter-spacing:0}
 .tile svg{position:absolute;left:6px;right:6px;bottom:5px;width:calc(100% - 12px);height:34px}
-.core{position:relative;overflow:hidden}
+.core{position:relative;overflow:hidden;background:radial-gradient(circle at 50% 55%,rgba(40,60,120,.18),transparent 65%)}
 #rx{position:absolute;inset:0;width:100%;height:100%}
 .ovl{position:absolute;left:10px;top:8px;right:10px;display:flex;justify-content:space-between;pointer-events:none}
 .ovl .px{font:700 16px var(--mono)}.ovl small{display:block;font:500 8px var(--mono);color:var(--dd)}
@@ -72,7 +72,7 @@ body.mobile .hdr{flex-wrap:wrap;gap:8px}body.mobile .hdr>span.dim{display:none}b
 body.mobile .hs div:not(.keep){display:none}body.mobile .clock{font-size:16px}
 body.mobile .strip{flex-wrap:wrap;gap:6px 12px;white-space:normal}
 body.mobile .tabs{display:flex;overflow-x:auto}.mobile .tab{min-width:150px}
-body.mobile .react{grid-template-columns:1fr;height:auto}body.mobile .core{height:340px;order:-1}
+body.mobile .react{grid-template-columns:1fr;height:auto}body.mobile .core{height:auto;aspect-ratio:1/1.12;max-height:500px;order:-1}
 body.mobile .bank{display:flex;overflow-x:auto}body.mobile .bank .tile{min-width:150px}
 body.mobile .ctl{display:grid;grid-template-columns:1fr}
 body.mobile .row2,body.mobile .row3{grid-template-columns:1fr;height:auto}
@@ -121,6 +121,8 @@ body.mobile .pipe{display:flex;overflow-x:auto}body.mobile .pipe div{min-width:1
 .rbar .tfb{display:flex;gap:2px}.rbar button.on{border-color:#f6c343;color:#f6c343;background:rgba(246,195,67,.08)}
 .rbar .rp{border-color:#22e39b;color:#22e39b}.rbar select{color:#e8ecf6;background:#0b0e18}
 .ag .c .t>span:first-child{min-width:0;overflow:hidden}.ag .c .t .nmw{white-space:nowrap}.ag .c .t .rl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.rlg{position:absolute;left:10px;bottom:8px;font:600 8px var(--mono);color:var(--d);display:flex;align-items:center;gap:5px;flex-wrap:wrap;pointer-events:none;right:10px}.rlg i{width:9px;height:9px;border-radius:50%;border:2px solid;display:inline-block;margin-left:4px}
+body.mobile .pt{flex-wrap:wrap}body.mobile .pt .r{margin-left:0;width:100%}
 </style>
 </head>
 <body>
@@ -143,12 +145,12 @@ body.mobile .pipe{display:flex;overflow-x:auto}body.mobile .pipe div{min-width:1
 <div class="pipe" id="pipe"></div><div class="ag" id="agGrid"></div>
 <div class="lgd">WORKING = doing it this second · DONE = finished its last job · WAITING = nothing to do yet · PAUSED = market closed · PROBLEM = something broke · times are UK · tap a card for its full log</div></div>
 
-<div class="pn"><div class="pt">THE REACTOR <span>EIGHTEEN AGENTS ORBIT ONE CORE · EVERY CALL PASSES THROUGH IT</span><span class="r" id="stage">—</span></div>
+<div class="pn"><div class="pt">THE REACTOR <span>EVERY AGENT, LIVE · INNER RING IS HOW A CALL IS MADE · TAP ANY AGENT</span><span class="r" id="stage">—</span></div>
  <div class="react">
   <div class="bank" id="bank"></div>
   <div class="core"><canvas id="rx"></canvas>
     <div class="ovl"><div><div class="px gd" id="cPx">—</div><small>XAUUSD · SPOT</small></div><div style="text-align:right"><div class="px" id="cScore">—</div><small>SCORER · BUY / SELL</small></div></div>
-    <div class="ticket" id="ticket"></div></div>
+    <div class="ticket" id="ticket"></div><div class="rlg"><b style="color:#e8ecf6;width:100%">INNER RING: HOW A CALL IS MADE, STEPS 1→7 · MIDDLE: MARKET READERS · OUTER: RESEARCH + SYSTEM</b><i style="border-color:#38d9ff;border-style:solid;border-right-color:transparent"></i>working <i style="border-color:#22e39b"></i>done (shrinks as it ages) <i style="border-color:#ffb020;border-style:dashed"></i>paused <i style="border-color:#ff4d6d"></i>problem</div></div>
   <div class="ctl" id="ctl"></div>
  </div>
 </div>
@@ -193,7 +195,7 @@ const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&g
 const hm=t=>new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",second:"2-digit",timeZone:"Europe/London"});
 let S={},prevNote={},flare={},history=[],openK=null,candles=[],R_OF={TP2:2.5,BE:1,SL:-1};
 /* ── layout mode: desktop / mobile, remembered per device ── */
-function setMode(m,save){document.body.classList.remove("mobile","desktop");document.body.classList.add(m);modeB.textContent=m==="mobile"?"🖥 DESKTOP":"📱 MOBILE";
+function setMode(m,save){const vp=document.querySelector('meta[name=viewport]');if(vp)vp.content=(m==="desktop"&&screen.width<1200)?"width=1240":"width=device-width, initial-scale=1";document.body.classList.remove("mobile","desktop");document.body.classList.add(m);modeB.textContent=m==="mobile"?"🖥 DESKTOP":"📱 MOBILE";
   if(save){try{localStorage.setItem("hazDeskMode",m)}catch(e){}}setTimeout(()=>{rsz();drawEq();drawPr();drawSp()},80)}
 let _m=null;try{_m=localStorage.getItem("hazDeskMode")}catch(e){}
 modeB.onclick=()=>setMode(document.body.classList.contains("mobile")?"desktop":"mobile",true);
@@ -210,33 +212,77 @@ function capsule(x,y,c,s,label,act,k){g.save();g.translate(x,y);
   g.fillStyle="rgba(6,8,16,.78)";g.beginPath();g.arc(0,0,s*.78,0,7);g.fill();g.font=`${Math.round(s*1.05)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;g.textAlign="center";g.textBaseline="middle";g.fillText(IC[k]||"•",0,s*.06);g.textBaseline="alphabetic";g.textAlign="left";  // its own icon
   g.restore();
   if(label){g.font="700 9px Inter";g.textAlign="center";g.fillStyle="rgba(4,5,11,.8)";const w=g.measureText(label).width+10;g.fillRect(x-w/2,y+s+5,w,13);g.strokeStyle=c;g.globalAlpha=.6;g.strokeRect(x-w/2,y+s+5,w,13);g.globalAlpha=1;g.fillStyle=c;g.fillText(label,x,y+s+15);g.textAlign="left"}}
+/* REACTOR v2: three live rings. Inner = how a call is made (1→7), middle = market readers, outer = research + system.
+   Each node's ring shows its real status; particles show real data flowing to the council and down the pipeline. */
+const RINGS=[["listener","analyst","risk","regime","head","notifier","manager"],
+  ["news","macro","etf","tide","atlas","structure","liquidity","smc","copy"],
+  ["researcher","optimizer","vault","archive","coach","health","doctor"]];
+ids.forEach(k=>{if(!RINGS.flat().includes(k))RINGS[2].push(k)});
+const RLAB=["CALL PIPELINE","MARKET READERS","RESEARCH · SYSTEM"],STC={running:"#38d9ff",ok:"#22e39b",idle:"#5b6478",failed:"#ff4d6d",off:"#3a4050",paused:"#ffb020"};
+const parts=[];let lastFl={};
+new ResizeObserver(()=>{rsz()}).observe(rx);
+function node(x,y,k,s,t,st,lab,ox,oy){const c=A[k][1],sc=STC[st]||STC.idle,act=flare[k]>t||st==="running";
+  g.save();g.translate(x,y);
+  if(act){g.shadowColor=c;g.shadowBlur=22}
+  g.fillStyle="#070a14";g.beginPath();g.arc(0,0,s,0,7);g.fill();g.shadowBlur=0;
+  g.lineWidth=1.2;g.strokeStyle=c;g.globalAlpha=.55;g.stroke();g.globalAlpha=1;
+  // status ring: spinning when working, freshness arc when done, dashed when paused, pulsing when broken
+  const a=S.agents&&S.agents[k],age=a&&a.last?(Date.now()-new Date(a.last))/60000:99;g.lineWidth=2.4;g.strokeStyle=sc;g.lineCap="round";
+  if(st==="running"){g.beginPath();g.arc(0,0,s+3.5,t/180,t/180+4.2);g.stroke()}
+  else if(st==="ok"){g.beginPath();g.arc(0,0,s+3.5,-1.571,-1.571+6.283*Math.max(.12,1-age/30));g.stroke()}
+  else if(st==="paused"){g.setLineDash([3,4]);g.beginPath();g.arc(0,0,s+3.5,0,7);g.stroke();g.setLineDash([])}
+  else if(st==="failed"){g.globalAlpha=.5+.5*Math.sin(t/150);g.beginPath();g.arc(0,0,s+3.5,0,7);g.stroke();g.globalAlpha=1}
+  g.font=`${Math.round(s*1.05)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;g.textAlign="center";g.textBaseline="middle";
+  g.globalAlpha=st==="paused"||st==="idle"?.7:1;g.fillText(IC[k]||"•",0,1);g.globalAlpha=1;g.restore();
+  if(lab){g.font=`700 ${W<500?7.5:8.5}px Inter`;g.textAlign="center";g.textBaseline="middle";const lx=ox===undefined?x:x+ox*(s+6)+ox*g.measureText(lab).width*.5*Math.abs(ox),ly=oy===undefined?y+s+(W<500?10:11):y+oy*(s+10);
+    g.fillStyle="rgba(5,7,14,.7)";const tw=g.measureText(lab).width+6;g.fillRect(lx-tw/2,ly-6,tw,12);g.fillStyle=act?c:"rgba(200,210,235,.8)";g.fillText(lab,lx,ly);g.textBaseline="alphabetic"}}
 function frame(t){if(!W){rsz()}g.setTransform(DPR,0,0,DPR,0,0);g.clearRect(0,0,W,H);
-  const cx=W/2,cy=H/2+10,R=Math.min(W*.34,H*.36);
-  // backdrop rings
-  g.strokeStyle="rgba(56,217,255,.08)";g.lineWidth=1;for(let i=1;i<6;i++){g.beginPath();g.ellipse(cx,cy,R*.35*i,R*.24*i,0,0,7);g.stroke()}
-  // ribbons: additive light trails around a tilted torus
-  g.globalCompositeOperation="lighter";
-  for(const rb of ribbons){g.beginPath();const tt=t*rb.sp+rb.ph;for(let s=0;s<=64;s++){const a=s/64*Math.PI*2;
-      const wob=Math.sin(a*3+tt)*rb.w*R*.35+rb.off*R*.3,r=R+wob,x=cx+Math.cos(a+tt*.2)*r,y=cy+Math.sin(a+tt*.2)*r*.62+Math.cos(a*2+tt)*R*.06;
-      s?g.lineTo(x,y):g.moveTo(x,y)}
-    g.strokeStyle=`hsla(${rb.hue},95%,62%,.22)`;g.lineWidth=1.6;g.stroke()}
-  g.globalCompositeOperation="source-over";
-  // beams from active agents to the core
-  const pos={};ids.forEach(k=>{const o=orb[k];o.a+=o.sp*(flare[k]>t?2.2:1);const r=R*(.92+o.band*.1);pos[k]=[cx+Math.cos(o.a)*r,cy+Math.sin(o.a)*r*.62]});
-  ids.forEach(k=>{if(flare[k]>t){const [x,y]=pos[k],c=A[k][1],gr=g.createLinearGradient(x,y,cx,cy);gr.addColorStop(0,c);gr.addColorStop(1,"rgba(246,195,67,.0)");
-    g.strokeStyle=gr;g.lineWidth=2;g.beginPath();g.moveTo(x,y);g.lineTo(cx,cy);g.stroke();
-    const f=((t/600)%1);g.fillStyle="#fff";g.beginPath();g.arc(x+(cx-x)*f,y+(cy-y)*f,2.5,0,7);g.fill()}});
-  // core orb
-  const pul=4*Math.sin(t/400),cg=g.createRadialGradient(cx-R*.08,cy-R*.1,4,cx,cy,R*.34+pul);
-  cg.addColorStop(0,"#fffbe8");cg.addColorStop(.35,"#f6c343");cg.addColorStop(.75,"#8a5d00");cg.addColorStop(1,"rgba(80,50,0,0)");
-  g.shadowColor="#f6c343";g.shadowBlur=40;g.fillStyle=cg;g.beginPath();g.arc(cx,cy,R*.26+pul*.4,0,7);g.fill();g.shadowBlur=0;
-  g.strokeStyle="rgba(56,217,255,.35)";g.lineWidth=1;for(let i=0;i<3;i++){g.save();g.translate(cx,cy);g.rotate(t/(2400+i*900)*(i%2?-1:1));g.beginPath();g.ellipse(0,0,R*(.34+i*.06),R*(.12+i*.03),0,0,7);g.stroke();g.restore()}
-  g.fillStyle="#2a1a00";g.font=`900 ${Math.round(R*.17)}px Inter`;g.textAlign="center";g.fillText("H",cx,cy+R*.06);g.textAlign="left";
-  POS=pos;
-  // agents: back half first, then front half (depth)
-  const sorted=ids.slice().sort((a,b)=>pos[a][1]-pos[b][1]);
-  for(const k of sorted){const [x,y]=pos[k],depth=(y-cy)/(R*.62),s=12+depth*3.5+(flare[k]>t?3:0);g.globalAlpha=.55+(depth+1)*.22;
-    capsule(x,y,A[k][1],s,flare[k]>t||(depth>.55&&W>900)?A[k][0]:"",flare[k]>t,k);g.globalAlpha=1}
+  const top=W<700?62:44,bot=W<700?52:36,cx=W/2,cy=top+(H-top-bot)/2,M=Math.min(W,H-top-bot),s=Math.max(10,Math.min(16,M*.034)),
+        R3=M/2-s-(W<700?6:16),R2=R3*.73,R1=R3*.45,Rc=R1*.52,m=S.market||{open:true},rr=[R1,R2,R3];
+  // HUD backdrop: ringed grid, ticks, slow radar sweep
+  g.lineWidth=1;rr.concat([Rc*1.15]).forEach((r,i)=>{g.strokeStyle=`rgba(120,160,255,${i===3?.18:.1})`;g.beginPath();g.arc(cx,cy,r,0,7);g.stroke()});
+  for(let i=0;i<120;i++){const a=i/120*6.283,l=i%10?3:8;g.strokeStyle=i%10?"rgba(120,160,255,.15)":"rgba(246,195,67,.35)";
+    g.beginPath();g.moveTo(cx+Math.cos(a)*(R3+s+4),cy+Math.sin(a)*(R3+s+4));g.lineTo(cx+Math.cos(a)*(R3+s+4+l),cy+Math.sin(a)*(R3+s+4+l));g.stroke()}
+  if(m.open){const sw=(t/4000)%1*6.283,gr=g.createConicGradient?g.createConicGradient(sw-.9,cx,cy):null;
+    if(gr){gr.addColorStop(0,"rgba(56,217,255,0)");gr.addColorStop(.143,"rgba(56,217,255,.10)");gr.addColorStop(.144,"rgba(56,217,255,0)");g.fillStyle=gr;g.beginPath();g.arc(cx,cy,R3+s,0,7);g.fill()}}
+  for(let i=0;i<3;i++){g.save();g.translate(cx,cy);g.rotate(t/(9000+i*4000)*(i%2?-1:1));g.setLineDash([2,10+i*4]);g.strokeStyle="rgba(246,195,67,.18)";g.beginPath();g.arc(0,0,rr[i]+s+2,0,7);g.stroke();g.restore()}
+  g.setLineDash([]);
+  // ring labels
+  // node positions (fixed seats so you always know where to look; pipeline runs clockwise from the top)
+  const pos={};RINGS.forEach((ring,ri)=>ring.forEach((k,i)=>{const a=-1.571+i/ring.length*6.283+(ri===1?.35:ri===2?.45:0);pos[k]=[cx+Math.cos(a)*rr[ri],cy+Math.sin(a)*rr[ri]]}));POS=pos;
+  const st={};ids.forEach(k=>st[k]=S.agents&&S.agents[k]?stOf(S.agents[k],m):"idle");
+  // pipeline links (arrows) on the inner ring
+  const P=RINGS[0];for(let i=0;i<P.length-1;i++){const [x1,y1]=pos[P[i]],[x2,y2]=pos[P[i+1]],hot=flare[P[i]]>t||flare[P[i+1]]>t;
+    g.strokeStyle=hot?"rgba(246,195,67,.8)":"rgba(246,195,67,.22)";g.lineWidth=hot?2:1.2;g.beginPath();g.moveTo(x1,y1);g.lineTo(x2,y2);g.stroke();
+    const ang=Math.atan2(y2-y1,x2-x1),mx=(x1+x2)/2,my=(y1+y2)/2;g.fillStyle=g.strokeStyle;g.beginPath();g.moveTo(mx+Math.cos(ang)*5,my+Math.sin(ang)*5);
+    g.lineTo(mx+Math.cos(ang+2.5)*5,my+Math.sin(ang+2.5)*5);g.lineTo(mx+Math.cos(ang-2.5)*5,my+Math.sin(ang-2.5)*5);g.fill();
+    if(m.open&&!(i%1)){const f=((t/1400)+i*.17)%1;g.fillStyle="rgba(255,236,170,.9)";g.beginPath();g.arc(x1+(x2-x1)*f,y1+(y2-y1)*f,1.6,0,7);g.fill()}}
+  // spokes: readers feed the council, research feeds the scanner/head
+  const via=(x,y,tx,ty)=>{const a1=Math.atan2(y-cy,x-cx),a2=Math.atan2(ty-cy,tx-cx);let da=a2-a1;while(da>Math.PI)da-=6.283;while(da<-Math.PI)da+=6.283;const am=a1+da/2,rm=(Math.hypot(x-cx,y-cy)+Math.hypot(tx-cx,ty-cy))/2*(1+Math.abs(da)*.08);return [cx+Math.cos(am)*rm,cy+Math.sin(am)*rm]};
+  const curve=(x,y,tx,ty)=>{const [qx,qy]=via(x,y,tx,ty);g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(qx,qy,tx,ty);g.stroke()};
+  RINGS[1].forEach(k=>{const [x,y]=pos[k],[tx,ty]=pos.regime;g.strokeStyle=flare[k]>t?A[k][1]:"rgba(120,160,255,.06)";g.lineWidth=flare[k]>t?1.4:1;curve(x,y,tx,ty)});
+  [["researcher","listener"],["optimizer","researcher"],["vault","head"],["doctor","listener"],["health","doctor"],["manager","archive"],["archive","coach"]].forEach(([a,b])=>{if(!pos[a]||!pos[b])return;
+    const [x,y]=pos[a],[tx,ty]=pos[b];g.strokeStyle=flare[a]>t?A[a][1]:"rgba(120,160,255,.06)";g.lineWidth=1;curve(x,y,tx,ty)});
+  // a fresh report fires a data packet toward where it's used
+  ids.forEach(k=>{if(flare[k]>t&&lastFl[k]!==flare[k]){lastFl[k]=flare[k];const to=RINGS[1].includes(k)?"regime":RINGS[0].includes(k)?P[Math.min(P.length-1,P.indexOf(k)+1)]:"listener";
+    for(let j=0;j<6;j++)parts.push({k,to,f:-j*.08,c:A[k][1]})}});
+  for(let i=parts.length-1;i>=0;i--){const p=parts[i];p.f+=.012;if(p.f>=1){parts.splice(i,1);continue}if(p.f<0)continue;
+    const [x,y]=pos[p.k],[tx,ty]=pos[p.to],nb=RINGS[0].includes(p.k)&&RINGS[0].includes(p.to),[qx,qy]=nb?[(x+tx)/2,(y+ty)/2]:via(x,y,tx,ty),f=p.f,u=1-f;
+    g.fillStyle=p.c;g.shadowColor=p.c;g.shadowBlur=8;g.beginPath();g.arc(u*u*x+2*u*f*qx+f*f*tx,u*u*y+2*u*f*qy+f*f*ty,2.2,0,7);g.fill();g.shadowBlur=0}
+  // core: live price + what the desk is doing
+  const sig=(S.signals||[]).find(x=>!/TP2|SL|BE|CLOSED|SKIP/i.test(x.status||"")),wt=(S.waiting||[]).length,bad=Object.values(st).includes("failed");
+  const [word,wc]=!m.open?["MARKET CLOSED","#ffb020"]:sig?[(sig.side==="BUY"?"IN A BUY":"IN A SELL"),sig.side==="BUY"?"#22e39b":"#ff4d6d"]:wt?[`${wt} SETUP${wt>1?"S":""} · VOTING`,"#f6c343"]:["SCANNING LIVE","#38d9ff"];
+  const pul=1+.03*Math.sin(t/500),cg=g.createRadialGradient(cx,cy-Rc*.3,2,cx,cy,Rc*pul);cg.addColorStop(0,"rgba(246,195,67,.28)");cg.addColorStop(.7,"rgba(246,195,67,.06)");cg.addColorStop(1,"rgba(246,195,67,0)");
+  g.fillStyle=cg;g.beginPath();g.arc(cx,cy,Rc*pul,0,7);g.fill();
+  g.strokeStyle=bad?"#ff4d6d":wc;g.lineWidth=2;g.beginPath();g.arc(cx,cy,Rc,t/900,t/900+5.2);g.stroke();g.globalAlpha=.35;g.beginPath();g.arc(cx,cy,Rc*.86,-t/1300,-t/1300+3.6);g.stroke();g.globalAlpha=1;
+  const px=(cPx.textContent||"—").trim();g.textAlign="center";g.textBaseline="middle";g.fillStyle="#fff";g.font=`700 ${Math.round(Rc*.34)}px ${getComputedStyle(document.body).getPropertyValue("--mono")||"monospace"}`;g.fillText(px,cx,cy-Rc*.12);
+  g.font=`800 ${Math.max(7,Math.round(Rc*.15))}px Inter`;g.fillStyle=wc;g.fillText(word,cx,cy+Rc*.22);
+  g.fillStyle="rgba(200,210,235,.6)";g.font=`600 ${Math.max(6.5,Math.round(Rc*.11))}px Inter`;g.fillText(`${Object.values(st).filter(v=>v==="running"||v==="ok").length}/${ids.length} ACTIVE`,cx,cy+Rc*.48);
+  g.textBaseline="alphabetic";
+  // nodes on top
+  RINGS.forEach((ring,ri)=>ring.forEach((k,i)=>{const [x,y]=pos[k],ux=(x-cx)/(rr[ri]||1),uy=(y-cy)/(rr[ri]||1);
+    const lab=ri===0?`${i+1} ${["SCAN","SCORE","RISK","COUNCIL","HEAD","TELEGRAM","MANAGE"][i]}`:(flare[k]>t||W>=900?A[k][0]:"");
+    ri===0?node(x,y,k,s*1.08,t,st[k],lab):node(x,y,k,s*(ri===2?.9:1),t,st[k],lab,Math.abs(ux)>.55?Math.sign(ux):0,Math.abs(ux)>.55?0:Math.sign(uy))}));
   requestAnimationFrame(frame)}
 requestAnimationFrame(frame);
 /* ── panels ── */
@@ -385,9 +431,9 @@ function renderBook(){const s=S;if(!s.agents)return;const lb=s.leaderboard||{},i
   bookBody.innerHTML=h}
 /* ── click an orbiting agent ── */
 let POS={};
-rx.addEventListener("click",e=>{const r=rx.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let best=null,bd=36;
+rx.addEventListener("click",e=>{const r=rx.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let best=null,bd=28;
   for(const [k,[px,py]] of Object.entries(POS)){const d=Math.hypot(px-x,py-y);if(d<bd){bd=d;best=k}}if(best){openK=best;drawer.classList.add("on");renderDrawer()}});
-rx.addEventListener("mousemove",e=>{const r=rx.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;rx.style.cursor=Object.values(POS).some(([px,py])=>Math.hypot(px-x,py-y)<36)?"pointer":"default"});
+rx.addEventListener("mousemove",e=>{const r=rx.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;rx.style.cursor=Object.values(POS).some(([px,py])=>Math.hypot(px-x,py-y)<24)?"pointer":"default"});
 
 /* ── what Inverse Watch is looking at ── */
 let mkCharts=[];
