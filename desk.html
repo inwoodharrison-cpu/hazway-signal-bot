@@ -475,15 +475,19 @@ const tcs=tch.addCandlestickSeries({upColor:"#22e39b",downColor:"#ff4d6d",border
 /* ══════ ZONES on the live chart: supply/demand (shaded) + key zones (where several levels agree) ══════ */
 let ZONES=[],showZ=true;const zc=document.createElement("canvas");zc.id="zc";document.getElementById("tc").appendChild(zc);
 zBtn.onclick=()=>{showZ=!showZ;zBtn.classList.toggle("on",showZ);drawZones()};
+let BAR_T=[];
+function xOfTime(t){if(!BAR_T.length)return 0;if(t<=BAR_T[0])return 0;let lo=0,hi=BAR_T.length-1;while(lo<hi){const m=(lo+hi)>>1;if(BAR_T[m]<t)lo=m+1;else hi=m}
+  const c=tch.timeScale().timeToCoordinate(BAR_T[lo]);return c==null?(BAR_T[lo]<t?null:0):Math.max(0,c)}
 function drawZones(){const r=zc.getBoundingClientRect(),dp=devicePixelRatio||1;if(!r.width)return;zc.width=r.width*dp;zc.height=r.height*dp;const x=zc.getContext("2d");x.setTransform(dp,0,0,dp,0,0);x.clearRect(0,0,r.width,r.height);
-  if(!showZ||RP||!ZONES.length)return;const W=tch.timeScale().width();
-  const used=[];for(const z of ZONES){const y1=tcs.priceToCoordinate(z.top),y2=tcs.priceToCoordinate(z.bottom);if(y1==null||y2==null)continue;
+  let Z=ZONES;if(RP){const now=RP.r.candles[RP.i].time;const sn=(RP.r.zones||[]).filter(s=>s.t<=now).at(-1);Z=sn?sn.zones:[]}
+  if(!showZ||!Z.length)return;const W=tch.timeScale().width(),pane=tch.paneSize?tch.paneSize().height:r.height-26;x.save();x.beginPath();x.rect(0,0,W,pane);x.clip();
+  const used=[];for(const z of Z){const y1=tcs.priceToCoordinate(z.top),y2=tcs.priceToCoordinate(z.bottom);if(y1==null||y2==null)continue;
     const c=z.type==="demand"?[34,227,155]:z.type==="supply"?[255,77,109]:[246,195,67];let x0=0;
-    if(z.start){const t=tch.timeScale().timeToCoordinate(z.start);x0=t==null?0:Math.max(0,t)}
+    if(z.start){x0=xOfTime(z.start);if(x0==null||x0>W-30)continue}
     const top=Math.min(y1,y2),h=Math.max(2,Math.abs(y2-y1));x.fillStyle=`rgba(${c},${z.type==="key"?.07:z.fresh?.16:.09})`;x.fillRect(x0,top,W-x0,h);
     x.strokeStyle=`rgba(${c},${z.type==="key"?.5:.7})`;x.lineWidth=1;x.setLineDash(z.type==="key"?[4,4]:[]);x.strokeRect(x0+.5,top+.5,W-x0-1,h-1);x.setLineDash([]);
     const lab=z.type==="key"?`KEY ZONE · ${z.count} levels`:`${z.type.toUpperCase()} ${z.tf>=60?z.tf/60+"H":z.tf+"M"}${z.fresh?" · fresh":` · tested ${z.tests}×`}`;
-    x.font="700 8.5px JetBrains Mono, monospace";const tw=x.measureText(lab).width;x.fillStyle=`rgba(${c},.95)`;const ly=top+(h>12?11:-3);if(used.every(u=>Math.abs(u-ly)>11)){used.push(ly);x.fillText(lab,Math.max(x0+4,W-tw-6),ly)}}}
+    x.font="700 8.5px JetBrains Mono, monospace";const tw=x.measureText(lab).width;x.fillStyle=`rgba(${c},.95)`;const ly=top+(h>12?11:-3);if(used.every(u=>Math.abs(u-ly)>11)){used.push(ly);x.fillText(lab,Math.max(x0+4,W-tw-6),ly)}}x.restore()}
 tch.timeScale().subscribeVisibleLogicalRangeChange(()=>{drawZones();maybeHistory()});new ResizeObserver(()=>drawZones()).observe(document.getElementById("tc"));setInterval(drawZones,700);
 /* ══════ SCROLL BACK: older real candles load in as you drag left (Dukascopy spot, about a year) ══════ */
 const HIST={},histBusy={},histDone={};let tapeFit=true,lastLive=[];
@@ -501,13 +505,19 @@ async function rpPeriod(days){const end=rpDay.value;if(!end)return;const e=new D
   try{const r=await (await fetch(`/api/replay/range?start=${start}&end=${end}`)).json(),t=r.total;
     psum.innerHTML=`<b>${start} → ${end}</b> <span style="float:right;cursor:pointer" onclick="psum.classList.remove('on')">✕</span><br>
       ${t.days} trading days · ${t.calls} calls · ${t.closed} closed · win rate ${t.win_rate==null?"—":Math.round(t.win_rate*100)+"%"} ·
-      <b class="${t.R>=0?"u":"d"}">${t.R>=0?"+":""}${t.R}R</b> · £10,000 → <b class="${t.paper_gbp>=10000?"u":"d"}">£${t.paper_gbp.toLocaleString("en-GB",{minimumFractionDigits:2})}</b> at 1% a trade
+      <b class="${t.R>=0?"u":"d"}">${t.R>=0?"+":""}${t.R}R</b> · £10,000 → <b class="${t.paper_gbp>=10000?"u":"d"}">£${t.paper_gbp.toLocaleString("en-GB",{minimumFractionDigits:2})}</b> at the Head Trader's risk per trade (0.5% or 1%)
+      <div style="margin-top:8px;font-weight:800;letter-spacing:.12em;color:var(--gold)">TRADE LOG · every trade the team approved</div>
+      <table>${(r.trades||[]).map(t=>`<tr data-d="${t.day}"><td>${new Date(t.time*1000).toLocaleString("en-GB",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})}</td>
+        <td><b class="${t.side==="BUY"?"u":"d"}">${t.side==="BUY"?"▲ BUY":"▼ SELL"}</b> ${t.entry}</td><td>${esc((t.strat||"").split(" (")[0])}</td><td>SL ${t.sl} · TP ${t.tp1}/${t.tp2}</td><td>${t.support}% · ${t.risk_pct}%</td>
+        <td><b class="${(t.R||0)>0?"u":t.R<0?"d":""}">${t.result}</b></td><td><b class="${(t.R||0)>0?"u":t.R<0?"d":""}">${t.pips==null?"—":(t.pips>0?"+":"")+t.pips+" pips"}</b></td>
+        <td><b class="${(t.R||0)>0?"u":t.R<0?"d":""}">${t.R==null?"open":(t.R>0?"+":"")+t.R+"R"}</b></td><td>${t.gbp==null?"—":(t.gbp>=0?"+£":"−£")+Math.abs(t.gbp).toFixed(2)}</td><td>£${(t.balance||0).toLocaleString("en-GB",{minimumFractionDigits:2})}</td></tr>`).join("")||'<tr><td>No trades approved in this period.</td></tr>'}</table>
+      <div style="margin-top:10px;font-weight:800;letter-spacing:.12em;color:var(--gold)">BY DAY</div>
       <table>${r.days.map(x=>`<tr data-d="${x.day}"><td>${x.day}</td><td>${x.ok?`${x.calls} calls`:"no data"}</td><td>${x.ok?`${x.wins||0}/${x.closed||0} won`:""}</td><td><b class="${(x.R||0)>=0?"u":"d"}">${x.ok?((x.R||0)>=0?"+":"")+(x.R||0)+"R":""}</b></td></tr>`).join("")}</table>
       <div style="color:var(--d);margin-top:6px">${r.note} Tap a day to watch it.</div>`;
     psum.querySelectorAll("tr[data-d]").forEach(tr=>tr.onclick=()=>{psum.classList.remove("on");rpDay.value=tr.dataset.d;rpStart(tr.dataset.d)})}
   catch(e){psum.innerHTML="Couldn't run that period: "+e}}
 rpWeek.onclick=()=>rpPeriod(7);rpMonth.onclick=()=>rpPeriod(30);
-function tapeLoad(d){lastLive=d.candles;ZONES=d.zones||[];tcs.setData(merged(liveTF,d.candles));tcs.setMarkers((d.markers||[]).map(m=>/ · /.test(m.text||"")?{...m,text:""}:m));tl.forEach(l=>tcs.removePriceLine(l));tl=[];
+function tapeLoad(d){lastLive=d.candles;ZONES=d.zones||[];const md=merged(liveTF,d.candles);BAR_T=md.map(x=>x.time);tcs.setData(md);tcs.setMarkers((d.markers||[]).map(m=>/ · /.test(m.text||"")?{...m,text:""}:m));tl.forEach(l=>tcs.removePriceLine(l));tl=[];
   const lc=d.last_call;if(lc)[[lc.entry,"ENTRY","#f6c343"],[lc.sl,"SL","#ff4d6d"],[lc.tp1,"TP1","#22e39b"]].forEach(([p,t,c])=>tl.push(tcs.createPriceLine({price:p,color:c,lineWidth:1,title:t})));
   const px=d.candles.at(-1).close;tPx.textContent=px.toFixed(2);hPx.textContent=px.toFixed(2);cPx.textContent=px.toFixed(2);
   const lv=(d.levels||[]).slice().sort((a,b)=>b.price-a.price).slice(0,22);const mx=Math.max(...lv.map(l=>Math.abs(l.price-px)),1);
@@ -561,10 +571,9 @@ async function rpStart(day){rsum.classList.remove("on");rpLbl.textContent="loadi
   trace.innerHTML="";window._eq=[];drawEq();rpDraw(true)}
 function rpAdvance(){const r=RP.r;if(RP.i>=r.candles.length-1){RP.playing=false;rpPlay.textContent="▶";rpSummary();return}RP.i++;rpDraw(false)}
 function rpDraw(fit){const r=RP.r,now=r.candles[RP.i].time,vis=r.candles.slice(0,RP.i+1);
-  tcs.setData(agg(vis,liveTF));const fl=t=>t-t%(liveTF*60),mk=[];
+  const av=agg(vis,liveTF);BAR_T=av.map(x=>x.time);tcs.setData(av);const fl=t=>t-t%(liveTF*60),mk=[];
   r.calls.filter(c=>c.time<=now).forEach(c=>{mk.push({time:fl(c.time),position:c.side==="BUY"?"belowBar":"aboveBar",color:"#f6c343",shape:c.side==="BUY"?"arrowUp":"arrowDown",text:`${c.side} · ${c.strat.split(" (")[0]} · ${c.support??c.score}%`});
     if(c.close_time&&c.close_time<=now)mk.push({time:fl(c.close_time),position:"aboveBar",color:c.R>0?"#22e39b":"#ff4d6d",shape:"circle",text:`${c.result} ${c.R>0?"+":""}${c.R}R`})});
-  r.rejected.filter(x=>x.time<=now).forEach(x=>mk.push({time:fl(x.time),position:x.side==="BUY"?"belowBar":"aboveBar",color:"#46506b",shape:"circle",text:"✕ "+x.reason.split(":")[0]}));
   tcs.setMarkers(mk.sort((a,b)=>a.time-b.time));
   tl.forEach(l=>tcs.removePriceLine(l));tl=[];
   r.calls.filter(c=>c.time<=now&&(!c.close_time||c.close_time>now)).forEach(c=>{const tp1hit=c.tp1_time&&c.tp1_time<=now;

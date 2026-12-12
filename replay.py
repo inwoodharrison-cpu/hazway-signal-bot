@@ -21,7 +21,7 @@ def available_days(c):
     days = sorted({dt.datetime.fromtimestamp(x["time"], UK).date().isoformat() for x in c})
     return [d for d in days if sum(1 for x in c if dt.datetime.fromtimestamp(x["time"], UK).date().isoformat() == d) >= 60][-12:]
 
-def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, daily_above=None, rows=None, vault=None, accuracy=None):
+def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, daily_above=None, rows=None, vault=None, accuracy=None, zones=True):
     day_idx = [i for i, x in enumerate(c) if dt.datetime.fromtimestamp(x["time"], UK).date().isoformat() == day]
     if not day_idx: return {"ok": False, "error": "no data for that day"}
     i0, i1 = day_idx[0], day_idx[-1]
@@ -94,7 +94,8 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
             if half and ((x["high"] >= s["tp2"]) if buy else (x["low"] <= s["tp2"])):
                 result = "TP2"; close_t = x["time"]; break
         call = {"time": t, "side": s["side"], "entry": s["entry"], "sl": s["sl"], "tp1": s["tp1"], "tp2": s["tp2"], "strat": name,
-                "score": sc, "support": d["support"], "risk_pct": d["risk_pct"], "tp1_time": tp1_t, "result": result or "OPEN", "close_time": close_t, "R": R_OF.get(result)}
+                "score": sc, "support": d["support"], "risk_pct": d["risk_pct"], "tp1_time": tp1_t, "result": result or "OPEN", "close_time": close_t, "R": R_OF.get(result),
+                "risk_pips": round(abs(s["entry"] - s["sl"]) * 10, 1), "pips": round(R_OF[result] * abs(s["entry"] - s["sl"]) * 10) if result in R_OF else None}
         calls.append(call); open_.append(call); today += 1
         events.append({"t": t, "agent": "notifier", "note": f"CALLED {s['side']} XAUUSD @ {s['entry']} · SL {s['sl']} · TP1 {s['tp1']} · {d['support']}% support · {d['risk_pct']:g}% risk"})
         if tp1_t: events.append({"t": tp1_t, "agent": "manager", "note": f"TP1 hit on {s['side']} @ {s['entry']} · stop to entry"})
@@ -108,6 +109,18 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
     summary = {"calls": len(calls), "closed": len(closed), "rejected": len(rejected),
                "wins": sum(x["R"] > 0 for x in closed), "R": round(sum(x["R"] for x in closed), 1),
                "best": max((x["R"] for x in closed), default=None), "worst": min((x["R"] for x in closed), default=None)}
-    return {"ok": True, "day": day, "candles": c[max(0, i0 - 120):i1 + 1], "start": c[i0]["time"], "end": c[i1]["time"],
+    # supply/demand zones as they stood each hour of the day (only from candles before that moment)
+    zsnap = []
+    if zones:
+        try:
+            import smc as SM
+            last_h = None
+            for k in range(i0, i1 + 1):
+                h = c[k]["time"] // 3600
+                if h != last_h:
+                    last_h = h; zsnap.append({"t": c[k]["time"], "zones": SM.supply_demand(c[max(0, k - 1700):k + 1])})
+        except Exception:
+            zsnap = []
+    return {"ok": True, "day": day, "zones": zsnap, "candles": c[max(0, i0 - 120):i1 + 1], "start": c[i0]["time"], "end": c[i1]["time"],
             "events": events, "calls": calls, "rejected": rejected, "summary": summary, "strategies": names,
             "note": "Replays use the Backtester's CURRENT picks, chosen with data that includes this day, so results can look better than live. News, dollar/yields, ETF flows and fund positioning count as neutral (no free history)."}

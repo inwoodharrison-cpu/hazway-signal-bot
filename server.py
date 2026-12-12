@@ -805,10 +805,11 @@ async def _replay_candles():
     REPLAY_CACHE.update(at=_time.time(), c=c)
     return c
 
-async def _replay_one(day):
+async def _replay_one(day, zones=True):
     import replay as RP
     key = "r:" + day
-    if REPLAY_CACHE.get(key): return REPLAY_CACHE[key]
+    if REPLAY_CACHE.get(key) or (not zones and REPLAY_CACHE.get(key + ":nz")): return REPLAY_CACHE.get(key) or REPLAY_CACHE[key + ":nz"]
+    if not zones: key += ":nz"
     d0 = dt.datetime.fromisoformat(day).replace(tzinfo=dt.timezone.utc)
     c = await _replay_candles()
     if not RP.available_days(c) or day not in RP.available_days(c):
@@ -825,7 +826,7 @@ async def _replay_one(day):
     rows = {r["strategy"]: r for r in ((st.get("leaderboard") or {}).get("rows") or [])}
     res = await asyncio.to_thread(RP.run, c, day, st.get("by_session") or {}, st.get("entry_mode") or {},
                                   agents.quant_score, st.get("min_score", 3), MAX_SL_PIPS, daily_above,
-                                  rows, agents.vault_ok, st.get("agent_accuracy") or {})
+                                  rows, agents.vault_ok, st.get("agent_accuracy") or {}, zones)
     if res.get("ok"): REPLAY_CACHE[key] = res
     return res
 
@@ -843,17 +844,21 @@ async def replay_range(start: str, end: str):
     if b < a: a, b = b, a
     days = [a + dt.timedelta(days=i) for i in range((b - a).days + 1)]
     days = [d.isoformat() for d in days if d.weekday() < 5][:31]
-    out = []
+    out, trades = [], []
     for d in days:
-        try: r = await _replay_one(d)
+        try: r = await _replay_one(d, zones=False)
         except Exception as e: r = {"ok": False, "error": str(e)[:80]}
         out.append({"day": d, "ok": r.get("ok", False), **(r.get("summary") or {}), "error": r.get("error")})
+        for c_ in (r.get("calls") or []): trades.append({**c_, "day": d})
     ok = [x for x in out if x["ok"]]
     R = round(sum(x.get("R") or 0 for x in ok), 1); closed = sum(x.get("closed") or 0 for x in ok); wins = sum(x.get("wins") or 0 for x in ok)
     bal = 10000.0
-    for x in ok: bal *= (1 + 0.01 * (x.get("R") or 0))    # 1% risk per R, day by day
+    for t in sorted(trades, key=lambda t: t["time"]):      # the trade log: every approved trade, its result and the £ after it
+        if t.get("R") is None: t["gbp"] = None; t["balance"] = round(bal, 2); continue
+        g = bal * (t.get("risk_pct") or 1) / 100 * t["R"]; bal += g; t["gbp"] = round(g, 2); t["balance"] = round(bal, 2)
     return {"days": out, "total": {"days": len(ok), "calls": sum(x.get("calls") or 0 for x in ok), "closed": closed, "wins": wins,
             "win_rate": round(wins / closed, 3) if closed else None, "R": R, "paper_gbp": round(bal, 2)},
+            "trades": sorted(trades, key=lambda t: t["time"]),
             "note": "Uses today's armed strategies, so older days can look better than they would have live. News and macro count as neutral."}
 
 @app.get("/api/history")
