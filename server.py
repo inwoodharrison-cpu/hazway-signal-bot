@@ -54,6 +54,7 @@ AGENTS = {
     "coach":    {"name": "WEEKLY REPORT · SUNDAY RESULTS", "status": "idle", "last": None, "note": "posts results every Sunday 18:00 UK"},
     "manager":  {"name": "TRADE MANAGER · LOOKS AFTER OPEN CALLS", "status": "idle", "last": None, "note": "breakeven, news, macro, opposite-setup and stall warnings"},
     "copy":     {"name": "COPY SCOUT · PROVEN TRADERS", "status": "idle", "last": None, "note": "follows top-ranked gold channels, verifies every call on real prices"},
+    "doctor":   {"name": "DOCTOR · FIXES PROBLEMS ITSELF", "status": "idle", "last": None, "note": "restarts frozen agents, refreshes prices, restores backups"},
     "archive":  {"name": "TRADE TRACKER · RESULTS + LEARNING",        "status": "idle", "last": None, "note": "trade journal ready"},
 }
 EVENTS = deque(maxlen=60)   # task feed for the dashboard
@@ -350,19 +351,84 @@ async def tracker_loop():
         except Exception as e:
             mark("archive", "failed", f"tracker: {e}")
 
+TASKS = {}   # loop name -> asyncio task, so the Doctor can restart any that die or freeze
+# loop -> (agent whose updates prove it's alive, minutes of silence allowed while gold is open)
+WATCH = {"run": ("listener", 10), "intel_loop": ("structure", 20), "alpha_loop": ("researcher", 90)}
+DOCTOR = {"fixes": deque(maxlen=30), "restarts": {}}
+
+def _spawn(name):
+    import sys, agents
+    t = TASKS.get(name)
+    if t and not t.done(): t.cancel()
+    TASKS[name] = asyncio.create_task(getattr(agents, name)(sys.modules[__name__]))
+
+async def doctor_loop():
+    """Finds problems and fixes them on its own, then tells you what it did."""
+    import agents, time as _t
+    await asyncio.sleep(int(os.getenv('DOCTOR_DELAY','180')))
+    def fixed(text):
+        DOCTOR["fixes"].appendleft({"t": now(), "note": text})
+        mark("doctor", "ok", "fixed: " + text)
+        if TG_TOKEN and TG_CHAT:
+            asyncio.create_task(tg_send(TG_CHAT, "🩺 Fixed on its own: " + text))
+    while True:
+        try:
+            open_, _ = agents.market_status(); t_now = dt.datetime.now(dt.timezone.utc); hour = int(_t.time() // 3600)
+            # 1. any agent loop that crashed -> restart it
+            for name, task in list(TASKS.items()):
+                if task.done():
+                    err = task.exception() if not task.cancelled() else None
+                    _spawn(name); fixed(f"{name.replace('_loop','')} agent had stopped ({str(err)[:60] if err else 'crashed'}), restarted it")
+            # 2. a loop that's frozen (alive but silent too long while gold is open) -> restart it
+            if open_:
+                for name, (ag, mins) in WATCH.items():
+                    last = AGENTS[ag].get("last")
+                    if last and (t_now - dt.datetime.fromisoformat(last)).total_seconds() > mins * 60:
+                        key = (name, hour); DOCTOR["restarts"][key] = DOCTOR["restarts"].get(key, 0) + 1
+                        if DOCTOR["restarts"][key] > 3:
+                            fixed(f"{AGENTS[ag]['name'].split(' ·')[0].title()} kept freezing, restarting the whole bot")
+                            await asyncio.sleep(5); os._exit(1)   # Railway brings the service straight back up
+                        _spawn(name); AGENTS[ag]["last"] = now()
+                        fixed(f"{AGENTS[ag]['name'].split(' ·')[0].title()} went quiet for {mins}+ min, restarted it")
+            # 3. live prices failing -> drop the stale cache so the next check refetches (Yahoo backup kicks in if needed)
+            if open_ and agents.LAST.get("err"):
+                agents.LAST.update(c=None, at=0, err=None); fixed("price feed errored, cleared it and fetched fresh prices")
+            # 4. database damaged -> restore last night's backup
+            try:
+                con = sqlite3.connect(DB_PATH); ok = con.execute("PRAGMA quick_check").fetchone()[0] == "ok"; con.close()
+            except Exception:
+                ok = False
+            if not ok:
+                bdir = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "backups")
+                bk = sorted(f for f in os.listdir(bdir) if f.startswith("hazway-"))[-1:] if os.path.isdir(bdir) else []
+                if bk:
+                    import shutil; shutil.copy(DB_PATH, DB_PATH + ".damaged"); shutil.copy(os.path.join(bdir, bk[0]), DB_PATH)
+                    fixed(f"database was damaged, restored the backup {bk[0][7:15]}")
+                else:
+                    mark("doctor", "failed", "database damaged and no backup yet. Needs you")
+            # 5. a failed agent with an error -> give it a fresh start (once an hour each)
+            for k, a in AGENTS.items():
+                if a.get("status") == "failed" and "error" in (a.get("note") or "") and k not in ("doctor", "health"):
+                    loop = {"structure": "intel_loop", "liquidity": "intel_loop", "smc": "intel_loop", "macro": "intel_loop", "atlas": "intel_loop",
+                            "tide": "intel_loop", "etf": "intel_loop", "researcher": "alpha_loop", "optimizer": "alpha_loop", "manager": "manager_loop",
+                            "copy": "copy_loop", "news": "herald_loop", "listener": "run", "vault": "vault_loop"}.get(k)
+                    key = (k, hour)
+                    if loop and key not in DOCTOR["restarts"]:
+                        DOCTOR["restarts"][key] = 1; _spawn(loop); a["status"] = "idle"
+                        fixed(f"{a['name'].split(' ·')[0].title()} hit an error, restarted it")
+            for key in [k for k in DOCTOR["restarts"] if k[1] < hour - 2]: DOCTOR["restarts"].pop(key, None)
+            recent = DOCTOR["fixes"] and (t_now - dt.datetime.fromisoformat(DOCTOR["fixes"][0]["t"])).total_seconds() < 600
+            if not recent and "needs you" not in (AGENTS["doctor"]["note"] or "").lower():
+                mark("doctor", "ok", f"checked everything, nothing to fix · {len(DOCTOR['fixes'])} fixes so far", feed=False)
+        except Exception as e:
+            mark("doctor", "failed", f"doctor error: {str(e)[:100]}")
+        await asyncio.sleep(int(os.getenv('DOCTOR_EVERY','60')))
+
 @app.on_event("startup")
 async def _start():
-    import sys, agents
-    asyncio.create_task(agents.run(sys.modules[__name__]))
-    asyncio.create_task(agents.alpha_loop(sys.modules[__name__]))
-    asyncio.create_task(agents.herald_loop(sys.modules[__name__]))
-    asyncio.create_task(agents.vault_loop(sys.modules[__name__]))
-    asyncio.create_task(agents.coach_loop(sys.modules[__name__]))
-    asyncio.create_task(agents.intel_loop(sys.modules[__name__]))
-    asyncio.create_task(agents.manager_loop(sys.modules[__name__]))
-    asyncio.create_task(agents.copy_loop(sys.modules[__name__]))
-    asyncio.create_task(agents.health_loop(sys.modules[__name__]))
-    asyncio.create_task(agents.telegram_loop(sys.modules[__name__]))
+    for name in ("run", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
+        _spawn(name)
+    asyncio.create_task(doctor_loop())
 
 def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")
@@ -452,7 +518,7 @@ def state():
         try: x["raw_council"] = {k: v for k, v in (json.loads(x.get("raw") or "{}").get("council") or {}).items() if k != "votes"} or None
         except Exception: x["raw_council"] = None
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
+    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
         "waiting": [{"side": w["sig"]["side"], "entry": w["sig"]["entry"], "strat": w["strat"], "until": w["until"]} for w in agents.WAITING.values()], "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()}, "market": dict(zip(("open", "note"), agents.market_status())), "server_time": now(), "copy_board": _settings_get("copy_board"),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
