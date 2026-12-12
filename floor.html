@@ -90,6 +90,45 @@ svg.spark{position:absolute;left:0;right:0;bottom:4px;width:100%;height:20px}
 .stand{width:120px;height:10px;margin:0 auto;background:#14171c;border-radius:0 0 6px 6px}
 #povChart{height:300px}
 @media(max-width:800px){.scrn .two{grid-template-columns:1fr}.pov{padding:8px}.console{height:130px}}
+
+/* ════ SCENE: Dubai trading floor at night ════ */
+body{background:#04050a}
+.scene{position:relative;margin:0;overflow:hidden;border-bottom:1px solid var(--l);
+  background:linear-gradient(180deg,#070a18 0%,#0d1230 38%,#141a3a 52%,#0a0c14 53%,#0c0d12 100%)}
+.sky{position:absolute;left:0;right:0;top:0;height:53%;overflow:hidden}
+.sky svg{position:absolute;bottom:0;left:0;width:100%;height:78%}
+.win{position:absolute;left:0;right:0;top:0;height:53%;background:repeating-linear-gradient(90deg,transparent 0 calc(16.66% - 3px),#05060b calc(16.66% - 3px) 16.66%);pointer-events:none}
+.winbar{position:absolute;left:0;right:0;top:53%;height:8px;background:linear-gradient(180deg,#1a1d26,#090a0e);box-shadow:0 6px 20px rgba(0,0,0,.8)}
+.floorshade{position:absolute;left:0;right:0;bottom:0;height:47%;background:radial-gradient(900px 260px at 50% 0%,rgba(232,185,49,.06),transparent 70%),
+  repeating-linear-gradient(90deg,rgba(255,255,255,.012) 0 1px,transparent 1px 120px)}
+.scene .wall{position:relative;margin:26px auto 0;width:min(1040px,calc(100% - 40px));z-index:3;border-color:#2a2f3b;
+  box-shadow:0 40px 90px rgba(0,0,0,.75),0 0 0 6px #0b0c10,0 0 0 7px #262a33}
+.rows{position:relative;z-index:4;padding:34px 0 40px;perspective:1400px}
+.row{display:flex;justify-content:center;gap:18px;margin:0 auto;flex-wrap:nowrap;padding:0 16px}
+.row.back{transform:scale(.8);margin-bottom:-18px;filter:brightness(.85)}
+.row.mid{transform:scale(.9);margin-bottom:-6px;filter:brightness(.93)}
+.row .zl{position:absolute}
+.ws{position:relative;width:220px;flex:none;cursor:pointer}
+.ws .screens{display:flex;gap:6px;justify-content:center;align-items:flex-end;height:96px}
+.ws .mon{height:84px;flex:1;border-radius:4px;border:2px solid #1c1f27;background:#020306;
+  box-shadow:0 0 28px color-mix(in srgb,var(--c) 22%,transparent),inset 0 0 18px rgba(0,0,0,.9)}
+.ws .mon:after{bottom:-9px;height:8px;width:16%;left:42%;background:#1a1d24}
+.ws .mon.side{flex:.55;height:64px}
+.ws .desk2{height:14px;margin-top:8px;border-radius:3px;background:linear-gradient(180deg,#2a2218,#15110b);box-shadow:0 10px 18px rgba(0,0,0,.7)}
+.ws .back{position:absolute;left:50%;bottom:6px;transform:translateX(-50%);width:92px;height:70px;pointer-events:none}
+.ws .tag{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:8px;font:800 10px var(--ui);letter-spacing:.14em;color:var(--c)}
+.ws .tag .dot{width:6px;height:6px}
+.ws .rl2{text-align:center;font:400 10px var(--ui);color:var(--d);margin-top:2px}
+.ws.hot .mon{border-color:var(--c);box-shadow:0 0 40px color-mix(in srgb,var(--c) 45%,transparent),inset 0 0 18px rgba(0,0,0,.9)}
+.ws:hover .tag{text-decoration:underline}
+.ws.desk{background:none;border:0;padding:0;border-radius:0}.ws.desk:hover{transform:translateY(-3px)}
+.ws .screens{position:relative;z-index:1}.ws .desk2{position:relative;z-index:2}
+.ws .back{bottom:auto;top:52px;width:118px;height:88px;z-index:3;filter:drop-shadow(0 -2px 6px rgba(0,0,0,.6))}
+.ws .tag{position:relative;z-index:4;margin-top:26px}
+.zonecap{text-align:center;font:600 9.5px var(--ui);letter-spacing:.3em;color:#3b4150;margin:6px 0 4px}
+.room{grid-template-columns:1fr}.chat{max-height:420px}
+@media(max-width:1000px){.row{justify-content:flex-start;overflow-x:auto;transform:none!important;margin:0 0 8px!important;filter:none!important;padding-bottom:8px}
+  .rows{padding-top:20px}.ws{width:190px}}
 </style>
 </head>
 <body>
@@ -99,6 +138,7 @@ svg.spark{position:absolute;left:0;right:0;bottom:4px;width:100%;height:20px}
   <div class="sp"></div><span class="pill"><span class="dot ok" id="lv"></span> <b id="clk"></b></span>
 </div>
 
+<div class="scene"><div class="sky"><svg viewBox="0 0 1200 300" preserveAspectRatio="xMidYMax slice" id="skyline"></svg></div><div class="win"></div><div class="winbar"></div><div class="floorshade"></div>
 <div class="wall">
   <div class="tfs"><button data-tf="1">1M</button><button class="on" data-tf="5">5M</button><button data-tf="15">15M</button><button data-tf="60">1H</button><button data-tf="240">4H</button>
     <span style="margin-left:auto" class="lab" id="strat"></span></div>
@@ -117,8 +157,8 @@ svg.spark{position:absolute;left:0;right:0;bottom:4px;width:100%;height:20px}
   <div class="tape" id="tape">loading markets…</div>
 </div>
 
+<div class="rows" id="floor"></div></div>
 <div class="room">
-  <div class="floor" id="floor"></div>
   <div class="chat"><div class="hd"><span class="lab">Desk chatter</span><span class="lab" id="chN"></span></div><div class="msgs" id="msgs"></div></div>
 </div>
 <div class="back">Preview · <a href="/">current dashboard</a> · <a href="/preview/mission">mission control</a></div>
@@ -183,7 +223,7 @@ function metric(k,s){const a=s.agents[k]||{},n=a.note||"",lb=s.leaderboard||{},i
     case"coach":return["SUN","18:00 UK"]}return["—",""]}
 function spark(k){let v=0,pts=[];for(let i=0;i<24;i++){v+=Math.sin(i*.7+k.length)*2+Math.sin(i*1.9+k.charCodeAt(0))*1.5;pts.push(v)}
   const mn=Math.min(...pts),mx=Math.max(...pts);return pts.map((p,i)=>`${i*100/23},${18-(p-mn)/(mx-mn||1)*16}`).join(" ")}
-function renderFloor(s){
+function renderFloorOld(s){
   floor.innerHTML=ZONES.map(z=>`<div class="zone lab">${z}</div>`+Object.entries(A).filter(([k,v])=>v[3]===z&&s.agents[k]).map(([k,v])=>{
     const a=s.agents[k],[mv,ml]=metric(k,s);
     return `<div class="desk${hot[k]>Date.now()?" hot":""}" style="--c:${v[1]}" data-k="${k}">
@@ -192,6 +232,29 @@ function renderFloor(s){
         <svg class="spark" viewBox="0 0 100 20" preserveAspectRatio="none"><polyline points="${spark(k)}" fill="none" stroke="${v[1]}" stroke-opacity=".55" stroke-width="1.2"/></svg></div></div>
         <div class="mon"><div class="scr"><div class="type" id="ty_${k}">${esc(typed[k]||"")}</div></div></div></div>
       <div class="who">${av(k,46)}<div><div class="nm">${v[0]}</div><div class="rl">${v[2]}</div></div></div></div>`}).join("")).join("")}
+
+(function(){let h="";const R=(x,w,ht,c)=>`<rect x="${x}" y="${300-ht}" width="${w}" height="${ht}" fill="${c}"/>`;
+  for(let i=0;i<120;i++){const x=i*10+Math.sin(i)*4,w=8+(i*7%9),ht=30+((i*53)%90)+(i%7==0?60:0);h+=R(x,w,ht,"#0a0d1f")}
+  for(let i=0;i<70;i++){const x=(i*37)%1200,w=12+(i*5%14),ht=60+((i*71)%120);h+=R(x,w,ht,"#0d1128")}
+  // Burj Khalifa-style spire + a few towers
+  h+=`<path d="M598 300 L598 120 L602 40 L606 120 L606 300 Z" fill="#11163a"/><path d="M588 300 L590 170 L598 150 L598 300Z M606 150 L614 170 L616 300 L606 300Z" fill="#0f1433"/>`;
+  h+=`<path d="M300 300 L305 150 L315 135 L325 150 L330 300Z" fill="#0f1433"/><path d="M860 300 L862 160 Q880 120 898 160 L900 300Z" fill="#0f1433"/>`;
+  for(let i=0;i<420;i++){const x=(i*97)%1200,y=140+((i*53)%158);h+=`<rect x="${x}" y="${y}" width="2" height="2" fill="${i%9?"#c9a24a":"#7fb2ff"}" opacity="${.25+(i%5)*.12}"/>`}
+  h+=`<circle cx="602" cy="40" r="2.4" fill="#ff4d4d"><animate attributeName="opacity" values="1;.2;1" dur="2s" repeatCount="indefinite"/></circle>`;
+  document.getElementById("skyline").innerHTML=h})();
+function backSil(c){return `<svg class="back" viewBox="0 0 92 70"><defs><radialGradient id="rim${c.slice(1)}" cx="50%" cy="0%" r="80%"><stop offset="0" stop-color="${c}" stop-opacity=".55"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient></defs>
+  <path d="M6 70 C8 50 24 42 46 42 C68 42 84 50 86 70Z" fill="#07080b"/><path d="M6 70 C8 50 24 42 46 42 C68 42 84 50 86 70Z" fill="url(#rim${c.slice(1)})" opacity=".5"/>
+  <ellipse cx="46" cy="28" rx="15" ry="17" fill="#08090c"/><path d="M31 26 Q46 4 61 26" fill="none" stroke="${c}" stroke-opacity=".7" stroke-width="1.6"/>
+  <path d="M30 30 Q29 22 33 16" stroke="${c}" stroke-opacity=".5" stroke-width="2" fill="none"/><path d="M62 30 Q63 22 59 16" stroke="${c}" stroke-opacity=".5" stroke-width="2" fill="none"/></svg>`}
+const ROWS=[["INTELLIGENCE",["news","macro","atlas","etf","tide","copy"],"back"],["STRATEGY  ·  DECISION",["researcher","vault","listener","risk","analyst"],"mid"],["EXECUTION",["notifier","manager","archive","coach"],"front"]];
+function renderFloor(s){floor.innerHTML=ROWS.map(([cap,ids,cls])=>`<div class="zonecap">${cap}</div><div class="row ${cls}">${ids.filter(k=>s.agents[k]).map(k=>{
+   const v=A[k],a=s.agents[k],[mv,ml]=metric(k,s);
+   return `<div class="ws desk${hot[k]>Date.now()?" hot":""}" style="--c:${v[1]}" data-k="${k}">
+     <div class="screens"><div class="mon side"><div class="scr"><div class="m1v" style="font-size:14px">${esc(mv)}</div><div class="m1l">${esc(ml)}</div>
+       <svg class="spark" viewBox="0 0 100 20" preserveAspectRatio="none"><polyline points="${spark(k)}" fill="none" stroke="${v[1]}" stroke-opacity=".6" stroke-width="1.2"/></svg></div></div>
+       <div class="mon"><div class="scr"><div class="type" id="ty_${k}">${esc(typed[k]||"")}</div></div></div></div>
+     <div class="desk2"></div>${backSil(v[1])}
+     <div class="tag"><span class="dot ${esc(a.status)}"></span>${v[0]}</div><div class="rl2">${v[2]}</div></div>`}).join("")}</div>`).join("")}
 // typewriter on the right-hand monitor
 setInterval(()=>{for(const k of Object.keys(A)){const full="> "+((S.agents||{})[k]||{}).note||"";const cur=typed[k]||"";
   if(!full.startsWith(cur)){typed[k]="";continue}if(cur.length<full.length){typed[k]=full.slice(0,cur.length+3);const el=document.getElementById("ty_"+k);if(el)el.textContent=typed[k]}}},40);
