@@ -300,8 +300,12 @@ async def alpha_loop(S):
             await asyncio.sleep(300); continue
         try:
             if c is None or time.time() - data_at > 3600:
-                S.mark("researcher", "running", "refreshing 60 days of 5-minute gold data")
-                c = to_candles(await asyncio.to_thread(_yf, "60d", "5m"))
+                S.mark("researcher", "running", "refreshing 60 days of 5-minute spot gold (Dukascopy)")
+                import feeds
+                c = await asyncio.to_thread(feeds.spot_candles, 5, 60)
+                if not c:
+                    S.mark("researcher", "running", "Dukascopy unavailable, using Yahoo futures for now")
+                    c = to_candles(await asyncio.to_thread(_yf, "60d", "5m"))
                 cut = c[int(len(c) * 2 / 3)]["time"]; data_at = time.time()
                 # OPTIMIZER: vectorbt scouts thousands of combos, best ones join the Backtester's line-up
                 try:
@@ -320,7 +324,8 @@ async def alpha_loop(S):
                 except Exception as e:
                     S.mark("optimizer", "failed", f"optimizer error: {str(e)[:100]}")
                 try:
-                    c1 = await asyncio.to_thread(yf_1m_month); cut1 = c1[int(len(c1) * 2 / 3)]["time"]
+                    import feeds
+                    c1 = await asyncio.to_thread(feeds.spot_candles, 1, 21) or await asyncio.to_thread(yf_1m_month); cut1 = c1[int(len(c1) * 2 / 3)]["time"]
                 except Exception:
                     c1, cut1 = None, None
             name = names[i % len(names)]; i += 1
@@ -366,12 +371,52 @@ async def alpha_loop(S):
             S.mark("researcher", "failed", f"ALPHA error: {str(e)[:120]}")
         await asyncio.sleep(40)
 
-# ── VAULT: 10-year veto on ALPHA's picks ────────────────────
+# ── VAULT: 1-year check on ALPHA's picks ────────────────────
 def _vault():
-    try:
-        return json.load(open(Path(__file__).with_name("vault.json")))
-    except Exception:
-        return {"strategies": {}}
+    for p in (os.path.join(os.path.dirname(os.path.abspath(os.getenv("DB_PATH", "signals.db"))), "vault_live.json"), str(Path(__file__).with_name("vault.json"))):
+        try: return json.load(open(p))
+        except Exception: pass
+    return {"strategies": {}}
+
+def validate_year(progress=None):
+    """Re-run every strategy over the last 12 months of real XAU/USD spot (Dukascopy, 5-min), quarter by quarter.
+    Prices are rebased month by month to today's level so pip-based stops mean the same thing all year."""
+    import feeds, strategies as SG
+    c = feeds.spot_candles(5, 400)
+    if not c: raise RuntimeError("no Dukascopy data: " + feeds.STATUS.get("spot_5m", {}).get("note", ""))
+    d = pd.DataFrame(c); d.index = pd.to_datetime(d.time, unit="s", utc=True)
+    lvl = float(d.close.iloc[-1]); k = lvl / d.close.groupby(d.index.to_period("M")).transform("mean")
+    for col in ("open", "high", "low", "close"): d[col] = d[col] * k
+    end = d.index.max().normalize(); start = end - pd.DateOffset(months=12); res = {}
+    for q in range(4):
+        a = start + pd.DateOffset(months=3 * q); b = a + pd.DateOffset(months=3)
+        part = d[(d.index >= a - pd.DateOffset(months=1)) & (d.index < b)]
+        cc = [{"time": int(t.timestamp()), "open": o, "high": h, "low": l, "close": x} for t, o, h, l, x in zip(part.index, part.open, part.high, part.low, part.close)]
+        lab = f"Q{q+1} {a:%b %Y}"; res[lab] = {}
+        for i, name in enumerate(SG.LINEUP):
+            if progress: progress(f"1-year check on spot gold: {lab}, {name} ({i + 1}/{len(SG.LINEUP)})")
+            try: rt = [(r, t) for r, t in sim(cc, SG.signals(name, cc)) if t >= int(a.timestamp())]
+            except Exception: rt = []
+            ses = {}
+            for r, t in rt:
+                s_ = SG.session_of(t); x = ses.setdefault(s_, [0, 0.0]); x[0] += 1; x[1] += r
+            res[lab][name] = (len(rt), float(sum(r for r, _ in rt)), ses)
+    vault = {}
+    for name in SG.LINEUP:
+        yrs = {y: {"trades": res[y][name][0], "R": round(res[y][name][1], 1)} for y in res}
+        tot = sum(v["R"] for v in yrs.values()); n = sum(v["trades"] for v in yrs.values())
+        act = [v for v in yrs.values() if v["trades"] >= 5]; up = sum(v["R"] > 0 for v in act)
+        ses = {}
+        for y in res:
+            for s_, (n_, r_) in res[y][name][2].items():
+                x = ses.setdefault(s_, {"trades": 0, "R": 0.0}); x["trades"] += n_; x["R"] += r_
+        ses = {s_: {"trades": v["trades"], "R": round(v["R"], 1), "pass": bool(v["trades"] >= 6 and v["R"] > 0)} for s_, v in ses.items()}
+        vault[name] = {"sessions": ses, "years": yrs, "trades": n, "total_R": round(tot, 1), "avg_R": round(tot / n, 3) if n else None,
+                       "years_up": int(up), "years_active": len(act), "pass": bool(n >= 15 and tot > 0 and act and up >= len(act) / 2)}
+    meta = {"built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+            "data": f"Dukascopy XAU/USD spot, 5-min, last 12 months ({len(d):,} bars), rebased monthly to {lvl:,.0f}",
+            "rule": "pass = at least 15 trades, profitable over the year, and up in at least half the quarters"}
+    return {"meta": meta, "strategies": vault}
 VAULT = _vault()
 VAULT_MODE = os.getenv("VAULT_MODE", "warn")   # warn = label only (ALPHA decides) · veto = block 10-year losers
 
@@ -383,8 +428,24 @@ def vault_ok(name, session=None):
     return bool(s and s.get("pass"))
 
 async def vault_loop(S):
+    global VAULT
     await asyncio.sleep(30)
     while True:
+        built = (VAULT.get("meta") or {}).get("built") or "2000-01-01"
+        fresh = "Dukascopy" in ((VAULT.get("meta") or {}).get("data") or "")
+        try: age = (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(built)).days
+        except Exception: age = 99
+        if not fresh or age >= 7:      # weekly: re-run the 1-year test on real spot data
+            try:
+                S.mark("vault", "running", "rebuilding the 1-year test on real spot gold…")
+                v = await asyncio.to_thread(validate_year, lambda m: S.mark("vault", "running", m, feed=False))
+                VAULT = v
+                p = os.path.join(os.path.dirname(os.path.abspath(S.DB_PATH)), "vault_live.json")
+                json.dump(v, open(p, "w")); passed = sum(x["pass"] for x in v["strategies"].values())
+                S.mark("vault", "ok", f"1-year test rebuilt on spot gold: {passed}/{len(v['strategies'])} strategies passed")
+            except Exception as e:
+                S.mark("vault", "failed", f"1-year rebuild failed, keeping the last one: {str(e)[:100]}")
+                await asyncio.sleep(3600)
         if not market_status()[0]:
             S.mark("vault", "idle", market_status()[1], feed=False); await asyncio.sleep(300); continue
         try:
@@ -497,12 +558,44 @@ async def coach_loop(S):
 # ── MACRO / ATLAS / TIDE: market intelligence ──────────────
 INTEL = {}
 
+def blend(key, r):
+    """Fold the official data into the agents' own reads: real yields into Inverse Watch, GLD tonnes into ETF Flows."""
+    if key == "macro" and INTEL.get("real_yields"):
+        ry = INTEL["real_yields"]; push = 1 if ry["bias"] == "BULLISH" else -1 if ry["bias"] == "BEARISH" else 0
+        r["score"] = r.get("score", 0) + push; r["real_yields"] = ry
+        r["bias"] = "BULLISH" if r["score"] >= 1 else "BEARISH" if r["score"] <= -1 else "NEUTRAL"
+        r["why"] = ry["why"] + " · " + r.get("why", "")
+    if key == "etf" and INTEL.get("gld"):
+        g = INTEL["gld"]; r["gld"] = g
+        if g["bias"] != "NEUTRAL": r["bias"] = g["bias"]
+        r["why"] = g["why"] + " · " + r.get("why", "")
+    return r
+
+async def outside_feeds(S, last):
+    """Official daily data (FRED, SPDR) hourly; retail crowd every 30 min. Status of each feed is shown on the desk."""
+    import feeds
+    if time.time() - last.get("feeds", 0) >= 3600:
+        last["feeds"] = time.time()
+        for key, fn in (("real_yields", feeds.real_yields), ("gold_vol", feeds.gold_vol), ("gld", feeds.gld_holdings)):
+            r = await asyncio.to_thread(fn)
+            if r: INTEL[key] = r; set_setting(S, key, r)
+        gv = INTEL.get("gold_vol")
+        if gv: S.mark("regime", S.AGENTS["regime"]["status"] if S.AGENTS["regime"]["status"] != "failed" else "ok", f"gold volatility: {gv['why']}", feed=gv["state"] == "SPIKE")
+    if time.time() - last.get("crowd", 0) >= 1800:
+        last["crowd"] = time.time()
+        r = await asyncio.to_thread(feeds.crowd)
+        if r: INTEL["crowd"] = r; set_setting(S, "crowd", r); S.mark("crowd", "ok", r["why"], feed=r["crowd"] != "BALANCED")
+        else: S.mark("crowd", "idle", feeds.STATUS.get("crowd", {}).get("note", "no data"), feed=False)
+    INTEL["feeds"] = dict(feeds.STATUS)
+
 async def intel_loop(S):
     import intel
     await asyncio.sleep(15)
     last = {"macro": 0, "atlas": 0, "tide": 0, "etf": 0}
     while True:
         open_, why = market_status(); every = 300
+        try: await outside_feeds(S, last)          # official daily data + crowd, open or closed
+        except Exception as e: S.mark("macro", "failed", f"outside data error: {str(e)[:100]}")
         if not open_ and INTEL.get("macro") and INTEL.get("structure"):   # closed: one reading is enough until the open
             for k in ("macro", "atlas", "etf", "tide", "structure", "liquidity", "smc"):
                 S.mark(k, "idle", why + " · last reading kept", feed=False)
@@ -512,7 +605,7 @@ async def intel_loop(S):
             if time.time() - last[key] < gap: continue
             try:
                 S.mark(agent, "running", "scanning…", feed=False)
-                r = await asyncio.to_thread(fn); INTEL[key] = r; last[key] = time.time(); set_setting(S, key, r)
+                r = await asyncio.to_thread(fn); r = blend(key, r); INTEL[key] = r; last[key] = time.time(); set_setting(S, key, r)
                 if key in ("macro", "etf"):
                     S.mark(agent, "ok", f"{r['bias']} for gold · {r['why']}", feed=r["bias"] != "NEUTRAL")
                 else:
@@ -991,7 +1084,7 @@ async def run(S):
             import strategies as SG
             last_price = c[-1]["close"]
             import council as CO
-            INTEL["regime"] = CO.regime(c)
+            INTEL["regime"] = {**CO.regime(c), "gvz": (INTEL.get("gold_vol") or {}).get("state")}
             S.mark("regime", "ok", f"{INTEL['regime']['regime']} · {INTEL['regime']['why']}", feed=False)
             try: review_trades(S)
             except Exception as e: S.mark("archive", "failed", f"review error: {str(e)[:80]}")

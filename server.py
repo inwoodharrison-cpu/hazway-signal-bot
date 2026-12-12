@@ -54,6 +54,7 @@ AGENTS = {
     "coach":    {"name": "WEEKLY REPORT · SUNDAY RESULTS", "status": "idle", "last": None, "note": "posts results every Sunday 18:00 UK"},
     "manager":  {"name": "TRADE MANAGER · LOOKS AFTER OPEN CALLS", "status": "idle", "last": None, "note": "breakeven, news, macro, opposite-setup and stall warnings"},
     "copy":     {"name": "COPY SCOUT · PROVEN TRADERS", "status": "idle", "last": None, "note": "follows top-ranked gold channels, verifies every call on real prices"},
+    "crowd":    {"name": "CROWD · RETAIL POSITIONING", "status": "idle", "last": None, "note": "fades the retail crowd at the extremes (Myfxbook)"},
     "doctor":   {"name": "DOCTOR · FIXES PROBLEMS ITSELF", "status": "idle", "last": None, "note": "restarts frozen agents, refreshes prices, restores backups"},
     "archive":  {"name": "TRADE TRACKER · RESULTS + LEARNING",        "status": "idle", "last": None, "note": "trade journal ready"},
 }
@@ -524,7 +525,7 @@ def state():
         try: x["raw_council"] = {k: v for k, v in (json.loads(x.get("raw") or "{}").get("council") or {}).items() if k != "votes"} or None
         except Exception: x["raw_council"] = None
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "training": TRAINING, "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
+    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
         "waiting": [{"side": w["sig"]["side"], "entry": w["sig"]["entry"], "strat": w["strat"], "until": w["until"]} for w in agents.WAITING.values()], "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()}, "market": dict(zip(("open", "note"), agents.market_status())), "server_time": now(), "copy_board": _settings_get("copy_board"),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),

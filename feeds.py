@@ -1,0 +1,130 @@
+"""
+FEEDS: the outside data the agents use, each one fetched from its official source.
+
+  spot candles   Dukascopy (free, real XAU/USD spot, the instrument members trade)  → Backtester, Validator
+  real yields    FRED DFII10 (10y TIPS), T10YIE (breakeven), DGS10 (nominal)         → Inverse Watch
+  gold vol       FRED GVZCLS (CBOE gold volatility index)                            → Regime, Risk Guard
+  GLD tonnes     SPDR Gold Trust official daily archive                              → ETF Flows
+  crowd          Myfxbook community outlook (needs MYFXBOOK_EMAIL / MYFXBOOK_PASSWORD) → Crowd
+
+Every function returns plain data plus the date it describes, so the dashboard can say how fresh it is.
+"""
+import os, io, csv, json, time, datetime as dt
+import httpx
+
+UA = {"User-Agent": "Mozilla/5.0 (HazwayBot; +https://hazway-signal-bot-production.up.railway.app)"}
+STATUS = {}   # feed -> {"ok": bool, "at": iso, "note": str}
+
+def _ok(name, note=""):
+    STATUS[name] = {"ok": True, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "note": note}
+
+def _bad(name, err):
+    STATUS[name] = {"ok": False, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "note": str(err)[:160]}
+
+# ── FRED ─────────────────────────────────────────────────────
+def fred(series, keep=400):
+    r = httpx.get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}", headers=UA, timeout=20, follow_redirects=True)
+    r.raise_for_status()
+    rows = list(csv.reader(io.StringIO(r.text)))[1:]
+    out = [(d, float(v)) for d, v in rows if v not in (".", "")]
+    return out[-keep:]
+
+def real_yields():
+    """Gold's strongest macro driver is the real (inflation-adjusted) 10-year yield. Falling real yields = tailwind."""
+    try:
+        ry, be, nom = fred("DFII10"), fred("T10YIE"), fred("DGS10")
+        last, d5, d20 = ry[-1][1], ry[-1][1] - ry[-6][1], ry[-1][1] - ry[-21][1]
+        be5 = be[-1][1] - be[-6][1]
+        bp5 = round(d5 * 100)                                     # basis points over 5 sessions
+        bias = "BULLISH" if bp5 <= -5 else "BEARISH" if bp5 >= 5 else "NEUTRAL"
+        story = ("real-rate move" if abs(d5) >= abs(be5) else "inflation-expectations move")
+        out = {"date": ry[-1][0], "real_10y": last, "chg_5d_bp": bp5, "chg_20d_bp": round(d20 * 100),
+               "breakeven_10y": be[-1][1], "breakeven_chg_5d_bp": round(be5 * 100), "nominal_10y": nom[-1][1],
+               "story": story, "bias": bias,
+               "why": f"10y real yield {last:.2f}% ({bp5:+d}bp in 5 days, {story})"}
+        _ok("real_yields", out["why"]); return out
+    except Exception as e:
+        _bad("real_yields", e); return None
+
+def gold_vol():
+    """CBOE GVZ: expected 30-day gold volatility from options. A spike = wider swings, so stops need room or we sit out."""
+    try:
+        g = fred("GVZCLS", keep=300)
+        vals = [v for _, v in g]; last = vals[-1]; avg20 = sum(vals[-20:]) / 20
+        pct = round(sum(v <= last for v in vals[-252:]) / min(252, len(vals)) * 100)
+        state = "SPIKE" if last >= avg20 * 1.25 else "HIGH" if pct >= 80 else "LOW" if pct <= 20 else "NORMAL"
+        out = {"date": g[-1][0], "gvz": last, "avg_20d": round(avg20, 2), "pct_1y": pct, "state": state,
+               "why": f"GVZ {last:.1f} ({pct}th percentile of the year, 20-day avg {avg20:.1f}) · {state.lower()}"}
+        _ok("gold_vol", out["why"]); return out
+    except Exception as e:
+        _bad("gold_vol", e); return None
+
+# ── SPDR GLD official holdings ───────────────────────────────
+GLD_URL = "https://api.spdrgoldshares.com/api/v1/historical-archive?product=gld&exchange=NYSE&lang=en"
+
+def gld_holdings():
+    """Tonnes of gold held by GLD, from the trust's own daily archive. Rising = investors buying gold, falling = selling."""
+    try:
+        import openpyxl
+        r = httpx.get(GLD_URL, headers=UA, timeout=40, follow_redirects=True); r.raise_for_status()
+        wb = openpyxl.load_workbook(io.BytesIO(r.content), read_only=True, data_only=True)
+        ws = next(wb[n] for n in wb.sheetnames if "Archive" in n)
+        rows = [x for x in ws.iter_rows(values_only=True) if x and x[0] and x[0] != "Date"]
+        hdr = next(x for x in ws.iter_rows(values_only=True) if x and x[0] == "Date")
+        ti = list(hdr).index("Tonnes of Gold")
+        pts = []
+        for x in rows[-60:]:
+            try: pts.append((str(x[0]), float(x[ti])))
+            except (TypeError, ValueError): pass
+        last = pts[-1][1]; c1, c5, c20 = last - pts[-2][1], last - pts[-6][1], last - pts[-21][1]
+        bias = "BULLISH" if c5 >= 3 else "BEARISH" if c5 <= -3 else "NEUTRAL"
+        out = {"date": pts[-1][0], "tonnes": last, "chg_1d_t": round(c1, 2), "chg_5d_t": round(c5, 2), "chg_20d_t": round(c20, 2),
+               "bias": bias, "why": f"GLD holds {last:,.1f}t · {c5:+.1f}t this week, {c20:+.1f}t this month"}
+        _ok("gld_holdings", out["why"]); return out
+    except Exception as e:
+        _bad("gld_holdings", e); return None
+
+# ── Myfxbook crowd ───────────────────────────────────────────
+_MFX = {"session": None, "at": 0}
+
+def crowd():
+    """Retail positioning on XAUUSD from Myfxbook's live connected accounts. Read as contrarian at the extremes."""
+    em, pw = os.getenv("MYFXBOOK_EMAIL"), os.getenv("MYFXBOOK_PASSWORD")
+    if not em or not pw:
+        STATUS["crowd"] = {"ok": False, "at": None, "note": "add MYFXBOOK_EMAIL and MYFXBOOK_PASSWORD in Railway to switch this on"}
+        return None
+    try:
+        base = "https://www.myfxbook.com/api/"
+        if not _MFX["session"] or time.time() - _MFX["at"] > 6 * 3600:
+            j = httpx.get(base + "login.json", params={"email": em, "password": pw}, headers=UA, timeout=20).json()
+            if j.get("error"): raise RuntimeError("Myfxbook login: " + str(j.get("message")))
+            _MFX.update(session=j["session"], at=time.time())
+        j = httpx.get(base + "get-community-outlook.json", params={"session": _MFX["session"]}, headers=UA, timeout=20).json()
+        if j.get("error"):
+            _MFX["session"] = None; raise RuntimeError(str(j.get("message")))
+        s = next(x for x in j.get("symbols", []) if x.get("name", "").upper() == "XAUUSD")
+        lp, sp = float(s["longPercentage"]), float(s["shortPercentage"])
+        lean = "LONG" if lp >= 70 else "SHORT" if sp >= 70 else "BALANCED"
+        out = {"long_pct": lp, "short_pct": sp, "long_positions": s.get("longPositions"), "short_positions": s.get("shortPositions"),
+               "avg_long_price": s.get("avgLongPrice"), "avg_short_price": s.get("avgShortPrice"), "crowd": lean,
+               "bias": "BEARISH" if lean == "LONG" else "BULLISH" if lean == "SHORT" else "NEUTRAL",
+               "why": f"retail {lp:.0f}% long / {sp:.0f}% short" + (" · crowded, so we lean the other way" if lean != "BALANCED" else " · no extreme")}
+        _ok("crowd", out["why"]); return out
+    except Exception as e:
+        _bad("crowd", e); return None
+
+# ── Dukascopy spot candles ───────────────────────────────────
+def spot_candles(minutes=5, days=60):
+    """Real XAU/USD spot bars from Dukascopy (bid side), oldest first, as {time, open, high, low, close}."""
+    try:
+        import dukascopy_python as D
+        end = dt.datetime.now(dt.timezone.utc).replace(second=0, microsecond=0); start = end - dt.timedelta(days=days)
+        bars = D.fetch_candles("XAU-USD", minutes, D.TimeUnit.MINUTE, D.OfferSide.BID, start, end)
+        out = [{"time": int(b.timestamp.timestamp()), "open": float(b.open), "high": float(b.high), "low": float(b.low), "close": float(b.close)}
+               for b in bars]
+        out = [c for c in out if c["high"] >= c["low"] > 0]
+        if len(out) < 100: raise RuntimeError(f"only {len(out)} bars came back")
+        _ok(f"spot_{minutes}m", f"{len(out):,} Dukascopy {minutes}m bars, {days} days, last close {out[-1]['close']:.2f}")
+        return out
+    except Exception as e:
+        _bad(f"spot_{minutes}m", e); return None

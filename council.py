@@ -87,6 +87,12 @@ def collect(sig, ctx):
     if td.get("crowd") == "CROWDED LONG": votes.append(_v("tide", "SELL", 45, "funds crowded long: upside may be limited"))
     elif td.get("crowd") == "CROWDED SHORT": votes.append(_v("tide", "BUY", 45, "funds crowded short: downside may be limited"))
     else: votes.append(_v("tide", "NEUTRAL", 0, "fund positioning balanced"))
+    # Crowd (Myfxbook retail positioning): the crowd is usually wrong at the extremes
+    cr = it.get("crowd") or {}
+    if cr.get("crowd") in ("LONG", "SHORT"):
+        fade = "SELL" if cr["crowd"] == "LONG" else "BUY"
+        votes.append(_v("crowd", fade, 45, f"retail {cr['long_pct']:.0f}% long: crowd is one-sided, lean against it"))
+    else: votes.append(_v("crowd", "NEUTRAL", 0, "retail positioning balanced" if cr else "no crowd data"))
     # Backtester + Validator: is this strategy actually working?
     row = ctx.get("row")
     if row:
@@ -138,6 +144,9 @@ def decide(sig, votes, reg, accuracy, th=None):
     elif support >= 45: verdict, risk = "WAIT", 0
     else: verdict, risk = "SKIP", 0
     fv.sort(key=lambda v: -v["conf"]); av.sort(key=lambda v: -v["conf"])
+    gv = (reg or {}).get("gvz")
+    if gv == "SPIKE" and risk == 1.0:
+        risk = 0.5   # gold volatility index spiking: half size
     head = f"{verdict} · {support}% support · {len(fv)} for, {len(av)} against" + (f" · {risk:g}% risk" if risk else "")
     return {"verdict": verdict, "support": support, "risk_pct": risk, "for": fv[:4], "against": av[:3], "headline": head}
 

@@ -153,7 +153,7 @@ select{background:#0b0406;color:var(--t);border:1px solid var(--l2);font:600 10.
   <div class="pn"><div class="ph">LIVE TRADE TAPE<span id="tapeInfo">—</span></div><div class="tape" id="tape"></div></div>
  </div>
  <div class="g cols2">
-  <div class="pn"><div class="ph">CONTROL PANEL<span>WHAT THE ENGINE IS SET TO</span></div><div class="pb ctl" id="ctl"></div></div>
+  <div class="pn"><div class="ph">CONTROL PANEL<span>WHAT THE ENGINE IS SET TO</span></div><div class="pb ctl" id="ctl"></div><div class="ph" style="border-top:1px solid var(--l)">DATA FEEDS<span>WHERE THE AGENTS GET THEIR INFORMATION</span></div><div class="pb" id="feedsBox" style="font-size:10px;line-height:1.7"></div></div>
   <div class="pn"><div class="ph">PAPER ACCOUNT<span>£10,000 · EVERY CALL · REAL PRICES</span></div><div class="pb" id="paper"></div></div>
  </div>
 </section>
@@ -191,7 +191,7 @@ const TFN={1:"1m",5:"5m",15:"15m",60:"1h",240:"4h"};
 const FAMC={ema:"#ff2a3a",donchian:"#ffb020",rsi2:"#2bff88",macd:"#4da3ff",bb:"#e44dff"},FAMN={ema:"EMA trend",donchian:"Donchian breakout",rsi2:"RSI(2) reversion",macd:"MACD trend",bb:"Bollinger squeeze"};
 const AGN={head:"HEAD_TRADER",listener:"SCANNER",analyst:"SCORER",risk:"RISK_GUARD",researcher:"BACKTESTER",optimizer:"OPTIMIZER",vault:"VALIDATOR",regime:"COUNCIL",
  structure:"STRUCTURE",liquidity:"LIQUIDITY",smc:"SMC",atlas:"LEVELS",news:"NEWS",macro:"INVERSE",etf:"ETF_FLOWS",tide:"FUNDS",copy:"COPY_SCOUT",notifier:"TELEGRAM",
- manager:"TRADE_MGR",archive:"TRACKER",coach:"REPORT",health:"HEALTH",doctor:"DOCTOR"};
+ manager:"TRADE_MGR",archive:"TRACKER",coach:"REPORT",health:"HEALTH",doctor:"DOCTOR",crowd:"CROWD"};
 const R_OF={TP2:2.5,BE:1,SL:-1};
 let L=null,S=null,cur=0,auto=false,sel=null,cloudPts=[];
 /* nav */
@@ -296,6 +296,8 @@ function renderP4(){const ses=L.sessions||[],now=L.session,hrs={ASIA:"21:00–07
     <div class="lbl" style="margin:12px 0 6px">Market</div><div class="chk"><span class="on">XAUUSD</span></div></div>
     <div class="rules">Risk per call <b>${rl.risk_pct.join("% or ")}%</b> (Head Trader decides)<br>Max stop <b>${rl.max_stop_pips} pips</b> (${rl.max_stop_pips_1h} on 1h)<br>Targets <b>${esc(rl.tp)}</b><br>Max calls a day <b>${rl.max_calls_day}</b><br>Pause <b>${rl.pause_hours} hours</b> after <b>${rl.pause_after_stops} stops</b> in a row<br>Red-folder news: sit out <b>${rl.news_before_min} min before</b> to <b>${rl.news_after_min} min after</b><br>Entry zone <b>${Math.round(rl.entry_zone_pct*100)}%</b> of the stop</div>`}
 function renderLive(){if(!S)return;const m=S.market||{};mkt.className="pill "+(m.open?"live":"closed");mkt.textContent=m.open?"LIVE":"MARKET CLOSED";mkt.title=m.note||"";
+  const FN={real_yields:"REAL YIELDS · FRED (10y TIPS)",gold_vol:"GOLD VOLATILITY · CBOE GVZ via FRED",gld_holdings:"GLD TONNES · SPDR official archive",crowd:"RETAIL CROWD · Myfxbook",spot_5m:"SPOT GOLD 5M · Dukascopy",spot_1m:"SPOT GOLD 1M · Dukascopy"};
+  feedsBox.innerHTML=Object.entries(S.feeds||{}).map(([k,f])=>`<div><b class="${f.ok?"up":"dn"}">${f.ok?"●":"○"}</b> <b>${FN[k]||k}</b> <span class="ddim">${f.at?ago(f.at):""}</span><br><span class="dim">${esc(f.note)}</span></div>`).join("")||'<div class="dim">checking feeds…</div>';
   // engine feed
   const ev=(S.events||[]).slice(0,60).reverse(),cols={ok:"#2bff88",running:"#4da3ff",failed:"#ff2a3a",idle:"#9b7a7e"};
   const atB=feed.scrollTop+feed.clientHeight>=feed.scrollHeight-20;

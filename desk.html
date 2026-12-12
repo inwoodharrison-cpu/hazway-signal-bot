@@ -187,9 +187,9 @@ body.mobile .pt{flex-wrap:wrap}body.mobile .pt .r{margin-left:0;width:100%}
 const A={head:["HEAD TRADER","#ffffff"],health:["HEALTH","#94a3b8"],regime:["REGIME","#7ee8fa"],listener:["SCANNER","#38d9ff"],optimizer:["OPTIMIZER","#ffe14d"],researcher:["BACKTESTER","#f6c343"],vault:["VALIDATOR","#d9b36a"],
  risk:["RISK GUARD","#ffb020"],analyst:["SCORER","#b06bff"],structure:["STRUCTURE","#3ba7ff"],liquidity:["LIQUIDITY","#ff8a3d"],smc:["SMC","#e44dff"],
  atlas:["LEVEL MAPPER","#9b8cff"],news:["NEWS WATCH","#ff4d6d"],macro:["INVERSE WATCH","#4d8dff"],etf:["ETF FLOWS","#ffb38a"],tide:["FUND TRACKER","#2de0c6"],
- copy:["COPY SCOUT","#ff6ad5"],notifier:["TELEGRAM","#22e39b"],manager:["TRADE MANAGER","#a6f04a"],archive:["TRADE TRACKER","#7fb8ff"],coach:["WEEKLY REPORT","#6ff0c0"],doctor:["DOCTOR","#ff9ecb"]};
+ copy:["COPY SCOUT","#ff6ad5"],notifier:["TELEGRAM","#22e39b"],manager:["TRADE MANAGER","#a6f04a"],archive:["TRADE TRACKER","#7fb8ff"],coach:["WEEKLY REPORT","#6ff0c0"],doctor:["DOCTOR","#ff9ecb"],crowd:["CROWD","#c084fc"]};
 const IC={head:"👑",health:"💓",doctor:"🩺",regime:"🌦️",listener:"📡",optimizer:"⚙️",researcher:"🧪",vault:"🏛️",risk:"🛡️",analyst:"🎯",structure:"🏗️",liquidity:"💧",smc:"🧱",
- atlas:"🗺️",news:"📰",macro:"💵",etf:"📦",tide:"🌊",copy:"🕵️",notifier:"✈️",manager:"🧭",archive:"📒",coach:"📊"};
+ atlas:"🗺️",news:"📰",macro:"💵",etf:"📦",tide:"🌊",copy:"🕵️",notifier:"✈️",manager:"🧭",archive:"📒",coach:"📊",crowd:"👥"};
 const TABS=["head","regime","listener","risk","researcher","macro","structure","liquidity","notifier"];
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const hm=t=>new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",second:"2-digit",timeZone:"Europe/London"});
@@ -215,7 +215,7 @@ function capsule(x,y,c,s,label,act,k){g.save();g.translate(x,y);
 /* REACTOR v2: three live rings. Inner = how a call is made (1→7), middle = market readers, outer = research + system.
    Each node's ring shows its real status; particles show real data flowing to the council and down the pipeline. */
 const RINGS=[["listener","analyst","risk","regime","head","notifier","manager"],
-  ["news","macro","etf","tide","atlas","structure","liquidity","smc","copy"],
+  ["news","macro","etf","tide","crowd","atlas","structure","liquidity","smc","copy"],
   ["researcher","optimizer","vault","archive","coach","health","doctor"]];
 ids.forEach(k=>{if(!RINGS.flat().includes(k))RINGS[2].push(k)});
 const RLAB=["CALL PIPELINE","MARKET READERS","RESEARCH · SYSTEM"],STC={running:"#38d9ff",ok:"#22e39b",idle:"#5b6478",failed:"#ff4d6d",off:"#3a4050",paused:"#ffb020"};
