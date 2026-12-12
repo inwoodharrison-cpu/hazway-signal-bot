@@ -92,6 +92,13 @@ body.desktop{min-width:1300px}
 .book table{width:100%;border-collapse:collapse;font:500 10.5px var(--mono)}.book th,.book td{padding:6px 9px;border-bottom:1px solid #0c1020;text-align:left;vertical-align:top}
 .book th{font:700 8.5px var(--ui);letter-spacing:.12em;color:var(--dd);position:sticky;top:0;background:#070914}
 .book td.w{white-space:normal;font-family:var(--ui);color:#c4cbe0}
+
+.drawer.wide{width:min(760px,100%)}
+.mk4{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.mk4 .m{border:1px solid var(--l2);background:#060812}
+.mk4 .mh{display:flex;justify-content:space-between;padding:6px 8px;font:700 9.5px var(--ui);letter-spacing:.1em;border-bottom:1px solid var(--l)}
+.mk4 .mc{height:170px}.mk4 .mf{padding:5px 8px;font:500 9.5px var(--mono);color:var(--d)}
+@media(max-width:700px){.mk4{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -145,7 +152,7 @@ body.desktop{min-width:1300px}
   <div class="bb" id="bookBody"></div></div>
 <div class="foot"><span class="on">HAZWAY DESK · ONLINE</span><span id="fA"></span><span id="fB"></span><span id="fC"></span></div>
 
-<div class="drawer" id="drawer"><span class="x" onclick="drawer.classList.remove('on');openK=null">✕</span><div id="dBody"></div></div>
+<div class="drawer" id="drawer"><span class="x" onclick="drawer.classList.remove('on');openK=null;drawnK=null">✕</span><div id="dBody"></div></div>
 
 <script src="/static/lwc.js"></script>
 <script>
@@ -153,7 +160,7 @@ const A={listener:["SCANNER","#38d9ff"],optimizer:["OPTIMIZER","#ffe14d"],resear
  risk:["RISK GUARD","#ffb020"],analyst:["SCORER","#b06bff"],structure:["STRUCTURE","#3ba7ff"],liquidity:["LIQUIDITY","#ff8a3d"],smc:["SMC","#e44dff"],
  atlas:["LEVEL MAPPER","#9b8cff"],news:["NEWS WATCH","#ff4d6d"],macro:["INVERSE WATCH","#4d8dff"],etf:["ETF FLOWS","#ffb38a"],tide:["FUND TRACKER","#2de0c6"],
  copy:["COPY SCOUT","#ff6ad5"],notifier:["TELEGRAM","#22e39b"],manager:["TRADE MANAGER","#a6f04a"],archive:["TRADE TRACKER","#7fb8ff"],coach:["WEEKLY REPORT","#6ff0c0"]};
-const TABS=["listener","researcher","optimizer","risk","analyst","structure","liquidity","notifier","manager"];
+const TABS=["listener","researcher","optimizer","risk","analyst","macro","structure","liquidity","notifier"];
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const hm=t=>new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",second:"2-digit",timeZone:"UTC"});
 let S={},prevNote={},flare={},history=[],openK=null,candles=[],R_OF={TP2:2.5,BE:1,SL:-1};
@@ -264,7 +271,13 @@ function drawSp(){const c=document.getElementById("sp"),[w,h]=fit(c),x=c.getCont
       x.fillRect(70+ci*cw,r*rh+1,cw-1,rh-2)})});spN.textContent=history.length+" ticks"}
 /* drawer */
 document.addEventListener("click",e=>{const t=e.target.closest(".tab");if(!t)return;openK=t.dataset.k;drawer.classList.add("on");renderDrawer()});
-function renderDrawer(){if(!openK)return;const a=S.agents[openK]||{},lg=(S.agent_log||{})[openK]||[];
+let drawnK=null;
+function renderDrawer(){if(!openK)return;drawer.classList.toggle("wide",openK==="macro");
+  if(openK==="macro"){if(drawnK!=="macro"){drawnK="macro";const a=S.agents.macro||{},m=(S.intel||{}).macro||{};
+      dBody.innerHTML=`<div style="display:flex;gap:10px;align-items:center"><span class="ic" style="width:26px;height:26px;border-radius:8px;background:#4d8dff;box-shadow:0 0 14px #4d8dff"></span><b style="font:800 14px Inter;color:#4d8dff">INVERSE WATCH</b></div>
+      <div class="dim" style="margin-top:6px">Markets that usually move against gold · dashed lines = the key levels it watches (red resistance, green support)</div>
+      <div class="now"><b class="${m.bias==="BULLISH"?"up":m.bias==="BEARISH"?"dn":""}">${esc(m.bias||"—")} for gold</b> · ${esc(m.why||a.note||"")}</div><div class="mk4" id="mkBox"></div>`;macroScreen()}return}
+  drawnK=openK;const a=S.agents[openK]||{},lg=(S.agent_log||{})[openK]||[];
   dBody.innerHTML=`<div style="display:flex;gap:10px;align-items:center"><span class="ic" style="width:26px;height:26px;border-radius:8px;background:${A[openK][1]};box-shadow:0 0 14px ${A[openK][1]}"></span><b style="font:800 14px Inter;color:${A[openK][1]}">${A[openK][0]}</b></div>
    <div class="dim" style="margin-top:6px">${esc(((S.agents||{})[openK]||{}).name||"")}</div><div class="now">${esc(a.note||"waiting…")}</div>${lg.slice(0,18).map(l=>`<div class="lg"><div><span class="dim">${hm(l.t).slice(0,5)}</span><span>${esc(l.note)}${l.n>1?" ×"+l.n:""}</span></div></div>`).join("")}`}
 
@@ -335,6 +348,22 @@ let POS={};
 rx.addEventListener("click",e=>{const r=rx.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let best=null,bd=36;
   for(const [k,[px,py]] of Object.entries(POS)){const d=Math.hypot(px-x,py-y);if(d<bd){bd=d;best=k}}if(best){openK=best;drawer.classList.add("on");renderDrawer()}});
 rx.addEventListener("mousemove",e=>{const r=rx.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;rx.style.cursor=Object.values(POS).some(([px,py])=>Math.hypot(px-x,py-y)<36)?"pointer":"default"});
+
+/* ── what Inverse Watch is looking at ── */
+let mkCharts=[];
+async function macroScreen(){const box=document.getElementById("mkBox");if(!box)return;
+  mkCharts.forEach(c=>c.remove());mkCharts=[];box.innerHTML='<div class="dim">loading markets…</div>';
+  let d;try{d=await (await fetch("/api/markets")).json()}catch(e){box.innerHTML='<div class="dim">markets unavailable</div>';return}
+  const info=Object.fromEntries((((S.intel||{}).macro||{}).markets||[]).map(m=>[m.key,m]));
+  box.innerHTML=d.markets.map(m=>{const i=info[m.key]||{};const fg=i.for_gold||"—";
+    return `<div class="m"><div class="mh"><span style="color:#4d8dff">${esc(m.name)}</span><span class="${fg==="BULLISH"?"up":fg==="BEARISH"?"dn":"dim"}">${fg} FOR GOLD</span></div><div class="mc" id="mk_${m.key}"></div>
+      <div class="mf">${i.last??""} · 4h ${i.chg_4h_pct>0?"+":""}${i.chg_4h_pct??"—"}% · corr ${i.corr_gold??"—"} ${i.inverse_now?'<span class="up">inverse ✓</span>':'<span class="dim">(not inverse now)</span>'}<br>${esc(i.level_state||"")}${i.level?" · "+esc(i.level):""}</div></div>`}).join("");
+  d.markets.forEach(m=>{const el=document.getElementById("mk_"+m.key);if(!el)return;
+    const c=LightweightCharts.createChart(el,{layout:{background:{color:"transparent"},textColor:"#7d88a6",fontFamily:"JetBrains Mono",fontSize:9},grid:{vertLines:{color:"#0b0f1c"},horzLines:{color:"#0b0f1c"}},
+      rightPriceScale:{borderColor:"#141a2c"},timeScale:{borderColor:"#141a2c",timeVisible:true},autoSize:true});
+    const se=c.addCandlestickSeries({upColor:"#4d8dff",downColor:"#2a3350",borderVisible:false,wickUpColor:"#4d8dff",wickDownColor:"#46506b",priceFormat:{type:"price",precision:3,minMove:.001}});
+    se.setData(m.candles);m.levels.forEach(l=>se.createPriceLine({price:l.price,color:l.side==="R"?"rgba(255,77,109,.7)":"rgba(34,227,155,.7)",lineWidth:1,lineStyle:2,title:l.name}));
+    c.timeScale().fitContent();mkCharts.push(c)})}
 /* poll */
 async function poll(){try{const s=await (await fetch("/api/state")).json();const now=performance.now();
   for(const [k,a] of Object.entries(s.agents)){if(prevNote[k]!==undefined&&prevNote[k]!==a.note)flare[k]=now+6000;prevNote[k]=a.note}

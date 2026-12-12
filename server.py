@@ -586,6 +586,29 @@ async def chart(tf: int = 5):
             return hit["data"]
         return {"ok": False, "error": f"chart data: {e}"}
 
+MKT_CACHE = {}
+
+@app.get("/api/markets")
+async def markets_api():
+    """What Inverse Watch is looking at: 15-min charts + key levels for each market that moves against gold."""
+    if MKT_CACHE.get("d") and _time.time() - MKT_CACHE["at"] < 300:
+        return MKT_CACHE["d"]
+    import intel
+    def build():
+        out = []
+        for key, tick, name in intel.INVERSE:
+            try:
+                d = intel._yf(tick, "5d", "15m"); daily = intel._yf(tick, "3mo", "1d")
+                lv = [{"name": n, "price": round(float(p_), 4), "side": sd} for n, p_, sd in intel._key_levels(daily, float(d.Close.iloc[-1]))]
+                out.append({"key": key, "name": name, "candles": [{"time": int(t.timestamp()), "open": float(r.Open), "high": float(r.High),
+                            "low": float(r.Low), "close": float(r.Close)} for t, r in d.iterrows()], "levels": lv})
+            except Exception:
+                continue
+        return out
+    res = {"markets": await asyncio.to_thread(build)}
+    MKT_CACHE.update(at=_time.time(), d=res)
+    return res
+
 REPLAY_CACHE = {}
 
 @app.get("/api/replay/days")
