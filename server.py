@@ -541,7 +541,7 @@ def lwc():
 
 @app.get("/", response_class=HTMLResponse)
 def dashboard():
-    return (HERE / "dashboard.html").read_text()
+    return HTMLResponse((HERE / "dashboard.html").read_text(), headers={"Cache-Control": "no-store"})   # always the newest version
 
 @app.get("/health")
 def health():
