@@ -436,12 +436,12 @@ if(/[?&]sim=1/.test(location.search))setTimeout(()=>{if(!SIM)simB.click()},3500)
 let seenCouncil=null,CTimers=[];
 function maybeCouncil(s){const c=(s.councils||[])[0];if(!c)return;if(seenCouncil===null){seenCouncil=c.t;if(Date.now()-new Date(c.t)<120000)showCouncil(c);return}
   if(c.t!==seenCouncil){seenCouncil=c.t;if(Date.now()-new Date(c.t)<120000)showCouncil(c)}}
-function showCouncil(c){CTimers.forEach(clearTimeout);CTimers=[];const vs=(c.votes||[]).filter(v=>A[v.agent]),n=vs.length;
+function showCouncil(c){CTimers.forEach(clearTimeout);CTimers=[];ctab.dataset.s=c.support||0;const vs=(c.votes||[]).filter(v=>A[v.agent]),n=vs.length;
   const sideC=c.side==="BUY"?"var(--g)":"var(--r)",vc={TAKE:"var(--g)",WAIT:"var(--gold)",SKIP:"var(--r)"}[c.verdict]||"#fff";
   ctab.innerHTML=`<button class="x" onclick="cov.classList.remove('on')">✕</button><h3>🏛 THE COUNCIL${c.sim?" · SIMULATION":""}</h3>
    <div class="sub">${new Date(c.t).toLocaleString("en-GB",{weekday:"short",hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})} UK · ${esc(c.strat||"")} ${c.tf?"· "+c.tf+"m":""} · market ${esc((c.regime||"").toLowerCase())} · each agent votes for, against or abstains, weighted by how sure it is</div>
    <div class="ring" id="ring"><div class="tbl"><div class="set" style="color:${sideC}">${c.side==="BUY"?"▲ BUY":"▼ SELL"} @ ${c.entry}</div><div class="stg">support</div>
-     <div class="meter"><i id="cMeter" style="width:0%"></i></div><div class="stg" id="cSup">counting votes…</div><div class="verd" id="cVerd" style="color:${vc}">${c.verdict}${c.verdict==="TAKE"&&c.risk_pct?` · ${c.risk_pct}%`:""}</div></div>
+     <div class="meter"><i id="cMeter" style="width:0%"></i></div><div class="stg" id="cSup">counting votes…</div><div class="verd" id="cVerd" style="color:${vc}">${c.verdict}${c.verdict==="TAKE"&&c.risk_pct?` · ${c.risk_pct}% risk`:""}</div><div class="stg" id="cAuto" style="margin-top:4px"></div></div>
    ${vs.map((v,i)=>{const a=-Math.PI/2+i/n*Math.PI*2,x=50+Math.cos(a)*41,y=50+Math.sin(a)*42,col=A[v.agent][1],
       pad=v.veto?["⛔ VETO","var(--r)"]:v.dir==="NEUTRAL"?["—","#4a5270"]:v.dir===c.side?["▲ FOR","var(--g)"]:["▼ AGAINST","var(--r)"];
       return `<div class="seat" id="st${i}" style="left:${x}%;top:${y}%"><div class="av" style="border-color:${col}">${IC[v.agent]||"•"}</div><div class="nm" style="color:${col}">${A[v.agent][0]}</div>
@@ -450,7 +450,12 @@ function showCouncil(c){CTimers.forEach(clearTimeout);CTimers=[];const vs=(c.vot
   cov.classList.add("on");
   vs.forEach((v,i)=>CTimers.push(setTimeout(()=>{const e=document.getElementById("st"+i);if(e)e.classList.add("on")},250+i*140)));
   CTimers.push(setTimeout(()=>{const m=document.getElementById("cMeter");if(m){m.style.width=(c.support||0)+"%";cSup.textContent=(c.support||0)+"% of the weighted vote is for it"}},400+n*140));
-  CTimers.push(setTimeout(()=>{const v=document.getElementById("cVerd");if(v)v.classList.add("on")},1700+n*140))}
+  CTimers.push(setTimeout(()=>{const v=document.getElementById("cVerd");if(v)v.classList.add("on");
+    // close by itself a few seconds after the verdict, unless you tap inside it to keep it open
+    let left=6;const tick=()=>{const a=document.getElementById("cAuto");if(!cov.classList.contains("on")||!a)return;
+      if(left<=0){cov.classList.remove("on");return}a.textContent=`closing in ${left}s · tap to keep open`;left--;CTimers.push(setTimeout(tick,1000))};tick()},1700+n*140))}
+ctab.addEventListener("click",e=>{if(e.target.closest(".x"))return;CTimers.forEach(clearTimeout);CTimers=[];const a=document.getElementById("cAuto");if(a)a.textContent="kept open · ✕ to close";
+  document.getElementById("cVerd")?.classList.add("on");document.querySelectorAll(".seat").forEach(s=>s.classList.add("on"));const m=document.getElementById("cMeter");if(m&&m.style.width==="0%"){m.style.width=(+ctab.dataset.s||0)+"%";cSup.textContent=(+ctab.dataset.s||0)+"% of the weighted vote is for it"}});
 cov.addEventListener("click",e=>{if(e.target===cov)cov.classList.remove("on")});
 cBtn.onclick=()=>{const c=(S.councils||[])[0];if(c)showCouncil(c);else{ctab.innerHTML=`<button class="x" onclick="cov.classList.remove('on')">✕</button><h3>🏛 THE COUNCIL</h3><div class="sub" style="margin-top:10px;line-height:1.6">No council meeting since the bot last restarted. The council meets the moment the Scanner finds a setup: every agent votes and the Head Trader decides TAKE, WAIT or SKIP. Press ▶ SIMULATE to see one.</div>`;cov.classList.add("on")}};
 
