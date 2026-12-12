@@ -742,6 +742,29 @@ def lwc():
 def dashboard():
     return HTMLResponse((HERE / "desk.html").read_text(), headers={"Cache-Control": "no-store"})   # HAZWAY DESK is the dashboard
 
+
+@app.get("/api/lab")
+def lab_api():
+    """Real numbers for HAZWAY_OS: optimizer cloud, every backtest with its trade-by-trade results, the 1-year vault, live set-up."""
+    import strategies as SG, sys, time, agents
+    st = agents.get_settings(sys.modules[__name__])
+    S_ = sys.modules[__name__]
+    lb = st.get("leaderboard") or {}
+    v = agents.VAULT.get("strategies", {})
+    return {"lab": agents.lab_read(S_, "lab.json", {}), "cloud": agents.lab_read(S_, "sweep_cloud.json"),
+            "curves": agents.lab_read(S_, "curves.json", {}), "rows": lb.get("rows") or [], "tested_at": lb.get("at"), "days": lb.get("days", 60),
+            "vault": {n: {k: x.get(k) for k in ("trades", "total_R", "avg_R", "years_up", "years_active", "pass", "years", "sessions")} for n, x in v.items()},
+            "vault_meta": agents.VAULT.get("meta"), "lineup": {n: SG.tf_of(n) for n in SG.LINEUP}, "by_session": st.get("by_session") or {},
+            "session": SG.session_of(time.time()), "sessions": list(SG.SESSIONS), "entry_mode": st.get("entry_mode") or {},
+            "rules": {"risk_pct": [0.5, 1.0], "max_stop_pips": MAX_SL_PIPS, "max_stop_pips_1h": MAX_SL_PIPS * 2.5, "max_calls_day": st.get("max_per_day"),
+                      "min_score": st.get("min_score"), "entry_zone_pct": ZONE_PCT, "pause_after_stops": 3, "news_blackout_min": 15,
+                      "qualify": "8+ trades, profitable over 60 days, and still profitable over the last 20", "tp": "TP1 at 2R (half off, stop to entry), TP2 at 3R"},
+            "market": dict(zip(("open", "note"), agents.market_status()))}
+
+@app.get("/os", response_class=HTMLResponse)
+def hazway_os():
+    return HTMLResponse((HERE / "os.html").read_text(), headers={"Cache-Control": "no-store"})
+
 @app.get("/classic", response_class=HTMLResponse)
 def classic():
     return HTMLResponse((HERE / "dashboard.html").read_text(), headers={"Cache-Control": "no-store"})

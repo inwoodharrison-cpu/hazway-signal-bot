@@ -27,9 +27,11 @@ def _score(close, le, se, sl, tp, cut):
     b = _pf(close[close.index >= cut], le[le.index >= cut], se[se.index >= cut], sl, tp)
     return a.total_return(), b.total_return(), a.trades.count()
 
+LAST = []   # every combo from the latest sweep: [family, tf, tune %, check %, trades, params, stop/target ATR]
+
 def run(c, max_new=6):
     """Returns [(family, params, tf, tune_ret, check_ret, trades)] best candidates, plus how many combos were tried."""
-    t0 = time.time(); found = []; tried = 0
+    t0 = time.time(); found = []; tried = 0; LAST.clear()
     for tf in (5, 15, 60):
         d = _frame(c, tf)
         if len(d) < 300: continue
@@ -67,6 +69,7 @@ def run(c, max_new=6):
             tune, check, n = _score(close, le, se, slm * atr_pct, tpm * atr_pct, cut)
             tried += len(keys)
             for i, k in enumerate(keys):
+                LAST.append([k[0], tf, round(float(tune.iloc[i]) * 100, 2), round(float(check.iloc[i]) * 100, 2), int(n.iloc[i]), "/".join(map(str, k[1])), f"{slm}/{tpm}"])
                 if n.iloc[i] >= 10 and tune.iloc[i] > 0 and check.iloc[i] > 0:
                     found.append((k[0], k[1], tf, float(tune.iloc[i]), float(check.iloc[i]), int(n.iloc[i])))
     # one entry per (family, params, tf): keep its best stop/target result; rank by the weaker of the two slices

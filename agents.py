@@ -79,6 +79,26 @@ async def live_candles(S):
     return to_candles(d.iloc[:-1])                 # drop the forming candle
 
 # ── settings (kept in the database so LEDGER / ALPHA changes survive restarts) ──
+# ── LAB files: the real numbers behind the HAZWAY_OS page (kept beside the database so they survive restarts) ──
+def lab_path(S, name):
+    return os.path.join(os.path.dirname(os.path.abspath(S.DB_PATH)), name)
+
+def lab_read(S, name, default=None):
+    try: return json.load(open(lab_path(S, name)))
+    except Exception: return default
+
+def lab_write(S, name, v):
+    p = lab_path(S, name); tmp = p + ".tmp"
+    with open(tmp, "w") as f: json.dump(v, f, separators=(",", ":"))
+    os.replace(tmp, p)
+
+def lab_bump(S, **kw):
+    lab = lab_read(S, "lab.json", {}) or {}
+    for k, v in kw.items():
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and k in ("combos", "backtests", "sweeps", "strategy_tests"): lab[k] = lab.get(k, 0) + v
+        else: lab[k] = v
+    lab_write(S, "lab.json", lab)
+
 def get_settings(S):
     with S.db() as con:
         con.execute("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT)")
@@ -248,7 +268,7 @@ def test_variant(name, c, cut, c1=None, cut1=None):
     rs, out = runs[best]
     import smc as SM
     mc = SM.monte_carlo([r for r, _ in rs]) or {}
-    return {"strategy": name, **out, "mc_dd95_R": mc.get("dd95_R"), "mc_streak95": mc.get("streak95"), "entry": best, "entry_label": SG.ENTRY_LABEL[best],
+    return {"strategy": name, **out, "rs": [round(r, 2) for r, _ in rs][-300:], "mc_dd95_R": mc.get("dd95_R"), "mc_streak95": mc.get("streak95"), "entry": best, "entry_label": SG.ENTRY_LABEL[best],
             "market_R": runs["market"][1]["total_R"],
             "fib_R": {SG.ENTRY_LABEL[m].replace(" entry", ""): runs[m][1]["total_R"] for m in SG.ENTRIES if m != "market"},
             "tested": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "sessions": _by_session(rs)}
@@ -268,10 +288,14 @@ async def alpha_loop(S):
     c1, cut1 = None, None
     try: SG.register_tuned([(f, p, tf) for f, p, tf in (get_settings(S).get("tuned") or [])])
     except Exception: pass
-    names = list(SG.LINEUP)
+    names = list(SG.LINEUP); catch = None
     while True:
         is_open, why = market_status()
-        if not is_open:   # gold closed: no new prices, so nothing new to test
+        if catch is None:
+            cv = lab_read(S, "curves.json", {}) or {}
+            catch = lab_read(S, "sweep_cloud.json") is None or any(n not in cv for n in names if "⚡" not in n)
+        if not is_open and catch and c is not None and i >= len(names): catch = False
+        if not is_open and not catch:   # gold closed: no new prices, so nothing new to test
             S.mark("researcher", "idle", why + " · results kept, resumes at the open", feed=False)
             await asyncio.sleep(300); continue
         try:
@@ -284,6 +308,9 @@ async def alpha_loop(S):
                     import sweep
                     S.mark("optimizer", "running", "vectorbt: sweeping thousands of parameter combos…")
                     best, tried, sec = await asyncio.to_thread(sweep.run, c)
+                    lab_write(S, "sweep_cloud.json", {"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "tried": tried, "sec": sec,
+                                                      "kept": len(best), "points": sweep.LAST})
+                    lab_bump(S, combos=tried, sweeps=1, last_sweep={"tried": tried, "sec": sec, "kept": len(best), "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")})
                     tuned = [(f, list(p), tf) for f, p, tf, *_ in best]
                     set_setting(S, "tuned", tuned)
                     new_names = SG.register_tuned(tuned)
@@ -299,6 +326,8 @@ async def alpha_loop(S):
             name = names[i % len(names)]; i += 1
             S.mark("researcher", "running", f"backtesting {name} ({i % len(names) or len(names)}/{len(names)})", feed=False)
             row = await asyncio.to_thread(test_variant, name, c, cut, c1, cut1)
+            curves = lab_read(S, "curves.json", {}) or {}; curves[name] = row.pop("rs", []); lab_write(S, "curves.json", curves)
+            lab_bump(S, backtests=len(SG.ENTRIES), strategy_tests=1, last_test={"name": name, "at": row["tested"]})
             st = get_settings(S)
             board = {r["strategy"]: r for r in ((st["leaderboard"] or {}).get("rows") or [])}
             board[name] = row
