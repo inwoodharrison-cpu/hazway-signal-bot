@@ -570,6 +570,45 @@ async def chart(tf: int = 5):
             return hit["data"]
         return {"ok": False, "error": f"chart data: {e}"}
 
+REPLAY_CACHE = {}
+
+@app.get("/api/replay/days")
+async def replay_days():
+    import replay as RP
+    c = await _replay_candles()
+    return {"days": RP.available_days(c)}
+
+async def _replay_candles():
+    if REPLAY_CACHE.get("c") and _time.time() - REPLAY_CACHE["at"] < 1800:
+        return REPLAY_CACHE["c"]
+    c = None
+    if TD_KEY:
+        try: c = await fetch_candles("5min", 5000)          # ~17 days of real spot 5-min candles
+        except Exception: c = None
+    if c is None:
+        c = agents.to_candles(await asyncio.to_thread(agents._yf, "60d", "5m"))
+    REPLAY_CACHE.update(at=_time.time(), c=c)
+    return c
+
+@app.get("/api/replay")
+async def replay_api(day: str):
+    import replay as RP
+    key = "r:" + day
+    if REPLAY_CACHE.get(key): return REPLAY_CACHE[key]
+    c = await _replay_candles()
+    st = agents.get_settings(sys.modules[__name__])
+    daily_above = None
+    try:
+        dd = await asyncio.to_thread(agents._yf, "2y", "1d")
+        dd = dd[dd.index.date.astype(str) < day] if hasattr(dd.index.date, "astype") else dd
+        daily_above = bool(dd.Close.iloc[-1] > dd.Close.rolling(200).mean().iloc[-1])
+    except Exception:
+        pass
+    res = await asyncio.to_thread(RP.run, c, day, st.get("by_session") or {}, st.get("entry_mode") or {},
+                                  agents.quant_score, st.get("min_score", 3), MAX_SL_PIPS, daily_above)
+    REPLAY_CACHE[key] = res
+    return res
+
 @app.get("/static/lwc.js")
 def lwc():
     return FileResponse(HERE / "static" / "lightweight-charts.js", media_type="application/javascript")

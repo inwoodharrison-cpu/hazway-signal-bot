@@ -46,7 +46,7 @@
 .ticket div{padding:4px 10px;border-right:1px solid var(--l2)}.ticket div:last-child{border:0}
 .ctl .blk{margin:6px;border:1px solid var(--l2);background:#060812;padding:6px 8px}
 .bar{height:5px;background:#0f1424;border-radius:2px;overflow:hidden;margin-top:3px}.bar i{display:block;height:100%}
-.row2{display:grid;grid-template-columns:340px 1fr;height:300px}
+.row2{display:grid;grid-template-columns:340px 1fr;height:380px}
 .row3{display:grid;grid-template-columns:1fr 1fr 1fr;height:250px}
 .pnl .big{font:700 30px var(--mono);color:var(--g);text-shadow:0 0 18px rgba(34,227,155,.35)}
 .kv4{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:6px}.kv4 div b{display:block;font:700 11px var(--mono)}.kv4 div span{font:600 7.5px var(--ui);letter-spacing:.12em;color:var(--dd)}
@@ -68,6 +68,16 @@ canvas.full{width:100%;height:calc(100% - 26px);display:block}
 .nav{font:500 10px var(--ui);color:var(--d);text-align:center;padding:10px}.nav a{color:var(--gold);text-decoration:none;margin:0 6px}
 @media(max-width:1100px){.react{grid-template-columns:1fr;height:auto}.core{height:380px}.bank,.ctl{display:grid;grid-template-columns:1fr 1fr}
   .row2,.row3{grid-template-columns:1fr;height:auto}.row2>.pn,.row3>.pn{height:280px}.tabs{grid-template-columns:repeat(3,1fr)}.hs div:not(.keep){display:none}}
+
+.rbar{display:flex;align-items:center;gap:6px;padding:4px 8px;border-bottom:1px solid var(--l);flex-wrap:wrap}
+.rbar button,.rbar select{background:#0a0e1c;border:1px solid var(--l2);color:var(--t);font:600 9.5px var(--mono);padding:3px 8px;border-radius:3px;cursor:pointer}
+.rbar button.on{background:var(--gold);color:#000;border-color:var(--gold)}
+.rbar .rp{background:#2a1d00;border-color:#6b4f00;color:var(--gold)}
+.rbar .prog{flex:1;min-width:120px;height:4px;background:#0f1424;border-radius:2px;overflow:hidden}.rbar .prog i{display:block;height:100%;background:var(--gold)}
+.rbar .lbl{font:500 9px var(--mono);color:var(--d)}
+.replaying .pt:before{background:var(--mg);box-shadow:0 0 6px var(--mg)}
+.rsum{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(4,5,11,.94);border:1px solid var(--gold);padding:14px 18px;z-index:5;font:500 11px var(--mono);min-width:260px;display:none}
+.rsum.on{display:block}.rsum b{display:block;font:800 12px var(--ui);letter-spacing:.12em;color:var(--gold);margin-bottom:6px}
 </style>
 </head>
 <body>
@@ -101,8 +111,15 @@ canvas.full{width:100%;height:calc(100% - 26px);display:block}
     <div style="padding:8px 10px"><div class="big" id="pBig">+0.0R</div><div class="dim mono" id="pSub" style="font-size:9px">no closed calls yet</div>
     <div class="kv4"><div><b id="pCalls">0</b><span>CALLS</span></div><div><b id="pWin">—</b><span>WIN RATE</span></div><div><b id="pOpen">0</b><span>OPEN</span></div><div><b id="pBest">—</b><span>BEST</span></div></div>
     <canvas id="eq" style="width:100%;height:150px;margin-top:8px;display:block"></canvas></div></div>
-  <div class="pn"><div class="pt">THE TAPE <span>XAUUSD · 5M · KEY LEVELS · LIQUIDITY LADDER</span><span class="r" id="tPx">—</span></div>
-    <div class="tape"><div id="tc"></div><div class="ladder" id="ladder"></div></div></div>
+  <div class="pn" id="tapePn" style="position:relative"><div class="pt">THE TAPE <span id="tapeSub">XAUUSD · KEY LEVELS · LIQUIDITY LADDER</span><span class="r" id="tPx">—</span></div>
+    <div class="rbar"><span class="tfb"><button data-tf="1">1M</button><button class="on" data-tf="5">5M</button><button data-tf="15">15M</button><button data-tf="60">1H</button><button data-tf="240">4H</button></span>
+      <button class="rp" id="rpBtn">▶ REPLAY</button>
+      <span id="rpCtl" style="display:none;align-items:center;gap:6px;flex:1">
+        <select id="rpDay"></select><button id="rpPlay">❚❚</button><button id="rpStep">STEP ›</button>
+        <span class="spd"><button data-s="2">1×</button><button data-s="8" class="on">4×</button><button data-s="30">15×</button><button data-s="120">60×</button></span>
+        <span class="prog"><i id="rpProg"></i></span><span class="lbl" id="rpLbl">—</span><button id="rpExit">EXIT</button></span></div>
+    <div class="tape" style="height:calc(100% - 56px)"><div id="tc"></div><div class="ladder" id="ladder"></div></div>
+    <div class="rsum" id="rsum"></div></div>
 </div>
 <div class="row3">
   <div class="pn"><div class="pt">THE TRACE <span>EVERY STEP THE DESK TAKES</span><span class="r" id="trN">—</span></div><div class="trace" id="trace"></div></div>
@@ -167,7 +184,7 @@ requestAnimationFrame(frame);
 /* ── panels ── */
 const spark=(pts,c)=>{if(pts.length<2)return"";const mn=Math.min(...pts),mx=Math.max(...pts);return `<svg viewBox="0 0 100 34" preserveAspectRatio="none"><polyline points="${pts.map((p,i)=>`${i/(pts.length-1)*100},${32-(p-mn)/(mx-mn||1)*30}`).join(" ")}" fill="none" stroke="${c}" stroke-width="1.3"/><polyline points="0,34 ${pts.map((p,i)=>`${i/(pts.length-1)*100},${32-(p-mn)/(mx-mn||1)*30}`).join(" ")} 100,34" fill="${c}" opacity=".08"/></svg>`};
 const series={};
-async function loadSeries(){for(const tf of [1,5,15,60,240]){try{const d=await (await fetch("/api/chart?tf="+tf)).json();if(d.ok){series[tf]=d.candles;if(tf===5){candles=d.candles;tapeLoad(d)}}}catch(e){}}
+async function loadSeries(){for(const tf of [1,5,15,60,240]){try{const d=await (await fetch("/api/chart?tf="+tf)).json();if(d.ok){series[tf]=d.candles;if(tf===5){candles=d.candles;if(!RP&&liveTF===5)tapeLoad(d)}}}catch(e){}}
   renderBank();drawPr()}
 function renderBank(){const lab={1:"M1",5:"M5",15:"M15",60:"H1",240:"H4"},col={1:"#38d9ff",5:"#f6c343",15:"#b06bff",60:"#22e39b",240:"#ff8a3d"};
   const st=((S.intel||{}).structure||{}).tfs||{};
@@ -227,6 +244,50 @@ document.addEventListener("click",e=>{const t=e.target.closest(".tab");if(!t)ret
 function renderDrawer(){if(!openK)return;const a=S.agents[openK]||{},lg=(S.agent_log||{})[openK]||[];
   dBody.innerHTML=`<div style="display:flex;gap:10px;align-items:center"><span class="ic" style="width:26px;height:26px;border-radius:8px;background:${A[openK][1]};box-shadow:0 0 14px ${A[openK][1]}"></span><b style="font:800 14px Inter;color:${A[openK][1]}">${A[openK][0]}</b></div>
    <div class="now">${esc(a.note||"waiting…")}</div>${lg.slice(0,18).map(l=>`<div class="lg"><div><span class="dim">${hm(l.t).slice(0,5)}</span><span>${esc(l.note)}${l.n>1?" ×"+l.n:""}</span></div></div>`).join("")}`}
+
+/* ══════ REPLAY: the whole crew, candle by candle ══════ */
+let liveTF=5,RP=null;
+document.querySelectorAll(".tfb button").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tfb button").forEach(x=>x.classList.toggle("on",x===b));liveTF=+b.dataset.tf;
+  if(RP){if(liveTF===1){liveTF=5;document.querySelector('.tfb button[data-tf="5"]').click();return}rpDraw(true)}else tapeFetch()});
+async function tapeFetch(){try{const d=await (await fetch("/api/chart?tf="+liveTF)).json();if(d.ok&&!RP){tapeLoad(d);tch.timeScale().fitContent()}}catch(e){}}
+const agg=(c,tf)=>{if(tf<=5)return c;const o=[];let cur=null;for(const x of c){const b=x.time-x.time%(tf*60);if(cur&&cur.time===b){cur.high=Math.max(cur.high,x.high);cur.low=Math.min(cur.low,x.low);cur.close=x.close}else{cur={...x,time:b};o.push(cur)}}return o};
+rpBtn.onclick=async()=>{rpBtn.style.display="none";rpCtl.style.display="flex";const d=await (await fetch("/api/replay/days")).json();
+  rpDay.innerHTML=d.days.slice().reverse().map(x=>`<option>${x}</option>`).join("");rpStart(rpDay.value)};
+rpDay.onchange=()=>rpStart(rpDay.value);
+rpExit.onclick=()=>{RP=null;rpCtl.style.display="none";rpBtn.style.display="";tapePn.classList.remove("replaying");rsum.classList.remove("on");tapeSub.textContent="XAUUSD · KEY LEVELS · LIQUIDITY LADDER";tapeFetch();poll()};
+rpPlay.onclick=()=>{if(!RP)return;RP.playing=!RP.playing;rpPlay.textContent=RP.playing?"❚❚":"▶"};
+rpStep.onclick=()=>{if(!RP)return;RP.playing=false;rpPlay.textContent="▶";rpAdvance()};
+document.querySelectorAll(".spd button").forEach(b=>b.onclick=()=>{document.querySelectorAll(".spd button").forEach(x=>x.classList.toggle("on",x===b));if(RP)RP.speed=+b.dataset.s});
+async function rpStart(day){rsum.classList.remove("on");rpLbl.textContent="loading "+day+"…";tapeSub.textContent="REPLAY · "+day+" · the crew re-trades the day candle by candle";
+  tapePn.classList.add("replaying");const r=await (await fetch("/api/replay?day="+day)).json();if(!r.ok){rpLbl.textContent=r.error||"no data";return}
+  const sp=+(document.querySelector(".spd button.on")||{dataset:{s:8}}).dataset.s;
+  RP={r,i:r.candles.findIndex(x=>x.time>=r.start),playing:true,speed:sp,acc:0,shownEv:0,last:performance.now()};rpPlay.textContent="❚❚";
+  trace.innerHTML="";window._eq=[];drawEq();rpDraw(true)}
+function rpAdvance(){const r=RP.r;if(RP.i>=r.candles.length-1){RP.playing=false;rpPlay.textContent="▶";rpSummary();return}RP.i++;rpDraw(false)}
+function rpDraw(fit){const r=RP.r,now=r.candles[RP.i].time,vis=r.candles.slice(0,RP.i+1);
+  tcs.setData(agg(vis,liveTF));const fl=t=>t-t%(liveTF*60),mk=[];
+  r.calls.filter(c=>c.time<=now).forEach(c=>{mk.push({time:fl(c.time),position:c.side==="BUY"?"belowBar":"aboveBar",color:"#f6c343",shape:c.side==="BUY"?"arrowUp":"arrowDown",text:`${c.side} · ${c.strat.split(" (")[0]} · ${c.score}/10`});
+    if(c.close_time&&c.close_time<=now)mk.push({time:fl(c.close_time),position:"aboveBar",color:c.R>0?"#22e39b":"#ff4d6d",shape:"circle",text:`${c.result} ${c.R>0?"+":""}${c.R}R`})});
+  r.rejected.filter(x=>x.time<=now).forEach(x=>mk.push({time:fl(x.time),position:x.side==="BUY"?"belowBar":"aboveBar",color:"#46506b",shape:"circle",text:"✕ "+x.reason.split(":")[0]}));
+  tcs.setMarkers(mk.sort((a,b)=>a.time-b.time));
+  tl.forEach(l=>tcs.removePriceLine(l));tl=[];
+  r.calls.filter(c=>c.time<=now&&(!c.close_time||c.close_time>now)).forEach(c=>{const tp1hit=c.tp1_time&&c.tp1_time<=now;
+    [[c.entry,"ENTRY","#f6c343"],[tp1hit?c.entry:c.sl,tp1hit?"SL→BE":"SL","#ff4d6d"],[c.tp1,"TP1"+(tp1hit?" ✓":""),"#22e39b"],[c.tp2,"TP2","#22e39b"]].forEach(([p,t,col])=>tl.push(tcs.createPriceLine({price:p,color:col,lineWidth:1,title:t})))});
+  const px=vis.at(-1).close;tPx.textContent=px.toFixed(2);cPx.textContent=px.toFixed(2);
+  // events that have happened by now -> trace, wire, reactor flares
+  const evs=r.events.filter(e=>e.t<=now);if(evs.length>RP.shownEv){const fresh=evs.slice(RP.shownEv);RP.shownEv=evs.length;const pn=performance.now();
+    fresh.forEach(e=>{flare[e.agent]=pn+2500});
+    trace.innerHTML=evs.slice().reverse().slice(0,60).map(e=>`<div class="s"><span class="dim">${new Date(e.t*1000).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})}</span><em style="background:${(A[e.agent]||["","#888"])[1]}">${(A[e.agent]||[e.agent])[0]}</em><span class="${e.status==="failed"?"dn":""}">${esc(e.note)}</span></div>`).join("");
+    trN.textContent=evs.length+" STEPS · REPLAY"}
+  const closed=r.calls.filter(c=>c.close_time&&c.close_time<=now);window._eq=closed.map(c=>c.R);drawEq();const tot=closed.reduce((a,c)=>a+c.R,0);
+  pBig.textContent=(tot>0?"+":"")+tot.toFixed(1)+"R";pBig.style.color=tot<0?"var(--r)":"var(--g)";pSub.textContent=`REPLAY ${r.day} · ${closed.length} closed · ${r.calls.length} called so far · ${r.rejected.filter(x=>x.time<=now).length} rejected`;
+  pCalls.textContent=r.calls.filter(c=>c.time<=now).length;pWin.textContent=closed.length?(closed.filter(c=>c.R>0).length/closed.length*100).toFixed(0)+"%":"—";pOpen.textContent=r.calls.filter(c=>c.time<=now&&(!c.close_time||c.close_time>now)).length;
+  const lc=r.calls.filter(c=>c.time<=now).at(-1);ticket.innerHTML=lc?`<div class="${lc.side==="BUY"?"up":"dn"}">${lc.side}</div><div>${lc.entry}</div><div>SL ${lc.sl}</div><div>TP ${lc.tp1}</div><div class="gd">${lc.close_time&&lc.close_time<=now?lc.result:"LIVE"}</div>`:`<div class="dim">REPLAY · WAITING FOR A SETUP</div>`;
+  const a=r.candles.findIndex(x=>x.time>=r.start),pct=(RP.i-a)/(r.candles.length-1-a)*100;rpProg.style.width=Math.max(0,pct)+"%";
+  rpLbl.textContent=new Date(now*1000).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})+" UK";
+  if(fit)tch.timeScale().fitContent()}
+function rpSummary(){const s=RP.r.summary;rsum.innerHTML=`<b>REPLAY COMPLETE · ${RP.r.day}</b>Calls ${s.calls} · closed ${s.closed} · rejected ${s.rejected}<br>Winners ${s.wins}/${s.closed||0}<br>Result <span class="${s.R>=0?"up":"dn"}">${s.R>0?"+":""}${s.R}R</span> · best ${s.best??"—"}R · worst ${s.worst??"—"}R<br><br><span class="dim" style="font-size:9.5px">${esc(RP.r.note)}</span>`;rsum.classList.add("on")}
+(function rpLoop(t){if(RP&&RP.playing){const dt=(t-RP.last)/1000;RP.acc+=dt*RP.speed;while(RP.acc>=1&&RP.playing){RP.acc-=1;rpAdvance()}}if(RP)RP.last=t;requestAnimationFrame(rpLoop)})(0);
 /* poll */
 async function poll(){try{const s=await (await fetch("/api/state")).json();const now=performance.now();
   for(const [k,a] of Object.entries(s.agents)){if(prevNote[k]!==undefined&&prevNote[k]!==a.note)flare[k]=now+6000;prevNote[k]=a.note}
@@ -238,11 +299,11 @@ async function poll(){try{const s=await (await fetch("/api/state")).json();const
   hR.textContent=(r.total_R>0?"+":"")+(r.total_R||0)+"R";hCalls.textContent=r.calls||0;
   const om=((s.agents.optimizer||{}).note||"").match(/tested ([\d,]+)/);hTested.textContent=om?om[1]:(lb.rows||[]).length;
   const q=((s.agents.analyst||{}).note||"").match(/BUY now would score (\d+)\/10, a SELL (\d+)/);cScore.textContent=q?`${q[1]} / ${q[2]}`:"— / —";
-  const lc=(s.signals||[])[0];ticket.innerHTML=lc?`<div class="${lc.side==="BUY"?"up":"dn"}">${lc.side}</div><div>${lc.entry}</div><div>SL ${lc.sl}</div><div>TP ${lc.tp1}</div><div class="gd">${esc(lc.status||"OPEN")}</div>`:`<div class="dim">NO OPEN TICKET</div><div class="dim">${arm.length} STRATEGIES ARMED</div>`;
+  const lc=(s.signals||[])[0];if(!RP)ticket.innerHTML=lc?`<div class="${lc.side==="BUY"?"up":"dn"}">${lc.side}</div><div>${lc.entry}</div><div>SL ${lc.sl}</div><div>TP ${lc.tp1}</div><div class="gd">${esc(lc.status||"OPEN")}</div>`:`<div class="dim">NO OPEN TICKET</div><div class="dim">${arm.length} STRATEGIES ARMED</div>`;
   stage.textContent=(s.agents.listener||{}).note?.slice(0,70)||"";
   history.push(Object.fromEntries(Object.entries(s.agents).map(([k,a])=>[k,flare[k]>now?3:a.status==="failed"?4:a.status==="running"?2:a.status==="ok"?1:0])));if(history.length>120)history.shift();
   fA.textContent=`SESSION ${lb.session||"—"}`;fB.textContent=`STRATEGIES TESTED ${(lb.rows||[]).length}/${lb.total||"—"}`;fC.textContent=`TRACK RECORD ${(r.total_R||0)}R · ${r.closed||0} CLOSED`;
-  renderTabs(s);renderWire(s);renderTrace(s);renderPnl(s);renderCtl(s);renderBank();drawSp();renderDrawer()}catch(e){}}
+  renderTabs(s);renderWire(s);if(!RP){renderTrace(s);renderPnl(s)}renderCtl(s);renderBank();drawSp();renderDrawer()}catch(e){}}
 setInterval(()=>clk.textContent=new Date().toLocaleTimeString("en-GB",{timeZone:"UTC"}),1000);
 loadSeries();poll();setInterval(poll,3000);setInterval(loadSeries,30000);
 </script>

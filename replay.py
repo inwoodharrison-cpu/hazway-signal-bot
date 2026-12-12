@@ -1,0 +1,105 @@
+"""
+REPLAY: re-runs the whole crew candle by candle over a past day, as if it were live.
+
+For every 5-minute candle of the chosen day, using ONLY candles up to that moment:
+  · Scanner: signals from the strategies armed for that session (Backtester's current picks, with their entry type)
+  · Risk Guard: stop cap, thin hour, daily cap, one open trade per strategy + side, 3-stop pause
+  · Structure / Liquidity / SMC: recomputed on the candles available at that moment
+  · Scorer: same scoring as live (macro / news / ETF / funds treated as neutral: no free history)
+  · Trade Manager + Tracker: TP1 -> stop to entry -> TP2 or breakeven / SL, stop checked first in a candle
+Returns a script the dashboard plays back on the chart.
+"""
+import datetime as dt
+from zoneinfo import ZoneInfo
+import strategies as SG
+import smc as SM
+
+UK = ZoneInfo("Europe/London")
+R_OF = {"TP2": 2.5, "BE": 1.0, "SL": -1.0}
+
+def available_days(c):
+    days = sorted({dt.datetime.fromtimestamp(x["time"], UK).date().isoformat() for x in c})
+    return [d for d in days if sum(1 for x in c if dt.datetime.fromtimestamp(x["time"], UK).date().isoformat() == d) >= 60][-12:]
+
+def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, daily_above=None):
+    day_idx = [i for i, x in enumerate(c) if dt.datetime.fromtimestamp(x["time"], UK).date().isoformat() == day]
+    if not day_idx: return {"ok": False, "error": "no data for that day"}
+    i0, i1 = day_idx[0], day_idx[-1]
+    names = sorted({n for lst in by_session.values() for n in lst if n in SG.LINEUP and SG.LINEUP[n][2] != 1})
+    if not names:   # nothing armed yet: use a sensible default line-up
+        names = [n for n in SG.LINEUP if n.startswith("Hazway SDP 15m") or n.startswith("Donchian breakout 15m")][:3]
+    events, calls, rejected = [], [], []
+    # all signals inside the day (each strategy's signals only depend on past candles)
+    sigs = []
+    for n in names:
+        try:
+            for s in SG.signals(n, c[:i1 + 1], entry_mode.get(n, "market")):
+                if c[i0]["time"] <= s["time"] <= c[i1]["time"]: sigs.append({**s, "strat": n})
+        except Exception:
+            continue
+    sigs.sort(key=lambda s: s["time"])
+    idx = {x["time"]: i for i, x in enumerate(c)}
+    events.append({"t": c[i0]["time"], "agent": "listener", "note": f"replay start · {day} · armed: {', '.join(names[:4])}"})
+    open_ = []; stops = []; today = 0
+    for s in sigs:
+        i = idx.get(s["time"])
+        if i is None: continue
+        t = s["time"]; ses = SG.session_of(t); name = s["strat"]
+        armed = by_session.get(ses) or names
+        if by_session and name not in armed:
+            continue
+        sig = {"side": s["side"], "entry": s["entry"], "sl": s["sl"], "tp1": s["tp1"], "tp2": s["tp2"],
+               "risk_pips": s["risk_pips"], "tf": str(SG.LINEUP[name][2]), "time": t, "setup": f"SNIPER · {name}"}
+        events.append({"t": t, "agent": "listener", "note": f"setup: {s['side']} @ {s['entry']} · {name}"})
+        # Risk Guard
+        h = dt.datetime.fromtimestamp(t, dt.timezone.utc).hour
+        cap = max_sl * (2.5 if sig["tf"] == "60" else 1)
+        why = None
+        if s["risk_pips"] > cap: why = f"stop {s['risk_pips']:.0f}p over {cap:g}p cap"
+        elif h in (21, 22): why = "thin hour around the daily close"
+        elif today >= 10: why = "daily cap reached"
+        elif any(o["strat"] == name and o["side"] == s["side"] for o in open_): why = "this strategy is already in that trade"
+        elif len(stops) >= 3 and all(x == "SL" for x in stops[-3:]) and t - calls[-1]["close_time"] < 7200: why = "3 stops in a row: pausing"
+        if why:
+            events.append({"t": t, "agent": "risk", "note": f"blocked {s['side']}: {why}", "status": "failed"})
+            rejected.append({"time": t, "side": s["side"], "entry": s["entry"], "reason": f"Risk Guard: {why}", "strat": name}); continue
+        events.append({"t": t, "agent": "risk", "note": f"{s['side']} passed risk checks ({s['risk_pips']:.0f}p stop)"})
+        # price-action agents on candles available NOW
+        past = c[max(0, i - 3000):i + 1]
+        intel = {}
+        try:
+            intel = {"structure": SM.structure(past), "liquidity": SM.liquidity(past), "smc": SM.smc(past)}
+        except Exception:
+            pass
+        sc, parts = quant_score(sig, past, daily_above, intel)
+        events.append({"t": t, "agent": "analyst", "note": f"{s['side']} scored {sc}/10 · " + ", ".join(f"{k} {v}" for k, v in parts.items())})
+        if sc < min_score:
+            events.append({"t": t, "agent": "analyst", "note": f"{sc}/10 below minimum {min_score}: not sent", "status": "failed"})
+            rejected.append({"time": t, "side": s["side"], "entry": s["entry"], "reason": f"Scorer: {sc}/10 below {min_score}", "strat": name}); continue
+        # the trade plays out
+        buy = s["side"] == "BUY"; stop = s["sl"]; half = False; result = None; tp1_t = None; close_t = None
+        for x in c[i + 1:]:
+            if (x["low"] <= stop) if buy else (x["high"] >= stop):
+                result = "BE" if half else "SL"; close_t = x["time"]; break
+            if not half and ((x["high"] >= s["tp1"]) if buy else (x["low"] <= s["tp1"])):
+                half = True; stop = s["entry"]; tp1_t = x["time"]
+            if half and ((x["high"] >= s["tp2"]) if buy else (x["low"] <= s["tp2"])):
+                result = "TP2"; close_t = x["time"]; break
+        call = {"time": t, "side": s["side"], "entry": s["entry"], "sl": s["sl"], "tp1": s["tp1"], "tp2": s["tp2"], "strat": name,
+                "score": sc, "tp1_time": tp1_t, "result": result or "OPEN", "close_time": close_t, "R": R_OF.get(result)}
+        calls.append(call); open_.append(call); today += 1
+        events.append({"t": t, "agent": "notifier", "note": f"CALLED {s['side']} XAUUSD @ {s['entry']} · SL {s['sl']} · TP1 {s['tp1']} · {sc}/10"})
+        if tp1_t: events.append({"t": tp1_t, "agent": "manager", "note": f"TP1 hit on {s['side']} @ {s['entry']} · stop to entry"})
+        if close_t:
+            events.append({"t": close_t, "agent": "archive", "note": f"{s['side']} @ {s['entry']} closed {result} {R_OF[result]:+.1f}R",
+                           "status": "ok" if R_OF[result] > 0 else "failed"})
+            stops.append(result)
+        open_ = [o for o in open_ if not o["close_time"] or o["close_time"] > t]
+    events.sort(key=lambda e: e["t"])
+    closed = [x for x in calls if x["R"] is not None]
+    summary = {"calls": len(calls), "closed": len(closed), "rejected": len(rejected),
+               "wins": sum(x["R"] > 0 for x in closed), "R": round(sum(x["R"] for x in closed), 1),
+               "best": max((x["R"] for x in closed), default=None), "worst": min((x["R"] for x in closed), default=None)}
+    return {"ok": True, "day": day, "candles": c[max(0, i0 - 120):i1 + 1], "start": c[i0]["time"], "end": c[i1]["time"],
+            "events": events, "calls": calls, "rejected": rejected, "summary": summary, "strategies": names,
+            "note": "Replays use the Backtester's CURRENT picks, chosen with data that includes this day, so results can look better than live. News, dollar/yields, ETF flows and fund positioning count as neutral (no free history)."}

@@ -92,7 +92,9 @@ def set_setting(S, k, v):
         con.execute("INSERT OR REPLACE INTO settings(k, v) VALUES(?, ?)", (k, json.dumps(v)))
 
 # ── QUANT: rule score 0-10 ─────────────────────────────────
-def quant_score(sig, c, daily_above_200):
+def quant_score(sig, c, daily_above_200, intel_override=None):
+    SRC = INTEL if intel_override is None else intel_override   # replays pass their own point-in-time intel
+    NEWS_ = NEWS if intel_override is None else {}
     closes = pd.Series([x["close"] for x in c], index=pd.to_datetime([x["time"] for x in c], unit="s", utc=True))
     up = sig["side"] == "BUY"
     parts = {}
@@ -107,26 +109,26 @@ def quant_score(sig, c, daily_above_200):
     atr_now = rng.iloc[-14:].mean(); lo, hi = rng.rolling(14).mean().quantile([0.25, 0.85])
     parts["Volatility"] = 2 if lo <= atr_now <= hi else 0
     import intel
-    mb = (INTEL.get("macro") or {}).get("bias", "NEUTRAL")
+    mb = (SRC.get("macro") or {}).get("bias", "NEUTRAL")
     if mb != "NEUTRAL":   # MACRO: inverse markets (dollar, yields, USD/JPY, USD/CHF)
         parts["Macro"] = 1 if (mb == "BULLISH") == (sig["side"] == "BUY") else -1
     import smc as SM
     if "entry" in sig and "sl" in sig:
-        v = SM.structure_score(sig, INTEL.get("structure"))
+        v = SM.structure_score(sig, SRC.get("structure"))
         if v: parts["Structure"] = v
-        v = SM.liquidity_score(sig, INTEL.get("liquidity"))
+        v = SM.liquidity_score(sig, SRC.get("liquidity"))
         if v: parts["Liquidity"] = v
-        v, _ = SM.smc_score(sig, INTEL.get("smc"))
+        v, _ = SM.smc_score(sig, SRC.get("smc"))
         if v: parts["SMC zone"] = v
-    eb = (INTEL.get("etf") or {}).get("bias", "NEUTRAL")
+    eb = (SRC.get("etf") or {}).get("bias", "NEUTRAL")
     if eb != "NEUTRAL":   # ETF flows: big gold ETFs being bought or sold
         parts["ETF flows"] = 1 if (eb == "BULLISH") == (sig["side"] == "BUY") else -1
     if "entry" in sig and "sl" in sig:
-        a_sc, a_why = intel.atlas_score(sig, INTEL.get("atlas"))
+        a_sc, a_why = intel.atlas_score(sig, SRC.get("atlas"))
         if a_sc: parts["Levels"] = a_sc
-        t_sc = intel.tide_score(sig, INTEL.get("tide"))
+        t_sc = intel.tide_score(sig, SRC.get("tide"))
         if t_sc: parts["Positioning"] = t_sc
-    nb = (NEWS.get("bias") or "NEUTRAL")
+    nb = (NEWS_.get("bias") or "NEUTRAL")
     if nb != "NEUTRAL":   # HERALD's read: +1 with the news, -1 against it
         parts["News"] = 1 if (nb == "BULLISH") == (sig["side"] == "BUY") else -1
     return max(0, min(10, sum(parts.values()))), parts
