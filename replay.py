@@ -21,7 +21,7 @@ def available_days(c):
     days = sorted({dt.datetime.fromtimestamp(x["time"], UK).date().isoformat() for x in c})
     return [d for d in days if sum(1 for x in c if dt.datetime.fromtimestamp(x["time"], UK).date().isoformat() == d) >= 60][-12:]
 
-def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, daily_above=None):
+def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, daily_above=None, rows=None, vault=None, accuracy=None):
     day_idx = [i for i, x in enumerate(c) if dt.datetime.fromtimestamp(x["time"], UK).date().isoformat() == day]
     if not day_idx: return {"ok": False, "error": "no data for that day"}
     i0, i1 = day_idx[0], day_idx[-1]
@@ -72,10 +72,18 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
         except Exception:
             pass
         sc, parts = quant_score(sig, past, daily_above, intel)
-        events.append({"t": t, "agent": "analyst", "note": f"{s['side']} scored {sc}/10 · " + ", ".join(f"{k} {v}" for k, v in parts.items())})
-        if sc < min_score:
-            events.append({"t": t, "agent": "analyst", "note": f"{sc}/10 below minimum {min_score}: not sent", "status": "failed"})
-            rejected.append({"time": t, "side": s["side"], "entry": s["entry"], "reason": f"Scorer: {sc}/10 below {min_score}", "strat": name}); continue
+        # the council votes on candles available NOW (macro / news / ETFs / funds have no free history: neutral)
+        import council as CO
+        reg = CO.regime(past)
+        votes = CO.collect(sig, {"intel": intel, "news": {}, "row": (rows or {}).get(name), "vault_ok": (vault or (lambda n: False))(name),
+                                 "copy_same": None, "risk_block": None, "score": sc, "parts": parts, "reg": reg})
+        for v in votes:
+            if v["dir"] != "NEUTRAL" and v["conf"]:
+                events.append({"t": t, "agent": v["agent"], "note": f"{v['dir']} {v['conf']}% · {v['reason']}"[:150]})
+        d = CO.decide(sig, votes, reg, accuracy or {})
+        events.append({"t": t, "agent": "head", "note": f"{s['side']} @ {s['entry']} · {d['headline']}", "status": "ok" if d["verdict"] == "TAKE" else "failed"})
+        if d["verdict"] != "TAKE":
+            rejected.append({"time": t, "side": s["side"], "entry": s["entry"], "reason": f"Head Trader: {d['verdict']} ({d['support']}% support)", "strat": name}); continue
         # the trade plays out
         buy = s["side"] == "BUY"; stop = s["sl"]; half = False; result = None; tp1_t = None; close_t = None
         for x in c[i + 1:]:
@@ -86,9 +94,9 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
             if half and ((x["high"] >= s["tp2"]) if buy else (x["low"] <= s["tp2"])):
                 result = "TP2"; close_t = x["time"]; break
         call = {"time": t, "side": s["side"], "entry": s["entry"], "sl": s["sl"], "tp1": s["tp1"], "tp2": s["tp2"], "strat": name,
-                "score": sc, "tp1_time": tp1_t, "result": result or "OPEN", "close_time": close_t, "R": R_OF.get(result)}
+                "score": sc, "support": d["support"], "risk_pct": d["risk_pct"], "tp1_time": tp1_t, "result": result or "OPEN", "close_time": close_t, "R": R_OF.get(result)}
         calls.append(call); open_.append(call); today += 1
-        events.append({"t": t, "agent": "notifier", "note": f"CALLED {s['side']} XAUUSD @ {s['entry']} · SL {s['sl']} · TP1 {s['tp1']} · {sc}/10"})
+        events.append({"t": t, "agent": "notifier", "note": f"CALLED {s['side']} XAUUSD @ {s['entry']} · SL {s['sl']} · TP1 {s['tp1']} · {d['support']}% support · {d['risk_pct']:g}% risk"})
         if tp1_t: events.append({"t": tp1_t, "agent": "manager", "note": f"TP1 hit on {s['side']} @ {s['entry']} · stop to entry"})
         if close_t:
             events.append({"t": close_t, "agent": "archive", "note": f"{s['side']} @ {s['entry']} closed {result} {R_OF[result]:+.1f}R",

@@ -42,6 +42,7 @@ AGENTS = {
     "macro":    {"name": "INVERSE WATCH · DOLLAR, YIELDS, JPY, CHF", "status": "idle", "last": None, "note": "dollar, yields, USD/JPY, USD/CHF: momentum + key levels"},
     "atlas":    {"name": "LEVEL MAPPER · SUPPORT + RESISTANCE", "status": "idle", "last": None, "note": "maps day/week highs-lows, opens, round numbers, 4h + daily trend"},
     "etf":      {"name": "ETF FLOWS · GLD + IAU", "status": "idle", "last": None, "note": "GLD + IAU buying or selling pressure, hourly"},
+    "health":   {"name": "HEALTH · WATCHDOG", "status": "idle", "last": None, "note": "alerts you if anything stops; nightly backups"},
     "head":     {"name": "HEAD TRADER · FINAL CALL", "status": "idle", "last": None, "note": "weighs every agent's vote: TAKE, WAIT or SKIP"},
     "regime":   {"name": "REGIME DETECTOR · MARKET MODE", "status": "idle", "last": None, "note": "trending, ranging, volatile or quiet"},
     "optimizer":{"name": "OPTIMIZER · VECTORBT SWEEPS", "status": "idle", "last": None, "note": "tests thousands of parameter combos hourly"},
@@ -360,6 +361,8 @@ async def _start():
     asyncio.create_task(agents.intel_loop(sys.modules[__name__]))
     asyncio.create_task(agents.manager_loop(sys.modules[__name__]))
     asyncio.create_task(agents.copy_loop(sys.modules[__name__]))
+    asyncio.create_task(agents.health_loop(sys.modules[__name__]))
+    asyncio.create_task(agents.telegram_loop(sys.modules[__name__]))
 
 def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")
@@ -652,8 +655,10 @@ async def replay_api(day: str):
         daily_above = bool(dd.Close.iloc[-1] > dd.Close.rolling(200).mean().iloc[-1])
     except Exception:
         pass
+    rows = {r["strategy"]: r for r in ((st.get("leaderboard") or {}).get("rows") or [])}
     res = await asyncio.to_thread(RP.run, c, day, st.get("by_session") or {}, st.get("entry_mode") or {},
-                                  agents.quant_score, st.get("min_score", 3), MAX_SL_PIPS, daily_above)
+                                  agents.quant_score, st.get("min_score", 3), MAX_SL_PIPS, daily_above,
+                                  rows, agents.vault_ok, st.get("agent_accuracy") or {})
     REPLAY_CACHE[key] = res
     return res
 

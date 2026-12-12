@@ -157,7 +157,7 @@ body.desktop{min-width:1300px}
 
 <script src="/static/lwc.js"></script>
 <script>
-const A={head:["HEAD TRADER","#ffffff"],regime:["REGIME","#7ee8fa"],listener:["SCANNER","#38d9ff"],optimizer:["OPTIMIZER","#ffe14d"],researcher:["BACKTESTER","#f6c343"],vault:["VALIDATOR","#d9b36a"],
+const A={head:["HEAD TRADER","#ffffff"],health:["HEALTH","#94a3b8"],regime:["REGIME","#7ee8fa"],listener:["SCANNER","#38d9ff"],optimizer:["OPTIMIZER","#ffe14d"],researcher:["BACKTESTER","#f6c343"],vault:["VALIDATOR","#d9b36a"],
  risk:["RISK GUARD","#ffb020"],analyst:["SCORER","#b06bff"],structure:["STRUCTURE","#3ba7ff"],liquidity:["LIQUIDITY","#ff8a3d"],smc:["SMC","#e44dff"],
  atlas:["LEVEL MAPPER","#9b8cff"],news:["NEWS WATCH","#ff4d6d"],macro:["INVERSE WATCH","#4d8dff"],etf:["ETF FLOWS","#ffb38a"],tide:["FUND TRACKER","#2de0c6"],
  copy:["COPY SCOUT","#ff6ad5"],notifier:["TELEGRAM","#22e39b"],manager:["TRADE MANAGER","#a6f04a"],archive:["TRADE TRACKER","#7fb8ff"],coach:["WEEKLY REPORT","#6ff0c0"]};
@@ -310,7 +310,7 @@ async function rpStart(day){rsum.classList.remove("on");rpLbl.textContent="loadi
 function rpAdvance(){const r=RP.r;if(RP.i>=r.candles.length-1){RP.playing=false;rpPlay.textContent="▶";rpSummary();return}RP.i++;rpDraw(false)}
 function rpDraw(fit){const r=RP.r,now=r.candles[RP.i].time,vis=r.candles.slice(0,RP.i+1);
   tcs.setData(agg(vis,liveTF));const fl=t=>t-t%(liveTF*60),mk=[];
-  r.calls.filter(c=>c.time<=now).forEach(c=>{mk.push({time:fl(c.time),position:c.side==="BUY"?"belowBar":"aboveBar",color:"#f6c343",shape:c.side==="BUY"?"arrowUp":"arrowDown",text:`${c.side} · ${c.strat.split(" (")[0]} · ${c.score}/10`});
+  r.calls.filter(c=>c.time<=now).forEach(c=>{mk.push({time:fl(c.time),position:c.side==="BUY"?"belowBar":"aboveBar",color:"#f6c343",shape:c.side==="BUY"?"arrowUp":"arrowDown",text:`${c.side} · ${c.strat.split(" (")[0]} · ${c.support??c.score}%`});
     if(c.close_time&&c.close_time<=now)mk.push({time:fl(c.close_time),position:"aboveBar",color:c.R>0?"#22e39b":"#ff4d6d",shape:"circle",text:`${c.result} ${c.R>0?"+":""}${c.R}R`})});
   r.rejected.filter(x=>x.time<=now).forEach(x=>mk.push({time:fl(x.time),position:x.side==="BUY"?"belowBar":"aboveBar",color:"#46506b",shape:"circle",text:"✕ "+x.reason.split(":")[0]}));
   tcs.setMarkers(mk.sort((a,b)=>a.time-b.time));
@@ -324,7 +324,7 @@ function rpDraw(fit){const r=RP.r,now=r.candles[RP.i].time,vis=r.candles.slice(0
     trace.innerHTML=evs.slice().reverse().slice(0,60).map(e=>`<div class="s"><span class="dim">${new Date(e.t*1000).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})}</span><em style="background:${(A[e.agent]||["","#888"])[1]}">${(A[e.agent]||[e.agent])[0]}</em><span class="${e.status==="failed"?"dn":""}">${esc(e.note)}</span></div>`).join("");
     trN.textContent=evs.length+" STEPS · REPLAY"}
   const closed=r.calls.filter(c=>c.close_time&&c.close_time<=now);window._eq=closed.map(c=>c.R);drawEq();const tot=closed.reduce((a,c)=>a+c.R,0);
-  let bal=10000;closed.forEach(c=>bal+=bal*0.01*c.R);pBig.textContent="£"+bal.toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2});pBig.style.color=bal<10000?"var(--r)":"var(--g)";pR.textContent=(tot>0?"+":"")+tot.toFixed(1)+"R";pSub.textContent=`REPLAY ${r.day} · ${closed.length} closed · ${r.calls.length} called so far · ${r.rejected.filter(x=>x.time<=now).length} rejected`;
+  let bal=10000;closed.forEach(c=>bal+=bal*(c.risk_pct||1)/100*c.R);pBig.textContent="£"+bal.toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2});pBig.style.color=bal<10000?"var(--r)":"var(--g)";pR.textContent=(tot>0?"+":"")+tot.toFixed(1)+"R";pSub.textContent=`REPLAY ${r.day} · ${closed.length} closed · ${r.calls.length} called so far · ${r.rejected.filter(x=>x.time<=now).length} rejected`;
   pCalls.textContent=r.calls.filter(c=>c.time<=now).length;pWin.textContent=closed.length?(closed.filter(c=>c.R>0).length/closed.length*100).toFixed(0)+"%":"—";pOpen.textContent=r.calls.filter(c=>c.time<=now&&(!c.close_time||c.close_time>now)).length;
   const lc=r.calls.filter(c=>c.time<=now).at(-1);ticket.innerHTML=lc?`<div class="${lc.side==="BUY"?"up":"dn"}">${lc.side}</div><div>${lc.entry}</div><div>SL ${lc.sl}</div><div>TP ${lc.tp1}</div><div class="gd">${lc.close_time&&lc.close_time<=now?lc.result:"LIVE"}</div>`:`<div class="dim">REPLAY · WAITING FOR A SETUP</div>`;
   const a=r.candles.findIndex(x=>x.time>=r.start),pct=(RP.i-a)/(r.candles.length-1-a)*100;rpProg.style.width=Math.max(0,pct)+"%";

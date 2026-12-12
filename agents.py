@@ -729,6 +729,104 @@ async def copy_loop(S):
             S.mark("copy", "failed", f"copy scout error: {str(e)[:100]}")
         await asyncio.sleep(180 if market_status()[0] else 1800)
 
+# ── HEALTH: alerts you if anything stops, and backs up the database nightly ──
+async def health_loop(S):
+    from zoneinfo import ZoneInfo
+    import sqlite3, os
+    await asyncio.sleep(120)
+    sent = {}
+    async def alert(key, text, every=3600):
+        if time.time() - sent.get(key, 0) < every: return
+        sent[key] = time.time()
+        S.mark("health", "failed", text)
+        if S.TG_TOKEN and S.TG_CHAT:
+            try: await S.tg_send(S.TG_CHAT, "⚠️ Bot health: " + text)
+            except Exception: pass
+    while True:
+        try:
+            open_, _ = market_status(); now = dt.datetime.now(dt.timezone.utc); problems = []
+            def age(k):
+                t = (S.AGENTS.get(k) or {}).get("last")
+                return (now - dt.datetime.fromisoformat(t)).total_seconds() / 60 if t else None
+            if open_:
+                a = age("listener")
+                if a is not None and a > 10: problems.append(("scanner", f"the Scanner hasn't checked gold for {a:.0f} min"))
+                if S.TD_KEY and LAST.get("at") and time.time() - LAST["at"] > 20 * 60: problems.append(("prices", "no fresh prices for 20+ min"))
+                if LAST.get("err"): problems.append(("td", f"Twelve Data problem: {LAST['err'][:80]} (using backup prices)"))
+            for k, a in S.AGENTS.items():
+                if a.get("status") == "failed" and "error" in (a.get("note") or ""): problems.append((k, f"{k}: {a['note'][:100]}"))
+            if not S.TG_TOKEN: problems.append(("tg", "Telegram isn't connected, so calls can't be posted"))
+            for k, txt in problems: await alert(k, txt)
+            if not problems: S.mark("health", "ok", "all systems normal" + ("" if S.TG_CHAT else " · add TELEGRAM_CHAT_ID to get alerts on your phone"), feed=False)
+            # nightly backup at 03:00 UK, keep the last 7
+            uk = dt.datetime.now(ZoneInfo("Europe/London")); bdir = os.path.join(os.path.dirname(os.path.abspath(S.DB_PATH)), "backups")
+            fn = os.path.join(bdir, f"hazway-{uk:%Y%m%d}.db")
+            if uk.hour >= 3 and not os.path.exists(fn):
+                os.makedirs(bdir, exist_ok=True)
+                src = sqlite3.connect(S.DB_PATH); dst = sqlite3.connect(fn); src.backup(dst); dst.close(); src.close()
+                for old in sorted(f for f in os.listdir(bdir) if f.startswith("hazway-"))[:-7]: os.remove(os.path.join(bdir, old))
+                S.mark("health", "ok", f"database backed up ({uk:%d %b})")
+        except Exception as e:
+            S.mark("health", "failed", f"health check error: {str(e)[:100]}")
+        await asyncio.sleep(120)
+
+# ── TELEGRAM: /lot, /stats and welcomes ─────────────────────
+def _lots(bal_gbp, sig, fx):
+    dist = abs(sig["entry"] - sig["sl"]); rp = float(sig.get("risk_pct") or 1)
+    return max(0.01, round(bal_gbp * rp / 100 * fx / (dist * 100), 2)), rp
+
+async def telegram_loop(S):
+    import httpx, sqlite3, re as _re
+    await asyncio.sleep(20)
+    offset = None
+    while True:
+        if not S.TG_TOKEN:
+            await asyncio.sleep(60); continue
+        try:
+            async with httpx.AsyncClient(timeout=40) as cl:
+                r = (await cl.get(f"{S.TG_API}/bot{S.TG_TOKEN}/getUpdates", params={"timeout": 25, **({"offset": offset} if offset else {}),
+                     "allowed_updates": json.dumps(["message"])})).json()
+            for u in r.get("result", []):
+                offset = u["update_id"] + 1; m = u.get("message") or {}; chat = m.get("chat", {}).get("id"); mid = m.get("message_id")
+                if not chat: continue
+                if m.get("new_chat_members"):
+                    names = ", ".join(x.get("first_name", "") for x in m["new_chat_members"] if not x.get("is_bot"))
+                    if names:
+                        await S.tg_send(chat, f"Welcome {names} 👋\n\nQuick guide: every call has an entry zone, a stop and two targets. "
+                                        "Take half off at TP1 and move your stop to entry, then let the rest run to TP2. "
+                                        "The reasons for each trade come as a reply underneath.\n\n"
+                                        "Send /lot and your account size in £ (like /lot 5000) and I'll tell you your exact lot size. /stats shows how we're doing.")
+                    continue
+                txt = (m.get("text") or "").strip()
+                cmd = txt.split()[0].split("@")[0].lower() if txt.startswith("/") else ""
+                if cmd == "/lot":
+                    nums = _re.findall(r"[\d,.]+", txt.replace("£", ""))
+                    with S.db() as con:
+                        con.row_factory = sqlite3.Row
+                        row = con.execute("SELECT * FROM signals WHERE status IN ('OPEN','TP1') ORDER BY id DESC LIMIT 1").fetchone()
+                    if not nums:
+                        await S.tg_send(chat, "Send your account size in £ after it, like /lot 5000", reply_to=mid); continue
+                    bal = float(nums[0].replace(",", ""))
+                    if not row:
+                        await S.tg_send(chat, f"No trade open right now. For £{bal:,.0f} at 1% risk you'd risk £{bal * .01:,.0f}. Send /lot {bal:,.0f} again when the next call comes in and I'll give you the exact size.", reply_to=mid); continue
+                    sig = dict(row)
+                    try: sig["risk_pct"] = json.loads(sig.get("raw") or "{}").get("risk_pct") or 1
+                    except Exception: sig["risk_pct"] = 1
+                    lots, rp = _lots(bal, sig, S.gbpusd())
+                    await S.tg_send(chat, f"For £{bal:,.0f} on the {sig['side'].lower()} at {sig['entry']}: <b>{lots} lots</b> ({rp:g}% risk, about £{bal * rp / 100:,.0f} if it stops out).", reply_to=mid)
+                elif cmd == "/stats":
+                    pa = paper_account(S, S.gbpusd()); rec = track_record(S)
+                    if not rec["closed"]:
+                        await S.tg_send(chat, f"No closed calls yet. {rec['open']} open right now. The £10,000 paper account is still at £{pa['balance']:,.0f}.", reply_to=mid)
+                    else:
+                        await S.tg_send(chat, f"So far: {rec['closed']} closed calls, {rec['win_rate'] * 100:.0f}% winners, {rec['total_R']:+.1f}R.\n"
+                                        f"The £10,000 paper account is at £{pa['balance']:,.0f} ({pa['pct']:+.1f}%), {pa['week']:+,.0f} this week.", reply_to=mid)
+                elif cmd in ("/start", "/help"):
+                    await S.tg_send(chat, "Send /lot and your account size in £ (like /lot 5000) for your lot size on the current trade, or /stats to see how we're doing.", reply_to=mid)
+        except Exception as e:
+            S.mark("notifier", "failed", f"telegram updates error: {str(e)[:80]}", feed=False)
+            await asyncio.sleep(10)
+
 # ── THE COUNCIL: votes, Head Trader, Regime Detector, trade reviews ──
 WAITING = {}
 
