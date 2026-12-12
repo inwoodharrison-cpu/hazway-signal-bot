@@ -208,8 +208,10 @@ const hm=t=>new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-dig
 let S={},prevNote={},flare={},history=[],openK=null,candles=[],R_OF={TP2:2.5,BE:1,SL:-1};
 /* ── layout mode: desktop / mobile, remembered per device ── */
 function setMode(m,save){const vp=document.querySelector('meta[name=viewport]');if(vp)vp.content=(m==="desktop"&&screen.width<1200)?"width=1240":"width=device-width, initial-scale=1";document.body.classList.remove("mobile","desktop");document.body.classList.add(m);modeB.textContent=m==="mobile"?"🖥 DESKTOP":"📱 MOBILE";
-  if(save){try{localStorage.setItem("hazDeskMode",m)}catch(e){}}setTimeout(()=>{rsz();drawEq();drawPr();drawSp()},80)}
-let _m=null;try{_m=localStorage.getItem("hazDeskMode")}catch(e){}
+  if(save)MANUAL=true;setTimeout(()=>{rsz();drawEq();drawPr();drawSp()},80)}
+// Layout picks itself from the screen: phone/tablet = mobile, laptop/desktop = desktop. The button overrides it until the page is reloaded.
+let MANUAL=false;try{localStorage.removeItem("hazDeskMode")}catch(e){}
+const autoMode=()=>Math.min(screen.width||9999,document.documentElement.clientWidth||innerWidth)<1200?"mobile":"desktop";
 modeB.onclick=()=>setMode(document.body.classList.contains("mobile")?"desktop":"mobile",true);
 /* ── REACTOR (canvas) ── */
 const rx=document.getElementById("rx"),g=rx.getContext("2d");let W,H,DPR;
@@ -550,8 +552,8 @@ function renderNow(){const s=S;if(!s.agents)return;const m=s.market||{open:true}
 document.addEventListener("click",e=>{const t=e.target.closest(".ag .c,.pipe div[data-k]");if(!t)return;openK=t.dataset.k;drawnK=null;drawer.classList.add("on");renderDrawer()});
 setInterval(renderNow,1000);
 setInterval(()=>clk.textContent=new Date().toLocaleTimeString("en-GB",{timeZone:"Europe/London"}),1000);
-setMode(_m||(innerWidth<1200?"mobile":"desktop"),false);
-addEventListener("resize",()=>{let m=null;try{m=localStorage.getItem("hazDeskMode")}catch(e){}if(!m){const want=innerWidth<1200?"mobile":"desktop";if(!document.body.classList.contains(want))setMode(want,false)}});
+setMode(autoMode(),false);
+addEventListener("resize",()=>{if(MANUAL)return;const want=autoMode();if(!document.body.classList.contains(want))setMode(want,false)});
 loadSeries();poll();setInterval(poll,2000);setInterval(loadSeries,30000);
 </script>
 <script src="/static/hz.js"></script>
