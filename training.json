@@ -1,0 +1,132 @@
+{
+ "built": "2026-12-12",
+ "setups": 16361,
+ "from": "2024-02-28",
+ "to": "2025-02-28",
+ "accuracy": {
+  "structure": {
+   "n": 12751,
+   "right": 6364,
+   "fair": 0.499
+  },
+  "structure@QUIET": {
+   "n": 1393,
+   "right": 697,
+   "fair": 0.5
+  },
+  "structure@RANGING": {
+   "n": 9032,
+   "right": 4520,
+   "fair": 0.5
+  },
+  "analyst": {
+   "n": 10959,
+   "right": 5502,
+   "fair": 0.502
+  },
+  "analyst@RANGING": {
+   "n": 8188,
+   "right": 4120,
+   "fair": 0.503
+  },
+  "regime": {
+   "n": 12320,
+   "right": 6160,
+   "fair": 0.5
+  },
+  "regime@RANGING": {
+   "n": 11729,
+   "right": 5864,
+   "fair": 0.5
+  },
+  "liquidity": {
+   "n": 2159,
+   "right": 1052,
+   "fair": 0.487
+  },
+  "liquidity@RANGING": {
+   "n": 1527,
+   "right": 738,
+   "fair": 0.484
+  },
+  "smc": {
+   "n": 8588,
+   "right": 4154,
+   "fair": 0.484
+  },
+  "smc@RANGING": {
+   "n": 6222,
+   "right": 3030,
+   "fair": 0.487
+  },
+  "analyst@QUIET": {
+   "n": 1101,
+   "right": 529,
+   "fair": 0.48
+  },
+  "analyst@TRENDING": {
+   "n": 418,
+   "right": 215,
+   "fair": 0.515
+  },
+  "regime@TRENDING": {
+   "n": 591,
+   "right": 296,
+   "fair": 0.5
+  },
+  "structure@TRENDING": {
+   "n": 517,
+   "right": 260,
+   "fair": 0.503
+  },
+  "liquidity@TRENDING": {
+   "n": 41,
+   "right": 21,
+   "fair": 0.508
+  },
+  "smc@TRENDING": {
+   "n": 303,
+   "right": 144,
+   "fair": 0.477
+  },
+  "structure@VOLATILE": {
+   "n": 1809,
+   "right": 888,
+   "fair": 0.491
+  },
+  "analyst@VOLATILE": {
+   "n": 1252,
+   "right": 607,
+   "fair": 0.484
+  },
+  "liquidity@VOLATILE": {
+   "n": 329,
+   "right": 160,
+   "fair": 0.486
+  },
+  "smc@VOLATILE": {
+   "n": 959,
+   "right": 437,
+   "fair": 0.456
+  },
+  "smc@QUIET": {
+   "n": 1104,
+   "right": 544,
+   "fair": 0.493
+  },
+  "liquidity@QUIET": {
+   "n": 262,
+   "right": 134,
+   "fair": 0.511
+  }
+ },
+ "thresholds": null,
+ "check": {
+  "unseen_setups": 5454,
+  "untrained_R": -47.8,
+  "untrained_calls": 2103,
+  "trained_R": -50.8,
+  "trained_calls": 1939,
+  "kept": false
+ }
+}

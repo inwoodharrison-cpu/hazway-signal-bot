@@ -432,6 +432,10 @@ function headline(s){const m=s.market||{},sig=(s.signals||[]).find(x=>!/TP2|SL|B
   const lb=s.leaderboard||{};if(lb.session)sub.push(`${lb.session} session · ${((lb.by_session||{})[lb.session]||[]).length} strategies armed`);
   nowHl.style.color=c;nowHl.innerHTML=`<i></i><span style="color:#fff">${esc(t)}</span>`;nowSub.textContent=sub.join("  ·  ")}
 const PIPE=[["listener","1 · SCANNER","looks for setups"],["analyst","2 · SCORER","rates it 0–10"],["risk","3 · RISK GUARD","blocks bad trades"],["regime","4 · COUNCIL","agents vote"],["head","5 · HEAD TRADER","take / wait / skip"],["notifier","6 · TELEGRAM","posts the call"],["manager","7 · TRADE MANAGER","looks after it"]];
+function trainLine(k,s){const t=(s.training||{}).agents||{},tr=t[k],lv=(s.accuracy||{})[k];let h="";
+  if(tr)h+=`trained on ${tr.n.toLocaleString()} past setups: ${Math.round(tr.fair*100)}% fair score${tr.fair<.53?" (no proven edge yet)":""}`;
+  if(lv&&lv.n>=10)h+=(h?" · ":"")+`live: ${Math.round(lv.right/lv.n*100)}% over ${lv.n} calls`;
+  return h?`<div class="w" style="color:#c9b8ff">🎓 ${h}</div>`:""}
 function renderNow(){const s=S;if(!s.agents)return;const m=s.market||{open:true};headline(s);
   pipe.innerHTML=PIPE.map(([k,l,d])=>{const a=s.agents[k]||{},st=stOf(a,m),fresh=a.last&&(Date.now()-new Date(a.last))<120000;
     return `<div class="${st==="failed"?"bad":fresh&&st!=="paused"?"go":""}" data-k="${k}" style="cursor:pointer"><b style="color:${A[k][1]}">${l}</b><small>${esc(d)}</small><small style="color:#e8ecf6" title="${esc(a.note)}">${esc(a.note||"—")}</small><small>${a.last?ukt(a.last)+" · "+ago(a.last):"not run yet"}</small></div>`}).join("");
@@ -439,7 +443,7 @@ function renderNow(){const s=S;if(!s.agents)return;const m=s.market||{open:true}
   agGrid.innerHTML=ks.map(k=>{const a=s.agents[k],st=stOf(a,m),[lab,col]=STAT[st]||STAT.idle,role=(a.name||"").split("·")[1]||"";
     const stale=m.open&&st!=="paused"&&a.last&&(Date.now()-new Date(a.last))>30*60000;
     return `<div class="c" data-k="${k}" style="border-left-color:${A[k][1]}"><div class="t"><span style="color:${A[k][1]}">${A[k][0]} <span class="dim" style="font-weight:600">·${esc(role.toLowerCase())}</span></span><span class="bd" style="background:${col}">${lab}</span></div>
-      <p>${esc(a.note||"—")}</p><div class="w">${a.last?"last update "+ukt(a.last)+" UK · "+ago(a.last):"hasn't run yet"}${stale?' · <span style="color:#ffb020">quiet for a while</span>':""}</div></div>`}).join("")}
+      <p>${esc(a.note||"—")}</p>${trainLine(k,s)}<div class="w">${a.last?"last update "+ukt(a.last)+" UK · "+ago(a.last):"hasn't run yet"}${stale?' · <span style="color:#ffb020">quiet for a while</span>':""}</div></div>`}).join("")}
 document.addEventListener("click",e=>{const t=e.target.closest(".ag .c,.pipe div[data-k]");if(!t)return;openK=t.dataset.k;drawnK=null;drawer.classList.add("on");renderDrawer()});
 setInterval(renderNow,1000);
 setInterval(()=>clk.textContent=new Date().toLocaleTimeString("en-GB",{timeZone:"UTC"}),1000);

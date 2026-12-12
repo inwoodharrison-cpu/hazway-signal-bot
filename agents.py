@@ -863,21 +863,31 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True):
     return "TAKE"
 
 def review_trades(S):
-    """After a call closes, grade every agent's vote; the Head Trader uses these records as weights."""
-    import council as CO
-    st = get_settings(S); done = set(st.get("reviewed") or []); acc = dict(st.get("agent_accuracy") or {}); new = []
+    """After a call closes, grade every agent's vote fairly (backed the winners AND opposed the losers),
+    overall and per market regime. The Head Trader uses these records as weights."""
+    st = get_settings(S); done = set(st.get("reviewed") or []); raw = dict(st.get("agent_votes_raw") or {}); new = []
     with S.db() as con:
         rows = con.execute("SELECT id, side, status, raw FROM signals WHERE status IN ('TP2','BE','SL')").fetchall()
-    for sid, side, status, raw in rows:
+    for sid, side, status, rj in rows:
         if sid in done: continue
         done.add(sid)
-        try: votes = (json.loads(raw or "{}").get("council") or {}).get("votes") or []
-        except Exception: votes = []
-        for agent, right in CO.grade(votes, side, R_OF[status]).items():
-            a = acc.setdefault(agent, {"n": 0, "right": 0}); a["n"] += 1; a["right"] += int(right)
+        try: cj = json.loads(rj or "{}").get("council") or {}
+        except Exception: cj = {}
+        votes = cj.get("votes") or []; reg = (cj.get("regime") or {}).get("regime") if isinstance(cj.get("regime"), dict) else cj.get("regime")
+        win = R_OF[status] > 0
+        for v in votes:
+            if v.get("dir") == "NEUTRAL" or v.get("veto") or not v.get("conf"): continue
+            for key in ([v["agent"]] + ([f'{v["agent"]}@{reg}'] if reg else [])):
+                a = raw.setdefault(key, [0, 0, 0, 0]); with_ = v["dir"] == side
+                if win: a[0] += 1; a[1] += with_
+                else: a[2] += 1; a[3] += not with_
         if votes: new.append(sid)
     if new:
-        set_setting(S, "agent_accuracy", acc)
+        acc = {}
+        for k, (w, wr, l, lr) in raw.items():
+            if w >= 3 and l >= 3:
+                n = w + l; acc[k] = {"n": n, "right": round((wr / w + lr / l) / 2 * n)}
+        set_setting(S, "agent_votes_raw", raw); set_setting(S, "agent_accuracy", acc)
         S.mark("archive", "ok", f"reviewed {len(new)} closed call(s): every agent's vote graded")
     set_setting(S, "reviewed", sorted(done)[-2000:])
 

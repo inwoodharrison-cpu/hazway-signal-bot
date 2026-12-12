@@ -351,6 +351,12 @@ async def tracker_loop():
         except Exception as e:
             mark("archive", "failed", f"tracker: {e}")
 
+try:
+    _tj = json.load(open(Path(__file__).with_name("training.json")))
+    TRAINING = {"built": _tj["built"], "setups": _tj["setups"], "check": _tj["check"],
+                "agents": {k: {"n": a["n"], "fair": a["fair"]} for k, a in _tj["accuracy"].items() if "@" not in k}}
+except Exception:
+    TRAINING = None
 TASKS = {}   # loop name -> asyncio task, so the Doctor can restart any that die or freeze
 # loop -> (agent whose updates prove it's alive, minutes of silence allowed while gold is open)
 WATCH = {"run": ("listener", 10), "intel_loop": ("structure", 20), "alpha_loop": ("researcher", 90)}
@@ -518,7 +524,7 @@ def state():
         try: x["raw_council"] = {k: v for k, v in (json.loads(x.get("raw") or "{}").get("council") or {}).items() if k != "votes"} or None
         except Exception: x["raw_council"] = None
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
+    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "training": TRAINING, "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
         "waiting": [{"side": w["sig"]["side"], "entry": w["sig"]["entry"], "strat": w["strat"], "until": w["until"]} for w in agents.WAITING.values()], "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()}, "market": dict(zip(("open", "note"), agents.market_status())), "server_time": now(), "copy_board": _settings_get("copy_board"),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),

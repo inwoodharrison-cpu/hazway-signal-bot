@@ -112,8 +112,11 @@ def collect(sig, ctx):
     return votes
 
 # ── HEAD TRADER ──────────────────────────────────────────────
-def decide(sig, votes, reg, accuracy):
-    """Weighted support for the trade. accuracy: {agent: {"n", "right"}} from past trade reviews."""
+TH = {"full": 70, "half": 58}   # Head Trader thresholds; training can replace them
+
+def decide(sig, votes, reg, accuracy, th=None):
+    """Weighted support for the trade. accuracy: {agent: {"n", "right"}} plus {"agent@REGIME": ...} from training + live reviews."""
+    th = th or TH
     side = sig["side"]; vetoes = [v for v in votes if v["veto"]]
     if vetoes:
         v = vetoes[0]
@@ -122,14 +125,16 @@ def decide(sig, votes, reg, accuracy):
     pro = con = 0.0; fv, av = [], []
     for v in votes:
         if v["dir"] == "NEUTRAL" or not v["conf"]: continue
-        a = accuracy.get(v["agent"]) or {}
-        learned = (0.5 + a["right"] / a["n"]) if a.get("n", 0) >= 10 else 1.0       # 0.5x .. 1.5x once there are 10+ reviews
-        w = v["conf"] / 100 * regime_weight(v["agent"], reg) * learned
+        ar = accuracy.get(f'{v["agent"]}@{(reg or {}).get("regime")}') or {}
+        a = ar if ar.get("n", 0) >= 30 else accuracy.get(v["agent"]) or {}
+        learned = (0.5 + a["right"] / a["n"]) if a.get("n", 0) >= 10 else 1.0       # 0.5x .. 1.5x once there are 10+ graded votes
+        # the hand-made regime table only applies until the agent has a learned record for this regime
+        w = v["conf"] / 100 * (1.0 if ar.get("n", 0) >= 30 else regime_weight(v["agent"], reg)) * learned
         if v["dir"] == side: pro += w; fv.append(v)
         else: con += w; av.append(v)
     support = round(pro / (pro + con) * 100) if pro + con else 50
-    if support >= 70 and pro >= 2.0: verdict, risk = "TAKE", 1.0
-    elif support >= 58: verdict, risk = "TAKE", 0.5
+    if support >= th["full"] and pro >= 2.0: verdict, risk = "TAKE", 1.0
+    elif support >= th["half"]: verdict, risk = "TAKE", 0.5
     elif support >= 45: verdict, risk = "WAIT", 0
     else: verdict, risk = "SKIP", 0
     fv.sort(key=lambda v: -v["conf"]); av.sort(key=lambda v: -v["conf"])
