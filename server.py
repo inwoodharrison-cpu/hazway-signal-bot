@@ -425,6 +425,7 @@ def state():
 CHART_CACHE = {}
 BASE_CACHE = {"at": 0, "c": None}
 ONE_MIN = {"at": 0, "c": None}
+FOUR_H = {"at": 0, "c": None}
 
 async def fetch_candles(interval="5min", size=500):
     async with httpx.AsyncClient(timeout=20) as c:
@@ -478,7 +479,7 @@ async def _base_candles():
 
 @app.get("/api/chart")
 async def chart(tf: int = 5):
-    tf = tf if tf in (1, 5, 15, 60) else 5
+    tf = tf if tf in (1, 5, 15, 60, 240) else 5
     hit = CHART_CACHE.get(tf)
     if hit and _time.time() - hit["at"] < 20:
         return hit["data"]
@@ -488,7 +489,17 @@ async def chart(tf: int = 5):
         lb = _leaderboard() or {}
         calling = [n for n in (lb.get("by_session") or {}).get(lb.get("session"), []) if n in SG.LINEUP] or \
                   [n for n in (lb.get("calling") or []) if n in SG.LINEUP]
-        if tf == 1:   # 1-minute view needs its own feed
+        if tf == 240:   # 4-hour view: its own longer history (one request, cached 5 min)
+            if not FOUR_H["c"] or _time.time() - FOUR_H["at"] > 300:
+                c4 = None
+                if TD_KEY:
+                    try: c4 = await fetch_candles("4h", 300)
+                    except Exception: c4 = None
+                if c4 is None:
+                    c4 = _bars(agents.to_candles(await asyncio.to_thread(agents._yf, "6mo", "1h")), 240)
+                FOUR_H.update(at=_time.time(), c=c4)
+            bars = FOUR_H["c"]
+        elif tf == 1:   # 1-minute view needs its own feed
             bars = None
             if TD_KEY:
                 try:
@@ -499,7 +510,7 @@ async def chart(tf: int = 5):
                 bars = agents.to_candles(await asyncio.to_thread(agents._yf, "2d", "1m"))
         else:
             bars = _bars(base, tf)
-        keep = {1: 900, 5: 1400, 15: 700, 60: 400}[tf]
+        keep = {1: 900, 5: 1400, 15: 700, 60: 400, 240: 300}[tf]
         bars = bars[-keep:]; t0 = bars[0]["time"]
         floor_t = lambda t: t - t % (tf * 60)
         sigs, markers = [], []

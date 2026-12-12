@@ -9,7 +9,7 @@
 <style>
 :root{--bg:#000;--p:#0a0a0b;--l:#1c1c1f;--l2:#2a2a2e;--t:#ededee;--d:#8a8a90;--dd:#55555b;--gold:#e8b931;--g:#2ecc71;--r:#ff4d4d;
       --ui:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
-*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--t);font:13px/1.45 var(--ui);height:100%}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--t);font:13px/1.45 var(--ui)}
 .top{display:flex;align-items:center;gap:22px;padding:12px 20px;border-bottom:1px solid var(--l)}
 .brand{font:600 13px var(--ui);letter-spacing:.32em}.brand b{color:var(--gold);font-weight:600}
 .ro{display:flex;gap:22px;flex-wrap:wrap;font:500 11px var(--mono);color:var(--d);letter-spacing:.04em}
@@ -17,7 +17,7 @@
 .sp{flex:1}.clock{font:500 11px var(--mono);color:var(--d)}
 .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--dd);vertical-align:middle}
 .dot.ok{background:var(--g)}.dot.running{background:var(--gold)}.dot.failed{background:var(--r)}
-.grid{display:grid;grid-template-columns:1fr 360px;grid-template-rows:1fr;height:calc(100% - 46px)}
+.grid{display:grid;grid-template-columns:1fr 360px;grid-template-rows:1fr;height:640px}
 .main{border-right:1px solid var(--l);display:flex;flex-direction:column;min-height:0}
 .lab{font:600 10px var(--ui);letter-spacing:.16em;color:var(--dd);text-transform:uppercase}
 .price{display:flex;align-items:baseline;gap:16px;padding:18px 20px 6px}
@@ -58,6 +58,30 @@
 @media(max-width:900px){.grid{display:block;height:auto}.main{border-right:0}.strip{grid-template-columns:repeat(3,1fr)}
   .strip .cell:nth-child(3){border-right:0}.strip .cell:nth-child(-n+3){border-bottom:1px solid var(--l)}
   .px{font-size:32px}#chart{height:360px;flex:none}.ro{display:none}.calls{max-height:none}.note{position:static;transform:none;display:block;margin:16px;text-align:center}}
+
+.mapwrap{position:relative;border-bottom:1px solid var(--l);padding:18px 20px 22px}
+.maphd{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+.cols{position:relative;display:grid;grid-template-columns:repeat(5,1fr);gap:28px;z-index:1}
+.col h4{margin:0 0 10px;font:600 10px var(--ui);letter-spacing:.18em;color:var(--dd);text-transform:uppercase}
+.col h4 i{font-style:normal;color:var(--d)}
+.card{position:relative;background:#09090a;border:1px solid var(--l2);border-radius:6px;padding:10px 11px;margin-bottom:10px;cursor:pointer;transition:border-color .3s,background .3s}
+.card:hover{border-color:#3a3a40}
+.card.hot{border-color:var(--gold);background:#0e0c06}
+.card .c1{display:flex;align-items:center;gap:7px;font:600 10.5px var(--ui);letter-spacing:.08em}
+.card .c1 .m{margin-left:auto;font:500 10.5px var(--mono);color:var(--t);letter-spacing:0}
+.card .c2{font:400 11px/1.4 var(--ui);color:var(--d);margin-top:5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card .bar{height:2px;background:var(--l);margin-top:8px;border-radius:1px;overflow:hidden}.card .bar i{display:block;height:100%;background:var(--gold)}
+.src{border-style:dashed}
+#wires{position:absolute;inset:0;pointer-events:none;z-index:0}
+.drawer{position:fixed;top:0;right:0;width:min(420px,100%);height:100%;background:#050506;border-left:1px solid var(--l2);transform:translateX(100%);transition:transform .25s;z-index:20;overflow:auto;padding:22px}
+.drawer.on{transform:none}
+.drawer h3{margin:0;font:600 14px var(--ui);letter-spacing:.12em}.drawer .x{position:absolute;top:18px;right:18px;cursor:pointer;color:var(--d);font:500 12px var(--mono)}
+.drawer .role{color:var(--gold);font:500 12px var(--ui);margin:6px 0 16px}
+.drawer .now{font:400 14px/1.55 var(--ui);border:1px solid var(--l2);border-radius:6px;padding:12px;margin-bottom:16px}
+.drawer .lg{font:400 11.5px/1.55 var(--mono);color:var(--d);display:grid;grid-template-columns:70px 1fr;gap:4px 12px}.drawer .lg i{font-style:normal;color:var(--dd)}
+.drawer .io{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 16px}.drawer .io div{border:1px solid var(--l);border-radius:6px;padding:8px 10px;font-size:11.5px;color:var(--d)}
+.drawer .io b{display:block;font:600 9.5px var(--ui);letter-spacing:.14em;color:var(--dd);margin-bottom:4px}
+@media(max-width:900px){.cols{grid-template-columns:1fr 1fr;gap:12px}#wires{display:none}.col h4{margin-top:6px}}
 </style>
 </head>
 <body>
@@ -66,10 +90,14 @@
   <div class="ro"><span>SESSION<b id="rSes">—</b></span><span>BIAS<b id="rBias">—</b></span><span>ARMED<b id="rArm">—</b></span><span>FEED<b id="rFeed">—</b></span></div>
   <div class="sp"></div><div class="clock"><span class="dot ok" id="liveDot"></span> <span id="clk"></span></div>
 </div>
+<div class="mapwrap" id="mapwrap"><svg id="wires"></svg>
+  <div class="maphd"><span class="lab">How the crew makes a call · live</span><span class="lab" id="flowN">tap any agent</span></div>
+  <div class="cols" id="cols"></div></div>
+<div class="drawer" id="drawer"><span class="x" onclick="drawer.classList.remove('on');openK=null">CLOSE ✕</span><div id="dBody"></div></div>
 <div class="grid">
   <div class="main">
     <div class="price"><div><div class="lab">XAUUSD · SPOT</div><div class="px" id="px">—</div></div><div class="chg" id="chg"></div>
-      <div class="tf"><button data-tf="1">1M</button><button class="on" data-tf="5">5M</button><button data-tf="15">15M</button><button data-tf="60">1H</button></div></div>
+      <div class="tf"><button data-tf="1">1M</button><button class="on" data-tf="5">5M</button><button data-tf="15">15M</button><button data-tf="60">1H</button><button data-tf="240">4H</button></div></div>
     <div id="chart"></div>
     <div class="strip">
       <div class="cell"><div class="lab">News</div><div class="v" id="sNews">—</div></div>
@@ -138,7 +166,8 @@ async function poll(){try{const s=await (await fetch("/api/state")).json();liveD
   const rg=(s.agents.risk||{});sRisk.innerHTML=rg.status==="failed"?'<span class="sell">BLOCKED</span>':rg.status==="idle"?"CLOSED":'<span class="buy">CLEAR</span>';
   sRed.textContent=nw.next_high?`${nw.next_high.title.slice(0,14)} ${nw.mins_to_next}m`:"none soon";
   const ids=ORDER.filter(k=>s.agents[k]);crewN.textContent=ids.filter(k=>s.agents[k].status!=="off").length+"/"+ids.length+" ONLINE";
-  S=s;renderCrew();
+  for(const [k,a] of Object.entries(s.agents)){if(S.agents&&S.agents[k]&&S.agents[k].note!==a.note)hot[k]=Date.now()+6000}
+  S=s;renderCrew();renderMap(s);renderDrawer();flowN.textContent=Object.values(hot).filter(t=>t>Date.now()).length+" agents active now · tap any agent";
   const sg=(s.signals||[]).slice(0,6);callsN.textContent=sg.length?sg.length+" RECENT":"";
   calls.innerHTML=sg.length?sg.map(c=>`<div class="call"><div class="h"><span class="${c.side==="BUY"?"buy":"sell"}">${c.side} XAUUSD</span><span style="color:var(--d)">${esc(c.status||"OPEN")}</span></div>
     <div style="color:var(--d);font-size:11px;margin-top:3px">${esc((c.setup||"").replace("SNIPER · ",""))}</div>
@@ -146,6 +175,50 @@ async function poll(){try{const s=await (await fetch("/api/state")).json();liveD
     <div class="checks"><span><b>✓</b> Risk</span><span><b>✓</b> Score ${c.score||"—"}/10</span><span><b>✓</b> Posted</span></div></div>`).join("")
     :`<div class="empty">No calls yet. The crew posts here the moment a setup passes every check.</div>`;
  }catch(e){liveDot.className="dot failed"}}
+
+/* ── crew map ── */
+const STAGES=[["Data in",["src_td","src_ff","src_tg","src_cftc"]],["Intelligence",["news","macro","atlas","etf","tide","copy"]],
+  ["Strategy",["researcher","vault","listener"]],["Decision",["risk","analyst"]],["Execution",["notifier","manager","archive","coach"]]];
+const SRC={src_td:["PRICES","Twelve Data · spot XAUUSD, real time"],src_ff:["CALENDAR + NEWS","Forex Factory · Google News"],
+  src_tg:["TRADER CHANNELS","Top-ranked public gold channels"],src_cftc:["MARKETS","Dollar, yields, ETFs, CFTC"]};
+const LINKS=[["src_td","researcher"],["src_td","listener"],["src_td","atlas"],["src_ff","news"],["src_tg","copy"],["src_cftc","macro"],["src_cftc","etf"],["src_cftc","tide"],
+  ["researcher","vault"],["researcher","listener"],["vault","listener"],["listener","risk"],["copy","risk"],["news","risk"],
+  ["news","analyst"],["macro","analyst"],["atlas","analyst"],["etf","analyst"],["tide","analyst"],["risk","analyst"],
+  ["analyst","notifier"],["notifier","manager"],["manager","archive"],["archive","coach"],["archive","analyst"]];
+let openK=null,hot={},pulses=[];
+function metric(k,s){const a=s.agents[k]||{},lb=s.leaderboard||{},it=s.intel||{},n=a.note||"";
+  if(k==="listener"){const m=n.match(/gold ([\d.]+)/);return m?m[1]:""}
+  if(k==="analyst"){const m=n.match(/BUY now would score (\d+)\/10, a SELL (\d+)/);return m?`B${m[1]} · S${m[2]}`:""}
+  if(k==="risk")return a.status==="failed"?"BLOCKED":a.status==="idle"?"—":"CLEAR";
+  if(k==="researcher")return `${(lb.rows||[]).length}/${lb.total||48}`;
+  if(k==="news")return (s.news||{}).bias||"";if(k==="macro")return (it.macro||{}).bias||"";if(k==="etf")return (it.etf||{}).bias||"";
+  if(k==="tide")return (it.tide||{}).crowd||"";if(k==="atlas"){const at=it.atlas||{};return at.support?at.support.price.toFixed(0)+"/"+(at.resistance?at.resistance.price.toFixed(0):"—"):""}
+  if(k==="copy")return `${(s.copy_board||[]).filter(b=>b.proven).length} proven`;
+  if(k==="archive"){const r=s.record||{};return r.closed?`${r.total_R>0?"+":""}${r.total_R}R`:"0 closed"}
+  if(k==="vault"){const m=n.match(/(\d+\/\d+)/);return m?m[1]:""}return ""}
+function renderMap(s){
+  cols.innerHTML=STAGES.map(([t,ids])=>`<div class="col"><h4>${t}</h4>${ids.map(k=>{
+    if(SRC[k])return `<div class="card src" id="c_${k}"><div class="c1"><span class="dot ok"></span>${SRC[k][0]}</div><div class="c2">${SRC[k][1]}</div></div>`;
+    const a=s.agents[k]||{};const prog=k==="researcher"?((s.leaderboard||{}).rows||[]).length/((s.leaderboard||{}).total||48)*100:null;
+    return `<div class="card${hot[k]>Date.now()?" hot":""}" id="c_${k}" data-k="${k}"><div class="c1"><span class="dot ${esc(a.status)}"></span>${NICK[k]}<span class="m">${esc(metric(k,s))}</span></div>
+      <div class="c2">${esc(a.note||ROLE[k])}</div>${prog!=null?`<div class="bar"><i style="width:${prog}%"></i></div>`:""}</div>`}).join("")}</div>`).join("");
+  drawWires()}
+function center(id,side){const e=document.getElementById("c_"+id),w=mapwrap.getBoundingClientRect();if(!e)return null;const r=e.getBoundingClientRect();
+  return {x:(side==="r"?r.right:r.left)-w.left,y:r.top+r.height/2-w.top}}
+function drawWires(){const w=mapwrap.getBoundingClientRect();wires.setAttribute("viewBox",`0 0 ${w.width} ${w.height}`);
+  wires.innerHTML=LINKS.map(([a,b])=>{const p=center(a,"r"),q=center(b,"l");if(!p||!q)return"";
+    const hotL=(hot[a]||0)>Date.now(),mx=(p.x+q.x)/2;
+    return `<path d="M${p.x},${p.y} C${mx},${p.y} ${mx},${q.y} ${q.x},${q.y}" fill="none" stroke="${hotL?"#e8b931":"#1f1f23"}" stroke-width="${hotL?1.4:1}"/>`+
+      (hotL?`<circle r="2.6" fill="#e8b931"><animateMotion dur="1.4s" repeatCount="indefinite" path="M${p.x},${p.y} C${mx},${p.y} ${mx},${q.y} ${q.x},${q.y}"/></circle>`:"")}).join("")}
+addEventListener("resize",drawWires);
+document.addEventListener("click",e=>{const c=e.target.closest(".card[data-k]");if(!c)return;openK=c.dataset.k;drawer.classList.add("on");renderDrawer()});
+function renderDrawer(){if(!openK||!S.agents)return;const k=openK,a=S.agents[k]||{},lg=(S.agent_log||{})[k]||[];
+  const ins=LINKS.filter(l=>l[1]===k).map(l=>NICK[l[0]]||SRC[l[0]][0]),outs=LINKS.filter(l=>l[0]===k).map(l=>NICK[l[1]]);
+  const hm=t=>new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"});
+  dBody.innerHTML=`<h3><span class="dot ${esc(a.status)}"></span> ${NICK[k]}</h3><div class="role">${esc(ROLE[k]||"")}</div>
+    <div class="lab" style="margin-bottom:6px">Right now · ${ago(a.last)} ago</div><div class="now">${esc(a.note||"waiting…")}</div>
+    <div class="io"><div><b>LISTENS TO</b>${esc(ins.join(", ")||"—")}</div><div><b>REPORTS TO</b>${esc(outs.join(", ")||"—")}</div></div>
+    <div class="lab" style="margin-bottom:8px">Recent actions</div><div class="lg">${lg.slice(0,15).map(l=>`<i>${hm(l.t)}${l.n>1?" ×"+l.n:""}</i><span>${esc(l.note)}</span>`).join("")||"<i>—</i><span>no actions yet</span>"}</div>`}
 setInterval(()=>clk.textContent=new Date().toLocaleTimeString("en-GB",{timeZone:"Europe/London"})+" LDN",1000);
 loadChart();poll();setInterval(poll,3000);setInterval(loadChart,20000);
 </script>
