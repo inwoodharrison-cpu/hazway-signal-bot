@@ -36,6 +36,15 @@
 .ag .n{font:600 11px var(--ui);letter-spacing:.06em}.ag .w{font:400 11.5px var(--ui);color:var(--d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ag .a{font:500 10px var(--mono);color:var(--dd);text-align:right}
 .ag.flash{background:#141414;transition:background .2s}
+.ag{cursor:pointer}.ag:hover{background:#0d0d0f}
+.agx{padding:4px 18px 14px 38px;border-bottom:1px solid var(--l);background:#070708}
+.agx .role{font:500 11px var(--ui);color:var(--gold);letter-spacing:.04em;margin-bottom:6px}
+.agx .now{font:400 12.5px/1.5 var(--ui);color:var(--t);margin-bottom:8px}
+.agx .lg{font:400 11px/1.5 var(--mono);color:var(--d);display:grid;grid-template-columns:62px 1fr;gap:2px 10px}
+.agx .lg i{font-style:normal;color:var(--dd)}
+.tabs{display:flex;gap:16px}.tabs span{cursor:pointer;color:var(--dd)}.tabs span.on{color:var(--t)}
+.feed .ev{padding:9px 18px;border-bottom:1px solid #111113;display:grid;grid-template-columns:44px 104px 1fr;gap:10px;font-size:11.5px}
+.feed .ev .t{font:500 10px var(--mono);color:var(--dd)}.feed .ev .who{font:600 10.5px var(--ui);letter-spacing:.06em}.feed .ev .w{color:var(--d)}
 .calls{border-top:1px solid var(--l);max-height:38%;overflow:auto}
 .call{margin:10px 18px;border:1px solid var(--l2);border-radius:6px;padding:12px}
 .call .h{display:flex;justify-content:space-between;font:600 12px var(--ui);letter-spacing:.04em}
@@ -72,8 +81,8 @@
     </div>
   </div>
   <div class="side">
-    <div class="sec"><span class="lab">Crew telemetry</span><span class="lab" id="crewN"></span></div>
-    <div class="agents" id="agents"></div>
+    <div class="sec"><span class="lab tabs"><span class="on" data-p="crew">Crew · tap for detail</span><span data-p="feed">Activity</span></span><span class="lab" id="crewN"></span></div>
+    <div class="agents" id="agents"></div><div class="agents feed" id="feed" style="display:none"></div>
     <div class="sec" style="border-top:1px solid var(--l)"><span class="lab">Calls</span><span class="lab" id="callsN"></span></div>
     <div class="calls" id="calls"></div>
   </div>
@@ -85,7 +94,24 @@ const NICK={listener:"SCANNER",risk:"RISK GUARD",analyst:"SCORER",researcher:"BA
   atlas:"LEVEL MAPPER",etf:"ETF FLOWS",tide:"FUND TRACKER",copy:"COPY SCOUT",manager:"TRADE MANAGER",archive:"TRADE TRACKER",notifier:"TELEGRAM",coach:"WEEKLY REPORT"};
 const ORDER=Object.keys(NICK),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const ago=t=>{if(!t)return"—";const s=(Date.now()-new Date(t))/1000;return s<60?Math.round(s)+"s":s<3600?Math.round(s/60)+"m":Math.round(s/3600)+"h"};
-let tf=5,last={},prev=null;
+let tf=5,last={},prev=null,open=new Set(),S={};
+const ROLE={listener:"Finds setups from the Backtester's top strategies, every minute",risk:"Blocks bad trades: stop size, news, daily cap, losing streaks",
+  analyst:"Rates every setup 0–10 using trend, levels, news, macro, ETF flows",researcher:"Backtests 48 setups × 7 entries nonstop and ranks them per session",
+  vault:"Checks the Backtester's picks against the last year of data",news:"Reads Forex Factory + gold headlines; red-folder warnings",
+  macro:"Watches the dollar, yields, USD/JPY, USD/CHF for key levels and momentum",atlas:"Maps support, resistance, day/week highs-lows and trend",
+  etf:"Measures buying/selling in the gold ETFs GLD and IAU",tide:"Reads the weekly CFTC report on big funds in gold",
+  copy:"Follows top-ranked gold traders and verifies every call on real prices",manager:"Looks after open calls: breakeven, news and exit warnings",
+  archive:"Tracks every call to TP or stop; benches losing strategies",notifier:"Posts approved calls and updates to Telegram",coach:"Posts the weekly results every Sunday"};
+document.querySelectorAll(".tabs span").forEach(t=>t.onclick=()=>{document.querySelectorAll(".tabs span").forEach(x=>x.classList.toggle("on",x===t));
+  agents.style.display=t.dataset.p==="crew"?"":"none";feed.style.display=t.dataset.p==="feed"?"":"none"});
+document.addEventListener("click",e=>{const r=e.target.closest(".ag");if(!r)return;const k=r.dataset.k;open.has(k)?open.delete(k):open.add(k);renderCrew()});
+function renderCrew(){const s=S;if(!s.agents)return;const ids=ORDER.filter(k=>s.agents[k]),lg=s.agent_log||{};
+  const hm=t=>new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"});
+  agents.innerHTML=ids.map(k=>{const a=s.agents[k];const fl=last[k]&&last[k]!==a.note;last[k]=a.note;
+    return `<div class="ag${fl?" flash":""}" data-k="${k}"><span class="dot ${esc(a.status)}"></span><span class="n">${NICK[k]}</span><span class="w">${esc(a.note)}</span><span class="a">${ago(a.last)}</span></div>`+
+    (open.has(k)?`<div class="agx"><div class="role">${esc(ROLE[k]||"")}</div><div class="now">${esc(a.note)}</div>
+      <div class="lg">${(lg[k]||[]).slice(0,8).map(l=>`<i>${hm(l.t)}${l.n>1?" ×"+l.n:""}</i><span>${esc(l.note)}</span>`).join("")||"<i>—</i><span>no actions yet</span>"}</div></div>`:"")}).join("");
+  feed.innerHTML=(s.events||[]).slice(0,40).map(e=>`<div class="ev"><span class="t">${hm(e.t)}</span><span class="who"><span class="dot ${esc(e.status)}"></span> ${NICK[e.agent]||e.agent}</span><span class="w">${esc(e.note)}</span></div>`).join("")||'<div class="empty">No activity yet.</div>'}
 const ch=LightweightCharts.createChart(document.getElementById("chart"),{layout:{background:{color:"#000"},textColor:"#8a8a90",fontFamily:"JetBrains Mono"},
   grid:{vertLines:{color:"#0f0f11"},horzLines:{color:"#0f0f11"}},rightPriceScale:{borderColor:"#1c1c1f"},
   timeScale:{borderColor:"#1c1c1f",timeVisible:true,secondsVisible:false},crosshair:{mode:0},autoSize:true});
@@ -112,8 +138,7 @@ async function poll(){try{const s=await (await fetch("/api/state")).json();liveD
   const rg=(s.agents.risk||{});sRisk.innerHTML=rg.status==="failed"?'<span class="sell">BLOCKED</span>':rg.status==="idle"?"CLOSED":'<span class="buy">CLEAR</span>';
   sRed.textContent=nw.next_high?`${nw.next_high.title.slice(0,14)} ${nw.mins_to_next}m`:"none soon";
   const ids=ORDER.filter(k=>s.agents[k]);crewN.textContent=ids.filter(k=>s.agents[k].status!=="off").length+"/"+ids.length+" ONLINE";
-  agents.innerHTML=ids.map(k=>{const a=s.agents[k];const fl=last[k]&&last[k]!==a.note;last[k]=a.note;
-    return `<div class="ag${fl?" flash":""}"><span class="dot ${esc(a.status)}"></span><span class="n">${NICK[k]}</span><span class="w" title="${esc(a.note)}">${esc(a.note)}</span><span class="a">${ago(a.last)}</span></div>`}).join("");
+  S=s;renderCrew();
   const sg=(s.signals||[]).slice(0,6);callsN.textContent=sg.length?sg.length+" RECENT":"";
   calls.innerHTML=sg.length?sg.map(c=>`<div class="call"><div class="h"><span class="${c.side==="BUY"?"buy":"sell"}">${c.side} XAUUSD</span><span style="color:var(--d)">${esc(c.status||"OPEN")}</span></div>
     <div style="color:var(--d);font-size:11px;margin-top:3px">${esc((c.setup||"").replace("SNIPER · ",""))}</div>
