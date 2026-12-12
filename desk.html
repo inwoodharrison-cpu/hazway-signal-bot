@@ -27,7 +27,7 @@
 @keyframes mq{from{transform:translateX(0)}to{transform:translateX(-50%)}}
 .tabs{display:grid;grid-template-columns:repeat(9,1fr);border-bottom:1px solid var(--l)}
 .tab{display:flex;align-items:center;gap:7px;padding:7px 9px;border-right:1px solid var(--l);cursor:pointer;min-width:0}
-.tab .ic{width:18px;height:18px;border-radius:6px;flex:none;box-shadow:0 0 10px currentColor}
+.tab .ic,.aic{width:22px;height:22px;border-radius:7px;flex:none;box-shadow:0 0 10px currentColor;border:1.5px solid;background:rgba(6,8,16,.85);display:inline-grid;place-items:center;font-size:13px;line-height:1}
 .tab b{font:800 10px var(--ui);letter-spacing:.08em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tab small{display:block;font:500 7.5px var(--mono);color:var(--dd);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tab.hot{background:linear-gradient(180deg,rgba(246,195,67,.12),transparent)}
 .pn{border:1px solid var(--l);background:linear-gradient(180deg,#070914,#05060d);position:relative;min-width:0;min-height:0}
@@ -180,6 +180,8 @@ const A={head:["HEAD TRADER","#ffffff"],health:["HEALTH","#94a3b8"],regime:["REG
  risk:["RISK GUARD","#ffb020"],analyst:["SCORER","#b06bff"],structure:["STRUCTURE","#3ba7ff"],liquidity:["LIQUIDITY","#ff8a3d"],smc:["SMC","#e44dff"],
  atlas:["LEVEL MAPPER","#9b8cff"],news:["NEWS WATCH","#ff4d6d"],macro:["INVERSE WATCH","#4d8dff"],etf:["ETF FLOWS","#ffb38a"],tide:["FUND TRACKER","#2de0c6"],
  copy:["COPY SCOUT","#ff6ad5"],notifier:["TELEGRAM","#22e39b"],manager:["TRADE MANAGER","#a6f04a"],archive:["TRADE TRACKER","#7fb8ff"],coach:["WEEKLY REPORT","#6ff0c0"],doctor:["DOCTOR","#ff9ecb"]};
+const IC={head:"👑",health:"💓",doctor:"🩺",regime:"🌦️",listener:"📡",optimizer:"⚙️",researcher:"🧪",vault:"🏛️",risk:"🛡️",analyst:"🎯",structure:"🏗️",liquidity:"💧",smc:"🧱",
+ atlas:"🗺️",news:"📰",macro:"💵",etf:"📦",tide:"🌊",copy:"🕵️",notifier:"✈️",manager:"🧭",archive:"📒",coach:"📊"};
 const TABS=["head","regime","listener","risk","researcher","macro","structure","liquidity","notifier"];
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const hm=t=>new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",second:"2-digit",timeZone:"Europe/London"});
@@ -195,11 +197,11 @@ function fit(c){const r=c.getBoundingClientRect();DPR=devicePixelRatio||1;c.widt
 function rsz(){[W,H]=fit(rx)}addEventListener("resize",()=>{rsz();drawEq();drawPr()});
 const ids=Object.keys(A),orb={};ids.forEach((k,i)=>orb[k]={a:i/ids.length*Math.PI*2,sp:.0016+((i*37)%5)*.00018,band:(i%3)});
 const ribbons=[];for(let i=0;i<70;i++)ribbons.push({ph:Math.random()*6.28,w:.15+Math.random()*.25,hue:[42,190,300,330,150,20][i%6],off:(Math.random()-.5)*.5,sp:.0008+Math.random()*.0012});
-function capsule(x,y,c,s,label,act){g.save();g.translate(x,y);
+function capsule(x,y,c,s,label,act,k){g.save();g.translate(x,y);
   if(act){g.shadowColor=c;g.shadowBlur=26}
   g.fillStyle=c;g.beginPath();g.ellipse(0,0,s,s*1.08,0,0,7);g.fill();g.shadowBlur=0;
   const gr=g.createRadialGradient(-s*.35,-s*.4,1,0,0,s*1.1);gr.addColorStop(0,"rgba(255,255,255,.55)");gr.addColorStop(.5,"rgba(255,255,255,0)");g.fillStyle=gr;g.fill();
-  g.fillStyle="rgba(10,10,20,.85)";g.fillRect(-s*.32,-s*.28,s*.18,s*.5);g.fillRect(s*.14,-s*.28,s*.18,s*.5);  // eyes
+  g.fillStyle="rgba(6,8,16,.78)";g.beginPath();g.arc(0,0,s*.78,0,7);g.fill();g.font=`${Math.round(s*1.05)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;g.textAlign="center";g.textBaseline="middle";g.fillText(IC[k]||"•",0,s*.06);g.textBaseline="alphabetic";g.textAlign="left";  // its own icon
   g.restore();
   if(label){g.font="700 9px Inter";g.textAlign="center";g.fillStyle="rgba(4,5,11,.8)";const w=g.measureText(label).width+10;g.fillRect(x-w/2,y+s+5,w,13);g.strokeStyle=c;g.globalAlpha=.6;g.strokeRect(x-w/2,y+s+5,w,13);g.globalAlpha=1;g.fillStyle=c;g.fillText(label,x,y+s+15);g.textAlign="left"}}
 function frame(t){if(!W){rsz()}g.setTransform(DPR,0,0,DPR,0,0);g.clearRect(0,0,W,H);
@@ -228,7 +230,7 @@ function frame(t){if(!W){rsz()}g.setTransform(DPR,0,0,DPR,0,0);g.clearRect(0,0,W
   // agents: back half first, then front half (depth)
   const sorted=ids.slice().sort((a,b)=>pos[a][1]-pos[b][1]);
   for(const k of sorted){const [x,y]=pos[k],depth=(y-cy)/(R*.62),s=12+depth*3.5+(flare[k]>t?3:0);g.globalAlpha=.55+(depth+1)*.22;
-    capsule(x,y,A[k][1],s,flare[k]>t||depth>.55?A[k][0]:"",flare[k]>t);g.globalAlpha=1}
+    capsule(x,y,A[k][1],s,flare[k]>t||depth>.55?A[k][0]:"",flare[k]>t,k);g.globalAlpha=1}
   requestAnimationFrame(frame)}
 requestAnimationFrame(frame);
 /* ── panels ── */
@@ -250,10 +252,10 @@ function renderCtl(s){const it=s.intel||{},nw=s.news||{},q=((s.agents.analyst||{
    <div class="blk"><div class="pt" style="padding:0 0 2px;border:0">AGENT VOTES</div>${bars([["NEWS",b(nw.bias),"#ff4d6d"],["DXY / YIELDS",b((it.macro||{}).bias),"#4d8dff"],["ETF FLOWS",b((it.etf||{}).bias),"#ffb38a"],
      ["STRUCTURE",b((it.structure||{}).bias),"#3ba7ff"],["LIQUIDITY",b((it.liquidity||{}).bias),"#ff8a3d"],["FUNDS",(it.tide||{}).crowd==="CROWDED LONG"?-1:(it.tide||{}).crowd==="CROWDED SHORT"?1:0,"#2de0c6"]])}</div>
    <div class="blk"><div class="pt" style="padding:0 0 2px;border:0">SMC ZONES</div>${(((it.smc||{}).zones)||[]).slice(0,4).map(z=>`<div class="mono" style="display:flex;justify-content:space-between;margin-top:3px"><span class="${z.dir==="BULL"?"up":"dn"}">${esc(z.type)}</span><span>${z.bot}–${z.top}</span></div>`).join("")||'<div class="dim">none live</div>'}</div>`}
-function renderTabs(s){tabs.innerHTML=TABS.map(k=>{const a=s.agents[k]||{},c=A[k][1];return `<div class="tab${flare[k]>performance.now()?" hot":""}" data-k="${k}"><span class="ic" style="background:${c};color:${c}"></span><div style="min-width:0"><b style="color:${c}">${A[k][0]}</b><small>${esc((a.note||"").slice(0,40))}</small></div></div>`}).join("")}
-function renderWire(s){const ev=(s.events||[]).slice(0,16);const h=ev.map(e=>`<span><em style="background:${(A[e.agent]||["","#888"])[1]}">${(A[e.agent]||[e.agent])[0]}</em>${esc(e.note)}</span>`).join("");wire.innerHTML=h+h}
+function renderTabs(s){tabs.innerHTML=TABS.map(k=>{const a=s.agents[k]||{},c=A[k][1];return `<div class="tab${flare[k]>performance.now()?" hot":""}" data-k="${k}"><span class="ic" style="border-color:${c};color:${c}">${IC[k]||""}</span><div style="min-width:0"><b style="color:${c}">${A[k][0]}</b><small>${esc((a.note||"").slice(0,40))}</small></div></div>`}).join("")}
+function renderWire(s){const ev=(s.events||[]).slice(0,16);const h=ev.map(e=>`<span><em style="background:${(A[e.agent]||["","#888"])[1]}">${IC[e.agent]||""} ${(A[e.agent]||[e.agent])[0]}</em>${esc(e.note)}</span>`).join("");wire.innerHTML=h+h}
 function renderTrace(s){const ev=(s.events||[]).slice(0,40);trN.textContent=ev.length+" STEPS";
-  trace.innerHTML=ev.map(e=>`<div class="s"><span class="dim">${hm(e.t).slice(0,5)}</span><em style="background:${(A[e.agent]||["","#888"])[1]}">${(A[e.agent]||[e.agent])[0]}</em><span>${esc(e.note)}</span></div>`).join("")||'<div class="s dim">quiet…</div>'}
+  trace.innerHTML=ev.map(e=>`<div class="s"><span class="dim">${hm(e.t).slice(0,5)}</span><em style="background:${(A[e.agent]||["","#888"])[1]}">${IC[e.agent]||""} ${(A[e.agent]||[e.agent])[0]}</em><span>${esc(e.note)}</span></div>`).join("")||'<div class="s dim">quiet…</div>'}
 const gbp=v=>(v<0?"-":"")+"£"+Math.abs(v).toLocaleString("en-GB",{maximumFractionDigits:0});
 function renderPnl(s){const r=s.record||{},pa=s.paper||{balance:10000,pnl:0,pct:0,today:0,week:0,max_dd_pct:0,trades:[]};
   pBig.textContent="£"+pa.balance.toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2});pBig.style.color=pa.pnl<0?"var(--r)":"var(--g)";
@@ -301,11 +303,11 @@ document.addEventListener("click",e=>{const t=e.target.closest(".tab");if(!t)ret
 let drawnK=null;
 function renderDrawer(){if(!openK)return;drawer.classList.toggle("wide",openK==="macro");
   if(openK==="macro"){if(drawnK!=="macro"){drawnK="macro";const a=S.agents.macro||{},m=(S.intel||{}).macro||{};
-      dBody.innerHTML=`<div style="display:flex;gap:10px;align-items:center"><span class="ic" style="width:26px;height:26px;border-radius:8px;background:#4d8dff;box-shadow:0 0 14px #4d8dff"></span><b style="font:800 14px Inter;color:#4d8dff">INVERSE WATCH</b></div>
+      dBody.innerHTML=`<div style="display:flex;gap:10px;align-items:center"><span class="aic" style="width:30px;height:30px;font-size:17px;border-color:#4d8dff;color:#4d8dff">💵</span><b style="font:800 14px Inter;color:#4d8dff">INVERSE WATCH</b></div>
       <div class="dim" style="margin-top:6px">Markets that usually move against gold · dashed lines = the key levels it watches (red resistance, green support)</div>
       <div class="now"><b class="${m.bias==="BULLISH"?"up":m.bias==="BEARISH"?"dn":""}">${esc(m.bias||"—")} for gold</b> · ${esc(m.why||a.note||"")}</div><div class="mk4" id="mkBox"></div>`;macroScreen()}return}
   drawnK=openK;const a=S.agents[openK]||{},lg=(S.agent_log||{})[openK]||[];
-  dBody.innerHTML=`<div style="display:flex;gap:10px;align-items:center"><span class="ic" style="width:26px;height:26px;border-radius:8px;background:${A[openK][1]};box-shadow:0 0 14px ${A[openK][1]}"></span><b style="font:800 14px Inter;color:${A[openK][1]}">${A[openK][0]}</b></div>
+  dBody.innerHTML=`<div style="display:flex;gap:10px;align-items:center"><span class="aic" style="width:30px;height:30px;font-size:17px;border-color:${A[openK][1]};color:${A[openK][1]}">${IC[openK]||""}</span><b style="font:800 14px Inter;color:${A[openK][1]}">${A[openK][0]}</b></div>
    <div class="dim" style="margin-top:6px">${esc(((S.agents||{})[openK]||{}).name||"")}</div><div class="now"><b style="color:${(STAT[stOf(a,S.market||{open:true})]||STAT.idle)[1]}">${(STAT[stOf(a,S.market||{open:true})]||STAT.idle)[0]} NOW</b> · ${esc(a.note||"waiting…")}<div class="dim" style="margin-top:3px">${a.last?"last update "+ago(a.last):"hasn't run yet"}</div></div><div class="dim" style="margin:8px 0 2px;font:700 9px var(--ui);letter-spacing:.1em">WHAT IT DID, NEWEST FIRST (UK TIME)</div>${lg.slice(0,18).map(l=>`<div class="lg"><div><span class="dim">${hm(l.t).slice(0,5)}</span><span><b style="color:${(STAT[l.status]||STAT.idle)[1]}">${(STAT[l.status]||STAT.idle)[0]}</b> ${esc(l.note)}${l.n>1?` <span class="dim">(×${l.n}, latest ${ago(l.t)})</span>`:""}</span></div></div>`).join("")||'<div class="dim">nothing logged since the last restart</div>'}`}
 
 /* ══════ REPLAY: the whole crew, candle by candle ══════ */
@@ -475,11 +477,11 @@ function trainLine(k,s){const t=(s.training||{}).agents||{},tr=t[k],lv=(s.accura
   return h?`<div class="w" style="color:#c9b8ff">🎓 ${h}</div>`:""}
 function renderNow(){const s=S;if(!s.agents)return;const m=s.market||{open:true};headline(s);
   pipe.innerHTML=PIPE.map(([k,l,d])=>{const a=s.agents[k]||{},st=stOf(a,m),fresh=a.last&&(Date.now()-new Date(a.last))<120000;
-    return `<div class="${st==="failed"?"bad":fresh&&st!=="paused"?"go":""}" data-k="${k}" style="cursor:pointer"><b style="color:${A[k][1]}">${l}</b><small>${esc(d)}</small><small style="color:#e8ecf6" title="${esc(a.note)}">${esc(a.note||"—")}</small><small>${a.last?ukt(a.last)+" · "+ago(a.last):"not run yet"}</small></div>`}).join("");
+    return `<div class="${st==="failed"?"bad":fresh&&st!=="paused"?"go":""}" data-k="${k}" style="cursor:pointer"><b style="color:${A[k][1]}">${IC[k]||""} ${l}</b><small>${esc(d)}</small><small style="color:#e8ecf6" title="${esc(a.note)}">${esc(a.note||"—")}</small><small>${a.last?ukt(a.last)+" · "+ago(a.last):"not run yet"}</small></div>`}).join("");
   const ks=Object.keys(s.agents).filter(k=>A[k]).sort((x,y)=>{const o=a=>({failed:0,running:1})[stOf(s.agents[a],m)]??2;return o(x)-o(y)||(new Date(s.agents[y].last||0)-new Date(s.agents[x].last||0))});
   agGrid.innerHTML=ks.map(k=>{const a=s.agents[k],st=stOf(a,m),[lab,col]=STAT[st]||STAT.idle,role=(a.name||"").split("·")[1]||"";
     const stale=m.open&&st!=="paused"&&a.last&&(Date.now()-new Date(a.last))>30*60000;
-    return `<div class="c" data-k="${k}" style="border-left-color:${A[k][1]}"><div class="t"><span style="color:${A[k][1]}">${A[k][0]} <span class="dim" style="font-weight:600">·${esc(role.toLowerCase())}</span></span><span class="bd" style="background:${col}">${lab}</span></div>
+    return `<div class="c" data-k="${k}" style="border-left-color:${A[k][1]}"><div class="t"><span style="color:${A[k][1]};display:flex;align-items:center;gap:6px"><span class="aic" style="border-color:${A[k][1]};color:${A[k][1]};width:20px;height:20px;font-size:12px">${IC[k]||""}</span>${A[k][0]} <span class="dim" style="font-weight:600">·${esc(role.toLowerCase())}</span></span><span class="bd" style="background:${col}">${lab}</span></div>
       <p>${esc(a.note||"—")}</p>${trainLine(k,s)}<div class="w">${a.last?"last update "+ukt(a.last)+" UK · "+ago(a.last):"hasn't run yet"}${stale?' · <span style="color:#ffb020">quiet for a while</span>':""}</div></div>`}).join("")}
 document.addEventListener("click",e=>{const t=e.target.closest(".ag .c,.pipe div[data-k]");if(!t)return;openK=t.dataset.k;drawnK=null;drawer.classList.add("on");renderDrawer()});
 setInterval(renderNow,1000);
