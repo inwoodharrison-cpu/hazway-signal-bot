@@ -34,18 +34,27 @@ h2{font:800 12px "JetBrains Mono",monospace;letter-spacing:.2em;color:var(--a);m
 .warn b{color:#ff8ba0}
 ul{padding-left:20px;color:#c9cfdd}li{margin:6px 0}
 .foot{margin-top:40px;color:#5d6478;font:600 11px "JetBrains Mono",monospace;letter-spacing:.1em;text-align:center}
+@media(min-width:900px){
+  .wrap{max-width:1120px;padding:36px 40px 70px}
+  .hero{display:grid;grid-template-columns:1.25fr 1fr;gap:40px;align-items:end;padding:56px 0 30px}.hero .tldr{margin:0}
+  .hero p{font-size:19px}
+  .steps,.dash{display:grid;grid-template-columns:1fr 1fr;gap:12px}.steps .step,.dash .step{margin:0}
+  .steps .step:last-child:nth-child(odd){grid-column:1/-1}
+  .readcall{display:grid;grid-template-columns:1fr 1.1fr;gap:28px;align-items:center}
+  .team{grid-template-columns:repeat(4,1fr)}
+}
 </style></head><body><div class="wrap">
 <div class="logo"><i></i>HAZWAY</div>
 
-<div class="hero">
+<div class="hero"><div>
   <div class="hi">👋 HEY {{NAME_UPPER}}</div>
   <h1>Welcome, <span>{{NAME}}</span>.</h1>
   <p>Hazway is a team of 24 automated agents that watches gold (XAUUSD) all day and night, and only calls a trade when the whole team agrees it's a good one. This page shows you how it works, step by step.</p>
 </div>
-
-<div class="tldr"><b>In one line:</b> the agents find a setup, check it from every angle, vote on it, and if it passes, a short buy or sell call lands in the Telegram group with the entry, stop and targets. You decide whether to take it.</div>
+<div class="tldr"><b>In one line:</b> the agents find a setup, check it from every angle, vote on it, and if it passes, a short buy or sell call lands in the Telegram group with the entry, stop and targets. You decide whether to take it.</div></div>
 
 <h2>HOW A TRADE GETS CALLED</h2>
+<div class="steps">
 <div class="step"><div class="n">1</div><div><h3>📡 The Scanner spots a setup</h3><p>Every minute it checks the gold chart, using only strategies that have actually made money recently in backtests on real data.</p></div></div>
 <div class="step"><div class="n">2</div><div><h3>🎯 The Scorer rates it 0 to 10</h3><p>Is the trend with it? Is it at a key level? Is volatility normal? Weak setups get dropped here.</p></div></div>
 <div class="step"><div class="n">3</div><div><h3>🛡️ The Risk Guard checks the rules</h3><p>Stop not too big, no major news about to drop, not too many trades today, and it pauses after a few losses in a row.</p></div></div>
@@ -53,9 +62,9 @@ ul{padding-left:20px;color:#c9cfdd}li{margin:6px 0}
 <div class="step"><div class="n">5</div><div><h3>👑 The Head Trader decides</h3><p>Weighs every vote and says <b>TAKE</b> (call it), <b>WAIT</b> (needs more confirmation) or <b>SKIP</b>. Most setups never make it this far, which is the point.</p></div></div>
 <div class="step"><div class="n">6</div><div><h3>✈️ The call goes to Telegram</h3><p>A short message with the entry zone, stop loss and two targets. Straight after it comes a second message explaining why the team is taking it.</p></div></div>
 <div class="step"><div class="n">7</div><div><h3>🧭 The Trade Manager looks after it</h3><p>Posts updates as it plays out: when TP1 hits (move your stop to entry, so it's a free trade), when TP2 hits, or if it stops out.</p></div></div>
-
+</div>
 <h2>HOW TO READ A CALL</h2>
-<div class="call">🟢 <b>Buying gold</b> (15m)<br>
+<div class="readcall"><div class="call">🟢 <b>Buying gold</b> (15m)<br>
 <span class="k">Entry zone:</span> 3727.5 – 3729.5<br>
 <span class="k">SL:</span> 3723.5 · <span class="k">TP1:</span> 3741.5 · <span class="k">TP2:</span> 3747.5<br>
 <span class="k">1% risk:</span> £1k 0.01 lots · £10k 0.10 lots</div>
@@ -65,7 +74,7 @@ ul{padding-left:20px;color:#c9cfdd}li{margin:6px 0}
   <li><b>TP1:</b> first target. Take half off here and <b>move your stop to your entry</b>, so the rest can't lose.</li>
   <li><b>TP2:</b> final target for the rest.</li>
   <li><b>Lot size:</b> the suggested size for a £1k and a £10k account, so you risk the stated % on the trade.</li>
-</ul>
+</ul></div>
 
 <h2>HANDY TELEGRAM COMMANDS</h2>
 <ul>
@@ -74,10 +83,11 @@ ul{padding-left:20px;color:#c9cfdd}li{margin:6px 0}
 </ul>
 
 <h2>THE DASHBOARD: WATCH THE TEAM WORK</h2>
+<div class="dash">
 <div class="step"><div class="n">A</div><div><h3>The Desk: what's happening right now</h3><p>The top line says what the team is doing in plain English. Below that: the 7 steps, the live gold chart (calls, plus green demand and red supply zones), the Agent Chat where the team talks as it works, and every agent at its desk with its live screen.</p></div></div>
 <div class="step"><div class="n">B</div><div><h3>▶ Simulate: see a full trade in 70 seconds</h3><p>Press it on the Desk to watch a pretend trade go through every agent, including the council vote. Nothing is sent or recorded. It's the fastest way to understand it.</p></div></div>
 <div class="step"><div class="n">C</div><div><h3>▶ Replay: check it on real past days</h3><p>On the chart, press Replay and pick any weekday from the last year. The team re-trades that day candle by candle. <b>WEEK Σ</b> and <b>MONTH Σ</b> show every trade it would have approved, whether it won, and the £.</p></div></div>
-<div class="step"><div class="n">D</div><div><h3>OS: the proof</h3><p>The engine room: how strategies are tested, which ones passed a full year on real data, and the live track record. Switch with the DESK | OS button at the top.</p></div></div>
+<div class="step"><div class="n">D</div><div><h3>OS: the proof</h3><p>The engine room: how strategies are tested, which ones passed a full year on real data, and the live track record. Switch with the DESK | OS button at the top.</p></div></div></div>
 <p style="color:var(--d);font-size:14.5px;margin-top:8px">The whole site turns <b style="color:var(--g)">green</b> when the team reads the market as bullish, <b style="color:var(--r)">red</b> when bearish, and gold when there's no clear lean. Tap the badge at the top to see why.</p>
 
 <div class="btns">
