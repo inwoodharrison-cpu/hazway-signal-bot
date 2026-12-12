@@ -84,6 +84,14 @@ body.mobile .rbar #rpCtl{flex-wrap:wrap}body.mobile .ticket{font-size:8px}body.m
 body.mobile .ovl .px{font-size:13px}
 /* desktop on a small screen: keep the full layout and scroll */
 body.desktop{min-width:1300px}
+
+.book .bt{display:flex;gap:2px;padding:6px 8px;border-bottom:1px solid var(--l);flex-wrap:wrap}
+.book .bt button{background:none;border:1px solid transparent;color:var(--d);font:700 9.5px var(--ui);letter-spacing:.12em;padding:4px 10px;cursor:pointer;border-radius:3px}
+.book .bt button.on{border-color:var(--gold);color:var(--gold);background:#141005}
+.book .bb{max-height:420px;overflow:auto}
+.book table{width:100%;border-collapse:collapse;font:500 10.5px var(--mono)}.book th,.book td{padding:6px 9px;border-bottom:1px solid #0c1020;text-align:left;vertical-align:top}
+.book th{font:700 8.5px var(--ui);letter-spacing:.12em;color:var(--dd);position:sticky;top:0;background:#070914}
+.book td.w{white-space:normal;font-family:var(--ui);color:#c4cbe0}
 </style>
 </head>
 <body>
@@ -132,8 +140,11 @@ body.desktop{min-width:1300px}
   <div class="pn"><div class="pt">THE PRICER <span>5M MOVE DISTRIBUTION · WHERE PRICE SITS NOW</span><span class="r" id="prN">—</span></div><canvas class="full" id="pr"></canvas></div>
   <div class="pn"><div class="pt">SIGNAL SPECTRUM <span>18 AGENTS · ACTIVITY OVER TIME</span><span class="r" id="spN">—</span></div><canvas class="full" id="sp"></canvas></div>
 </div>
+<div class="pn book"><div class="pt">THE BOOK <span>STRATEGIES · CALLS · NEWS · MARKETS · TRADERS</span><span class="r" id="bkN"></span></div>
+  <div class="bt"><button class="on" data-b="lb">LEADERBOARD</button><button data-b="jr">JOURNAL</button><button data-b="nw">NEWS</button><button data-b="mk">MARKETS</button><button data-b="cp">COPY SCOUT</button></div>
+  <div class="bb" id="bookBody"></div></div>
 <div class="foot"><span class="on">HAZWAY DESK · ONLINE</span><span id="fA"></span><span id="fB"></span><span id="fC"></span></div>
-<div class="nav"><a href="/">current dashboard</a>·<a href="/preview/floor">dealing room</a>·<a href="/preview/mission">mission control</a></div>
+
 <div class="drawer" id="drawer"><span class="x" onclick="drawer.classList.remove('on');openK=null">✕</span><div id="dBody"></div></div>
 
 <script src="/static/lwc.js"></script>
@@ -186,6 +197,7 @@ function frame(t){if(!W){rsz()}g.setTransform(DPR,0,0,DPR,0,0);g.clearRect(0,0,W
   g.shadowColor="#f6c343";g.shadowBlur=40;g.fillStyle=cg;g.beginPath();g.arc(cx,cy,R*.26+pul*.4,0,7);g.fill();g.shadowBlur=0;
   g.strokeStyle="rgba(56,217,255,.35)";g.lineWidth=1;for(let i=0;i<3;i++){g.save();g.translate(cx,cy);g.rotate(t/(2400+i*900)*(i%2?-1:1));g.beginPath();g.ellipse(0,0,R*(.34+i*.06),R*(.12+i*.03),0,0,7);g.stroke();g.restore()}
   g.fillStyle="#2a1a00";g.font=`900 ${Math.round(R*.17)}px Inter`;g.textAlign="center";g.fillText("H",cx,cy+R*.06);g.textAlign="left";
+  POS=pos;
   // agents: back half first, then front half (depth)
   const sorted=ids.slice().sort((a,b)=>pos[a][1]-pos[b][1]);
   for(const k of sorted){const [x,y]=pos[k],depth=(y-cy)/(R*.62),s=12+depth*3.5+(flare[k]>t?3:0);g.globalAlpha=.55+(depth+1)*.22;
@@ -254,7 +266,7 @@ function drawSp(){const c=document.getElementById("sp"),[w,h]=fit(c),x=c.getCont
 document.addEventListener("click",e=>{const t=e.target.closest(".tab");if(!t)return;openK=t.dataset.k;drawer.classList.add("on");renderDrawer()});
 function renderDrawer(){if(!openK)return;const a=S.agents[openK]||{},lg=(S.agent_log||{})[openK]||[];
   dBody.innerHTML=`<div style="display:flex;gap:10px;align-items:center"><span class="ic" style="width:26px;height:26px;border-radius:8px;background:${A[openK][1]};box-shadow:0 0 14px ${A[openK][1]}"></span><b style="font:800 14px Inter;color:${A[openK][1]}">${A[openK][0]}</b></div>
-   <div class="now">${esc(a.note||"waiting…")}</div>${lg.slice(0,18).map(l=>`<div class="lg"><div><span class="dim">${hm(l.t).slice(0,5)}</span><span>${esc(l.note)}${l.n>1?" ×"+l.n:""}</span></div></div>`).join("")}`}
+   <div class="dim" style="margin-top:6px">${esc(((S.agents||{})[openK]||{}).name||"")}</div><div class="now">${esc(a.note||"waiting…")}</div>${lg.slice(0,18).map(l=>`<div class="lg"><div><span class="dim">${hm(l.t).slice(0,5)}</span><span>${esc(l.note)}${l.n>1?" ×"+l.n:""}</span></div></div>`).join("")}`}
 
 /* ══════ REPLAY: the whole crew, candle by candle ══════ */
 let liveTF=5,RP=null;
@@ -299,6 +311,30 @@ function rpDraw(fit){const r=RP.r,now=r.candles[RP.i].time,vis=r.candles.slice(0
   if(fit)tch.timeScale().fitContent()}
 function rpSummary(){const s=RP.r.summary;rsum.innerHTML=`<b>REPLAY COMPLETE · ${RP.r.day}</b>Calls ${s.calls} · closed ${s.closed} · rejected ${s.rejected}<br>Winners ${s.wins}/${s.closed||0}<br>Result <span class="${s.R>=0?"up":"dn"}">${s.R>0?"+":""}${s.R}R</span> · best ${s.best??"—"}R · worst ${s.worst??"—"}R<br><br><span class="dim" style="font-size:9.5px">${esc(RP.r.note)}</span>`;rsum.classList.add("on")}
 (function rpLoop(t){if(RP&&RP.playing){const dt=(t-RP.last)/1000;RP.acc+=dt*RP.speed;while(RP.acc>=1&&RP.playing){RP.acc-=1;rpAdvance()}}if(RP)RP.last=t;requestAnimationFrame(rpLoop)})(0);
+
+/* ── THE BOOK ── */
+let bookTab="lb";
+document.querySelectorAll(".book .bt button").forEach(b=>b.onclick=()=>{document.querySelectorAll(".book .bt button").forEach(x=>x.classList.toggle("on",x===b));bookTab=b.dataset.b;renderBook()});
+const TB=(h,rows,empty)=>`<table><tr>${h.map(x=>`<th>${x}</th>`).join("")}</tr>${rows.join("")||`<tr><td colspan="${h.length}" class="dim">${empty||"nothing yet"}</td></tr>`}</table>`;
+const sgn=v=>v==null?"—":`<span class="${v>0?"up":v<0?"dn":""}">${v>0?"+":""}${v}</span>`;
+function renderBook(){const s=S;if(!s.agents)return;const lb=s.leaderboard||{},it=s.intel||{},nw=s.news||{};let h="";
+  if(bookTab==="lb"){const arm=Object.entries(lb.by_session||{}).map(([k,v])=>`<b class="gd">${k}</b> ${v.map(esc).join(", ")||"—"}`).join(" &nbsp;·&nbsp; ");
+    h=`<div style="padding:8px 10px" class="dim">${arm||"warming up"}</div>`+TB(["#","STRATEGY","ENTRY","TRADES","WIN","TOTAL R","LAST 20D","MC DD","STREAK","1Y"],(lb.rows||[]).map((r,i)=>`<tr><td>${i+1}</td><td class="w"><b>${esc(r.strategy)}</b></td><td>${esc((r.entry_label||"").replace(" entry",""))}</td><td>${r.trades}</td><td>${r.win_rate==null?"—":(r.win_rate*100).toFixed(0)+"%"}</td><td>${sgn(r.total_R)}</td><td>${sgn(r.last20_avg_R)}</td><td>${r.mc_dd95_R==null?"—":"-"+r.mc_dd95_R+"R"}</td><td>${r.mc_streak95??"—"}</td><td>${r.vault?'<span class="up">✓</span>':"·"}</td></tr>`));bkN.textContent=(lb.rows||[]).length+" strategies"}
+  if(bookTab==="jr"){h=TB(["TIME","SIDE","ENTRY","SL","TP1","TP2","STATUS","SCORE","STRATEGY"],(s.signals||[]).map(c=>`<tr><td>${new Date(c.received).toLocaleString("en-GB",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})}</td><td class="${c.side==="BUY"?"up":"dn"}">${c.side}</td><td>${c.entry}</td><td>${c.sl}</td><td>${c.tp1}</td><td>${c.tp2}</td><td>${esc(c.status||"OPEN")}</td><td>${c.score||"—"}</td><td class="w">${esc((c.setup||"").replace("SNIPER · ",""))}</td></tr>`),"no calls yet");bkN.textContent=(s.signals||[]).length+" calls"}
+  if(bookTab==="nw"){h=`<div style="padding:8px 10px"><b class="${nw.bias==="BULLISH"?"up":nw.bias==="BEARISH"?"dn":""}">${esc(nw.bias||"—")}</b> <span class="dim">${esc(nw.why||"")}</span></div>`+
+    TB(["UK TIME","EVENT","IMPACT","F / P","FOR GOLD"],(nw.upcoming||[]).map(e=>`<tr><td>${new Date(e.time).toLocaleString("en-GB",{weekday:"short",hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})}</td><td class="w"><b>${esc(e.country+" "+e.title)}</b></td><td class="${e.impact==="High"?"dn":"gd"}">${esc(e.impact_label||e.impact)}</td><td>${esc((e.forecast||"—")+" / "+(e.previous||"—"))}</td><td class="w">${esc(e.expect||"")}</td></tr>`),"next week's calendar appears over the weekend")+
+    TB(["SOURCE","HEADLINE","READ"],(nw.headlines||[]).map(x=>`<tr><td>${esc(x.source)}</td><td class="w">${esc(x.title)}</td><td>${sgn(x.score)}</td></tr>`));bkN.textContent=(nw.upcoming||[]).length+" events"}
+  if(bookTab==="mk"){const m=it.macro||{},e=it.etf||{},t=it.tide||{},st=it.structure||{},lq=it.liquidity||{};
+    h=TB(["MARKET","LAST","4H","CORR GOLD","KEY LEVEL","FOR GOLD"],(m.markets||[]).map(x=>`<tr><td><b>${esc(x.name)}</b></td><td>${x.last}</td><td>${sgn(x.chg_4h_pct)}%</td><td>${x.corr_gold??"—"}</td><td class="w">${esc(x.level_state+(x.level?" · "+x.level:""))}</td><td>${esc(x.for_gold)}</td></tr>`),"waiting for the open")+
+      TB(["STRUCTURE","TREND","LAST EVENT"],Object.entries(st.tfs||{}).map(([k,v])=>`<tr><td>${k}</td><td class="${v.trend==="UP"?"up":v.trend==="DOWN"?"dn":""}">${v.trend}</td><td>${esc(v.event)}</td></tr>`))+
+      `<div style="padding:8px 10px" class="w">💧 ${esc(lq.why||"—")}<br>🏦 ETF: ${esc(e.why||"—")}<br>📊 Funds: ${esc(t.why||"—")}</div>`;bkN.textContent=""}
+  if(bookTab==="cp"){h=TB(["CHANNEL","CALLS","CHECKED","TO TP1","PF","TOTAL R","STATUS"],(s.copy_board||[]).map(b=>`<tr><td><b>${esc(b.channel)}</b></td><td>${b.calls}</td><td>${b.closed}</td><td>${b.win_rate==null?"—":(b.win_rate*100).toFixed(0)+"%"}</td><td>${b.pf??"—"}</td><td>${sgn(b.total_R)}</td><td>${b.proven?'<span class="up">PROVEN</span>':"on trial"}</td></tr>`),"reading channels…");bkN.textContent=(s.copy_board||[]).length+" traders"}
+  bookBody.innerHTML=h}
+/* ── click an orbiting agent ── */
+let POS={};
+rx.addEventListener("click",e=>{const r=rx.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let best=null,bd=36;
+  for(const [k,[px,py]] of Object.entries(POS)){const d=Math.hypot(px-x,py-y);if(d<bd){bd=d;best=k}}if(best){openK=best;drawer.classList.add("on");renderDrawer()}});
+rx.addEventListener("mousemove",e=>{const r=rx.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;rx.style.cursor=Object.values(POS).some(([px,py])=>Math.hypot(px-x,py-y)<36)?"pointer":"default"});
 /* poll */
 async function poll(){try{const s=await (await fetch("/api/state")).json();const now=performance.now();
   for(const [k,a] of Object.entries(s.agents)){if(prevNote[k]!==undefined&&prevNote[k]!==a.note)flare[k]=now+6000;prevNote[k]=a.note}
@@ -314,7 +350,7 @@ async function poll(){try{const s=await (await fetch("/api/state")).json();const
   stage.textContent=(s.agents.listener||{}).note?.slice(0,70)||"";
   history.push(Object.fromEntries(Object.entries(s.agents).map(([k,a])=>[k,flare[k]>now?3:a.status==="failed"?4:a.status==="running"?2:a.status==="ok"?1:0])));if(history.length>120)history.shift();
   fA.textContent=`SESSION ${lb.session||"—"}`;fB.textContent=`STRATEGIES TESTED ${(lb.rows||[]).length}/${lb.total||"—"}`;fC.textContent=`TRACK RECORD ${(r.total_R||0)}R · ${r.closed||0} CLOSED`;
-  renderTabs(s);renderWire(s);if(!RP){renderTrace(s);renderPnl(s)}renderCtl(s);renderBank();drawSp();renderDrawer()}catch(e){}}
+  renderTabs(s);renderWire(s);if(!RP){renderTrace(s);renderPnl(s)}renderCtl(s);renderBank();drawSp();renderDrawer();renderBook()}catch(e){}}
 setInterval(()=>clk.textContent=new Date().toLocaleTimeString("en-GB",{timeZone:"UTC"}),1000);
 setMode(_m||(innerWidth<900?"mobile":"desktop"),false);
 loadSeries();poll();setInterval(poll,3000);setInterval(loadSeries,30000);

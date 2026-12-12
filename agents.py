@@ -441,7 +441,7 @@ async def intel_loop(S):
     last = {"macro": 0, "atlas": 0, "tide": 0, "etf": 0}
     while True:
         open_, why = market_status(); every = 300
-        if not open_:   # gold closed: inverse markets, levels, ETF flows and positioning wait for the open
+        if not open_ and INTEL.get("macro") and INTEL.get("structure"):   # closed: one reading is enough until the open
             for k in ("macro", "atlas", "etf", "tide", "structure", "liquidity", "smc"):
                 S.mark(k, "idle", why + " · last reading kept", feed=False)
             await asyncio.sleep(300); continue

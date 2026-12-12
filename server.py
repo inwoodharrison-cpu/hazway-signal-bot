@@ -631,19 +631,18 @@ def lwc():
 
 @app.get("/", response_class=HTMLResponse)
 def dashboard():
-    return HTMLResponse((HERE / "dashboard.html").read_text(), headers={"Cache-Control": "no-store"})   # always the newest version
+    return HTMLResponse((HERE / "desk.html").read_text(), headers={"Cache-Control": "no-store"})   # HAZWAY DESK is the dashboard
 
-@app.get("/preview", response_class=HTMLResponse)
+@app.get("/classic", response_class=HTMLResponse)
+def classic():
+    return HTMLResponse((HERE / "dashboard.html").read_text(), headers={"Cache-Control": "no-store"})
+
+@app.get("/preview")
 def preview():
-    return HTMLResponse((HERE / "desk.html").read_text(), headers={"Cache-Control": "no-store"})
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse("/")
 
-@app.get("/preview/floor", response_class=HTMLResponse)
-def preview_floor():
-    return HTMLResponse((HERE / "floor.html").read_text(), headers={"Cache-Control": "no-store"})
 
-@app.get("/preview/mission", response_class=HTMLResponse)
-def preview_mission():
-    return HTMLResponse((HERE / "mission.html").read_text(), headers={"Cache-Control": "no-store"})
 
 @app.get("/health")
 def health():
