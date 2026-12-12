@@ -101,7 +101,7 @@ def atlas_scan(c5, daily_candles=None):
         if len(wk) > 2:
             lv += [("Prev-week high", wk.High.iloc[-2]), ("Prev-week low", wk.Low.iloc[-2]), ("Weekly open", wk.Open.iloc[-1])]
     base = math.floor(price / 25) * 25
-    lv += [(f"Round ${int(x):,}", x) for x in (base - 25, base, base + 25, base + 50)]
+    lv += [(f"Round {int(x):,}", x) for x in (base - 25, base, base + 25, base + 50)]
     levels = sorted(({"name": n, "price": round(float(p), 2), "dist": round(float(p) - price, 2)} for n, p in lv),
                     key=lambda x: x["price"])
     # trend: 4h from 5-min bars, daily from daily bars
