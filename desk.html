@@ -134,10 +134,66 @@ body,.hdr,.pn{transition:background .8s,border-color .8s}
 body.bull .sw a.on{background:var(--g)}body.bear .sw a.on{background:var(--r)}
 .biasB{font:800 9px var(--mono);letter-spacing:.14em;padding:5px 9px;border:1px solid var(--gold);color:var(--gold);border-radius:2px;white-space:nowrap;cursor:help}
 body.bull .biasB{border-color:var(--g);color:var(--g);box-shadow:0 0 12px rgba(34,227,155,.3)}body.bear .biasB{border-color:var(--r);color:var(--r);box-shadow:0 0 12px rgba(255,77,109,.3)}
+.chat{padding:6px 8px;display:flex;flex-direction:column;gap:6px}
+.chat .m{display:grid;grid-template-columns:28px 1fr;gap:7px;align-items:start}
+.chat .av{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:13px;background:#060810;border:1.5px solid}
+.chat .b{background:rgba(255,255,255,.035);border:1px solid var(--l);border-radius:2px 9px 9px 9px;padding:5px 9px;min-width:0}
+.chat .b .h{display:flex;gap:6px;align-items:baseline;font:800 8.5px var(--ui);letter-spacing:.1em}.chat .b .h span{font:500 8.5px var(--mono);color:var(--dd);letter-spacing:0}
+.chat .b p{margin:2px 0 0;font:500 11px/1.4 var(--ui);color:#e8ecf6;word-break:break-word}
+.chat .m.veto .b{border-color:rgba(255,77,109,.6);background:rgba(255,77,109,.08)}.chat .m.head .b{border-color:var(--gold);background:rgba(246,195,67,.08)}
+.chat .m.vote .b p{font-size:10.5px;color:#c9d0e4}
+.chat .day{align-self:center;font:700 8px var(--mono);color:var(--dd);letter-spacing:.14em;padding:2px 0}
+.cbtn{font:800 9px var(--mono);letter-spacing:.12em;padding:5px 9px;border:1px solid var(--gold);color:var(--gold);background:none;border-radius:2px;cursor:pointer;white-space:nowrap}
+#cov{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.78);backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;padding:14px}
+#cov.on{display:flex}
+.ctab{position:relative;width:min(980px,100%);max-height:calc(100vh - 28px);overflow:auto;background:var(--p);border:1px solid var(--l2);border-radius:6px;padding:14px}
+.ctab .x{position:absolute;right:10px;top:8px;background:none;border:0;color:var(--d);font-size:20px;cursor:pointer}
+.ctab h3{margin:0 0 2px;font:800 11px var(--mono);letter-spacing:.2em;color:var(--gold)}.ctab .sub{font:500 10px var(--mono);color:var(--d)}
+.ring{position:relative;height:580px;margin-top:6px}
+.ring .tbl{position:absolute;left:50%;top:50%;width:46%;height:38%;transform:translate(-50%,-50%);border-radius:50%;border:1.5px solid var(--l2);
+  background:radial-gradient(ellipse at 50% 40%,rgba(246,195,67,.12),rgba(0,0,0,.4) 70%);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:4px}
+.tbl .set{font:800 15px var(--mono)}.tbl .stg{font:500 9.5px var(--mono);color:var(--d)}
+.tbl .meter{width:70%;height:6px;background:#2a1018;border-radius:3px;overflow:hidden}.tbl .meter i{display:block;height:100%;background:var(--g);transition:width 1.2s}
+.tbl .verd{font:900 22px var(--ui);letter-spacing:.12em;opacity:0;transform:scale(1.8);transition:all .35s cubic-bezier(.2,1.6,.4,1)}.tbl .verd.on{opacity:1;transform:scale(1)}
+.seat{position:absolute;width:118px;transform:translate(-50%,-50%);text-align:center;opacity:0;transition:opacity .3s,transform .3s}
+.seat.on{opacity:1}
+.seat .av{width:34px;height:34px;margin:0 auto;border-radius:50%;display:grid;place-items:center;font-size:17px;background:#060810;border:2px solid}
+.seat .nm{font:800 8px var(--ui);letter-spacing:.1em;margin-top:3px}
+.seat .pad{display:inline-block;margin-top:3px;font:900 9px var(--mono);padding:2px 7px;border-radius:3px;color:#000;transform:rotate(-4deg)}
+.seat .cf{height:3px;background:#1a2035;margin:3px 14px 0;border-radius:2px;overflow:hidden}.seat .cf i{display:block;height:100%}
+.seat .rs{font:500 8.5px/1.3 var(--ui);color:var(--d);margin-top:3px;max-height:34px;overflow:hidden}
+@media(max-width:760px){.ring{height:auto;display:grid;grid-template-columns:1fr 1fr;gap:8px}.ring .tbl{position:relative;left:auto;top:auto;transform:none;width:auto;height:auto;grid-column:1/-1;border-radius:12px;padding:14px}
+  .seat{position:relative;left:auto!important;top:auto!important;transform:none;width:auto;border:1px solid var(--l);border-radius:6px;padding:7px}}
+.vsw{display:flex;border:1px solid var(--l2);border-radius:3px;overflow:hidden;margin:0 4px}.vsw button{background:none;border:0;color:var(--d);font:800 8.5px var(--mono);letter-spacing:.12em;padding:4px 9px;cursor:pointer}
+.vsw button.on{background:var(--gold);color:#000}
+.floor{display:none;position:absolute;inset:0;overflow:auto;padding:10px 12px 12px;z-index:3;background:var(--p)}
+.core.fl .floor{display:block}.core.fl #rx,.core.fl .ovl,.core.fl .ticket,.core.fl .rlg{visibility:hidden}
+.pod{margin-bottom:10px}.pod h5{margin:0 0 6px;font:800 8.5px var(--mono);letter-spacing:.2em;color:var(--d);display:flex;gap:8px;align-items:center}
+.pod h5:after{content:"";flex:1;height:1px;background:var(--l)}
+.desks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.dk{cursor:pointer;display:flex;flex-direction:column;align-items:center}
+.scr{width:100%;height:84px;border-radius:5px 5px 2px 2px;border:2px solid #1a2035;background:#02040a;padding:5px 7px;position:relative;overflow:hidden;
+  font:500 8.5px/1.35 var(--mono);color:#b9c3dc;box-shadow:inset 0 0 18px rgba(0,0,0,.8);transition:border-color .3s,box-shadow .3s}
+.scr:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(255,255,255,.025) 0 1px,transparent 1px 3px);pointer-events:none}
+.scr .tt{display:flex;justify-content:space-between;font:800 7px var(--mono);letter-spacing:.14em;color:var(--dd);margin-bottom:3px}
+.scr .tx{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.scr svg{position:absolute;left:6px;right:6px;bottom:5px;width:calc(100% - 12px);height:22px}
+.dk.working .scr{box-shadow:inset 0 0 18px rgba(0,0,0,.6),0 0 14px var(--glow)}.dk.working .scr .tx:after{content:"▌";animation:cur .8s steps(1) infinite;color:var(--glow)}
+@keyframes cur{50%{opacity:0}}
+.dk.paused .scr{filter:brightness(.55) saturate(.6)}.dk.failed .scr{border-color:#ff4d6d!important;background:#1a0408}
+.stand{width:16px;height:7px;background:#1a2035}.tbl2{width:112%;height:6px;border-radius:3px;background:linear-gradient(180deg,#2a2f45,#151a2a)}
+.who{display:flex;align-items:center;gap:6px;margin-top:5px;font:800 8px var(--ui);letter-spacing:.1em;max-width:100%}
+.who .av{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;background:#060810;border:1.5px solid;flex:none}
+.who .st{font:800 6.5px var(--mono);padding:1px 4px;border-radius:2px;color:#000}
+.who span.n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dk.working .who .av{animation:bob .9s ease-in-out infinite alternate}@keyframes bob{to{transform:translateY(-2px)}}
+body.mobile .core.fl{aspect-ratio:auto;height:auto;max-height:none}body.mobile .core.fl .floor{position:relative;inset:auto}body.mobile .core.fl #rx{display:none}
+body.mobile .desks{grid-template-columns:1fr 1fr}
 </style>
 <link rel="stylesheet" href="/static/hz.css">
 </head>
 <body>
+<div id="cov"><div class="ctab" id="ctab"></div></div>
 <div class="hdr">
   <div class="logo"><i></i><div>HAZWAY DESK<small>18 AGENTS · ONE CORE · XAUUSD</small></div></div>
   <span class="dim" style="font:600 9px var(--ui);letter-spacing:.14em">REACTOR · TAPE · TRACE · PRICER · SPECTRUM</span>
@@ -146,7 +202,7 @@ body.bull .biasB{border-color:var(--g);color:var(--g);box-shadow:0 0 12px rgba(3
     <div><b id="hR">—</b><span>Paper account</span></div><div><b id="hCalls">—</b><span>Calls</span></div>
     <div><b id="hTested">—</b><span>Combos tested</span></div>
     <div class="keep"><div class="clock" id="clk">--:--:--</div></div><span class="dim mono" style="font-size:9px">UK</span>
-    <span class="badge" id="hOn">CREW ONLINE</span><span class="modeb" id="simB" style="border-color:#f6c343;color:#f6c343">▶ SIMULATE</span><span class="modeb" id="modeB">📱 MOBILE</span>
+    <span class="badge" id="hOn">CREW ONLINE</span><button class="cbtn" id="cBtn" title="Open the last council meeting">🏛 COUNCIL</button><span class="modeb" id="simB" style="border-color:#f6c343;color:#f6c343">▶ SIMULATE</span><span class="modeb" id="modeB">📱 MOBILE</span>
   </div>
 </div>
 <div class="strip"><span class="g">● <b id="sOn">—</b> AGENTS LIVE</span><span>SESSION <b id="sSes">—</b></span><span>BIAS <b id="sBias">—</b></span>
@@ -157,10 +213,10 @@ body.bull .biasB{border-color:var(--g);color:var(--g);box-shadow:0 0 12px rgba(3
 <div class="pipe" id="pipe"></div><div class="ag" id="agGrid"></div>
 <div class="lgd">WORKING = doing it this second · DONE = finished its last job · WAITING = nothing to do yet · PAUSED = market closed · PROBLEM = something broke · times are UK · tap a card for its full log</div></div>
 
-<div class="pn"><div class="pt">THE REACTOR <span>EVERY AGENT, LIVE · INNER RING IS HOW A CALL IS MADE · TAP ANY AGENT</span><span class="r" id="stage">—</span></div>
+<div class="pn"><div class="pt">THE TEAM <div class="vsw" id="vsw"><button data-v="rings" class="on">◎ RINGS</button><button data-v="floor">▦ FLOOR</button></div><span id="vHint">EVERY AGENT, LIVE · INNER RING IS HOW A CALL IS MADE · TAP ANY AGENT</span><span class="r" id="stage">—</span></div>
  <div class="react">
   <div class="bank" id="bank"></div>
-  <div class="core"><canvas id="rx"></canvas>
+  <div class="core"><div class="floor" id="floor"></div><canvas id="rx"></canvas>
     <div class="ovl"><div><div class="px gd" id="cPx">—</div><small>XAUUSD · SPOT</small></div><div style="text-align:right"><div class="px" id="cScore">—</div><small>SCORER · BUY / SELL</small></div></div>
     <div class="ticket" id="ticket"></div><div class="rlg"><b style="color:#e8ecf6;width:100%">INNER RING: HOW A CALL IS MADE, STEPS 1→7 · MIDDLE: MARKET READERS · OUTER: RESEARCH + SYSTEM</b><i style="border-color:#38d9ff;border-style:solid;border-right-color:transparent"></i>working <i style="border-color:#22e39b"></i>done (shrinks as it ages) <i style="border-color:#ffb020;border-style:dashed"></i>paused <i style="border-color:#ff4d6d"></i>problem</div></div>
   <div class="ctl" id="ctl"></div>
@@ -183,7 +239,7 @@ body.bull .biasB{border-color:var(--g);color:var(--g);box-shadow:0 0 12px rgba(3
     <div class="rsum" id="rsum"></div></div>
 </div>
 <div class="row3">
-  <div class="pn"><div class="pt">THE TRACE <span>EVERY STEP THE DESK TAKES</span><span class="r" id="trN">—</span></div><div class="trace" id="trace"></div></div>
+  <div class="pn"><div class="pt">AGENT CHAT <span>THE TEAM TALKING AS IT WORKS · TAP 🏛 FOR THE LAST COUNCIL</span><span class="r" id="trN">—</span></div><div class="trace chat" id="trace"></div></div>
   <div class="pn"><div class="pt">THE PRICER <span>5M MOVE DISTRIBUTION · WHERE PRICE SITS NOW</span><span class="r" id="prN">—</span></div><canvas class="full" id="pr"></canvas></div>
   <div class="pn"><div class="pt">SIGNAL SPECTRUM <span>18 AGENTS · ACTIVITY OVER TIME</span><span class="r" id="spN">—</span></div><canvas class="full" id="sp"></canvas></div>
 </div>
@@ -250,7 +306,7 @@ function node(x,y,k,s,t,st,lab,ox,oy){const c=A[k][1],sc=STC[st]||STC.idle,act=f
   g.globalAlpha=st==="paused"||st==="idle"?.7:1;g.fillText(IC[k]||"•",0,1);g.globalAlpha=1;g.restore();
   if(lab){g.font=`700 ${W<500?7.5:8.5}px Inter`;g.textAlign="center";g.textBaseline="middle";const lx=ox===undefined?x:x+ox*(s+6)+ox*g.measureText(lab).width*.5*Math.abs(ox),ly=oy===undefined?y+s+(W<500?10:11):y+oy*(s+10);
     g.fillStyle="rgba(5,7,14,.7)";const tw=g.measureText(lab).width+6;g.fillRect(lx-tw/2,ly-6,tw,12);g.fillStyle=act?c:"rgba(200,210,235,.8)";g.fillText(lab,lx,ly);g.textBaseline="alphabetic"}}
-function frame(t){if(!W){rsz()}g.setTransform(DPR,0,0,DPR,0,0);g.clearRect(0,0,W,H);
+function frame(t){if(VIEW==="floor"||!rx.offsetWidth){requestAnimationFrame(frame);return}if(!W||W<80){rsz();if(W<80){requestAnimationFrame(frame);return}}g.setTransform(DPR,0,0,DPR,0,0);g.clearRect(0,0,W,H);
   const top=W<700?62:44,bot=W<700?52:36,cx=W/2,cy=top+(H-top-bot)/2,M=Math.min(W,H-top-bot),s=Math.max(10,Math.min(16,M*.034)),
         R3=M/2-s-(W<700?6:16),R2=R3*.73,R1=R3*.45,Rc=R1*.52,m=S.market||{open:true},rr=[R1,R2,R3];
   // HUD backdrop: ringed grid, ticks, slow radar sweep
@@ -320,8 +376,65 @@ function renderCtl(s){const it=s.intel||{},nw=s.news||{},q=((s.agents.analyst||{
    <div class="blk"><div class="pt" style="padding:0 0 2px;border:0">SMC ZONES</div>${(((it.smc||{}).zones)||[]).slice(0,4).map(z=>`<div class="mono" style="display:flex;justify-content:space-between;margin-top:3px"><span class="${z.dir==="BULL"?"up":"dn"}">${esc(z.type)}</span><span>${z.bot}–${z.top}</span></div>`).join("")||'<div class="dim">none live</div>'}</div>`}
 function renderTabs(s){tabs.innerHTML=TABS.map(k=>{const a=s.agents[k]||{},c=A[k][1];return `<div class="tab${flare[k]>performance.now()?" hot":""}" data-k="${k}"><span class="ic" style="border-color:${c};color:${c}">${IC[k]||""}</span><div style="min-width:0"><b style="color:${c}">${A[k][0]}</b><small>${esc((a.note||"").slice(0,40))}</small></div></div>`}).join("")}
 function renderWire(s){const ev=(s.events||[]).slice(0,16);const h=ev.map(e=>`<span><em style="background:${(A[e.agent]||["","#888"])[1]}">${IC[e.agent]||""} ${(A[e.agent]||[e.agent])[0]}</em>${esc(e.note)}</span>`).join("");wire.innerHTML=h+h}
-function renderTrace(s){const ev=(s.events||[]).slice(0,40);trN.textContent=ev.length+" STEPS";
-  trace.innerHTML=ev.map(e=>`<div class="s"><span class="dim">${hm(e.t).slice(0,5)}</span><em style="background:${(A[e.agent]||["","#888"])[1]}">${IC[e.agent]||""} ${(A[e.agent]||[e.agent])[0]}</em><span>${esc(e.note)}</span></div>`).join("")||'<div class="s dim">quiet…</div>'}
+function renderTrace(s){const ev=(s.chat||s.events||[]).slice(0,60).reverse();trN.textContent=ev.length+" MESSAGES";
+  const atB=trace.scrollTop+trace.clientHeight>=trace.scrollHeight-30;let lastDay="";
+  trace.innerHTML=ev.map(e=>{const a=A[e.agent]||[e.agent,"#888"],vote=/^(BUY|SELL) @ /.test(e.note),veto=/VETO/.test(e.note),head=e.agent==="head";
+    const day=new Date(e.t).toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short",timeZone:"Europe/London"});const sep=day!==lastDay?`<div class="day">${day.toUpperCase()}</div>`:"";lastDay=day;
+    return sep+`<div class="m ${veto?"veto":head?"head":vote?"vote":""}"><div class="av" style="border-color:${a[1]}">${IC[e.agent]||"•"}</div><div class="b"><div class="h" style="color:${a[1]}">${a[0]}<span>${hm(e.t).slice(0,5)}</span></div><p>${esc(chatText(e))}</p></div></div>`}).join("")||'<div class="dim" style="padding:10px">The team is quiet right now.</div>';
+  if(atB)trace.scrollTop=trace.scrollHeight;
+  maybeCouncil(s)}
+function chatText(e){let n=e.note||"";const v=n.match(/^(BUY|SELL) @ ([\d.]+): (VETO · )?(BUY|SELL|NEUTRAL) (\d+)% · (.*)$/);
+  if(v){const [,side,px,veto,dir,cf,why]=v;if(veto)return `Blocking the ${side.toLowerCase()} at ${px}: ${why}`;
+    if(dir==="NEUTRAL")return `No view on the ${side.toLowerCase()} at ${px} (${why})`;return `${dir===side?"I'm for":"I'm against"} the ${side.toLowerCase()} at ${px}, ${cf}% sure: ${why}`}
+  return n}
+
+/* ══════ THE FLOOR: every agent at a desk, its screen showing its real latest output ══════ */
+let VIEW="rings";try{VIEW=localStorage.getItem("hazView")||"rings"}catch(e){}
+function setView(v){VIEW=v;document.querySelector(".core").classList.toggle("fl",v==="floor");vsw.querySelectorAll("button").forEach(b=>b.classList.toggle("on",b.dataset.v===v));
+  vHint.textContent=v==="floor"?"EACH AGENT AT ITS DESK · ITS SCREEN SHOWS WHAT IT'S DOING NOW · TAP A SCREEN":"EVERY AGENT, LIVE · INNER RING IS HOW A CALL IS MADE · TAP ANY AGENT";
+  try{localStorage.setItem("hazView",v)}catch(e){};if(v==="floor")renderFloor();else setTimeout(rsz,50)}
+vsw.onclick=e=>{const b=e.target.closest("button");if(b)setView(b.dataset.v)};
+const PODS=[["THE CALL · HOW A TRADE IS MADE",["listener","analyst","risk","regime","head","notifier","manager"]],
+  ["MARKET READERS",["structure","liquidity","smc","atlas","news","macro","etf","tide","crowd","copy"]],
+  ["RESEARCH & SYSTEM",["researcher","optimizer","vault","archive","coach","health","doctor"]]];
+function sparkSvg(pts,c){if(!pts||pts.length<2)return"";const mn=Math.min(...pts),mx=Math.max(...pts);return `<svg viewBox="0 0 100 22" preserveAspectRatio="none"><polyline points="${pts.map((p,i)=>`${i/(pts.length-1)*100},${20-(p-mn)/(mx-mn||1)*18}`).join(" ")}" fill="none" stroke="${c}" stroke-width="1.4"/></svg>`}
+function screenExtra(k,s){const it=s.intel||{},px=(series[5]||[]).slice(-60).map(x=>x.close);
+  if(["listener","analyst","structure","liquidity","smc","atlas","regime","manager"].includes(k))return sparkSvg(px,"#f6c343");
+  if(k==="crowd"&&it.crowd){const l=it.crowd.long_pct;return `<svg viewBox="0 0 100 22" preserveAspectRatio="none"><rect x="0" y="8" width="${l}" height="7" fill="#22e39b"/><rect x="${l}" y="8" width="${100-l}" height="7" fill="#ff4d6d"/></svg>`}
+  if(k==="researcher"){const r=((s.leaderboard||{}).rows||[]).slice(0,12).map(x=>x.total_R||0);if(!r.length)return"";const m=Math.max(...r.map(Math.abs),1);
+    return `<svg viewBox="0 0 100 22" preserveAspectRatio="none">${r.map((v,i)=>`<rect x="${i*8.3}" y="${v>=0?11-v/m*10:11}" width="6.5" height="${Math.abs(v)/m*10||.5}" fill="${v>=0?"#22e39b":"#ff4d6d"}"/>`).join("")}</svg>`}
+  if(k==="archive"){const t=((s.paper||{}).trades||[]).map(x=>x.balance);return sparkSvg([10000,...t],"#22e39b")}
+  return ""}
+function renderFloor(){if(VIEW!=="floor"||!S.agents)return;const m=S.market||{open:true};
+  floor.innerHTML=PODS.map(([t,ks])=>`<div class="pod"><h5>${t}</h5><div class="desks">${ks.filter(k=>S.agents[k]&&A[k]).map(k=>{const a=S.agents[k],st=stOf(a,m),[lab,col]=STAT[st]||STAT.idle,c=A[k][1];
+    const cls=st==="running"?"working":st==="paused"||st==="off"?"paused":st==="failed"?"failed":"";
+    return `<div class="dk ${cls}" data-k="${k}" style="--glow:${c}"><div class="scr" style="border-color:${c}55"><div class="tt"><span style="color:${c}">${A[k][0]}</span><span>${a.last?ago(a.last):""}</span></div><div class="tx">${esc(a.note||"—")}</div>${screenExtra(k,S)}</div>
+      <div class="stand"></div><div class="tbl2"></div><div class="who"><div class="av" style="border-color:${c}">${IC[k]||"•"}</div><span class="n" style="color:${c}">${A[k][0]}</span><span class="st" style="background:${col}">${lab}</span></div></div>`}).join("")}</div></div>`).join("")}
+floor.addEventListener("click",e=>{const t=e.target.closest(".dk");if(t){openK=t.dataset.k;drawnK=null;drawer.classList.add("on");renderDrawer()}});
+setInterval(renderFloor,2000);
+setTimeout(()=>setView(VIEW),300);
+/* ══════ COUNCIL TABLE ══════ */
+let seenCouncil=null,CTimers=[];
+function maybeCouncil(s){const c=(s.councils||[])[0];if(!c)return;if(seenCouncil===null){seenCouncil=c.t;if(Date.now()-new Date(c.t)<120000)showCouncil(c);return}
+  if(c.t!==seenCouncil){seenCouncil=c.t;if(Date.now()-new Date(c.t)<120000)showCouncil(c)}}
+function showCouncil(c){CTimers.forEach(clearTimeout);CTimers=[];const vs=(c.votes||[]).filter(v=>A[v.agent]),n=vs.length;
+  const sideC=c.side==="BUY"?"var(--g)":"var(--r)",vc={TAKE:"var(--g)",WAIT:"var(--gold)",SKIP:"var(--r)"}[c.verdict]||"#fff";
+  ctab.innerHTML=`<button class="x" onclick="cov.classList.remove('on')">✕</button><h3>🏛 THE COUNCIL${c.sim?" · SIMULATION":""}</h3>
+   <div class="sub">${new Date(c.t).toLocaleString("en-GB",{weekday:"short",hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})} UK · ${esc(c.strat||"")} ${c.tf?"· "+c.tf+"m":""} · market ${esc((c.regime||"").toLowerCase())} · each agent votes for, against or abstains, weighted by how sure it is</div>
+   <div class="ring" id="ring"><div class="tbl"><div class="set" style="color:${sideC}">${c.side==="BUY"?"▲ BUY":"▼ SELL"} @ ${c.entry}</div><div class="stg">support</div>
+     <div class="meter"><i id="cMeter" style="width:0%"></i></div><div class="stg" id="cSup">counting votes…</div><div class="verd" id="cVerd" style="color:${vc}">${c.verdict}${c.verdict==="TAKE"&&c.risk_pct?` · ${c.risk_pct}%`:""}</div></div>
+   ${vs.map((v,i)=>{const a=-Math.PI/2+i/n*Math.PI*2,x=50+Math.cos(a)*41,y=50+Math.sin(a)*42,col=A[v.agent][1],
+      pad=v.veto?["⛔ VETO","var(--r)"]:v.dir==="NEUTRAL"?["—","#4a5270"]:v.dir===c.side?["▲ FOR","var(--g)"]:["▼ AGAINST","var(--r)"];
+      return `<div class="seat" id="st${i}" style="left:${x}%;top:${y}%"><div class="av" style="border-color:${col}">${IC[v.agent]||"•"}</div><div class="nm" style="color:${col}">${A[v.agent][0]}</div>
+        <div class="pad" style="background:${pad[1]};${pad[0]==="—"?"color:#cfd5e6":""}">${pad[0]}</div><div class="cf"><i style="width:${v.conf||0}%;background:${pad[1]}"></i></div><div class="rs">${esc(v.reason||"")}</div></div>`}).join("")}</div>
+   <div class="sub" style="margin-top:8px">${esc(c.headline||"")}</div>`;
+  cov.classList.add("on");
+  vs.forEach((v,i)=>CTimers.push(setTimeout(()=>{const e=document.getElementById("st"+i);if(e)e.classList.add("on")},250+i*140)));
+  CTimers.push(setTimeout(()=>{const m=document.getElementById("cMeter");if(m){m.style.width=(c.support||0)+"%";cSup.textContent=(c.support||0)+"% of the weighted vote is for it"}},400+n*140));
+  CTimers.push(setTimeout(()=>{const v=document.getElementById("cVerd");if(v)v.classList.add("on")},1700+n*140))}
+cov.addEventListener("click",e=>{if(e.target===cov)cov.classList.remove("on")});
+cBtn.onclick=()=>{const c=(S.councils||[])[0];if(c)showCouncil(c);else{ctab.innerHTML=`<button class="x" onclick="cov.classList.remove('on')">✕</button><h3>🏛 THE COUNCIL</h3><div class="sub" style="margin-top:10px;line-height:1.6">No council meeting since the bot last restarted. The council meets the moment the Scanner finds a setup: every agent votes and the Head Trader decides TAKE, WAIT or SKIP. Press ▶ SIMULATE to see one.</div>`;cov.classList.add("on")}};
+
 const gbp=v=>(v<0?"-":"")+"£"+Math.abs(v).toLocaleString("en-GB",{maximumFractionDigits:0});
 function renderPnl(s){const r=s.record||{},pa=s.paper||{balance:10000,pnl:0,pct:0,today:0,week:0,max_dd_pct:0,trades:[]};
   pBig.textContent="£"+pa.balance.toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2});pBig.style.color=pa.pnl<0?"var(--r)":"var(--g)";
@@ -498,6 +611,9 @@ function simApply(s){if(!SIM)return s;const sc=simScript(SIM.p),step=Math.min(sc
     s.events.unshift({t,agent:k,status:st,note:n});(s.agent_log[k]=s.agent_log[k]||[]).unshift({t,status:st,note:n,n:1})});
   const e=SIM.p,ph=step>=34?"TP2":step>=30?"TP1":step>=27?"OPEN":null;
   if(ph&&ph!=="TP2")s.signals=[{side:"BUY",entry:e,sl:ph==="TP1"?e:+(e-6).toFixed(1),tp1:+(e+12).toFixed(1),tp2:+(e+18).toFixed(1),status:ph,time:new Date(base).toISOString()},...(s.signals||[])];
+  if(step>=24){const V=[["risk","BUY",0,"rules pass (60p stop)"],["news","NEUTRAL",0,"no red folder news soon"],["structure","BUY",65,"break of structure up on M15"],["liquidity","BUY",60,"sell-side liquidity swept, buyers stepped in"],["smc","BUY",55,"inside a bullish order block"],["atlas","BUY",60,"bounced off support"],["macro","BUY",55,"dollar falling from resistance"],["etf","BUY",50,"GLD holdings rising"],["tide","NEUTRAL",0,"fund positioning balanced"],["crowd","SELL",45,"retail 72% long: lean against"],["researcher","BUY",70,"+18R over 60 days"],["vault","BUY",60,"profitable over the last year"],["copy","BUY",70,"proven trader long"],["analyst","BUY",80,"scores 8/10"],["regime","BUY",50,"trending up"]];
+    s.councils=[{sim:true,t:new Date(SIM.t0+23*2000).toISOString(),side:"BUY",entry:e,strat:"Donchian breakout 15m (40)",tf:"15",regime:"TRENDING",votes:V.map(([agent,dir,conf,reason])=>({agent,dir,conf,reason,veto:false})),verdict:"TAKE",support:82,risk_pct:1,headline:"TAKE · 82% support · 12 for, 1 against · 1% risk"}]}
+  s.chat=s.events.slice();
   if(step>=19&&step<25)s.waiting=[{side:"BUY",entry:e,strat:"Donchian breakout 15m"}];
   simStep.textContent=step>=sc.length?"FINISHED · PRESS STOP SIM":`STEP ${step}/${sc.length}`;
   if(step>=sc.length+3){SIM=null;simB.textContent="▶ SIMULATE";simBan.style.display="none"}

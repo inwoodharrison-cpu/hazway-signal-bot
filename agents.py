@@ -962,6 +962,9 @@ def copy_same_side(st, side, t):
         if x["ch"] in proven and x["side"] == side and abs(x["time"] - t) < 1800: return x["ch"]
     return None
 
+from collections import deque as _dq
+COUNCILS = _dq(maxlen=10)   # the last council meetings, for the desk's council table
+
 async def council_round(S, sig, strat, c, daily_above, st, announce=True):
     import council as CO
     reg = INTEL.get("regime") or {}
@@ -972,8 +975,12 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True):
                              "risk_block": rb, "score": sc, "parts": parts, "reg": reg})
     for v in votes:   # every agent says its piece on the floor
         if announce or v["veto"]:
-            S.mark(v["agent"], "failed" if v["veto"] else "ok", f"{sig['side']} @ {sig['entry']}: {'VETO · ' if v['veto'] else ''}{v['dir']} {v['conf']}% · {v['reason']}"[:160], feed=False)
+            S.mark(v["agent"], "failed" if v["veto"] else "ok", f"{sig['side']} @ {sig['entry']}: {'VETO · ' if v['veto'] else ''}{v['dir']} {v['conf']}% · {v['reason']}"[:160],feed=False, chat=True)
     d = CO.decide(sig, votes, reg, st.get("agent_accuracy") or {})
+    COUNCILS.appendleft({"t": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "side": sig["side"], "entry": sig["entry"],
+                         "strat": strat, "tf": str(sig.get("tf") or ""), "regime": reg.get("regime"),
+                         "votes": [{k: v.get(k) for k in ("agent", "dir", "conf", "reason", "veto")} for v in votes],
+                         "verdict": d["verdict"], "support": d["support"], "risk_pct": d["risk_pct"], "headline": d["headline"]})
     S.mark("head", "ok" if d["verdict"] == "TAKE" else "running" if d["verdict"] == "WAIT" else "failed",
            f"{sig['side']} @ {sig['entry']} · {d['headline']}")
     if d["verdict"] != "TAKE": return d["verdict"]

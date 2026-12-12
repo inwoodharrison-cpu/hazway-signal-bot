@@ -68,7 +68,9 @@ TV = {"last_alert": None, "from_tradingview": None}
 
 AGENT_LOG = {}   # per agent: its last 15 distinct actions, including routine ones
 
-def mark(agent, status, note, feed=True):
+CHAT = deque(maxlen=150)   # what the agents "say" in the desk's chat room: every feed event plus every council vote
+
+def mark(agent, status, note, feed=True, chat=False):
     AGENTS[agent].update(status=status, note=note[:160], last=now())
     log = AGENT_LOG.setdefault(agent, deque(maxlen=15))
     if log and log[0]["note"] == note[:220]:
@@ -77,6 +79,8 @@ def mark(agent, status, note, feed=True):
         log.appendleft({"t": now(), "status": status, "note": note[:220], "n": 1})
     if feed:
         EVENTS.appendleft({"t": now(), "agent": agent, "status": status, "note": note[:160]})
+    if feed or chat:
+        CHAT.appendleft({"t": now(), "agent": agent, "status": status, "note": note[:200]})
 
 def now():
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
@@ -540,7 +544,7 @@ def state():
         try: x["raw_council"] = {k: v for k, v in (json.loads(x.get("raw") or "{}").get("council") or {}).items() if k != "votes"} or None
         except Exception: x["raw_council"] = None
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
+    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
         "waiting": [{"side": w["sig"]["side"], "entry": w["sig"]["entry"], "strat": w["strat"], "until": w["until"]} for w in agents.WAITING.values()], "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()}, "market": dict(zip(("open", "note"), agents.market_status())), "server_time": now(), "copy_board": _settings_get("copy_board"),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
