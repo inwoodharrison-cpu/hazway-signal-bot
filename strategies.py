@@ -229,3 +229,22 @@ def signals(name, c, entry="market", c1=None):
     if ENTRIES.get(entry):
         sig = [x for x in fib_entry(sig, base, 5 if tf == 1 else tf, ENTRIES[entry]) if x["risk_pips"] <= STOP_CAP[tf]]
     return sig
+
+
+# plain-English description of each strategy family, used in the Telegram call
+DESC = {
+    "Hazway SDP": "Liquidity sweep of a trendline, then a break of structure the other way: trapped traders fuel the move.",
+    "EMA pullback": "Trend is up/down on the moving averages and price has pulled back to the fast average and turned again.",
+    "Donchian breakout": "Price closed beyond its recent range high/low in the direction of the 200 EMA: momentum breakout.",
+    "RSI(2) reversion": "Short-term overstretched move against the main trend (RSI-2 extreme): buying the dip / selling the rip.",
+    "Bollinger squeeze": "Volatility compressed to its tightest in 100 bars, then a close outside the bands: expansion breakout.",
+    "Prev-day high/low sweep": "Price ran yesterday's high/low (stops taken) and closed back inside: liquidity grab reversal.",
+    "MACD trend": "MACD turned back in the direction of the 200 EMA trend after a pullback: trend continuation.",
+    "Asia breakout": "Break of the Asian session range at the London open.",
+    "NY opening range": "Direction set by the first New York candle (08:20 ET) and traded with it.",
+}
+
+def describe(name):
+    for k, v in DESC.items():
+        if name.startswith(k): return v
+    return ""

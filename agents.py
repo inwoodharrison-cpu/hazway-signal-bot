@@ -517,6 +517,39 @@ def market_status():
     uk = nxt.astimezone(ZoneInfo("Europe/London"))
     return False, f"market closed · reopens {uk:%a %H:%M} UK (in {hrs}h {mins}m)"
 
+# ── WHY: plain-English reasons for every call ──────────────
+NICE = {"Trend": "1h trend", "Daily trend": "daily trend", "Session": "session", "Stop size": "stop size", "Volatility": "volatility",
+        "News": "News Watch", "Macro": "dollar & yields", "Levels": "key level", "Positioning": "fund positioning", "ETF flows": "ETF flows"}
+
+def build_why(name, sig, parts, st):
+    import strategies as SG
+    buy = sig["side"] == "BUY"; out = {"strategy": name, "how": SG.describe(name), "for": [], "against": []}
+    row = next((r for r in ((st.get("leaderboard") or {}).get("rows") or []) if r["strategy"] == name), None)
+    if row:
+        out["stats"] = (f"Backtest, last 60 days: {row['trades']} trades, {row['win_rate'] * 100:.0f}% winners, {row['total_R']:+.1f}R"
+                        + (f" · {row['entry_label']}" if row.get("entry", "market") != "market" else "")
+                        + (" · ✅ also profitable over the last year" if vault_ok(name) else ""))
+    mc = INTEL.get("macro") or {}; at = INTEL.get("atlas") or {}; ef = INTEL.get("etf") or {}; tdd = INTEL.get("tide") or {}
+    good = lambda b: (b == "BULLISH") == buy
+    if parts.get("Trend") == 2: out["for"].append(f"1h trend is {'up' if buy else 'down'}, with the trade")
+    if parts.get("Daily trend") == 2: out["for"].append("daily trend agrees (200-day average)")
+    if parts.get("Macro"):
+        (out["for"] if parts["Macro"] > 0 else out["against"]).append(f"dollar/yields: {mc.get('why', '')}")
+    if parts.get("Levels"):
+        import intel
+        _, w = intel.atlas_score(sig, at)
+        if w: (out["for"] if parts["Levels"] > 0 else out["against"]).append(w)
+    if parts.get("News"):
+        (out["for"] if parts["News"] > 0 else out["against"]).append(f"news flow {NEWS.get('bias', '').lower()} for gold")
+    if parts.get("ETF flows"):
+        (out["for"] if parts["ETF flows"] > 0 else out["against"]).append(f"gold ETFs are {'being bought' if ef.get('bias') == 'BULLISH' else 'being sold'}")
+    if parts.get("Positioning"): out["against"].append(f"funds are {tdd.get('crowd', '').lower()}")
+    if parts.get("Session") == 2: out["for"].append("best session for this setup")
+    if parts.get("Stop size") == 2: out["for"].append("stop size in the sweet spot (30-70 pips)")
+    if at.get("support") and buy: out["level"] = f"support {at['support']['name']} {at['support']['price']}"
+    if at.get("resistance") and not buy: out["level"] = f"resistance {at['resistance']['name']} {at['resistance']['price']}"
+    return out
+
 # ── the crew loop ───────────────────────────────────────────
 async def run(S):
     await asyncio.sleep(5)
@@ -573,6 +606,7 @@ async def run(S):
                 S.mark("analyst", "ok", f"{s['side']} scored {sc}/10 · " + ", ".join(f"{k} {v}" for k, v in parts.items()))
                 if sc < st["min_score"]:
                     S.mark("analyst", "failed", f"{s['side']} {sc}/10 below minimum {st['min_score']}: not sent"); continue
+                sig["why"] = build_why(s["strat"], sig, parts, st)
                 await S.process(sig, json.dumps(sig), quant=(sc, parts))
         except Exception as e:
             S.mark("listener", "failed", f"crew loop error: {str(e)[:120]}")

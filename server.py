@@ -176,6 +176,15 @@ def group_msg(sig, ai):
              f"🛑 Stop loss:  <code>{fmt(sig['sl'])}</code>  ({float(sig['risk_pips']):.0f} pips)",
              f"🎯 TP1:  <code>{fmt(sig['tp1'])}</code>  (1:2)",
              f"🎯 TP2:  <code>{fmt(sig['tp2'])}</code>  (1:3)"]
+    w = sig.get("why") or {}
+    if w.get("how"):
+        lines += ["", f"📋 <b>Strategy:</b> {w['strategy']}", f"<i>{w['how']}</i>"]
+    if w.get("for") or w.get("stats"):
+        lines += ["", "✅ <b>Why we're taking it:</b>"] + [f"• {x}" for x in (w.get("for") or [])[:4]]
+        if w.get("level"): lines.append(f"• nearest {w['level']}")
+        if w.get("stats"): lines.append(f"• {w['stats']}")
+    if w.get("against"):
+        lines += ["", "⚠️ <b>Watch out:</b>"] + [f"• {x}" for x in w["against"][:2]]
     if GROUP_SHOW_AI and ai.get("score"):
         lines += ["", f"🤖 Quant rating: <b>{ai['score']}/10</b>"]
     strat = str(sig.get("setup", "")).replace("SNIPER · ", "") or "Hazway SDP"
