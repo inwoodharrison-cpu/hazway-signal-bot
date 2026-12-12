@@ -66,18 +66,24 @@ canvas.full{width:100%;height:calc(100% - 26px);display:block}
 .drawer .now{border:1px solid var(--l2);padding:10px;margin:10px 0;font:400 12.5px/1.5 var(--ui)}
 .drawer .lg div{display:grid;grid-template-columns:52px 1fr;gap:8px;font:400 10.5px/1.5 var(--mono);color:var(--d)}
 .nav{font:500 10px var(--ui);color:var(--d);text-align:center;padding:10px}.nav a{color:var(--gold);text-decoration:none;margin:0 6px}
-@media(max-width:1100px){.react{grid-template-columns:1fr;height:auto}.core{height:380px}.bank,.ctl{display:grid;grid-template-columns:1fr 1fr}
-  .row2,.row3{grid-template-columns:1fr;height:auto}.row2>.pn,.row3>.pn{height:280px}.tabs{grid-template-columns:repeat(3,1fr)}.hs div:not(.keep){display:none}}
-
-.rbar{display:flex;align-items:center;gap:6px;padding:4px 8px;border-bottom:1px solid var(--l);flex-wrap:wrap}
-.rbar button,.rbar select{background:#0a0e1c;border:1px solid var(--l2);color:var(--t);font:600 9.5px var(--mono);padding:3px 8px;border-radius:3px;cursor:pointer}
-.rbar button.on{background:var(--gold);color:#000;border-color:var(--gold)}
-.rbar .rp{background:#2a1d00;border-color:#6b4f00;color:var(--gold)}
-.rbar .prog{flex:1;min-width:120px;height:4px;background:#0f1424;border-radius:2px;overflow:hidden}.rbar .prog i{display:block;height:100%;background:var(--gold)}
-.rbar .lbl{font:500 9px var(--mono);color:var(--d)}
-.replaying .pt:before{background:var(--mg);box-shadow:0 0 6px var(--mg)}
-.rsum{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(4,5,11,.94);border:1px solid var(--gold);padding:14px 18px;z-index:5;font:500 11px var(--mono);min-width:260px;display:none}
-.rsum.on{display:block}.rsum b{display:block;font:800 12px var(--ui);letter-spacing:.12em;color:var(--gold);margin-bottom:6px}
+.modeb{cursor:pointer;border:1px solid var(--l2);background:#0a0e1c;color:var(--t);font:700 9px var(--ui);letter-spacing:.12em;padding:4px 9px;border-radius:3px}
+/* ── MOBILE layout ── */
+body.mobile .hdr{flex-wrap:wrap;gap:8px}body.mobile .hdr>span.dim{display:none}body.mobile .hs{width:100%;margin:0;justify-content:space-between}
+body.mobile .hs div:not(.keep){display:none}body.mobile .clock{font-size:16px}
+body.mobile .strip{flex-wrap:wrap;gap:6px 12px;white-space:normal}
+body.mobile .tabs{display:flex;overflow-x:auto}.mobile .tab{min-width:150px}
+body.mobile .react{grid-template-columns:1fr;height:auto}body.mobile .core{height:340px;order:-1}
+body.mobile .bank{display:flex;overflow-x:auto}body.mobile .bank .tile{min-width:150px}
+body.mobile .ctl{display:grid;grid-template-columns:1fr}
+body.mobile .row2,body.mobile .row3{grid-template-columns:1fr;height:auto}
+body.mobile .row2>.pn,body.mobile .row3>.pn{height:auto}
+body.mobile #tapePn{height:440px}body.mobile .tape{grid-template-columns:1fr 96px}
+body.mobile .pnl canvas{height:110px!important}body.mobile .trace{height:260px}body.mobile canvas.full{height:220px}
+body.mobile .row3>.pn{min-height:250px}
+body.mobile .rbar #rpCtl{flex-wrap:wrap}body.mobile .ticket{font-size:8px}body.mobile .ticket div{padding:3px 6px}
+body.mobile .ovl .px{font-size:13px}
+/* desktop on a small screen: keep the full layout and scroll */
+body.desktop{min-width:1300px}
 </style>
 </head>
 <body>
@@ -89,7 +95,7 @@ canvas.full{width:100%;height:calc(100% - 26px);display:block}
     <div><b id="hR">—</b><span>Crew R (live)</span></div><div><b id="hCalls">—</b><span>Calls</span></div>
     <div><b id="hTested">—</b><span>Combos tested</span></div>
     <div class="keep"><div class="clock" id="clk">--:--:--</div></div><span class="dim mono" style="font-size:9px">UTC</span>
-    <span class="badge" id="hOn">CREW ONLINE</span>
+    <span class="badge" id="hOn">CREW ONLINE</span><span class="modeb" id="modeB">📱 MOBILE</span>
   </div>
 </div>
 <div class="strip"><span class="g">● <b id="sOn">—</b> AGENTS LIVE</span><span>SESSION <b id="sSes">—</b></span><span>BIAS <b id="sBias">—</b></span>
@@ -140,6 +146,11 @@ const TABS=["listener","researcher","optimizer","risk","analyst","structure","li
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const hm=t=>new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",second:"2-digit",timeZone:"UTC"});
 let S={},prevNote={},flare={},history=[],openK=null,candles=[],R_OF={TP2:2.5,BE:1,SL:-1};
+/* ── layout mode: desktop / mobile, remembered per device ── */
+function setMode(m,save){document.body.classList.remove("mobile","desktop");document.body.classList.add(m);modeB.textContent=m==="mobile"?"🖥 DESKTOP":"📱 MOBILE";
+  if(save){try{localStorage.setItem("hazDeskMode",m)}catch(e){}}setTimeout(()=>{rsz();drawEq();drawPr();drawSp()},80)}
+let _m=null;try{_m=localStorage.getItem("hazDeskMode")}catch(e){}
+modeB.onclick=()=>setMode(document.body.classList.contains("mobile")?"desktop":"mobile",true);
 /* ── REACTOR (canvas) ── */
 const rx=document.getElementById("rx"),g=rx.getContext("2d");let W,H,DPR;
 function fit(c){const r=c.getBoundingClientRect();DPR=devicePixelRatio||1;c.width=r.width*DPR;c.height=r.height*DPR;return[r.width,r.height]}
@@ -305,6 +316,7 @@ async function poll(){try{const s=await (await fetch("/api/state")).json();const
   fA.textContent=`SESSION ${lb.session||"—"}`;fB.textContent=`STRATEGIES TESTED ${(lb.rows||[]).length}/${lb.total||"—"}`;fC.textContent=`TRACK RECORD ${(r.total_R||0)}R · ${r.closed||0} CLOSED`;
   renderTabs(s);renderWire(s);if(!RP){renderTrace(s);renderPnl(s)}renderCtl(s);renderBank();drawSp();renderDrawer()}catch(e){}}
 setInterval(()=>clk.textContent=new Date().toLocaleTimeString("en-GB",{timeZone:"UTC"}),1000);
+setMode(_m||(innerWidth<900?"mobile":"desktop"),false);
 loadSeries();poll();setInterval(poll,3000);setInterval(loadSeries,30000);
 </script>
 </body>
