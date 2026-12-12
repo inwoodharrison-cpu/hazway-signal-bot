@@ -42,6 +42,8 @@ AGENTS = {
     "macro":    {"name": "INVERSE WATCH · DOLLAR, YIELDS, JPY, CHF", "status": "idle", "last": None, "note": "dollar, yields, USD/JPY, USD/CHF: momentum + key levels"},
     "atlas":    {"name": "LEVEL MAPPER · SUPPORT + RESISTANCE", "status": "idle", "last": None, "note": "maps day/week highs-lows, opens, round numbers, 4h + daily trend"},
     "etf":      {"name": "ETF FLOWS · GLD + IAU", "status": "idle", "last": None, "note": "GLD + IAU buying or selling pressure, hourly"},
+    "head":     {"name": "HEAD TRADER · FINAL CALL", "status": "idle", "last": None, "note": "weighs every agent's vote: TAKE, WAIT or SKIP"},
+    "regime":   {"name": "REGIME DETECTOR · MARKET MODE", "status": "idle", "last": None, "note": "trending, ranging, volatile or quiet"},
     "optimizer":{"name": "OPTIMIZER · VECTORBT SWEEPS", "status": "idle", "last": None, "note": "tests thousands of parameter combos hourly"},
     "structure":{"name": "STRUCTURE · H4 / H1 / M15 / M5", "status": "idle", "last": None, "note": "market structure, BOS and CHoCH on four timeframes"},
     "liquidity":{"name": "LIQUIDITY · POOLS + SWEEPS", "status": "idle", "last": None, "note": "equal highs/lows, session highs/lows, sweeps"},
@@ -198,8 +200,8 @@ def group_msg(sig, ai):
              f"SL <code>{fmt(sig['sl'])}</code> · TP1 <code>{fmt(sig['tp1'])}</code> · TP2 <code>{fmt(sig['tp2'])}</code>"]
     dist = abs(float(sig["entry"]) - float(sig["sl"]))
     if dist > 0:   # 1% risk in pounds (1 lot = 100 oz = $100 per $1 move)
-        fx = gbpusd(); lot = lambda bal: max(0.01, round(bal * 0.01 * fx / (dist * 100), 2))
-        lines.append(f"1% risk: £1k {lot(1000)} · £10k {lot(10000)} lots")
+        rp = float(sig.get("risk_pct") or 1); fx = gbpusd(); lot = lambda bal: max(0.01, round(bal * rp / 100 * fx / (dist * 100), 2))
+        lines.append(f"{rp:g}% risk: £1k {lot(1000)} · £10k {lot(10000)} lots")
     top = (w.get("for") or [])[:1]
     if top: lines.append(f"✅ {top[0][:70]}")
     if w.get("against"): lines.append(f"⚠️ {w['against'][0][:70]}")
@@ -217,9 +219,12 @@ def details_msg(sig, ai):
     if w.get("mc"): lines.append(f"🎲 {w['mc']}")
     dist = abs(float(sig["entry"]) - float(sig["sl"]))
     if dist > 0:
-        fx = gbpusd(); lot = lambda bal: max(0.01, round(bal * 0.01 * fx / (dist * 100), 2))
-        lines.append(f"📐 1% risk: £1k {lot(1000)} · £5k {lot(5000)} · £10k {lot(10000)} · £25k {lot(25000)} lots")
-    if ai.get("score"): lines.append(f"🤖 Score {ai['score']}/10")
+        rp = float(sig.get("risk_pct") or 1); fx = gbpusd(); lot = lambda bal: max(0.01, round(bal * rp / 100 * fx / (dist * 100), 2))
+        lines.append(f"📐 {rp:g}% risk: £1k {lot(1000)} · £5k {lot(5000)} · £10k {lot(10000)} · £25k {lot(25000)} lots")
+    co = sig.get("council") or {}
+    if co:
+        lines.append(f"🧠 Team vote: {co['support']}% support · {len(co.get('for', []))} for, {len(co.get('against', []))} against · market {str(co.get('regime') or '?').lower()}")
+    elif ai.get("score"): lines.append(f"🤖 Score {ai['score']}/10")
     lines.append("<i>Hazway Gold Signals VIP · not financial advice</i>")
     return "\n".join(lines)
 
@@ -440,8 +445,12 @@ def research_rows(n=30):
 @app.get("/api/state")
 def state():
     sigs = recent(30)
+    for x in sigs:   # attach the council's decision (from the stored call) for the desk
+        try: x["raw_council"] = {k: v for k, v in (json.loads(x.get("raw") or "{}").get("council") or {}).items() if k != "votes"} or None
+        except Exception: x["raw_council"] = None
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()}, "copy_board": _settings_get("copy_board"),
+    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
+        "waiting": [{"side": w["sig"]["side"], "entry": w["sig"]["entry"], "strat": w["strat"], "until": w["until"]} for w in agents.WAITING.values()], "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()}, "copy_board": _settings_get("copy_board"),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
                       "sells": sum(s["side"] == "SELL" for s in sigs),

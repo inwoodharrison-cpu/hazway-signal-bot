@@ -149,7 +149,7 @@ body.desktop{min-width:1300px}
   <div class="pn"><div class="pt">SIGNAL SPECTRUM <span>18 AGENTS · ACTIVITY OVER TIME</span><span class="r" id="spN">—</span></div><canvas class="full" id="sp"></canvas></div>
 </div>
 <div class="pn book"><div class="pt">THE BOOK <span>STRATEGIES · CALLS · NEWS · MARKETS · TRADERS</span><span class="r" id="bkN"></span></div>
-  <div class="bt"><button class="on" data-b="lb">LEADERBOARD</button><button data-b="jr">JOURNAL</button><button data-b="nw">NEWS</button><button data-b="mk">MARKETS</button><button data-b="cp">COPY SCOUT</button></div>
+  <div class="bt"><button class="on" data-b="lb">LEADERBOARD</button><button data-b="jr">JOURNAL</button><button data-b="nw">NEWS</button><button data-b="mk">MARKETS</button><button data-b="cp">COPY SCOUT</button><button data-b="co">COUNCIL</button></div>
   <div class="bb" id="bookBody"></div></div>
 <div class="foot"><span class="on">HAZWAY DESK · ONLINE</span><span id="fA"></span><span id="fB"></span><span id="fC"></span></div>
 
@@ -157,11 +157,11 @@ body.desktop{min-width:1300px}
 
 <script src="/static/lwc.js"></script>
 <script>
-const A={listener:["SCANNER","#38d9ff"],optimizer:["OPTIMIZER","#ffe14d"],researcher:["BACKTESTER","#f6c343"],vault:["VALIDATOR","#d9b36a"],
+const A={head:["HEAD TRADER","#ffffff"],regime:["REGIME","#7ee8fa"],listener:["SCANNER","#38d9ff"],optimizer:["OPTIMIZER","#ffe14d"],researcher:["BACKTESTER","#f6c343"],vault:["VALIDATOR","#d9b36a"],
  risk:["RISK GUARD","#ffb020"],analyst:["SCORER","#b06bff"],structure:["STRUCTURE","#3ba7ff"],liquidity:["LIQUIDITY","#ff8a3d"],smc:["SMC","#e44dff"],
  atlas:["LEVEL MAPPER","#9b8cff"],news:["NEWS WATCH","#ff4d6d"],macro:["INVERSE WATCH","#4d8dff"],etf:["ETF FLOWS","#ffb38a"],tide:["FUND TRACKER","#2de0c6"],
  copy:["COPY SCOUT","#ff6ad5"],notifier:["TELEGRAM","#22e39b"],manager:["TRADE MANAGER","#a6f04a"],archive:["TRADE TRACKER","#7fb8ff"],coach:["WEEKLY REPORT","#6ff0c0"]};
-const TABS=["listener","researcher","optimizer","risk","analyst","macro","structure","liquidity","notifier"];
+const TABS=["head","regime","listener","risk","researcher","macro","structure","liquidity","notifier"];
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const hm=t=>new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",second:"2-digit",timeZone:"UTC"});
 let S={},prevNote={},flare={},history=[],openK=null,candles=[],R_OF={TP2:2.5,BE:1,SL:-1};
@@ -350,6 +350,11 @@ function renderBook(){const s=S;if(!s.agents)return;const lb=s.leaderboard||{},i
       TB(["STRUCTURE","TREND","LAST EVENT"],Object.entries(st.tfs||{}).map(([k,v])=>`<tr><td>${k}</td><td class="${v.trend==="UP"?"up":v.trend==="DOWN"?"dn":""}">${v.trend}</td><td>${esc(v.event)}</td></tr>`))+
       `<div style="padding:8px 10px" class="w">💧 ${esc(lq.why||"—")}<br>🏦 ETF: ${esc(e.why||"—")}<br>📊 Funds: ${esc(t.why||"—")}</div>`;bkN.textContent=""}
   if(bookTab==="cp"){h=TB(["CHANNEL","CALLS","CHECKED","TO TP1","PF","TOTAL R","STATUS"],(s.copy_board||[]).map(b=>`<tr><td><b>${esc(b.channel)}</b></td><td>${b.calls}</td><td>${b.closed}</td><td>${b.win_rate==null?"—":(b.win_rate*100).toFixed(0)+"%"}</td><td>${b.pf??"—"}</td><td>${sgn(b.total_R)}</td><td>${b.proven?'<span class="up">PROVEN</span>':"on trial"}</td></tr>`),"reading channels…");bkN.textContent=(s.copy_board||[]).length+" traders"}
+  if(bookTab==="co"){const acc=s.accuracy||{},ws=s.waiting||[];
+    h=`<div style="padding:8px 10px"><b class="gd">HEAD TRADER</b> <span class="dim">${esc((s.agents.head||{}).note||"waiting for the first setup")}</span><br><b style="color:#7ee8fa">REGIME</b> <span class="dim">${esc((s.agents.regime||{}).note||"—")}</span></div>`+
+      (ws.length?TB(["WAITING","ENTRY","STRATEGY","RE-CHECKING UNTIL"],ws.map(w=>`<tr><td class="${w.side==="BUY"?"up":"dn"}">${w.side}</td><td>${w.entry}</td><td class="w">${esc(w.strat)}</td><td>${new Date(w.until*1000).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})}</td></tr>`)):"")+
+      TB(["AGENT","VOTES GRADED","RIGHT","ACCURACY","HEAD TRADER WEIGHT"],Object.entries(acc).sort((a,b)=>b[1].right/b[1].n-a[1].right/a[1].n).map(([k,v])=>`<tr><td><b style="color:${(A[k]||["","#888"])[1]}">${(A[k]||[k])[0]}</b></td><td>${v.n}</td><td>${v.right}</td><td>${(v.right/v.n*100).toFixed(0)}%</td><td>${v.n>=10?(0.5+v.right/v.n).toFixed(2)+"×":"1.00× (needs 10)"}</td></tr>`),"grades appear after the first calls close")+
+      TB(["CALL","VERDICT","SUPPORT","RISK","FOR","AGAINST"],(s.signals||[]).filter(c=>c.raw_council).slice(0,10).map(c=>`<tr><td class="${c.side==="BUY"?"up":"dn"}">${c.side} ${c.entry}</td><td>${esc(c.raw_council.verdict)}</td><td>${c.raw_council.support}%</td><td>${c.raw_council.risk_pct}%</td><td class="w">${esc((c.raw_council.for||[]).join(" · "))}</td><td class="w">${esc((c.raw_council.against||[]).join(" · "))}</td></tr>`),"no council decisions yet");bkN.textContent=""}
   bookBody.innerHTML=h}
 /* ── click an orbiting agent ── */
 let POS={};

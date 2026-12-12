@@ -398,13 +398,15 @@ def paper_account(S, fx=1.27):
     """Every call, in order: risk 1% of the current balance; half off at TP1 (2R), stop to entry, rest at TP2 (3R).
     TP2 = +2.5R, breakeven after TP1 = +1R, stop = -1R, minus the spread. Balances compound."""
     with S.db() as con:
-        rows = con.execute("SELECT id, received, entry, sl, status FROM signals ORDER BY id").fetchall()
+        rows = con.execute("SELECT id, received, entry, sl, status, raw FROM signals ORDER BY id").fetchall()
     bal = PAPER_START; peak = bal; dd = 0.0; trades = []; now = dt.datetime.now(dt.timezone.utc)
-    for sid, rec, e, sl, st_ in rows:
+    for sid, rec, e, sl, st_, raw in rows:
         r = R_OF.get(st_)
+        try: rp = float(json.loads(raw or "{}").get("risk_pct") or 1) / 100
+        except Exception: rp = PAPER_RISK
         dist = abs((e or 0) - (sl or 0))
         if r is None or not dist: continue
-        risk = bal * PAPER_RISK
+        risk = bal * rp
         lots = max(0.01, round(risk * fx / (dist * 100), 2))
         cost = SPREAD_PER_OZ * 100 * lots / fx
         gbp = round(risk * r - cost, 2); bal += gbp; peak = max(peak, bal); dd = max(dd, (peak - bal) / peak)
@@ -728,6 +730,56 @@ async def copy_loop(S):
             S.mark("copy", "failed", f"copy scout error: {str(e)[:100]}")
         await asyncio.sleep(180 if market_status()[0] else 1800)
 
+# ── THE COUNCIL: votes, Head Trader, Regime Detector, trade reviews ──
+WAITING = {}
+
+def copy_same_side(st, side, t):
+    proven = {b["channel"] for b in (st.get("copy_board") or []) if b.get("proven")}
+    for x in (st.get("copy_calls") or {}).values():
+        if x["ch"] in proven and x["side"] == side and abs(x["time"] - t) < 1800: return x["ch"]
+    return None
+
+async def council_round(S, sig, strat, c, daily_above, st, announce=True):
+    import council as CO
+    reg = INTEL.get("regime") or {}
+    rb = hedge(S, sig, st)
+    sc, parts = quant_score(sig, c, daily_above)
+    row = next((r for r in ((st.get("leaderboard") or {}).get("rows") or []) if r["strategy"] == strat), None)
+    votes = CO.collect(sig, {"intel": INTEL, "news": NEWS, "row": row, "vault_ok": vault_ok(strat), "copy_same": copy_same_side(st, sig["side"], sig["time"]),
+                             "risk_block": rb, "score": sc, "parts": parts, "reg": reg})
+    for v in votes:   # every agent says its piece on the floor
+        if announce or v["veto"]:
+            S.mark(v["agent"], "failed" if v["veto"] else "ok", f"{sig['side']} @ {sig['entry']}: {'VETO · ' if v['veto'] else ''}{v['dir']} {v['conf']}% · {v['reason']}"[:160], feed=False)
+    d = CO.decide(sig, votes, reg, st.get("agent_accuracy") or {})
+    S.mark("head", "ok" if d["verdict"] == "TAKE" else "running" if d["verdict"] == "WAIT" else "failed",
+           f"{sig['side']} @ {sig['entry']} · {d['headline']}")
+    if d["verdict"] != "TAKE": return d["verdict"]
+    sig["risk_pct"] = d["risk_pct"]
+    sig["council"] = {"votes": votes, "support": d["support"], "verdict": d["verdict"], "risk_pct": d["risk_pct"], "regime": reg.get("regime"),
+                      "for": [f"{v['agent']}: {v['reason']}" for v in d["for"]], "against": [f"{v['agent']}: {v['reason']}" for v in d["against"]]}
+    sig["why"] = build_why(strat, sig, parts, st)
+    await S.process(sig, json.dumps(sig), quant=(sc, parts))
+    return "TAKE"
+
+def review_trades(S):
+    """After a call closes, grade every agent's vote; the Head Trader uses these records as weights."""
+    import council as CO
+    st = get_settings(S); done = set(st.get("reviewed") or []); acc = dict(st.get("agent_accuracy") or {}); new = []
+    with S.db() as con:
+        rows = con.execute("SELECT id, side, status, raw FROM signals WHERE status IN ('TP2','BE','SL')").fetchall()
+    for sid, side, status, raw in rows:
+        if sid in done: continue
+        done.add(sid)
+        try: votes = (json.loads(raw or "{}").get("council") or {}).get("votes") or []
+        except Exception: votes = []
+        for agent, right in CO.grade(votes, side, R_OF[status]).items():
+            a = acc.setdefault(agent, {"n": 0, "right": 0}); a["n"] += 1; a["right"] += int(right)
+        if votes: new.append(sid)
+    if new:
+        set_setting(S, "agent_accuracy", acc)
+        S.mark("archive", "ok", f"reviewed {len(new)} closed call(s): every agent's vote graded")
+    set_setting(S, "reviewed", sorted(done)[-2000:])
+
 # ── WHY: plain-English reasons for every call ──────────────
 NICE = {"Trend": "1h trend", "Daily trend": "daily trend", "Session": "session", "Stop size": "stop size", "Volatility": "volatility",
         "News": "News Watch", "Macro": "dollar & yields", "Levels": "key level", "Positioning": "fund positioning", "ETF flows": "ETF flows"}
@@ -798,6 +850,11 @@ async def run(S):
             # SNIPER trades only ALPHA's current winner
             import strategies as SG
             last_price = c[-1]["close"]
+            import council as CO
+            INTEL["regime"] = CO.regime(c)
+            S.mark("regime", "ok", f"{INTEL['regime']['regime']} · {INTEL['regime']['why']}", feed=False)
+            try: review_trades(S)
+            except Exception as e: S.mark("archive", "failed", f"review error: {str(e)[:80]}")
             bys = st.get("by_session") or {}
             now_ses = SG.session_of(time.time())
             active = [n for n in (bys.get(now_ses) or []) if n in SG.LINEUP]
@@ -824,16 +881,16 @@ async def run(S):
                 px = c[-1]["close"]; buy = s["side"] == "BUY"
                 if (px >= s["tp1"] or px <= s["sl"]) if buy else (px <= s["tp1"] or px >= s["sl"]):
                     S.mark("listener", "ok", f"{s['side']} @ {s['entry']} skipped: price {px:.2f} already hit TP1 or the stop"); continue
-                why = hedge(S, sig, st)
-                if why:
-                    S.mark("risk", "failed", f"blocked {s['side']}: {why}"); continue
-                S.mark("risk", "ok", f"{s['side']} passed risk checks ({s['risk_pips']:.0f}p stop)")
-                sc, parts = quant_score(sig, c, daily_above)
-                S.mark("analyst", "ok", f"{s['side']} scored {sc}/10 · " + ", ".join(f"{k} {v}" for k, v in parts.items()))
-                if sc < st["min_score"]:
-                    S.mark("analyst", "failed", f"{s['side']} {sc}/10 below minimum {st['min_score']}: not sent"); continue
-                sig["why"] = build_why(s["strat"], sig, parts, st)
-                await S.process(sig, json.dumps(sig), quant=(sc, parts))
+                WAITING[(s["strat"], s["time"])] = {"sig": sig, "strat": s["strat"], "until": time.time() + 30 * 60, "first": True}
+            # every setup (new, or waiting from earlier) goes to the council
+            for k, w in list(WAITING.items()):
+                if time.time() > w["until"]:
+                    S.mark("head", "ok", f"dropped waiting {w['sig']['side']} @ {w['sig']['entry']}: no green light within 30 min"); WAITING.pop(k); continue
+                sig = w["sig"]; px = c[-1]["close"]; buy = sig["side"] == "BUY"
+                if (px >= sig["tp1"] or px <= sig["sl"]) if buy else (px <= sig["tp1"] or px >= sig["sl"]):
+                    WAITING.pop(k); continue
+                verdict = await council_round(S, sig, w["strat"], c, daily_above, st, announce=w["first"]); w["first"] = False
+                if verdict != "WAIT": WAITING.pop(k)
         except Exception as e:
             S.mark("listener", "failed", f"crew loop error: {str(e)[:120]}")
         await asyncio.sleep(110 if S.TD_KEY else 60)   # 1 Twelve Data call per check: ~785/day, inside the free 800
