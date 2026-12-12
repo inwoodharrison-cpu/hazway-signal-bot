@@ -821,6 +821,8 @@ async def telegram_loop(S):
                     else:
                         await S.tg_send(chat, f"So far: {rec['closed']} closed calls, {rec['win_rate'] * 100:.0f}% winners, {rec['total_R']:+.1f}R.\n"
                                         f"The £10,000 paper account is at £{pa['balance']:,.0f} ({pa['pct']:+.1f}%), {pa['week']:+,.0f} this week.", reply_to=mid)
+                elif cmd in ("/start", "/help") and m.get("chat", {}).get("type") == "private":
+                    await S.tg_send(chat, f"Hi 👋 Your chat ID is <code>{chat}</code>. Add it in Railway as TELEGRAM_CHAT_ID and I'll message you here if anything on the bot stops working, plus the full details of every call.")
                 elif cmd in ("/start", "/help"):
                     await S.tg_send(chat, "Send /lot and your account size in £ (like /lot 5000) for your lot size on the current trade, or /stats to see how we're doing.", reply_to=mid)
         except httpx.TimeoutException:
