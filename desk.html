@@ -430,6 +430,7 @@ function renderFloor(){if(VIEW!=="floor"||!S.agents)return;const m=S.market||{op
 floor.addEventListener("click",e=>{const t=e.target.closest(".dk");if(t){openK=t.dataset.k;drawnK=null;drawer.classList.add("on");renderDrawer()}});
 setInterval(renderFloor,2000);
 setTimeout(()=>setView(VIEW),300);
+if(/[?&]sim=1/.test(location.search))setTimeout(()=>{if(!SIM)simB.click()},3500);
 
 /* ══════ COUNCIL TABLE ══════ */
 let seenCouncil=null,CTimers=[];

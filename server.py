@@ -874,6 +874,18 @@ async def history(tf: int = 5, before: int = 0, days: int = 10):
     if tf not in (1, 5): c = _bars(c, tf)
     return {"ok": True, "candles": [x for x in c if x["time"] < int(end.timestamp())], "done": start <= oldest}
 
+
+@app.get("/welcome/{who}", response_class=HTMLResponse)
+@app.get("/welcome", response_class=HTMLResponse)
+def welcome(who: str = "trader"):
+    """Personal welcome + how-to page: /welcome/rap-enjoyer greets 'Rap Enjoyer'."""
+    import html, re
+    name = re.sub(r"[-_]+", " ", who).strip()[:40] or "trader"
+    name = " ".join(w[:1].upper() + w[1:] for w in name.split())
+    page = (HERE / "welcome.html").read_text()
+    return HTMLResponse(page.replace("{{NAME_UPPER}}", html.escape(name.upper())).replace("{{NAME}}", html.escape(name)),
+                        headers={"Cache-Control": "no-store"})
+
 @app.get("/api/pulse")
 def pulse():
     return {"bias": market_bias(), "market": dict(zip(("open", "note"), agents.market_status()))}
