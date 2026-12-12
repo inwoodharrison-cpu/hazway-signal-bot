@@ -189,46 +189,40 @@ body.bull .biasB{border-color:var(--g);color:var(--g);box-shadow:0 0 12px rgba(3
 .dk.working .who .av{animation:bob .9s ease-in-out infinite alternate}@keyframes bob{to{transform:translateY(-2px)}}
 body.mobile .core.fl{aspect-ratio:auto;height:auto;max-height:none}body.mobile .core.fl .floor{position:relative;inset:auto}body.mobile .core.fl #rx{display:none}
 body.mobile .desks{grid-template-columns:1fr 1fr}
+.slimhide{display:none!important}
+.react{grid-template-columns:1fr!important;height:auto!important}.core{height:520px}
+.row2{grid-template-columns:1fr 400px!important;height:470px!important}
+.row2 .trace{height:calc(100% - 26px)}
+.book.shut .bt,.book.shut .bb{display:none}
+.now2 .hl{font-size:16px}
+body.mobile .row2{grid-template-columns:1fr!important;height:auto!important}body.mobile #tapePn{height:440px!important;overflow:hidden}body.mobile .row2>.pn:last-child{height:420px}
+body.mobile .core{height:auto}
 </style>
 <link rel="stylesheet" href="/static/hz.css">
 </head>
 <body>
 <div id="cov"><div class="ctab" id="ctab"></div></div>
 <div class="hdr">
-  <div class="logo"><i></i><div>HAZWAY DESK<small>18 AGENTS · ONE CORE · XAUUSD</small></div></div>
-  <span class="dim" style="font:600 9px var(--ui);letter-spacing:.14em">REACTOR · TAPE · TRACE · PRICER · SPECTRUM</span>
+  <div class="logo"><i></i><div>HAZWAY DESK<small>WHAT THE TEAM IS DOING NOW · XAUUSD</small></div></div>
+  
   <div class="hs">
     <div class="keep"><b id="hPx" class="gd">—</b><span>XAUUSD spot</span></div>
-    <div><b id="hR">—</b><span>Paper account</span></div><div><b id="hCalls">—</b><span>Calls</span></div>
-    <div><b id="hTested">—</b><span>Combos tested</span></div>
-    <div class="keep"><div class="clock" id="clk">--:--:--</div></div><span class="dim mono" style="font-size:9px">UK</span>
-    <span class="badge" id="hOn">CREW ONLINE</span><button class="cbtn" id="cBtn" title="Open the last council meeting">🏛 COUNCIL</button><span class="modeb" id="simB" style="border-color:#f6c343;color:#f6c343">▶ SIMULATE</span><span class="modeb" id="modeB">📱 MOBILE</span>
+    <div><b id="hR">—</b><span>Paper account</span></div><div style="display:none"><b id="hCalls">—</b></div>
+    <div style="display:none"><b id="hTested">—</b></div>
+    <div style="display:none"><div class="clock" id="clk"></div></div>
+    <span class="badge" id="hOn" style="display:none"></span><button class="cbtn" id="cBtn" title="Open the last council meeting">🏛 COUNCIL</button><span class="modeb" id="simB" style="border-color:#f6c343;color:#f6c343">▶ SIMULATE</span><span class="modeb" id="modeB">📱 MOBILE</span>
   </div>
 </div>
-<div class="strip"><span class="g">● <b id="sOn">—</b> AGENTS LIVE</span><span>SESSION <b id="sSes">—</b></span><span>BIAS <b id="sBias">—</b></span>
+<div class="strip slimhide"><span class="g">● <b id="sOn">—</b> AGENTS LIVE</span><span>SESSION <b id="sSes">—</b></span><span>BIAS <b id="sBias">—</b></span>
   <span>RISK GATE <b id="sGate">—</b></span><span>NEXT RED FOLDER <b id="sRed">—</b></span><span>ARMED <b id="sArm">—</b></span><span>FEED <b id="sFeed">—</b></span><span>HUMAN APPROVAL: SIGNALS ONLY · NO AUTO-TRADING</span></div>
-<div class="wire"><span class="tag">LIVE WIRE</span><div style="overflow:hidden;flex:1"><div class="run" id="wire"></div></div></div>
-<div class="tabs" id="tabs"></div>
+<div class="wire slimhide"><span class="tag">LIVE WIRE</span><div style="overflow:hidden;flex:1"><div class="run" id="wire"></div></div></div>
+<div class="tabs slimhide" id="tabs"></div>
 <div class="now2" id="nowPn"><div id="simBan" style="display:none;background:#f6c343;color:#000;font:800 10px var(--ui);letter-spacing:.1em;padding:5px 10px;margin:-10px -12px 10px;text-align:center">SIMULATION · A PRETEND TRADE SO YOU CAN WATCH EVERY AGENT WORK · NOTHING IS SENT TO TELEGRAM OR RECORDED · <span id="simStep"></span></div><div class="hl" id="nowHl"><i></i><span>Loading what the desk is doing…</span></div><div class="sub" id="nowSub"></div>
-<div class="pipe" id="pipe"></div><div class="ag" id="agGrid"></div>
-<div class="lgd">WORKING = doing it this second · DONE = finished its last job · WAITING = nothing to do yet · PAUSED = market closed · PROBLEM = something broke · times are UK · tap a card for its full log</div></div>
+<div class="pipe" id="pipe"></div><div class="ag slimhide" id="agGrid"></div>
+<div class="lgd">Tap a step to see what that agent did · WORKING = doing it this second · DONE = finished its last job · WAITING = nothing to do yet · PAUSED = market closed · PROBLEM = something broke · times are UK · tap a card for its full log</div></div>
 
-<div class="pn"><div class="pt">THE TEAM <div class="vsw" id="vsw"><button data-v="rings" class="on">◎ RINGS</button><button data-v="floor">▦ FLOOR</button></div><span id="vHint">EVERY AGENT, LIVE · INNER RING IS HOW A CALL IS MADE · TAP ANY AGENT</span><span class="r" id="stage">—</span></div>
- <div class="react">
-  <div class="bank" id="bank"></div>
-  <div class="core"><div class="floor" id="floor"></div><canvas id="rx"></canvas>
-    <div class="ovl"><div><div class="px gd" id="cPx">—</div><small>XAUUSD · SPOT</small></div><div style="text-align:right"><div class="px" id="cScore">—</div><small>SCORER · BUY / SELL</small></div></div>
-    <div class="ticket" id="ticket"></div><div class="rlg"><b style="color:#e8ecf6;width:100%">INNER RING: HOW A CALL IS MADE, STEPS 1→7 · MIDDLE: MARKET READERS · OUTER: RESEARCH + SYSTEM</b><i style="border-color:#38d9ff;border-style:solid;border-right-color:transparent"></i>working <i style="border-color:#22e39b"></i>done (shrinks as it ages) <i style="border-color:#ffb020;border-style:dashed"></i>paused <i style="border-color:#ff4d6d"></i>problem</div></div>
-  <div class="ctl" id="ctl"></div>
- </div>
-</div>
 <div class="row2">
-  <div class="pn pnl"><div class="pt">PAPER ACCOUNT <span>£10,000 · EVERY CALL AT 1% RISK · REAL PRICES</span><span class="r" id="pRun">—</span></div>
-    <div style="padding:8px 10px"><div class="big" id="pBig">£10,000</div><div class="dim mono" id="pSub" style="font-size:9px">no closed calls yet</div>
-    <div class="kv4"><div><b id="pToday">£0</b><span>TODAY</span></div><div><b id="pWeek">£0</b><span>THIS WEEK</span></div><div><b id="pWin">—</b><span>WIN RATE</span></div><div><b id="pDD">0%</b><span>MAX DRAWDOWN</span></div></div>
-    <div class="kv4"><div><b id="pCalls">0</b><span>CALLS</span></div><div><b id="pR">0R</b><span>TOTAL R</span></div><div><b id="pOpen">0</b><span>OPEN</span></div><div><b id="pBest">—</b><span>BEST STRATEGY</span></div></div>
-    <canvas id="eq" style="width:100%;height:150px;margin-top:8px;display:block"></canvas></div></div>
-  <div class="pn" id="tapePn" style="position:relative"><div class="pt">THE TAPE <span id="tapeSub">XAUUSD · KEY LEVELS · LIQUIDITY LADDER</span><span class="r" id="tPx">—</span></div>
+  <div class="pn" id="tapePn" style="position:relative"><div class="pt">LIVE CHART <span id="tapeSub">XAUUSD · CALLS · KEY LEVELS</span><span class="r" id="tPx">—</span></div>
     <div class="rbar"><span class="tfb"><button data-tf="1">1M</button><button class="on" data-tf="5">5M</button><button data-tf="15">15M</button><button data-tf="60">1H</button><button data-tf="240">4H</button></span>
       <button class="rp" id="rpBtn">▶ REPLAY</button>
       <span id="rpCtl" style="display:none;align-items:center;gap:6px;flex:1">
@@ -237,13 +231,28 @@ body.mobile .desks{grid-template-columns:1fr 1fr}
         <span class="prog"><i id="rpProg"></i></span><span class="lbl" id="rpLbl">—</span><button id="rpExit">EXIT</button></span></div>
     <div class="tape" style="height:calc(100% - 56px)"><div id="tc"></div><div class="ladder" id="ladder"></div></div>
     <div class="rsum" id="rsum"></div></div>
-</div>
-<div class="row3">
   <div class="pn"><div class="pt">AGENT CHAT <span>THE TEAM TALKING AS IT WORKS · TAP 🏛 FOR THE LAST COUNCIL</span><span class="r" id="trN">—</span></div><div class="trace chat" id="trace"></div></div>
+</div>
+<div class="pn"><div class="pt">THE TEAM <div class="vsw" id="vsw"><button data-v="floor" class="on">▦ FLOOR</button><button data-v="rings">◎ RINGS</button></div><span id="vHint">EVERY AGENT, LIVE · INNER RING IS HOW A CALL IS MADE · TAP ANY AGENT</span><span class="r" id="stage">—</span></div>
+ <div class="react">
+  <div class="bank slimhide" id="bank"></div>
+  <div class="core"><div class="floor" id="floor"></div><canvas id="rx"></canvas>
+    <div class="ovl"><div><div class="px gd" id="cPx">—</div><small>XAUUSD · SPOT</small></div><div style="text-align:right"><div class="px" id="cScore">—</div><small>SCORER · BUY / SELL</small></div></div>
+    <div class="ticket" id="ticket"></div><div class="rlg"><b style="color:#e8ecf6;width:100%">INNER RING: HOW A CALL IS MADE, STEPS 1→7 · MIDDLE: MARKET READERS · OUTER: RESEARCH + SYSTEM</b><i style="border-color:#38d9ff;border-style:solid;border-right-color:transparent"></i>working <i style="border-color:#22e39b"></i>done (shrinks as it ages) <i style="border-color:#ffb020;border-style:dashed"></i>paused <i style="border-color:#ff4d6d"></i>problem</div></div>
+  <div class="ctl slimhide" id="ctl"></div>
+ </div>
+</div>
+<div class="row3 slimhide">
+  <div class="pn pnl"><div class="pt">PAPER ACCOUNT <span>£10,000 · EVERY CALL AT 1% RISK · REAL PRICES</span><span class="r" id="pRun">—</span></div>
+    <div style="padding:8px 10px"><div class="big" id="pBig">£10,000</div><div class="dim mono" id="pSub" style="font-size:9px">no closed calls yet</div>
+    <div class="kv4"><div><b id="pToday">£0</b><span>TODAY</span></div><div><b id="pWeek">£0</b><span>THIS WEEK</span></div><div><b id="pWin">—</b><span>WIN RATE</span></div><div><b id="pDD">0%</b><span>MAX DRAWDOWN</span></div></div>
+    <div class="kv4"><div><b id="pCalls">0</b><span>CALLS</span></div><div><b id="pR">0R</b><span>TOTAL R</span></div><div><b id="pOpen">0</b><span>OPEN</span></div><div><b id="pBest">—</b><span>BEST STRATEGY</span></div></div>
+    <canvas id="eq" style="width:100%;height:150px;margin-top:8px;display:block"></canvas></div></div>
+
   <div class="pn"><div class="pt">THE PRICER <span>5M MOVE DISTRIBUTION · WHERE PRICE SITS NOW</span><span class="r" id="prN">—</span></div><canvas class="full" id="pr"></canvas></div>
   <div class="pn"><div class="pt">SIGNAL SPECTRUM <span>18 AGENTS · ACTIVITY OVER TIME</span><span class="r" id="spN">—</span></div><canvas class="full" id="sp"></canvas></div>
 </div>
-<div class="pn book"><div class="pt">THE BOOK <span>STRATEGIES · CALLS · NEWS · MARKETS · TRADERS</span><span class="r" id="bkN"></span></div>
+<div class="pn book shut" id="bookPn"><div class="pt" onclick="bookPn.classList.toggle('shut')" style="cursor:pointer">MORE ▾ <span>STRATEGIES · CALLS · RED-FOLDER NEWS · MARKETS · TRADERS · COUNCIL</span><span class="r" id="bkN"></span></div>
   <div class="bt"><button class="on" data-b="lb">LEADERBOARD</button><button data-b="jr">JOURNAL</button><button data-b="nw">NEWS</button><button data-b="mk">MARKETS</button><button data-b="cp">COPY SCOUT</button><button data-b="co">COUNCIL</button></div>
   <div class="bb" id="bookBody"></div></div>
 <div class="foot"><span class="on">HAZWAY DESK · ONLINE</span><span id="fA"></span><span id="fB"></span><span id="fC"></span></div>
@@ -389,7 +398,7 @@ function chatText(e){let n=e.note||"";const v=n.match(/^(BUY|SELL) @ ([\d.]+): (
   return n}
 
 /* ══════ THE FLOOR: every agent at a desk, its screen showing its real latest output ══════ */
-let VIEW="rings";try{VIEW=localStorage.getItem("hazView")||"rings"}catch(e){}
+let VIEW="floor";try{VIEW=localStorage.getItem("hazView")||"floor"}catch(e){}
 function setView(v){VIEW=v;document.querySelector(".core").classList.toggle("fl",v==="floor");vsw.querySelectorAll("button").forEach(b=>b.classList.toggle("on",b.dataset.v===v));
   vHint.textContent=v==="floor"?"EACH AGENT AT ITS DESK · ITS SCREEN SHOWS WHAT IT'S DOING NOW · TAP A SCREEN":"EVERY AGENT, LIVE · INNER RING IS HOW A CALL IS MADE · TAP ANY AGENT";
   try{localStorage.setItem("hazView",v)}catch(e){};if(v==="floor")renderFloor();else setTimeout(rsz,50)}
