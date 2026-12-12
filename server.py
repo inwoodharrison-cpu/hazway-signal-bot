@@ -556,6 +556,10 @@ def lwc():
 def dashboard():
     return HTMLResponse((HERE / "dashboard.html").read_text(), headers={"Cache-Control": "no-store"})   # always the newest version
 
+@app.get("/preview", response_class=HTMLResponse)
+def preview():
+    return HTMLResponse((HERE / "mission.html").read_text(), headers={"Cache-Control": "no-store"})
+
 @app.get("/health")
 def health():
     return JSONResponse({"ok": True})

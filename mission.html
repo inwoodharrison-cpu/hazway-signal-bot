@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HAZWAY · Mission Control</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#000;--p:#0a0a0b;--l:#1c1c1f;--l2:#2a2a2e;--t:#ededee;--d:#8a8a90;--dd:#55555b;--gold:#e8b931;--g:#2ecc71;--r:#ff4d4d;
+      --ui:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--t);font:13px/1.45 var(--ui);height:100%}
+.top{display:flex;align-items:center;gap:22px;padding:12px 20px;border-bottom:1px solid var(--l)}
+.brand{font:600 13px var(--ui);letter-spacing:.32em}.brand b{color:var(--gold);font-weight:600}
+.ro{display:flex;gap:22px;flex-wrap:wrap;font:500 11px var(--mono);color:var(--d);letter-spacing:.04em}
+.ro span b{color:var(--t);font-weight:500;margin-left:6px}
+.sp{flex:1}.clock{font:500 11px var(--mono);color:var(--d)}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--dd);vertical-align:middle}
+.dot.ok{background:var(--g)}.dot.running{background:var(--gold)}.dot.failed{background:var(--r)}
+.grid{display:grid;grid-template-columns:1fr 360px;grid-template-rows:1fr;height:calc(100% - 46px)}
+.main{border-right:1px solid var(--l);display:flex;flex-direction:column;min-height:0}
+.lab{font:600 10px var(--ui);letter-spacing:.16em;color:var(--dd);text-transform:uppercase}
+.price{display:flex;align-items:baseline;gap:16px;padding:18px 20px 6px}
+.px{font:500 40px/1 var(--mono);letter-spacing:-.02em}.chg{font:500 13px var(--mono)}
+.tf{margin-left:auto;display:flex;border:1px solid var(--l2);border-radius:4px;overflow:hidden}
+.tf button{background:none;border:0;color:var(--d);font:500 11px var(--mono);padding:5px 10px;cursor:pointer}
+.tf button.on{background:var(--t);color:#000}
+#chart{flex:1;min-height:340px;margin:0 8px}
+.strip{display:grid;grid-template-columns:repeat(6,1fr);border-top:1px solid var(--l)}
+.cell{padding:12px 16px;border-right:1px solid var(--l)}.cell:last-child{border-right:0}
+.cell .v{font:500 15px var(--mono);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side{display:flex;flex-direction:column;min-height:0}
+.sec{padding:14px 18px 8px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--l)}
+.agents{overflow:auto;flex:1}
+.ag{display:grid;grid-template-columns:10px 112px 1fr 44px;gap:10px;align-items:baseline;padding:9px 18px;border-bottom:1px solid #111113}
+.ag .n{font:600 11px var(--ui);letter-spacing:.06em}.ag .w{font:400 11.5px var(--ui);color:var(--d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ag .a{font:500 10px var(--mono);color:var(--dd);text-align:right}
+.ag.flash{background:#141414;transition:background .2s}
+.calls{border-top:1px solid var(--l);max-height:38%;overflow:auto}
+.call{margin:10px 18px;border:1px solid var(--l2);border-radius:6px;padding:12px}
+.call .h{display:flex;justify-content:space-between;font:600 12px var(--ui);letter-spacing:.04em}
+.call .lv{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px;font:500 12px var(--mono)}
+.call .lv div span{display:block;font:600 9px var(--ui);color:var(--dd);letter-spacing:.12em;margin-bottom:2px}
+.checks{display:flex;gap:12px;margin-top:10px;font:500 10.5px var(--ui);color:var(--d)}.checks b{color:var(--g);font-weight:600}
+.empty{color:var(--dd);padding:18px;font-size:12px}
+.buy{color:var(--g)}.sell{color:var(--r)}
+.note{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);font:500 11px var(--ui);color:var(--d);border:1px solid var(--l2);background:#000;padding:6px 12px;border-radius:20px}
+.note a{color:var(--gold);text-decoration:none}
+@media(max-width:900px){.grid{display:block;height:auto}.main{border-right:0}.strip{grid-template-columns:repeat(3,1fr)}
+  .strip .cell:nth-child(3){border-right:0}.strip .cell:nth-child(-n+3){border-bottom:1px solid var(--l)}
+  .px{font-size:32px}#chart{height:360px;flex:none}.ro{display:none}.calls{max-height:none}.note{position:static;transform:none;display:block;margin:16px;text-align:center}}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="brand">HAZ<b>WAY</b> &nbsp;MISSION CONTROL</div>
+  <div class="ro"><span>SESSION<b id="rSes">—</b></span><span>BIAS<b id="rBias">—</b></span><span>ARMED<b id="rArm">—</b></span><span>FEED<b id="rFeed">—</b></span></div>
+  <div class="sp"></div><div class="clock"><span class="dot ok" id="liveDot"></span> <span id="clk"></span></div>
+</div>
+<div class="grid">
+  <div class="main">
+    <div class="price"><div><div class="lab">XAUUSD · SPOT</div><div class="px" id="px">—</div></div><div class="chg" id="chg"></div>
+      <div class="tf"><button data-tf="1">1M</button><button class="on" data-tf="5">5M</button><button data-tf="15">15M</button><button data-tf="60">1H</button></div></div>
+    <div id="chart"></div>
+    <div class="strip">
+      <div class="cell"><div class="lab">News</div><div class="v" id="sNews">—</div></div>
+      <div class="cell"><div class="lab">Dollar / yields</div><div class="v" id="sMacro">—</div></div>
+      <div class="cell"><div class="lab">Support</div><div class="v" id="sSup">—</div></div>
+      <div class="cell"><div class="lab">Resistance</div><div class="v" id="sRes">—</div></div>
+      <div class="cell"><div class="lab">Risk gate</div><div class="v" id="sRisk">—</div></div>
+      <div class="cell"><div class="lab">Next red folder</div><div class="v" id="sRed">—</div></div>
+    </div>
+  </div>
+  <div class="side">
+    <div class="sec"><span class="lab">Crew telemetry</span><span class="lab" id="crewN"></span></div>
+    <div class="agents" id="agents"></div>
+    <div class="sec" style="border-top:1px solid var(--l)"><span class="lab">Calls</span><span class="lab" id="callsN"></span></div>
+    <div class="calls" id="calls"></div>
+  </div>
+</div>
+<div class="note">Preview · <a href="/">back to the current dashboard</a></div>
+<script src="/static/lwc.js"></script>
+<script>
+const NICK={listener:"SCANNER",risk:"RISK GUARD",analyst:"SCORER",researcher:"BACKTESTER",vault:"VALIDATOR",news:"NEWS WATCH",macro:"INVERSE WATCH",
+  atlas:"LEVEL MAPPER",etf:"ETF FLOWS",tide:"FUND TRACKER",copy:"COPY SCOUT",manager:"TRADE MANAGER",archive:"TRADE TRACKER",notifier:"TELEGRAM",coach:"WEEKLY REPORT"};
+const ORDER=Object.keys(NICK),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const ago=t=>{if(!t)return"—";const s=(Date.now()-new Date(t))/1000;return s<60?Math.round(s)+"s":s<3600?Math.round(s/60)+"m":Math.round(s/3600)+"h"};
+let tf=5,last={},prev=null;
+const ch=LightweightCharts.createChart(document.getElementById("chart"),{layout:{background:{color:"#000"},textColor:"#8a8a90",fontFamily:"JetBrains Mono"},
+  grid:{vertLines:{color:"#0f0f11"},horzLines:{color:"#0f0f11"}},rightPriceScale:{borderColor:"#1c1c1f"},
+  timeScale:{borderColor:"#1c1c1f",timeVisible:true,secondsVisible:false},crosshair:{mode:0},autoSize:true});
+const cs=ch.addCandlestickSeries({upColor:"#ededee",downColor:"#3a3a3f",borderVisible:false,wickUpColor:"#8a8a90",wickDownColor:"#55555b"});
+let lines=[];
+async function loadChart(){try{const d=await (await fetch("/api/chart?tf="+tf)).json();if(!d.ok)return;
+  cs.setData(d.candles);cs.setMarkers((d.markers||[]).map(m=>({...m,color:m.color==="#ffd166"?"#e8b931":m.color})));
+  lines.forEach(l=>cs.removePriceLine(l));lines=[];
+  (d.levels||[]).forEach(l=>lines.push(cs.createPriceLine({price:l.price,color:"#2a2a2e",lineWidth:1,lineStyle:2,axisLabelVisible:false,title:l.name})));
+  const lc=d.last_call;if(lc){const L=(p,t,c)=>lines.push(cs.createPriceLine({price:p,color:c,lineWidth:1,lineStyle:0,axisLabelVisible:true,title:t}));
+    L(lc.entry,"ENTRY","#e8b931");L(lc.sl,"SL","#ff4d4d");L(lc.tp1,"TP1","#2ecc71");L(lc.tp2,"TP2","#2ecc71")}
+  const p=d.candles[d.candles.length-1].close,o=d.candles[Math.max(0,d.candles.length-288)].open;
+  px.textContent=p.toFixed(2);const c=p-o;chg.innerHTML=`<span class="${c>=0?"buy":"sell"}">${c>=0?"+":""}${c.toFixed(2)} (${(c/o*100).toFixed(2)}%)</span>`;
+  rFeed.textContent=(d.feed||"").split(" (")[0]}catch(e){}}
+document.querySelectorAll(".tf button").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tf button").forEach(x=>x.classList.toggle("on",x===b));tf=+b.dataset.tf;loadChart().then(()=>ch.timeScale().fitContent())});
+async function poll(){try{const s=await (await fetch("/api/state")).json();liveDot.className="dot ok";
+  const lb=s.leaderboard||{},nw=s.news||{},it=s.intel||{},at=it.atlas||{},mc=it.macro||{};
+  rSes.textContent=lb.session||"—";const arm=(lb.by_session||{})[lb.session]||[];rArm.textContent=arm.length+" strateg"+(arm.length==1?"y":"ies");
+  const sc=(nw.bias==="BULLISH"?1:nw.bias==="BEARISH"?-1:0)+(mc.bias==="BULLISH"?1:mc.bias==="BEARISH"?-1:0)+((it.etf||{}).bias==="BULLISH"?1:(it.etf||{}).bias==="BEARISH"?-1:0);
+  rBias.innerHTML=`<span class="${sc>0?"buy":sc<0?"sell":""}">${sc>0?"+":""}${sc}</span>`;
+  const col=b=>b==="BULLISH"?"buy":b==="BEARISH"?"sell":"";
+  sNews.innerHTML=`<span class="${col(nw.bias)}">${esc(nw.bias||"—")}</span>`;sMacro.innerHTML=`<span class="${col(mc.bias)}">${esc(mc.bias||"—")}</span>`;
+  sSup.textContent=at.support?at.support.price.toFixed(2):"—";sRes.textContent=at.resistance?at.resistance.price.toFixed(2):"—";
+  const rg=(s.agents.risk||{});sRisk.innerHTML=rg.status==="failed"?'<span class="sell">BLOCKED</span>':rg.status==="idle"?"CLOSED":'<span class="buy">CLEAR</span>';
+  sRed.textContent=nw.next_high?`${nw.next_high.title.slice(0,14)} ${nw.mins_to_next}m`:"none soon";
+  const ids=ORDER.filter(k=>s.agents[k]);crewN.textContent=ids.filter(k=>s.agents[k].status!=="off").length+"/"+ids.length+" ONLINE";
+  agents.innerHTML=ids.map(k=>{const a=s.agents[k];const fl=last[k]&&last[k]!==a.note;last[k]=a.note;
+    return `<div class="ag${fl?" flash":""}"><span class="dot ${esc(a.status)}"></span><span class="n">${NICK[k]}</span><span class="w" title="${esc(a.note)}">${esc(a.note)}</span><span class="a">${ago(a.last)}</span></div>`}).join("");
+  const sg=(s.signals||[]).slice(0,6);callsN.textContent=sg.length?sg.length+" RECENT":"";
+  calls.innerHTML=sg.length?sg.map(c=>`<div class="call"><div class="h"><span class="${c.side==="BUY"?"buy":"sell"}">${c.side} XAUUSD</span><span style="color:var(--d)">${esc(c.status||"OPEN")}</span></div>
+    <div style="color:var(--d);font-size:11px;margin-top:3px">${esc((c.setup||"").replace("SNIPER · ",""))}</div>
+    <div class="lv"><div><span>ENTRY</span>${c.entry}</div><div><span>STOP</span>${c.sl}</div><div><span>TP1</span>${c.tp1}</div><div><span>TP2</span>${c.tp2}</div></div>
+    <div class="checks"><span><b>✓</b> Risk</span><span><b>✓</b> Score ${c.score||"—"}/10</span><span><b>✓</b> Posted</span></div></div>`).join("")
+    :`<div class="empty">No calls yet. The crew posts here the moment a setup passes every check.</div>`;
+ }catch(e){liveDot.className="dot failed"}}
+setInterval(()=>clk.textContent=new Date().toLocaleTimeString("en-GB",{timeZone:"Europe/London"})+" LDN",1000);
+loadChart();poll();setInterval(poll,3000);setInterval(loadChart,20000);
+</script>
+</body>
+</html>
