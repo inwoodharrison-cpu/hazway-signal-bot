@@ -159,7 +159,29 @@ def entry_zone(sig):
     e, w = float(sig["entry"]), abs(float(sig["entry"]) - float(sig["sl"])) * ZONE_PCT
     return (e - w, e) if sig["side"] == "BUY" else (e, e + w)
 
-async def tg_send(chat, text, reply_to=None):
+TG_HEALTH = {"down_since": None, "last_ok": None, "fails": 0}
+OUTBOX = deque(maxlen=50)   # messages Telegram couldn't take during an outage; the Doctor sends them when it's back
+
+async def tg_send(chat, text, reply_to=None, _queue=True):
+    """Send with retries: a network blip is retried for about 2 minutes; if Telegram is still unreachable
+    the message is queued and the Doctor delivers it (marked as delayed) once the connection is back."""
+    waits = (2, 5, 10, 20, 30, 45)
+    for i, w in enumerate(waits + (None,)):
+        try:
+            mid = await _tg_send_once(chat, text, reply_to)
+            TG_HEALTH.update(down_since=None, last_ok=now(), fails=0)
+            return mid
+        except (httpx.TransportError, httpx.TimeoutException) as e:
+            TG_HEALTH["fails"] += 1
+            TG_HEALTH["down_since"] = TG_HEALTH["down_since"] or now()
+            if w is None:
+                if _queue:
+                    OUTBOX.append({"t": now(), "chat": chat, "text": text, "reply_to": reply_to})
+                    mark("notifier", "failed", f"Telegram unreachable ({type(e).__name__}): message queued, the Doctor will send it when it's back")
+                raise
+            await asyncio.sleep(w)
+
+async def _tg_send_once(chat, text, reply_to=None):
     global TG_GROUP
     body = {"chat_id": chat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
     if reply_to:
@@ -401,6 +423,35 @@ async def doctor_loop():
                             await asyncio.sleep(5); os._exit(1)   # Railway brings the service straight back up
                         _spawn(name); AGENTS[ag]["last"] = now()
                         fixed(f"{AGENTS[ag]['name'].split(' ·')[0].title()} went quiet for {mins}+ min, restarted it")
+            # 2b. Telegram: test the connection, restart the listener if it errored, send anything that was queued
+            if TG_TOKEN:
+                try:
+                    async with httpx.AsyncClient(timeout=15) as c:
+                        ok = (await c.get(f"{TG_API}/bot{TG_TOKEN}/getMe")).json().get("ok")
+                except Exception:
+                    ok = False
+                if ok:
+                    was_down = TG_HEALTH["down_since"]
+                    TG_HEALTH.update(down_since=None, last_ok=now(), fails=0)
+                    note = (AGENTS["notifier"].get("note") or "").lower()
+                    if AGENTS["notifier"]["status"] == "failed" and ("error" in note or "unreachable" in note):
+                        _spawn("telegram_loop"); AGENTS["notifier"]["status"] = "idle"
+                        fixed("Telegram connection dropped, reconnected it" + (f" (down since {was_down[11:16]} UTC)" if was_down else ""))
+                    sent = 0
+                    while OUTBOX:
+                        m = OUTBOX[0]; age = (t_now - dt.datetime.fromisoformat(m["t"])).total_seconds() / 60
+                        text = m["text"] if age < 3 else f"⏱ <i>Delayed {int(age)} min by a Telegram outage, check the price before acting.</i>\n\n" + m["text"]
+                        try:
+                            await tg_send(m["chat"], text, m["reply_to"], _queue=False); OUTBOX.popleft(); sent += 1
+                        except Exception:
+                            break
+                    if sent:
+                        fixed(f"sent {sent} message{'s' if sent > 1 else ''} that Telegram missed while it was down")
+                else:
+                    TG_HEALTH["down_since"] = TG_HEALTH["down_since"] or now()
+                    mins = (t_now - dt.datetime.fromisoformat(TG_HEALTH["down_since"])).total_seconds() / 60
+                    if mins >= 10:
+                        mark("notifier", "failed", f"Telegram DOWN for {int(mins)} min · {len(OUTBOX)} message(s) waiting · the Doctor keeps retrying", feed=False)
             # 3. live prices failing -> drop the stale cache so the next check refetches (Yahoo backup kicks in if needed)
             if open_ and agents.LAST.get("err"):
                 agents.LAST.update(c=None, at=0, err=None); fixed("price feed errored, cleared it and fetched fresh prices")
@@ -419,8 +470,8 @@ async def doctor_loop():
                     mark("doctor", "failed", "database damaged and no backup yet. Needs you")
             # 5. a failed agent with an error -> give it a fresh start (once an hour each)
             for k, a in AGENTS.items():
-                if a.get("status") == "failed" and "error" in (a.get("note") or "") and k not in ("doctor", "health"):
-                    loop = {"structure": "intel_loop", "liquidity": "intel_loop", "smc": "intel_loop", "macro": "intel_loop", "atlas": "intel_loop",
+                if a.get("status") == "failed" and "error" in (a.get("note") or "") and k not in ("doctor", "health", "notifier"):
+                    loop = {"notifier": "telegram_loop", "structure": "intel_loop", "liquidity": "intel_loop", "smc": "intel_loop", "macro": "intel_loop", "atlas": "intel_loop",
                             "tide": "intel_loop", "etf": "intel_loop", "researcher": "alpha_loop", "optimizer": "alpha_loop", "manager": "manager_loop",
                             "copy": "copy_loop", "news": "herald_loop", "listener": "run", "vault": "vault_loop"}.get(k)
                     key = (k, hour)
@@ -544,7 +595,7 @@ def state():
         try: x["raw_council"] = {k: v for k, v in (json.loads(x.get("raw") or "{}").get("council") or {}).items() if k != "votes"} or None
         except Exception: x["raw_council"] = None
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
+    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "telegram": {**TG_HEALTH, "queued": len(OUTBOX)}, "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
         "waiting": [{"side": w["sig"]["side"], "entry": w["sig"]["entry"], "strat": w["strat"], "until": w["until"]} for w in agents.WAITING.values()], "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()}, "market": dict(zip(("open", "note"), agents.market_status())), "server_time": now(), "copy_board": _settings_get("copy_board"),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
