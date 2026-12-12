@@ -757,7 +757,7 @@ def lab_api():
             "vault_meta": agents.VAULT.get("meta"), "lineup": {n: SG.tf_of(n) for n in SG.LINEUP}, "by_session": st.get("by_session") or {},
             "session": SG.session_of(time.time()), "sessions": list(SG.SESSIONS), "entry_mode": st.get("entry_mode") or {},
             "rules": {"risk_pct": [0.5, 1.0], "max_stop_pips": MAX_SL_PIPS, "max_stop_pips_1h": MAX_SL_PIPS * 2.5, "max_calls_day": st.get("max_per_day"),
-                      "min_score": st.get("min_score"), "entry_zone_pct": ZONE_PCT, "pause_after_stops": 3, "news_blackout_min": 15,
+                      "min_score": st.get("min_score"), "entry_zone_pct": ZONE_PCT, "pause_after_stops": 3, "pause_hours": 2, "news_before_min": 30, "news_after_min": 15,
                       "qualify": "8+ trades, profitable over 60 days, and still profitable over the last 20", "tp": "TP1 at 2R (half off, stop to entry), TP2 at 3R"},
             "market": dict(zip(("open", "note"), agents.market_status()))}
 
