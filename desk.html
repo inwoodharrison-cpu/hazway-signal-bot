@@ -126,14 +126,14 @@ body.mobile .pipe{display:flex;overflow-x:auto}body.mobile .pipe div{min-width:1
     <div><b id="hR">—</b><span>Paper account</span></div><div><b id="hCalls">—</b><span>Calls</span></div>
     <div><b id="hTested">—</b><span>Combos tested</span></div>
     <div class="keep"><div class="clock" id="clk">--:--:--</div></div><span class="dim mono" style="font-size:9px">UTC</span>
-    <span class="badge" id="hOn">CREW ONLINE</span><span class="modeb" id="modeB">📱 MOBILE</span>
+    <span class="badge" id="hOn">CREW ONLINE</span><span class="modeb" id="simB" style="border-color:#f6c343;color:#f6c343">▶ SIMULATE</span><span class="modeb" id="modeB">📱 MOBILE</span>
   </div>
 </div>
 <div class="strip"><span class="g">● <b id="sOn">—</b> AGENTS LIVE</span><span>SESSION <b id="sSes">—</b></span><span>BIAS <b id="sBias">—</b></span>
   <span>RISK GATE <b id="sGate">—</b></span><span>NEXT RED FOLDER <b id="sRed">—</b></span><span>ARMED <b id="sArm">—</b></span><span>FEED <b id="sFeed">—</b></span><span>HUMAN APPROVAL: SIGNALS ONLY · NO AUTO-TRADING</span></div>
 <div class="wire"><span class="tag">LIVE WIRE</span><div style="overflow:hidden;flex:1"><div class="run" id="wire"></div></div></div>
 <div class="tabs" id="tabs"></div>
-<div class="now2" id="nowPn"><div class="hl" id="nowHl"><i></i><span>Loading what the desk is doing…</span></div><div class="sub" id="nowSub"></div>
+<div class="now2" id="nowPn"><div id="simBan" style="display:none;background:#f6c343;color:#000;font:800 10px var(--ui);letter-spacing:.1em;padding:5px 10px;margin:-10px -12px 10px;text-align:center">SIMULATION · A PRETEND TRADE SO YOU CAN WATCH EVERY AGENT WORK · NOTHING IS SENT TO TELEGRAM OR RECORDED · <span id="simStep"></span></div><div class="hl" id="nowHl"><i></i><span>Loading what the desk is doing…</span></div><div class="sub" id="nowSub"></div>
 <div class="pipe" id="pipe"></div><div class="ag" id="agGrid"></div>
 <div class="lgd">WORKING = doing it this second · DONE = finished its last job · WAITING = nothing to do yet · PAUSED = market closed · PROBLEM = something broke · times are UK · tap a card for its full log</div></div>
 
@@ -397,7 +397,44 @@ async function macroScreen(){const box=document.getElementById("mkBox");if(!box)
     se.setData(m.candles);m.levels.forEach(l=>se.createPriceLine({price:l.price,color:l.side==="R"?"rgba(255,77,109,.7)":"rgba(34,227,155,.7)",lineWidth:1,lineStyle:2,title:l.name}));
     c.timeScale().fitContent();mkCharts.push(c)})}
 /* poll */
-async function poll(){try{const s=await (await fetch("/api/state")).json();const now=performance.now();
+
+/* ══════ SIMULATE: a pretend trade, every agent in turn (display only) ══════ */
+let SIM=null;
+simB.onclick=()=>{if(SIM){SIM=null;simB.textContent="▶ SIMULATE";simBan.style.display="none";poll();return}
+  const p=+(((series[5]||[]).at(-1)||{}).close||3740).toFixed(1);SIM={t0:Date.now(),p};simB.textContent="■ STOP SIM";simBan.style.display="block";poll()};
+function simScript(p){const e=p,sl=+(p-6).toFixed(1),t1=+(p+12).toFixed(1),t2=+(p+18).toFixed(1);return [
+ ["health","running","checking every agent, price feed and database"],["doctor","ok","checked everything, nothing to fix"],
+ ["news","running","reading Forex Factory + gold headlines"],["news","ok","NEUTRAL for gold · no red folder news for 3h"],
+ ["macro","running","checking dollar, yields, USD/JPY, USD/CHF"],["macro","ok","BULLISH for gold · dollar falling from resistance, yields easing"],
+ ["etf","ok","GLD + IAU: steady buying pressure"],["tide","ok","funds long but not crowded"],
+ ["atlas","ok",`levels mapped · support ${(p-8).toFixed(1)} · resistance ${(p+20).toFixed(1)}`],
+ ["regime","ok","TRENDING up · clean higher highs on 1h"],
+ ["structure","running","reading H4 / H1 / M15 / M5"],["structure","ok","BULLISH (3/4 aligned) · break of structure up on M15"],
+ ["liquidity","ok",`sell-side liquidity swept below ${(p-3).toFixed(1)} · buyers stepped in`],
+ ["smc","ok",`price in a bullish order block ${(p-2).toFixed(1)}–${(p+.5).toFixed(1)}`],
+ ["optimizer","ok","2,106 combos tested · best: Donchian 15m (35)"],["researcher","ok","New York session: 3 strategies armed"],["vault","ok","Donchian 15m passed the 1-year check"],
+ ["listener","running","scanning 5m + 15m for setups"],["listener","ok",`SETUP: BUY @ ${e} · Donchian breakout 15m`],
+ ["analyst","running","scoring the setup"],["analyst","ok","BUY scores 8/10 · trend, structure, macro and level all agree"],
+ ["risk","ok",`BUY passed risk checks · 60 pip stop · no news soon`],
+ ["copy","ok","1 proven trader also long gold · crew agrees"],
+ ["head","running","council voting: 9 agents for, 1 against"],["head","ok","TAKE · 82% support · 1% risk"],
+ ["notifier","running","writing the call"],["notifier","ok",`(SIM, not sent) 🟢 Buying gold @ ${e} · SL ${sl} · TP1 ${t1} · TP2 ${t2}`],
+ ["manager","running","watching the trade"],["manager","ok",`price ${(p+6).toFixed(1)} · +60 pips, on track`],
+ ["manager","ok",`TP1 hit ✅ +120 pips · stop moved to entry, free trade`],["notifier","ok","(SIM, not sent) TP1 hit ✅ move your stop to entry"],
+ ["manager","ok","TP2 hit 🎯 +180 pips"],["archive","ok","BUY closed TP2 · +2.5R · logged to journal"],["coach","ok","added to this week's report"],
+ ["head","ok","trade done · back to scanning"]]}
+function simApply(s){if(!SIM)return s;const sc=simScript(SIM.p),step=Math.min(sc.length,Math.floor((Date.now()-SIM.t0)/2000)+1);
+  s=JSON.parse(JSON.stringify(s));s.market={open:true,note:""};const base=Date.now()-step*2000;s.events=[];
+  for(const k of Object.keys(s.agents))if(A[k]){s.agents[k].status="idle";s.agents[k].note=s.agents[k].note.replace(/market closed.*$/,"waiting for its turn")}
+  sc.slice(0,step).forEach(([k,st,n],i)=>{const t=new Date(base+i*2000).toISOString();Object.assign(s.agents[k]||(s.agents[k]={name:k}),{status:i===step-1&&st==="ok"&&step<sc.length?"running":st,note:n,last:t});
+    s.events.unshift({t,agent:k,status:st,note:n});(s.agent_log[k]=s.agent_log[k]||[]).unshift({t,status:st,note:n,n:1})});
+  const e=SIM.p,ph=step>=34?"TP2":step>=30?"TP1":step>=27?"OPEN":null;
+  if(ph&&ph!=="TP2")s.signals=[{side:"BUY",entry:e,sl:ph==="TP1"?e:+(e-6).toFixed(1),tp1:+(e+12).toFixed(1),tp2:+(e+18).toFixed(1),status:ph,time:new Date(base).toISOString()},...(s.signals||[])];
+  if(step>=19&&step<25)s.waiting=[{side:"BUY",entry:e,strat:"Donchian breakout 15m"}];
+  simStep.textContent=step>=sc.length?"FINISHED · PRESS STOP SIM":`STEP ${step}/${sc.length}`;
+  if(step>=sc.length+3){SIM=null;simB.textContent="▶ SIMULATE";simBan.style.display="none"}
+  return s}
+async function poll(){try{const s=simApply(await (await fetch("/api/state")).json());const now=performance.now();
   for(const [k,a] of Object.entries(s.agents)){if(prevNote[k]!==undefined&&prevNote[k]!==a.note)flare[k]=now+6000;prevNote[k]=a.note}
   S=s;const on=Object.values(s.agents).filter(a=>a.status!=="off").length;sOn.textContent=on;hOn.textContent=on+"/"+Object.keys(s.agents).length+" ONLINE";
   const lb=s.leaderboard||{},it=s.intel||{},nw=s.news||{},r=s.record||{};sSes.textContent=lb.session||"—";
@@ -448,7 +485,7 @@ document.addEventListener("click",e=>{const t=e.target.closest(".ag .c,.pipe div
 setInterval(renderNow,1000);
 setInterval(()=>clk.textContent=new Date().toLocaleTimeString("en-GB",{timeZone:"UTC"}),1000);
 setMode(_m||(innerWidth<900?"mobile":"desktop"),false);
-loadSeries();poll();setInterval(poll,3000);setInterval(loadSeries,30000);
+loadSeries();poll();setInterval(poll,2000);setInterval(loadSeries,30000);
 </script>
 </body>
 </html>
