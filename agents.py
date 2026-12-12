@@ -110,6 +110,14 @@ def quant_score(sig, c, daily_above_200):
     mb = (INTEL.get("macro") or {}).get("bias", "NEUTRAL")
     if mb != "NEUTRAL":   # MACRO: inverse markets (dollar, yields, USD/JPY, USD/CHF)
         parts["Macro"] = 1 if (mb == "BULLISH") == (sig["side"] == "BUY") else -1
+    import smc as SM
+    if "entry" in sig and "sl" in sig:
+        v = SM.structure_score(sig, INTEL.get("structure"))
+        if v: parts["Structure"] = v
+        v = SM.liquidity_score(sig, INTEL.get("liquidity"))
+        if v: parts["Liquidity"] = v
+        v, _ = SM.smc_score(sig, INTEL.get("smc"))
+        if v: parts["SMC zone"] = v
     eb = (INTEL.get("etf") or {}).get("bias", "NEUTRAL")
     if eb != "NEUTRAL":   # ETF flows: big gold ETFs being bought or sold
         parts["ETF flows"] = 1 if (eb == "BULLISH") == (sig["side"] == "BUY") else -1
@@ -236,7 +244,9 @@ def test_variant(name, c, cut, c1=None, cut1=None):
         if st_["trades"] >= 8 and st_["total_R"] > runs[best][1]["total_R"] and (st_["qualified"] or not runs[best][1]["qualified"]):
             best = mode
     rs, out = runs[best]
-    return {"strategy": name, **out, "entry": best, "entry_label": SG.ENTRY_LABEL[best],
+    import smc as SM
+    mc = SM.monte_carlo([r for r, _ in rs]) or {}
+    return {"strategy": name, **out, "mc_dd95_R": mc.get("dd95_R"), "mc_streak95": mc.get("streak95"), "entry": best, "entry_label": SG.ENTRY_LABEL[best],
             "market_R": runs["market"][1]["total_R"],
             "fib_R": {SG.ENTRY_LABEL[m].replace(" entry", ""): runs[m][1]["total_R"] for m in SG.ENTRIES if m != "market"},
             "tested": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "sessions": _by_session(rs)}
@@ -415,7 +425,7 @@ async def intel_loop(S):
     while True:
         open_, why = market_status(); every = 300
         if not open_:   # gold closed: inverse markets, levels, ETF flows and positioning wait for the open
-            for k in ("macro", "atlas", "etf", "tide"):
+            for k in ("macro", "atlas", "etf", "tide", "structure", "liquidity", "smc"):
                 S.mark(k, "idle", why + " · last reading kept", feed=False)
             await asyncio.sleep(300); continue
         for key, fn, agent, gap in (("macro", intel.macro_scan, "macro", every), ("tide", intel.tide_scan, "tide", 6 * 3600),
@@ -430,6 +440,22 @@ async def intel_loop(S):
                     S.mark(agent, "ok", f"{r['crowd']} · {r['why']} (report {r['report_date']})", feed=False)
             except Exception as e:
                 S.mark(agent, "failed", f"{key} scan error: {str(e)[:100]}")
+        if time.time() - last.get("pa", 0) >= 300:
+            try:
+                import smc as SM
+                c = LAST.get("c") or to_candles(await asyncio.to_thread(_yf, "1mo", "5m"))
+                if S.TD_KEY and len(c) < 2000:
+                    try: c = await S.fetch_candles("5min", 5000)
+                    except Exception: pass
+                stc = await asyncio.to_thread(SM.structure, c); INTEL["structure"] = stc
+                lq = await asyncio.to_thread(SM.liquidity, c); INTEL["liquidity"] = lq
+                sm = await asyncio.to_thread(SM.smc, c); INTEL["smc"] = sm
+                last["pa"] = time.time()
+                S.mark("structure", "ok", f"{stc['bias']} ({stc['aligned']}/4 aligned) · {stc['why']}", feed=False)
+                S.mark("liquidity", "ok", lq["why"], feed=bool(lq["sweeps"]))
+                S.mark("smc", "ok", sm["why"], feed=bool(sm["inside"]))
+            except Exception as e:
+                S.mark("structure", "failed", f"structure error: {str(e)[:100]}")
         if time.time() - last["atlas"] >= every:
             try:
                 c = LAST.get("c") or to_candles(await asyncio.to_thread(_yf, "5d", "5m"))
@@ -681,6 +707,18 @@ def build_why(name, sig, parts, st):
         (out["for"] if parts["ETF flows"] > 0 else out["against"]).append(f"gold ETFs are {'being bought' if ef.get('bias') == 'BULLISH' else 'being sold'}")
     if parts.get("Positioning"): out["against"].append(f"funds are {tdd.get('crowd', '').lower()}")
     if parts.get("Session") == 2: out["for"].append("best session for this setup")
+    import smc as SM
+    stc = INTEL.get("structure") or {}; lq = INTEL.get("liquidity") or {}
+    if parts.get("Structure"):
+        (out["for"] if parts["Structure"] > 0 else out["against"]).append(
+            f"H4 & H1 structure {'agree' if parts['Structure'] > 0 else 'disagree'} ({stc.get('why', '')[:60]})")
+    if parts.get("Liquidity"):
+        (out["for"] if parts["Liquidity"] > 0 else out["against"]).append(lq.get("why", "")[:90])
+    if parts.get("SMC zone"):
+        _, w = SM.smc_score(sig, INTEL.get("smc"))
+        if w: (out["for"] if parts["SMC zone"] > 0 else out["against"]).append(w)
+    if row and row.get("mc_dd95_R") is not None:
+        out["mc"] = f"Monte Carlo: worst likely drawdown {row['mc_dd95_R']}R, up to {row['mc_streak95']} losses in a row"
     if parts.get("Stop size") == 2: out["for"].append("stop size in the sweet spot (30-70 pips)")
     if at.get("support") and buy: out["level"] = f"support {at['support']['name']} {at['support']['price']}"
     if at.get("resistance") and not buy: out["level"] = f"resistance {at['resistance']['name']} {at['resistance']['price']}"

@@ -172,6 +172,9 @@ body{background:#04050a}
 const A={ // desk zones, colours and roles
   listener:["SCANNER","#22d3ee","Finds setups every minute","STRATEGY"], researcher:["BACKTESTER","#e8b931","Tests 48 setups × 7 entries nonstop","STRATEGY"],
   vault:["VALIDATOR","#d6b56d","Checks picks over the last year","STRATEGY"], copy:["COPY SCOUT","#f472b6","Follows proven traders","INTELLIGENCE"],
+  structure:["STRUCTURE","#38bdf8","H4 · H1 · M15 · M5 structure","INTELLIGENCE"],
+  liquidity:["LIQUIDITY","#f59e0b","Equal highs/lows, session levels, sweeps","INTELLIGENCE"],
+  smc:["SMC","#e879f9","Order blocks + fair value gaps","INTELLIGENCE"],
   news:["NEWS WATCH","#fb7185","Forex Factory + headlines","INTELLIGENCE"], macro:["INVERSE WATCH","#60a5fa","Dollar, yields, JPY, CHF","INTELLIGENCE"],
   atlas:["LEVEL MAPPER","#a78bfa","Support, resistance, trend","INTELLIGENCE"], etf:["ETF FLOWS","#fdba74","GLD + IAU buying/selling","INTELLIGENCE"],
   tide:["FUND TRACKER","#2dd4bf","Big funds' positioning (CFTC)","INTELLIGENCE"], risk:["RISK GUARD","#facc15","Blocks bad trades","DECISION"],
@@ -220,7 +223,16 @@ function metric(k,s){const a=s.agents[k]||{},n=a.note||"",lb=s.leaderboard||{},i
     case"copy":return[`${(s.copy_board||[]).filter(b=>b.proven).length}/${(s.copy_board||[]).length}`,"PROVEN TRADERS"];
     case"archive":{const r=s.record||{};return[r.closed?`${r.total_R>0?"+":""}${r.total_R}R`:"0","CLOSED R"]}
     case"notifier":return[a.status==="off"?"OFF":"LINK","TELEGRAM"];case"manager":return[`${(s.record||{}).open||0}`,"OPEN CALLS"];
-    case"coach":return["SUN","18:00 UK"]}return["—",""]}
+    case"structure":{const t=(it.structure||{}).tfs||{};return `<h5>Market structure · 4 timeframes</h5><div class="big2" style="margin-bottom:10px">${esc((it.structure||{}).bias||"—")}</div>`+
+    T(["TF","TREND","LAST EVENT","SWING HIGH","SWING LOW"],Object.entries(t).map(([k,v])=>[k,`<span class="${v.trend==="UP"?"buy":v.trend==="DOWN"?"sell":""}">${v.trend}</span>`,esc(v.event),v.swing_high??"—",v.swing_low??"—"]))}
+  case"liquidity":{const l=it.liquidity||{};return `<div class="two"><div><h5>Liquidity pools</h5>`+T(["LEVEL","PRICE","SIDE"],(l.levels||[]).slice().reverse().map(x=>[esc(x.name),x.price,esc(x.side)]))+
+    `</div><div><h5>Sweeps · last hour</h5>`+T(["LEVEL","PRICE","READ"],(l.sweeps||[]).map(x=>[esc(x.level),x.price,esc(x.dir)]))+`<div style="margin-top:12px;color:#8b919c">${esc(l.why||"")}</div></div></div>`}
+  case"smc":{const m=it.smc||{};return `<h5>Live order blocks & fair value gaps (unfilled)</h5><div style="margin-bottom:10px;color:#8b919c">${esc(m.why||"")}</div>`+
+    T(["ZONE","FROM","TO","DIRECTION"],(m.zones||[]).map(z=>[esc(z.type),z.bot,z.top,`<span class="${z.dir==="BULL"?"buy":"sell"}">${z.dir}</span>`]))}
+  case"coach":return["SUN","18:00 UK"];
+    case"structure":return[(it.structure||{}).bias||"—",`${(it.structure||{}).aligned||0}/4 ALIGNED`];
+    case"liquidity":return[(it.liquidity||{}).bias||"—","SWEEP BIAS"];
+    case"smc":return[`${((it.smc||{}).zones||[]).length}`,"LIVE ZONES"]}return["—",""]}
 function spark(k){let v=0,pts=[];for(let i=0;i<24;i++){v+=Math.sin(i*.7+k.length)*2+Math.sin(i*1.9+k.charCodeAt(0))*1.5;pts.push(v)}
   const mn=Math.min(...pts),mx=Math.max(...pts);return pts.map((p,i)=>`${i*100/23},${18-(p-mn)/(mx-mn||1)*16}`).join(" ")}
 function renderFloorOld(s){
@@ -246,7 +258,7 @@ function backSil(c){return `<svg class="back" viewBox="0 0 92 70"><defs><radialG
   <path d="M6 70 C8 50 24 42 46 42 C68 42 84 50 86 70Z" fill="#07080b"/><path d="M6 70 C8 50 24 42 46 42 C68 42 84 50 86 70Z" fill="url(#rim${c.slice(1)})" opacity=".5"/>
   <ellipse cx="46" cy="28" rx="15" ry="17" fill="#08090c"/><path d="M31 26 Q46 4 61 26" fill="none" stroke="${c}" stroke-opacity=".7" stroke-width="1.6"/>
   <path d="M30 30 Q29 22 33 16" stroke="${c}" stroke-opacity=".5" stroke-width="2" fill="none"/><path d="M62 30 Q63 22 59 16" stroke="${c}" stroke-opacity=".5" stroke-width="2" fill="none"/></svg>`}
-const ROWS=[["INTELLIGENCE",["news","macro","atlas","etf","tide","copy"],"back"],["STRATEGY  ·  DECISION",["researcher","vault","listener","risk","analyst"],"mid"],["EXECUTION",["notifier","manager","archive","coach"],"front"]];
+const ROWS=[["MARKET INTELLIGENCE",["news","macro","etf","tide","copy"],"back"],["PRICE ACTION",["structure","liquidity","smc","atlas"],"back"],["STRATEGY  ·  DECISION",["researcher","vault","listener","risk","analyst"],"mid"],["EXECUTION",["notifier","manager","archive","coach"],"front"]];
 function renderFloor(s){floor.innerHTML=ROWS.map(([cap,ids,cls])=>`<div class="zonecap">${cap}</div><div class="row ${cls}">${ids.filter(k=>s.agents[k]).map(k=>{
    const v=A[k],a=s.agents[k],[mv,ml]=metric(k,s);
    return `<div class="ws desk${hot[k]>Date.now()?" hot":""}" style="--c:${v[1]}" data-k="${k}">
@@ -290,8 +302,8 @@ function povBody(k,s){const lb=s.leaderboard||{},it=s.intel||{},nw=s.news||{},r=
   case"listener":return `<div class="two"><div><h5>Live chart · armed strategies</h5><div id="povChart"></div></div><div><h5>Calling this session (${esc(lb.session||"")})</h5>
     ${((lb.by_session||{})[lb.session]||[]).map(n=>`<div style="padding:6px 0;border-bottom:1px solid #12141a">▸ ${esc(n)}</div>`).join("")||"<div style='color:#4f5561'>nothing armed</div>"}
     <h5 style="margin-top:16px">Status</h5><div>${esc(a.note)}</div></div></div>`;
-  case"researcher":return `<h5>Live leaderboard · ${(lb.rows||[]).length}/${lb.total||48} tested · last 60 days</h5>`+T(["#","STRATEGY","ENTRY","TRADES","WIN","TOTAL R","LAST 20D","1Y"],
-    (lb.rows||[]).slice(0,14).map((x,i)=>[i+1,esc(x.strategy),esc((x.entry_label||"").replace(" entry","")),x.trades,x.win_rate==null?"—":(x.win_rate*100).toFixed(0)+"%",sg(x.total_R),x.last20_avg_R??"—",x.vault?"✓":"·"]));
+  case"researcher":return `<h5>Live leaderboard · ${(lb.rows||[]).length}/${lb.total||48} tested · last 60 days</h5>`+T(["#","STRATEGY","ENTRY","TRADES","WIN","TOTAL R","LAST 20D","MC WORST DD","MC STREAK","1Y"],
+    (lb.rows||[]).slice(0,14).map((x,i)=>[i+1,esc(x.strategy),esc((x.entry_label||"").replace(" entry","")),x.trades,x.win_rate==null?"—":(x.win_rate*100).toFixed(0)+"%",sg(x.total_R),x.last20_avg_R??"—",x.mc_dd95_R==null?"—":"-"+x.mc_dd95_R+"R",x.mc_streak95??"—",x.vault?"✓":"·"]));
   case"vault":return `<h5>Last-year check on the Backtester's picks</h5>`+T(["STRATEGY","60-DAY R","LAST YEAR"],(lb.rows||[]).slice(0,14).map(x=>[esc(x.strategy),sg(x.total_R),x.vault?'<span class="buy">PROVEN</span>':'<span class="sell">NOT PROVEN</span>']));
   case"news":return `<div class="two"><div><h5>Call for gold</h5><div class="big2">${esc(nw.bias||"—")}</div><div style="color:#8b919c">${esc(nw.why||"")}</div>
     <h5 style="margin-top:16px">Red folder & USD calendar</h5>`+T(["UK","EVENT","IMPACT","F / P"],(nw.upcoming||[]).slice(0,10).map(e=>[hm(e.time),esc(e.country+" "+e.title),esc(e.impact),esc((e.forecast||"—")+" / "+(e.previous||"—"))]))+
@@ -310,7 +322,7 @@ function povBody(k,s){const lb=s.leaderboard||{},it=s.intel||{},nw=s.news||{},r=
   case"risk":return `<h5>Gate right now</h5><div class="big2">${a.status==="failed"?"BLOCKED":a.status==="idle"?"STANDBY":"CLEAR"}</div><div style="color:#8b919c;margin:6px 0 16px">${esc(a.note)}</div>
     <h5>Rules being checked</h5>${["Stop ≤ 80 pips (200 on 1h)","Not 22:00–23:00 UK (thin hour)","Not 30 min before / 15 min after red-folder USD news","Max 10 calls a day","One open trade per strategy & side","2-hour pause after 3 stops in a row","Weekend: market closed"].map(x=>`<div style="padding:5px 0;border-bottom:1px solid #12141a">◻ ${x}</div>`).join("")}`;
   case"analyst":return `<div class="two"><div><h5>Score if a trade fired now</h5><div class="big2">${esc(metric("analyst",s)[0])}</div><div style="color:#8b919c">BUY · SELL out of 10 · minimum to post: 3</div></div>
-    <div><h5>What it weighs</h5>${[["1h trend",2],["Daily trend (200-day)",2],["Session",2],["Stop size",2],["Volatility",2],["News Watch","±1"],["Dollar & yields","±1"],["Key level","±1"],["ETF flows","±1"],["Fund positioning","−1"]].map(([n,w])=>`<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #12141a"><span>${n}</span><span style="font-family:var(--mono)">${w}</span></div>`).join("")}</div></div>`;
+    <div><h5>What it weighs</h5>${[["1h trend",2],["Daily trend (200-day)",2],["Session",2],["Stop size",2],["Volatility",2],["H4 + H1 structure","±1"],["Liquidity sweep","±1"],["Order block / FVG","±1"],["News Watch","±1"],["Dollar & yields","±1"],["Key level","±1"],["ETF flows","±1"],["Fund positioning","−1"]].map(([n,w])=>`<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #12141a"><span>${n}</span><span style="font-family:var(--mono)">${w}</span></div>`).join("")}</div></div>`;
   case"notifier":case"manager":case"archive":return `<h5>${k==="archive"?"Track record":"Calls"}</h5><div style="margin-bottom:10px">${r.calls||0} calls · ${r.open||0} open · ${r.closed||0} closed${r.closed?` · ${(r.win_rate*100).toFixed(0)}% winners · ${r.total_R}R`:""}</div>`+
     T(["TIME","SIDE","ENTRY","SL","TP1","STATUS","STRATEGY"],(s.signals||[]).slice(0,12).map(c=>[hm(c.received),`<span class="${c.side==="BUY"?"buy":"sell"}">${c.side}</span>`,c.entry,c.sl,c.tp1,esc(c.status||"OPEN"),esc((c.setup||"").replace("SNIPER · ",""))]));
   case"coach":return `<h5>Next report · Sunday 18:00 UK</h5><div style="white-space:pre-wrap;font-family:var(--mono);font-size:12px;border:1px solid #12141a;border-radius:6px;padding:12px">📊 WEEKLY RESULTS\n\nCalls: ${r.calls||0}\nClosed: ${r.closed||0}\nResult: ${r.total_R||0}R</div>`;

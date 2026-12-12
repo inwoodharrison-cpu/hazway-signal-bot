@@ -42,6 +42,9 @@ AGENTS = {
     "macro":    {"name": "INVERSE WATCH · DOLLAR, YIELDS, JPY, CHF", "status": "idle", "last": None, "note": "dollar, yields, USD/JPY, USD/CHF: momentum + key levels"},
     "atlas":    {"name": "LEVEL MAPPER · SUPPORT + RESISTANCE", "status": "idle", "last": None, "note": "maps day/week highs-lows, opens, round numbers, 4h + daily trend"},
     "etf":      {"name": "ETF FLOWS · GLD + IAU", "status": "idle", "last": None, "note": "GLD + IAU buying or selling pressure, hourly"},
+    "structure":{"name": "STRUCTURE · H4 / H1 / M15 / M5", "status": "idle", "last": None, "note": "market structure, BOS and CHoCH on four timeframes"},
+    "liquidity":{"name": "LIQUIDITY · POOLS + SWEEPS", "status": "idle", "last": None, "note": "equal highs/lows, session highs/lows, sweeps"},
+    "smc":      {"name": "SMC · ORDER BLOCKS + FVGs", "status": "idle", "last": None, "note": "unfilled fair value gaps and order blocks, M15 + H1"},
     "tide":     {"name": "FUND TRACKER · CFTC POSITIONING", "status": "idle", "last": None, "note": "reads the weekly CFTC report on big funds in gold"},
     "vault":    {"name": "VALIDATOR · 1-YEAR CHECK", "status": "idle", "last": None, "note": "checks setups over the last year"},
     "coach":    {"name": "WEEKLY REPORT · SUNDAY RESULTS", "status": "idle", "last": None, "note": "posts results every Sunday 18:00 UK"},
@@ -185,6 +188,11 @@ def group_msg(sig, ai):
         lines += ["", "✅ <b>Why we're taking it:</b>"] + [f"• {x}" for x in (w.get("for") or [])[:4]]
         if w.get("level"): lines.append(f"• nearest {w['level']}")
         if w.get("stats"): lines.append(f"• {w['stats']}")
+    if w.get("mc"): lines.append(f"• {w['mc']}")
+    dist = abs(float(sig["entry"]) - float(sig["sl"]))
+    if dist > 0:   # position size for 1% risk (1 lot = 100 oz)
+        lot = lambda bal: max(0.01, round(bal * 0.01 / (dist * 100), 2))
+        lines += ["", f"📐 <b>Size for 1% risk:</b> $1k → {lot(1000)} lots · $5k → {lot(5000)} · $10k → {lot(10000)} · $25k → {lot(25000)}"]
     if w.get("against"):
         lines += ["", "⚠️ <b>Watch out:</b>"] + [f"• {x}" for x in w["against"][:2]]
     if GROUP_SHOW_AI and ai.get("score"):
@@ -545,7 +553,9 @@ async def chart(tf: int = 5):
                                    "color": col, "shape": "arrowUp" if x["side"] == "BUY" else "arrowDown", "text": txt})
         res["markers"] = sorted(res["markers"], key=lambda m: m["time"])
         live = next((x for x in called if x["status"] in ("OPEN", "TP1")), None)
-        res["levels"] = [l for l in ((agents.INTEL.get("atlas") or {}).get("levels") or [])
+        extra = [{"name": l["name"], "price": l["price"]} for l in ((agents.INTEL.get("liquidity") or {}).get("levels") or [])] + \
+                [{"name": z["type"] + (" top" if k == "top" else " bottom"), "price": z[k]} for z in ((agents.INTEL.get("smc") or {}).get("zones") or [])[:3] for k in ("top", "bot")]
+        res["levels"] = extra + [l for l in ((agents.INTEL.get("atlas") or {}).get("levels") or [])
                          if bars and min(x["low"] for x in bars[-200:]) - 30 < l["price"] < max(x["high"] for x in bars[-200:]) + 30]
         data = {"ok": True, "symbol": "XAUUSD", "tf": tf, "candles": bars, **res,
                 "strategy": ", ".join(calling) if calling else "nothing calling this session",
