@@ -99,6 +99,22 @@ body.desktop{min-width:1300px}
 .mk4 .mh{display:flex;justify-content:space-between;padding:6px 8px;font:700 9.5px var(--ui);letter-spacing:.1em;border-bottom:1px solid var(--l)}
 .mk4 .mc{height:170px}.mk4 .mf{padding:5px 8px;font:500 9.5px var(--mono);color:var(--d)}
 @media(max-width:700px){.mk4{grid-template-columns:1fr}}
+.now2{border-bottom:1px solid var(--l);padding:10px 12px}
+.now2 .hl{display:flex;align-items:center;gap:10px;font:700 14px Inter;line-height:1.35}
+.now2 .hl i{width:10px;height:10px;border-radius:50%;flex:none;box-shadow:0 0 10px currentColor;background:currentColor}
+.now2 .sub{font:500 10.5px var(--mono);color:var(--d);margin:4px 0 8px 20px}
+.pipe{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-bottom:8px}
+.pipe div{border:1px solid var(--l);border-radius:4px;padding:6px 7px;min-width:0;position:relative}
+.pipe div b{font:800 9px var(--ui);letter-spacing:.1em;display:block}.pipe div small{display:block;font:500 9.5px var(--mono);color:var(--d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pipe div.go{border-color:#22e39b;background:rgba(34,227,155,.07)}.pipe div.bad{border-color:#ff4d6d;background:rgba(255,77,109,.07)}
+.ag{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:4px;max-height:300px;overflow:auto}
+.ag div.c{border:1px solid var(--l);border-left:3px solid;border-radius:4px;padding:6px 8px;cursor:pointer;min-width:0}
+.ag .c .t{display:flex;justify-content:space-between;gap:6px;font:800 9.5px var(--ui);letter-spacing:.08em}
+.ag .c .bd{font:800 8px var(--ui);letter-spacing:.1em;padding:1px 5px;border-radius:2px;color:#000}
+.ag .c p{margin:4px 0 2px;font:500 11px Inter;line-height:1.3;color:#e8ecf6}
+.ag .c .w{font:500 9px var(--mono);color:var(--d)}
+.lgd{font:500 9px var(--mono);color:var(--d);margin:6px 0 0}
+body.mobile .pipe{display:flex;overflow-x:auto}body.mobile .pipe div{min-width:130px}body.mobile .ag{grid-template-columns:1fr;max-height:420px}
 </style>
 </head>
 <body>
@@ -117,6 +133,9 @@ body.desktop{min-width:1300px}
   <span>RISK GATE <b id="sGate">—</b></span><span>NEXT RED FOLDER <b id="sRed">—</b></span><span>ARMED <b id="sArm">—</b></span><span>FEED <b id="sFeed">—</b></span><span>HUMAN APPROVAL: SIGNALS ONLY · NO AUTO-TRADING</span></div>
 <div class="wire"><span class="tag">LIVE WIRE</span><div style="overflow:hidden;flex:1"><div class="run" id="wire"></div></div></div>
 <div class="tabs" id="tabs"></div>
+<div class="now2" id="nowPn"><div class="hl" id="nowHl"><i></i><span>Loading what the desk is doing…</span></div><div class="sub" id="nowSub"></div>
+<div class="pipe" id="pipe"></div><div class="ag" id="agGrid"></div>
+<div class="lgd">WORKING = doing it this second · DONE = finished its last job · WAITING = nothing to do yet · PAUSED = market closed · PROBLEM = something broke · times are UK · tap a card for its full log</div></div>
 
 <div class="pn"><div class="pt">THE REACTOR <span>EIGHTEEN AGENTS ORBIT ONE CORE · EVERY CALL PASSES THROUGH IT</span><span class="r" id="stage">—</span></div>
  <div class="react">
@@ -163,7 +182,7 @@ const A={head:["HEAD TRADER","#ffffff"],health:["HEALTH","#94a3b8"],regime:["REG
  copy:["COPY SCOUT","#ff6ad5"],notifier:["TELEGRAM","#22e39b"],manager:["TRADE MANAGER","#a6f04a"],archive:["TRADE TRACKER","#7fb8ff"],coach:["WEEKLY REPORT","#6ff0c0"]};
 const TABS=["head","regime","listener","risk","researcher","macro","structure","liquidity","notifier"];
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const hm=t=>new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",second:"2-digit",timeZone:"UTC"});
+const hm=t=>new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",second:"2-digit",timeZone:"Europe/London"});
 let S={},prevNote={},flare={},history=[],openK=null,candles=[],R_OF={TP2:2.5,BE:1,SL:-1};
 /* ── layout mode: desktop / mobile, remembered per device ── */
 function setMode(m,save){document.body.classList.remove("mobile","desktop");document.body.classList.add(m);modeB.textContent=m==="mobile"?"🖥 DESKTOP":"📱 MOBILE";
@@ -287,7 +306,7 @@ function renderDrawer(){if(!openK)return;drawer.classList.toggle("wide",openK===
       <div class="now"><b class="${m.bias==="BULLISH"?"up":m.bias==="BEARISH"?"dn":""}">${esc(m.bias||"—")} for gold</b> · ${esc(m.why||a.note||"")}</div><div class="mk4" id="mkBox"></div>`;macroScreen()}return}
   drawnK=openK;const a=S.agents[openK]||{},lg=(S.agent_log||{})[openK]||[];
   dBody.innerHTML=`<div style="display:flex;gap:10px;align-items:center"><span class="ic" style="width:26px;height:26px;border-radius:8px;background:${A[openK][1]};box-shadow:0 0 14px ${A[openK][1]}"></span><b style="font:800 14px Inter;color:${A[openK][1]}">${A[openK][0]}</b></div>
-   <div class="dim" style="margin-top:6px">${esc(((S.agents||{})[openK]||{}).name||"")}</div><div class="now">${esc(a.note||"waiting…")}</div>${lg.slice(0,18).map(l=>`<div class="lg"><div><span class="dim">${hm(l.t).slice(0,5)}</span><span>${esc(l.note)}${l.n>1?" ×"+l.n:""}</span></div></div>`).join("")}`}
+   <div class="dim" style="margin-top:6px">${esc(((S.agents||{})[openK]||{}).name||"")}</div><div class="now"><b style="color:${(STAT[stOf(a,S.market||{open:true})]||STAT.idle)[1]}">${(STAT[stOf(a,S.market||{open:true})]||STAT.idle)[0]} NOW</b> · ${esc(a.note||"waiting…")}<div class="dim" style="margin-top:3px">${a.last?"last update "+ago(a.last):"hasn't run yet"}</div></div><div class="dim" style="margin:8px 0 2px;font:700 9px var(--ui);letter-spacing:.1em">WHAT IT DID, NEWEST FIRST (UK TIME)</div>${lg.slice(0,18).map(l=>`<div class="lg"><div><span class="dim">${hm(l.t).slice(0,5)}</span><span><b style="color:${(STAT[l.status]||STAT.idle)[1]}">${(STAT[l.status]||STAT.idle)[0]}</b> ${esc(l.note)}${l.n>1?` <span class="dim">(×${l.n}, latest ${ago(l.t)})</span>`:""}</span></div></div>`).join("")||'<div class="dim">nothing logged since the last restart</div>'}`}
 
 /* ══════ REPLAY: the whole crew, candle by candle ══════ */
 let liveTF=5,RP=null;
@@ -393,6 +412,36 @@ async function poll(){try{const s=await (await fetch("/api/state")).json();const
   history.push(Object.fromEntries(Object.entries(s.agents).map(([k,a])=>[k,flare[k]>now?3:a.status==="failed"?4:a.status==="running"?2:a.status==="ok"?1:0])));if(history.length>120)history.shift();
   fA.textContent=`SESSION ${lb.session||"—"}`;fB.textContent=`STRATEGIES TESTED ${(lb.rows||[]).length}/${lb.total||"—"}`;fC.textContent=`TRACK RECORD ${(r.total_R||0)}R · ${r.closed||0} CLOSED`;
   renderTabs(s);renderWire(s);if(!RP){renderTrace(s);renderPnl(s)}renderCtl(s);renderBank();drawSp();renderDrawer();renderBook()}catch(e){}}
+
+/* ══════ RIGHT NOW: plain-English view of every agent ══════ */
+const ago=t=>{if(!t)return"not run yet";const s=Math.max(0,(Date.now()-new Date(t))/1000|0);return s<60?s+"s ago":s<3600?(s/60|0)+"m ago":s<86400?(s/3600|0)+"h "+((s%3600)/60|0)+"m ago":(s/86400|0)+"d ago"};
+const ukt=t=>t?new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"}):"";
+const STAT={running:["WORKING","#38d9ff"],ok:["DONE","#22e39b"],idle:["WAITING","#94a3b8"],failed:["PROBLEM","#ff4d6d"],off:["OFF","#555"],paused:["PAUSED","#ffb020"]};
+function stOf(a,mkt){const n=(a.note||"").toLowerCase();if(a.status==="failed")return"failed";if(a.status==="off")return"off";
+  if(n.includes("market closed")||n.includes("paused"))return"paused";if(a.status==="running")return"running";
+  if(!mkt.open&&a.status!=="running")return a.last?(a.status==="ok"?"ok":"paused"):"paused";return a.status||"idle"}
+function headline(s){const m=s.market||{},sig=(s.signals||[]).find(x=>!/TP2|SL|BE|CLOSED|SKIP/i.test(x.status||"")),w=s.waiting||[],nw=s.news||{},bad=Object.entries(s.agents||{}).filter(([k,a])=>a.status==="failed");
+  let c="#22e39b",t,sub=[];
+  if(!m.open){c="#ffb020";t="Gold market is closed, so the agents are resting. "+(m.note||"").replace("market closed · ","It ")+"."}
+  else if(sig){c=sig.side==="BUY"?"#22e39b":"#ff4d6d";t=`In a trade: ${sig.side==="BUY"?"buying":"selling"} gold from ${sig.entry}. Trade Manager is watching it (stop ${sig.sl}, TP1 ${sig.tp1}).`}
+  else if(w.length){c="#f6c343";t=`Found ${w.length} setup${w.length>1?"s":""} (${w.map(x=>x.side.toLowerCase()+" at "+x.entry).join(", ")}). The council wants more confirmation before calling it.`}
+  else{t="Scanning gold live for a setup. No trade right now: nothing has passed every check yet."}
+  if(bad.length){c="#ff4d6d";sub.push("⚠ "+bad.map(([k])=>(A[k]||[k])[0]).join(", ")+" hit a problem")}
+  if(m.open&&nw.next_high)sub.push(`Next big news: ${nw.next_high.title} in ${nw.mins_to_next} min`);
+  const sc=(s.agents.analyst||{}).note||"",q=sc.match(/BUY now would score (\d+)\/10, a SELL (\d+)/);if(q&&m.open)sub.push(`If a setup appeared now: buy scores ${q[1]}/10, sell ${q[2]}/10 (needs 6+)`);
+  const lb=s.leaderboard||{};if(lb.session)sub.push(`${lb.session} session · ${((lb.by_session||{})[lb.session]||[]).length} strategies armed`);
+  nowHl.style.color=c;nowHl.innerHTML=`<i></i><span style="color:#fff">${esc(t)}</span>`;nowSub.textContent=sub.join("  ·  ")}
+const PIPE=[["listener","1 · SCANNER","looks for setups"],["analyst","2 · SCORER","rates it 0–10"],["risk","3 · RISK GUARD","blocks bad trades"],["regime","4 · COUNCIL","agents vote"],["head","5 · HEAD TRADER","take / wait / skip"],["notifier","6 · TELEGRAM","posts the call"],["manager","7 · TRADE MANAGER","looks after it"]];
+function renderNow(){const s=S;if(!s.agents)return;const m=s.market||{open:true};headline(s);
+  pipe.innerHTML=PIPE.map(([k,l,d])=>{const a=s.agents[k]||{},st=stOf(a,m),fresh=a.last&&(Date.now()-new Date(a.last))<120000;
+    return `<div class="${st==="failed"?"bad":fresh&&st!=="paused"?"go":""}" data-k="${k}" style="cursor:pointer"><b style="color:${A[k][1]}">${l}</b><small>${esc(d)}</small><small style="color:#e8ecf6" title="${esc(a.note)}">${esc(a.note||"—")}</small><small>${a.last?ukt(a.last)+" · "+ago(a.last):"not run yet"}</small></div>`}).join("");
+  const ks=Object.keys(s.agents).filter(k=>A[k]).sort((x,y)=>{const o=a=>({failed:0,running:1})[stOf(s.agents[a],m)]??2;return o(x)-o(y)||(new Date(s.agents[y].last||0)-new Date(s.agents[x].last||0))});
+  agGrid.innerHTML=ks.map(k=>{const a=s.agents[k],st=stOf(a,m),[lab,col]=STAT[st]||STAT.idle,role=(a.name||"").split("·")[1]||"";
+    const stale=m.open&&st!=="paused"&&a.last&&(Date.now()-new Date(a.last))>30*60000;
+    return `<div class="c" data-k="${k}" style="border-left-color:${A[k][1]}"><div class="t"><span style="color:${A[k][1]}">${A[k][0]} <span class="dim" style="font-weight:600">·${esc(role.toLowerCase())}</span></span><span class="bd" style="background:${col}">${lab}</span></div>
+      <p>${esc(a.note||"—")}</p><div class="w">${a.last?"last update "+ukt(a.last)+" UK · "+ago(a.last):"hasn't run yet"}${stale?' · <span style="color:#ffb020">quiet for a while</span>':""}</div></div>`}).join("")}
+document.addEventListener("click",e=>{const t=e.target.closest(".ag .c,.pipe div[data-k]");if(!t)return;openK=t.dataset.k;drawnK=null;drawer.classList.add("on");renderDrawer()});
+setInterval(renderNow,1000);
 setInterval(()=>clk.textContent=new Date().toLocaleTimeString("en-GB",{timeZone:"UTC"}),1000);
 setMode(_m||(innerWidth<900?"mobile":"desktop"),false);
 loadSeries();poll();setInterval(poll,3000);setInterval(loadSeries,30000);
