@@ -189,40 +189,38 @@ def gbpusd():
     return FX["v"]
 
 def group_msg(sig, ai):
+    """The call: short enough to act on in seconds."""
     buy = sig["side"] == "BUY"
-    head = "🟢 <b>BUY GOLD NOW</b>" if buy else "🔴 <b>SELL GOLD NOW</b>"
-    tf = {"1": "1m", "5": "5m", "15": "15m", "60": "1h"}.get(str(sig["tf"]), f"{sig['tf']}m")
-    lines = [f"🟡 <b>{GROUP_NAME}</b>", "", f"{head}  ·  XAUUSD · {tf}", "",
-             f"📍 Entry zone:  <code>{fmt(entry_zone(sig)[0])} – {fmt(entry_zone(sig)[1])}</code>",
-             f"🛑 Stop loss:  <code>{fmt(sig['sl'])}</code>  ({float(sig['risk_pips']):.0f} pips)",
-             f"🎯 TP1:  <code>{fmt(sig['tp1'])}</code>  (1:2)",
-             f"🎯 TP2:  <code>{fmt(sig['tp2'])}</code>  (1:3)"]
+    tf = {"1": "1m", "5": "5m", "15": "15m", "60": "1h", "240": "4h"}.get(str(sig["tf"]), f"{sig['tf']}m")
     w = sig.get("why") or {}
-    if w.get("how"):
-        lines += ["", f"📋 <b>Strategy:</b> {w['strategy']}", f"<i>{w['how']}</i>"]
-    if w.get("for") or w.get("stats"):
-        lines += ["", "✅ <b>Why we're taking it:</b>"] + [f"• {x}" for x in (w.get("for") or [])[:4]]
-        if w.get("level"): lines.append(f"• nearest {w['level']}")
-        if w.get("stats"): lines.append(f"• {w['stats']}")
-    if w.get("mc"): lines.append(f"• {w['mc']}")
+    lines = [f"{'🟢 <b>BUY' if buy else '🔴 <b>SELL'} GOLD</b> · {tf}",
+             f"Entry <code>{fmt(entry_zone(sig)[0])}–{fmt(entry_zone(sig)[1])}</code>",
+             f"SL <code>{fmt(sig['sl'])}</code> · TP1 <code>{fmt(sig['tp1'])}</code> · TP2 <code>{fmt(sig['tp2'])}</code>"]
     dist = abs(float(sig["entry"]) - float(sig["sl"]))
-    if dist > 0:   # position size for 1% risk (1 lot = 100 oz)
-        fx = gbpusd()   # accounts in pounds; gold moves are in dollars (1 lot = 100 oz = $100 per $1 move)
-        lot = lambda bal: max(0.01, round(bal * 0.01 * fx / (dist * 100), 2))
-        lines += ["", f"📐 <b>Size for 1% risk:</b> £1k → {lot(1000)} lots · £5k → {lot(5000)} · £10k → {lot(10000)} · £25k → {lot(25000)}"]
-    if w.get("against"):
-        lines += ["", "⚠️ <b>Watch out:</b>"] + [f"• {x}" for x in w["against"][:2]]
-    if GROUP_SHOW_AI and ai.get("score"):
-        lines += ["", f"🤖 Quant rating: <b>{ai['score']}/10</b>"]
-    strat = str(sig.get("setup", "")).replace("SNIPER · ", "") or "Hazway SDP"
-    try:
-        import agents as _ag
-        base_name = strat.split(" · ")[0]
-        if base_name in _ag.VAULT["strategies"]:
-            lines += ["", "🏦 1-year test: " + ("✅ proven" if _ag.vault_ok(base_name) else "⚠️ new edge, not proven over the last year")]
-    except Exception:
-        pass
-    lines += ["", "Move SL to entry at TP1. Risk 1–2% per trade.", f"<i>Hazway · {strat} · not financial advice</i>"]
+    if dist > 0:   # 1% risk in pounds (1 lot = 100 oz = $100 per $1 move)
+        fx = gbpusd(); lot = lambda bal: max(0.01, round(bal * 0.01 * fx / (dist * 100), 2))
+        lines.append(f"1% risk: £1k {lot(1000)} · £10k {lot(10000)} lots")
+    top = (w.get("for") or [])[:1]
+    if top: lines.append(f"✅ {top[0][:70]}")
+    if w.get("against"): lines.append(f"⚠️ {w['against'][0][:70]}")
+    lines.append("<i>SL to entry at TP1 · details below 👇</i>")
+    return "\n".join(lines)
+
+def details_msg(sig, ai):
+    """Posted as a reply under the call, for anyone who wants the full reasoning."""
+    w = sig.get("why") or {}; lines = ["📋 <b>Why this trade</b>"]
+    if w.get("strategy"): lines += [f"<b>{w['strategy']}</b>" + (f": <i>{w['how']}</i>" if w.get("how") else "")]
+    for x in (w.get("for") or [])[:5]: lines.append(f"✅ {x}")
+    if w.get("level"): lines.append(f"📍 nearest {w['level']}")
+    for x in (w.get("against") or [])[:2]: lines.append(f"⚠️ {x}")
+    if w.get("stats"): lines.append(f"📊 {w['stats']}")
+    if w.get("mc"): lines.append(f"🎲 {w['mc']}")
+    dist = abs(float(sig["entry"]) - float(sig["sl"]))
+    if dist > 0:
+        fx = gbpusd(); lot = lambda bal: max(0.01, round(bal * 0.01 * fx / (dist * 100), 2))
+        lines.append(f"📐 1% risk: £1k {lot(1000)} · £5k {lot(5000)} · £10k {lot(10000)} · £25k {lot(25000)} lots")
+    if ai.get("score"): lines.append(f"🤖 Score {ai['score']}/10")
+    lines.append("<i>Hazway Gold Signals VIP · not financial advice</i>")
     return "\n".join(lines)
 
 def admin_msg(sig, ai, posted):
@@ -250,6 +248,8 @@ async def notify(sig: dict, ai: dict, sid: int):
         else:
             try:
                 mid = await tg_send(TG_GROUP, group_msg(sig, ai))
+                try: await tg_send(TG_GROUP, details_msg(sig, ai), reply_to=mid)
+                except Exception: pass
                 with db() as con:
                     con.execute("UPDATE signals SET tg_msg_id=? WHERE id=?", (mid, sid))
                 posted = "posted ✅"
