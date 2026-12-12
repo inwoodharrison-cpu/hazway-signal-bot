@@ -390,6 +390,33 @@ def track_record(S):
             "since": min((r[2] for r in rows), default=None),
             "by_strategy": sorted(({"strategy": k, **{**v, "R": round(v["R"], 1)}} for k, v in by.items()), key=lambda x: -x["R"])}
 
+# ── PAPER ACCOUNT: £10,000 taking every group call at 1% risk ─────
+PAPER_START, PAPER_RISK = 10000.0, 0.01
+SPREAD_PER_OZ = 0.25          # $ cost per oz, round trip
+
+def paper_account(S, fx=1.27):
+    """Every call, in order: risk 1% of the current balance; half off at TP1 (2R), stop to entry, rest at TP2 (3R).
+    TP2 = +2.5R, breakeven after TP1 = +1R, stop = -1R, minus the spread. Balances compound."""
+    with S.db() as con:
+        rows = con.execute("SELECT id, received, entry, sl, status FROM signals ORDER BY id").fetchall()
+    bal = PAPER_START; peak = bal; dd = 0.0; trades = []; now = dt.datetime.now(dt.timezone.utc)
+    for sid, rec, e, sl, st_ in rows:
+        r = R_OF.get(st_)
+        dist = abs((e or 0) - (sl or 0))
+        if r is None or not dist: continue
+        risk = bal * PAPER_RISK
+        lots = max(0.01, round(risk * fx / (dist * 100), 2))
+        cost = SPREAD_PER_OZ * 100 * lots / fx
+        gbp = round(risk * r - cost, 2); bal += gbp; peak = max(peak, bal); dd = max(dd, (peak - bal) / peak)
+        trades.append({"id": sid, "time": rec, "gbp": gbp, "balance": round(bal, 2), "lots": lots})
+    def _ts(x):
+        t = dt.datetime.fromisoformat(str(x).replace(" ", "T"))
+        return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+    since = lambda d: round(sum(t["gbp"] for t in trades if _ts(t["time"]) >= now - dt.timedelta(days=d)), 2)
+    return {"start": PAPER_START, "balance": round(bal, 2), "pnl": round(bal - PAPER_START, 2), "pct": round((bal / PAPER_START - 1) * 100, 2),
+            "today": since(1), "week": since(7), "max_dd_pct": round(dd * 100, 2), "trades": trades[-200:],
+            "by_id": {t["id"]: t["gbp"] for t in trades}}
+
 # ── COACH: weekly report to the group, Sundays 18:00 UK ─────
 def week_report(S):
     since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=7)).isoformat()
@@ -405,6 +432,11 @@ def week_report(S):
                   f"➖ Breakeven after TP1: {sum(r[0] == 'BE' for r in closed)}",
                   f"🛑 Stopped out: {sum(r[0] == 'SL' for r in closed)}",
                   "", f"Result: <b>{tot:+.1f}R</b>  (R = what each trade risked)"]
+    try:
+        pa = paper_account(S, S.gbpusd())
+        lines += ["", f"💷 Paper account: £{pa['balance'] - pa['week']:,.0f} → £{pa['balance']:,.0f} ({pa['week']:+,.0f} this week · {pa['pct']:+.1f}% all time)"]
+    except Exception:
+        pass
     rec = track_record(S)
     if rec["closed"]:
         lines += ["", f"All-time: {rec['closed']} closed calls · {rec['win_rate'] * 100:.0f}% winners · {rec['total_R']:+.1f}R"]

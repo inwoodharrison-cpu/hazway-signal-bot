@@ -107,7 +107,7 @@ body.desktop{min-width:1300px}
   <span class="dim" style="font:600 9px var(--ui);letter-spacing:.14em">REACTOR · TAPE · TRACE · PRICER · SPECTRUM</span>
   <div class="hs">
     <div class="keep"><b id="hPx" class="gd">—</b><span>XAUUSD spot</span></div>
-    <div><b id="hR">—</b><span>Crew R (live)</span></div><div><b id="hCalls">—</b><span>Calls</span></div>
+    <div><b id="hR">—</b><span>Paper account</span></div><div><b id="hCalls">—</b><span>Calls</span></div>
     <div><b id="hTested">—</b><span>Combos tested</span></div>
     <div class="keep"><div class="clock" id="clk">--:--:--</div></div><span class="dim mono" style="font-size:9px">UTC</span>
     <span class="badge" id="hOn">CREW ONLINE</span><span class="modeb" id="modeB">📱 MOBILE</span>
@@ -128,9 +128,10 @@ body.desktop{min-width:1300px}
  </div>
 </div>
 <div class="row2">
-  <div class="pn pnl"><div class="pt">CREW P&amp;L <span>EVERY CALL · CHECKED ON REAL PRICES</span><span class="r" id="pRun">—</span></div>
-    <div style="padding:8px 10px"><div class="big" id="pBig">+0.0R</div><div class="dim mono" id="pSub" style="font-size:9px">no closed calls yet</div>
-    <div class="kv4"><div><b id="pCalls">0</b><span>CALLS</span></div><div><b id="pWin">—</b><span>WIN RATE</span></div><div><b id="pOpen">0</b><span>OPEN</span></div><div><b id="pBest">—</b><span>BEST</span></div></div>
+  <div class="pn pnl"><div class="pt">PAPER ACCOUNT <span>£10,000 · EVERY CALL AT 1% RISK · REAL PRICES</span><span class="r" id="pRun">—</span></div>
+    <div style="padding:8px 10px"><div class="big" id="pBig">£10,000</div><div class="dim mono" id="pSub" style="font-size:9px">no closed calls yet</div>
+    <div class="kv4"><div><b id="pToday">£0</b><span>TODAY</span></div><div><b id="pWeek">£0</b><span>THIS WEEK</span></div><div><b id="pWin">—</b><span>WIN RATE</span></div><div><b id="pDD">0%</b><span>MAX DRAWDOWN</span></div></div>
+    <div class="kv4"><div><b id="pCalls">0</b><span>CALLS</span></div><div><b id="pR">0R</b><span>TOTAL R</span></div><div><b id="pOpen">0</b><span>OPEN</span></div><div><b id="pBest">—</b><span>BEST STRATEGY</span></div></div>
     <canvas id="eq" style="width:100%;height:150px;margin-top:8px;display:block"></canvas></div></div>
   <div class="pn" id="tapePn" style="position:relative"><div class="pt">THE TAPE <span id="tapeSub">XAUUSD · KEY LEVELS · LIQUIDITY LADDER</span><span class="r" id="tPx">—</span></div>
     <div class="rbar"><span class="tfb"><button data-tf="1">1M</button><button class="on" data-tf="5">5M</button><button data-tf="15">15M</button><button data-tf="60">1H</button><button data-tf="240">4H</button></span>
@@ -234,15 +235,22 @@ function renderTabs(s){tabs.innerHTML=TABS.map(k=>{const a=s.agents[k]||{},c=A[k
 function renderWire(s){const ev=(s.events||[]).slice(0,16);const h=ev.map(e=>`<span><em style="background:${(A[e.agent]||["","#888"])[1]}">${(A[e.agent]||[e.agent])[0]}</em>${esc(e.note)}</span>`).join("");wire.innerHTML=h+h}
 function renderTrace(s){const ev=(s.events||[]).slice(0,40);trN.textContent=ev.length+" STEPS";
   trace.innerHTML=ev.map(e=>`<div class="s"><span class="dim">${hm(e.t).slice(0,5)}</span><em style="background:${(A[e.agent]||["","#888"])[1]}">${(A[e.agent]||[e.agent])[0]}</em><span>${esc(e.note)}</span></div>`).join("")||'<div class="s dim">quiet…</div>'}
-function renderPnl(s){const r=s.record||{},sg=(s.signals||[]).slice().reverse();
-  pBig.textContent=(r.total_R>0?"+":"")+(r.total_R||0).toFixed(1)+"R";pBig.style.color=(r.total_R||0)<0?"var(--r)":"var(--g)";
-  pSub.textContent=r.closed?`${r.closed} closed · ${r.tp2} full target · ${r.be} breakeven · ${r.sl} stopped`:"no closed calls yet · the curve fills as calls close";
-  pCalls.textContent=r.calls||0;pWin.textContent=r.closed?(r.win_rate*100).toFixed(0)+"%":"—";pOpen.textContent=r.open||0;pBest.textContent=(r.by_strategy||[])[0]?(r.by_strategy[0].strategy.slice(0,10)):"—";
-  pRun.textContent=r.since?"since "+r.since.slice(0,10):"";window._eq=sg.filter(x=>R_OF[x.status]!==undefined).map(x=>R_OF[x.status]);drawEq()}
+const gbp=v=>(v<0?"-":"")+"£"+Math.abs(v).toLocaleString("en-GB",{maximumFractionDigits:0});
+function renderPnl(s){const r=s.record||{},pa=s.paper||{balance:10000,pnl:0,pct:0,today:0,week:0,max_dd_pct:0,trades:[]};
+  pBig.textContent="£"+pa.balance.toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2});pBig.style.color=pa.pnl<0?"var(--r)":"var(--g)";
+  pSub.innerHTML=`${pa.pnl>=0?"+":""}${gbp(pa.pnl)} (${pa.pct>=0?"+":""}${pa.pct}%) since £10,000 · ${r.closed||0} closed calls`;
+  const col=v=>`<span class="${v>0?"up":v<0?"dn":""}">${v>0?"+":""}${gbp(v)}</span>`;pToday.innerHTML=col(pa.today);pWeek.innerHTML=col(pa.week);
+  pDD.textContent=pa.max_dd_pct+"%";pR.textContent=(r.total_R>0?"+":"")+(r.total_R||0)+"R";
+  pCalls.textContent=r.calls||0;pWin.textContent=r.closed?(r.win_rate*100).toFixed(0)+"%":"—";pOpen.textContent=r.open||0;pBest.textContent=(r.by_strategy||[])[0]?(r.by_strategy[0].strategy.slice(0,12)):"—";
+  pRun.textContent=gbp(pa.balance);window._eqGBP=[10000,...(pa.trades||[]).map(t=>t.balance)];window._eq=null;drawEq()}
 function drawEq(){const c=document.getElementById("eq"),[w,h]=fit(c),x=c.getContext("2d");x.setTransform(DPR,0,0,DPR,0,0);x.clearRect(0,0,w,h);
-  const r=window._eq||[];let e=0;const pts=[0,...r.map(v=>e+=v)];if(pts.length<2){x.strokeStyle="#141a2c";x.setLineDash([4,4]);x.beginPath();x.moveTo(0,h/2);x.lineTo(w,h/2);x.stroke();x.setLineDash([]);return}
-  const mn=Math.min(...pts),mx=Math.max(...pts),Y=v=>h-6-(v-mn)/(mx-mn||1)*(h-12);x.beginPath();pts.forEach((v,i)=>{const X=i/(pts.length-1)*w;i?x.lineTo(X,Y(v)):x.moveTo(X,Y(v))});
-  x.strokeStyle="#22e39b";x.lineWidth=1.6;x.stroke();x.lineTo(w,h);x.lineTo(0,h);x.fillStyle="rgba(34,227,155,.08)";x.fill()}
+  let pts=window._eqGBP||[10000];if(window._eq){let b=10000;pts=[b,...window._eq.map(r=>b+=b*0.01*r)]}
+  if(pts.length<2){x.strokeStyle="#141a2c";x.setLineDash([4,4]);x.beginPath();x.moveTo(0,h/2);x.lineTo(w,h/2);x.stroke();x.setLineDash([]);x.fillStyle="#46506b";x.font="500 9px JetBrains Mono";x.fillText("£10,000 · waiting for the first closed call",6,h/2-6);return}
+  const mn=Math.min(...pts,10000),mx=Math.max(...pts,10000),Y=v=>h-6-(v-mn)/(mx-mn||1)*(h-12);
+  x.strokeStyle="#1d2540";x.setLineDash([3,3]);x.beginPath();x.moveTo(0,Y(10000));x.lineTo(w,Y(10000));x.stroke();x.setLineDash([]);
+  x.beginPath();pts.forEach((v,i)=>{const X=i/(pts.length-1)*w;i?x.lineTo(X,Y(v)):x.moveTo(X,Y(v))});const up=pts.at(-1)>=10000;
+  x.strokeStyle=up?"#22e39b":"#ff4d6d";x.lineWidth=1.6;x.stroke();x.lineTo(w,h);x.lineTo(0,h);x.fillStyle=up?"rgba(34,227,155,.08)":"rgba(255,77,109,.08)";x.fill();
+  x.fillStyle="#7d88a6";x.font="500 9px JetBrains Mono";x.fillText("£"+Math.round(pts.at(-1)).toLocaleString("en-GB"),w-70,12)}
 /* tape */
 const tch=LightweightCharts.createChart(document.getElementById("tc"),{layout:{background:{color:"transparent"},textColor:"#7d88a6",fontFamily:"JetBrains Mono",fontSize:9},
   grid:{vertLines:{color:"#0b0f1c"},horzLines:{color:"#0b0f1c"}},rightPriceScale:{borderColor:"#141a2c"},timeScale:{borderColor:"#141a2c",timeVisible:true},autoSize:true});
@@ -316,13 +324,13 @@ function rpDraw(fit){const r=RP.r,now=r.candles[RP.i].time,vis=r.candles.slice(0
     trace.innerHTML=evs.slice().reverse().slice(0,60).map(e=>`<div class="s"><span class="dim">${new Date(e.t*1000).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})}</span><em style="background:${(A[e.agent]||["","#888"])[1]}">${(A[e.agent]||[e.agent])[0]}</em><span class="${e.status==="failed"?"dn":""}">${esc(e.note)}</span></div>`).join("");
     trN.textContent=evs.length+" STEPS · REPLAY"}
   const closed=r.calls.filter(c=>c.close_time&&c.close_time<=now);window._eq=closed.map(c=>c.R);drawEq();const tot=closed.reduce((a,c)=>a+c.R,0);
-  pBig.textContent=(tot>0?"+":"")+tot.toFixed(1)+"R";pBig.style.color=tot<0?"var(--r)":"var(--g)";pSub.textContent=`REPLAY ${r.day} · ${closed.length} closed · ${r.calls.length} called so far · ${r.rejected.filter(x=>x.time<=now).length} rejected`;
+  let bal=10000;closed.forEach(c=>bal+=bal*0.01*c.R);pBig.textContent="£"+bal.toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2});pBig.style.color=bal<10000?"var(--r)":"var(--g)";pR.textContent=(tot>0?"+":"")+tot.toFixed(1)+"R";pSub.textContent=`REPLAY ${r.day} · ${closed.length} closed · ${r.calls.length} called so far · ${r.rejected.filter(x=>x.time<=now).length} rejected`;
   pCalls.textContent=r.calls.filter(c=>c.time<=now).length;pWin.textContent=closed.length?(closed.filter(c=>c.R>0).length/closed.length*100).toFixed(0)+"%":"—";pOpen.textContent=r.calls.filter(c=>c.time<=now&&(!c.close_time||c.close_time>now)).length;
   const lc=r.calls.filter(c=>c.time<=now).at(-1);ticket.innerHTML=lc?`<div class="${lc.side==="BUY"?"up":"dn"}">${lc.side}</div><div>${lc.entry}</div><div>SL ${lc.sl}</div><div>TP ${lc.tp1}</div><div class="gd">${lc.close_time&&lc.close_time<=now?lc.result:"LIVE"}</div>`:`<div class="dim">REPLAY · WAITING FOR A SETUP</div>`;
   const a=r.candles.findIndex(x=>x.time>=r.start),pct=(RP.i-a)/(r.candles.length-1-a)*100;rpProg.style.width=Math.max(0,pct)+"%";
   rpLbl.textContent=new Date(now*1000).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})+" UK";
   if(fit)tch.timeScale().fitContent()}
-function rpSummary(){const s=RP.r.summary;rsum.innerHTML=`<b>REPLAY COMPLETE · ${RP.r.day}</b>Calls ${s.calls} · closed ${s.closed} · rejected ${s.rejected}<br>Winners ${s.wins}/${s.closed||0}<br>Result <span class="${s.R>=0?"up":"dn"}">${s.R>0?"+":""}${s.R}R</span> · best ${s.best??"—"}R · worst ${s.worst??"—"}R<br><br><span class="dim" style="font-size:9.5px">${esc(RP.r.note)}</span>`;rsum.classList.add("on")}
+function rpSummary(){const s=RP.r.summary;rsum.innerHTML=`<b>REPLAY COMPLETE · ${RP.r.day}</b>Calls ${s.calls} · closed ${s.closed} · rejected ${s.rejected}<br>Winners ${s.wins}/${s.closed||0}<br>Result <span class="${s.R>=0?"up":"dn"}">${s.R>0?"+":""}${s.R}R · ${(()=>{let b=10000;RP.r.calls.filter(c=>c.R!=null).forEach(c=>b+=b*0.01*c.R);return (b>=10000?"+":"-")+"£"+Math.abs(b-10000).toFixed(0)})()} on £10k</span> · best ${s.best??"—"}R · worst ${s.worst??"—"}R<br><br><span class="dim" style="font-size:9.5px">${esc(RP.r.note)}</span>`;rsum.classList.add("on")}
 (function rpLoop(t){if(RP&&RP.playing){const dt=(t-RP.last)/1000;RP.acc+=dt*RP.speed;while(RP.acc>=1&&RP.playing){RP.acc-=1;rpAdvance()}}if(RP)RP.last=t;requestAnimationFrame(rpLoop)})(0);
 
 /* ── THE BOOK ── */
@@ -333,7 +341,7 @@ const sgn=v=>v==null?"—":`<span class="${v>0?"up":v<0?"dn":""}">${v>0?"+":""}$
 function renderBook(){const s=S;if(!s.agents)return;const lb=s.leaderboard||{},it=s.intel||{},nw=s.news||{};let h="";
   if(bookTab==="lb"){const arm=Object.entries(lb.by_session||{}).map(([k,v])=>`<b class="gd">${k}</b> ${v.map(esc).join(", ")||"—"}`).join(" &nbsp;·&nbsp; ");
     h=`<div style="padding:8px 10px" class="dim">${arm||"warming up"}</div>`+TB(["#","STRATEGY","ENTRY","TRADES","WIN","TOTAL R","LAST 20D","MC DD","STREAK","1Y"],(lb.rows||[]).map((r,i)=>`<tr><td>${i+1}</td><td class="w"><b>${esc(r.strategy)}</b></td><td>${esc((r.entry_label||"").replace(" entry",""))}</td><td>${r.trades}</td><td>${r.win_rate==null?"—":(r.win_rate*100).toFixed(0)+"%"}</td><td>${sgn(r.total_R)}</td><td>${sgn(r.last20_avg_R)}</td><td>${r.mc_dd95_R==null?"—":"-"+r.mc_dd95_R+"R"}</td><td>${r.mc_streak95??"—"}</td><td>${r.vault?'<span class="up">✓</span>':"·"}</td></tr>`));bkN.textContent=(lb.rows||[]).length+" strategies"}
-  if(bookTab==="jr"){h=TB(["TIME","SIDE","ENTRY","SL","TP1","TP2","STATUS","SCORE","STRATEGY"],(s.signals||[]).map(c=>`<tr><td>${new Date(c.received).toLocaleString("en-GB",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})}</td><td class="${c.side==="BUY"?"up":"dn"}">${c.side}</td><td>${c.entry}</td><td>${c.sl}</td><td>${c.tp1}</td><td>${c.tp2}</td><td>${esc(c.status||"OPEN")}</td><td>${c.score||"—"}</td><td class="w">${esc((c.setup||"").replace("SNIPER · ",""))}</td></tr>`),"no calls yet");bkN.textContent=(s.signals||[]).length+" calls"}
+  if(bookTab==="jr"){const byId=(s.paper||{}).by_id||{};h=TB(["TIME","SIDE","ENTRY","SL","TP1","TP2","STATUS","£ RESULT","SCORE","STRATEGY"],(s.signals||[]).map(c=>`<tr><td>${new Date(c.received).toLocaleString("en-GB",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})}</td><td class="${c.side==="BUY"?"up":"dn"}">${c.side}</td><td>${c.entry}</td><td>${c.sl}</td><td>${c.tp1}</td><td>${c.tp2}</td><td>${esc(c.status||"OPEN")}</td><td>${byId[c.id]!=null?`<span class="${byId[c.id]>0?"up":"dn"}">${byId[c.id]>0?"+":"-"}£${Math.abs(byId[c.id]).toFixed(2)}</span>`:"—"}</td><td>${c.score||"—"}</td><td class="w">${esc((c.setup||"").replace("SNIPER · ",""))}</td></tr>`),"no calls yet");bkN.textContent=(s.signals||[]).length+" calls"}
   if(bookTab==="nw"){h=`<div style="padding:8px 10px"><b class="${nw.bias==="BULLISH"?"up":nw.bias==="BEARISH"?"dn":""}">${esc(nw.bias||"—")}</b> <span class="dim">${esc(nw.why||"")}</span></div>`+
     TB(["UK TIME","EVENT","IMPACT","F / P","FOR GOLD"],(nw.upcoming||[]).map(e=>`<tr><td>${new Date(e.time).toLocaleString("en-GB",{weekday:"short",hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})}</td><td class="w"><b>${esc(e.country+" "+e.title)}</b></td><td class="${e.impact==="High"?"dn":"gd"}">${esc(e.impact_label||e.impact)}</td><td>${esc((e.forecast||"—")+" / "+(e.previous||"—"))}</td><td class="w">${esc(e.expect||"")}</td></tr>`),"next week's calendar appears over the weekend")+
     TB(["SOURCE","HEADLINE","READ"],(nw.headlines||[]).map(x=>`<tr><td>${esc(x.source)}</td><td class="w">${esc(x.title)}</td><td>${sgn(x.score)}</td></tr>`));bkN.textContent=(nw.upcoming||[]).length+" events"}
@@ -372,7 +380,7 @@ async function poll(){try{const s=await (await fetch("/api/state")).json();const
   const bias=[nw.bias,(it.macro||{}).bias,(it.etf||{}).bias,(it.structure||{}).bias].reduce((x,y)=>x+(y==="BULLISH"?1:y==="BEARISH"?-1:0),0);
   sBias.innerHTML=`<span class="${bias>0?"up":bias<0?"dn":""}">${bias>0?"+":""}${bias}</span>`;sGate.textContent=(s.agents.risk||{}).status==="failed"?"BLOCKED":(s.agents.risk||{}).status==="idle"?"STANDBY":"CLEAR";
   sRed.textContent=nw.next_high?`${nw.next_high.title} · ${nw.mins_to_next}m`:"none soon";const arm=(lb.by_session||{})[lb.session]||[];sArm.textContent=arm.length+" strategies";
-  hR.textContent=(r.total_R>0?"+":"")+(r.total_R||0)+"R";hCalls.textContent=r.calls||0;
+  hR.textContent=s.paper?gbp(s.paper.balance):"£10,000";hCalls.textContent=r.calls||0;
   const om=((s.agents.optimizer||{}).note||"").match(/tested ([\d,]+)/);hTested.textContent=om?om[1]:(lb.rows||[]).length;
   const q=((s.agents.analyst||{}).note||"").match(/BUY now would score (\d+)\/10, a SELL (\d+)/);cScore.textContent=q?`${q[1]} / ${q[2]}`:"— / —";
   const lc=(s.signals||[])[0];if(!RP)ticket.innerHTML=lc?`<div class="${lc.side==="BUY"?"up":"dn"}">${lc.side}</div><div>${lc.entry}</div><div>SL ${lc.sl}</div><div>TP ${lc.tp1}</div><div class="gd">${esc(lc.status||"OPEN")}</div>`:`<div class="dim">NO OPEN TICKET</div><div class="dim">${arm.length} STRATEGIES ARMED</div>`;
