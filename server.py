@@ -620,7 +620,7 @@ async def fetch_candles(interval="5min", size=500):
         t = dt.datetime.strptime(v["datetime"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc)
         out.append({"time": int(t.timestamp()), "open": float(v["open"]), "high": float(v["high"]),
                     "low": float(v["low"]), "close": float(v["close"])})
-    return out
+    return [x for x in out if agents.trading_bar(x["time"])]     # drop weekend / daily-break ticks: not real trading
 
 def _settings_get(k):
     try:

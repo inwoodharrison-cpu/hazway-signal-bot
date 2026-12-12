@@ -701,6 +701,13 @@ async def herald_loop(S):
         await asyncio.sleep(300 if market_status()[0] else 1800)   # every 5 min open, 30 min when closed
 
 # ── market hours (gold: Sunday 18:00 to Friday 17:00 New York time, daily break 17:00-18:00) ──
+def trading_bar(ts):
+    """True if a candle starting at unix time ts falls while gold actually trades (not the weekend, not the daily 17-18 NY break).
+    Twelve Data keeps sending tiny weekend ticks for XAU/USD; those aren't real trading and are dropped everywhere."""
+    from zoneinfo import ZoneInfo
+    ny = dt.datetime.fromtimestamp(int(ts), ZoneInfo("America/New_York")); wd, h = ny.weekday(), ny.hour
+    return not ((wd == 5) or (wd == 6 and h < 18) or (wd == 4 and h >= 17) or (wd < 4 and h == 17))
+
 def market_status():
     from zoneinfo import ZoneInfo
     ny = dt.datetime.now(ZoneInfo("America/New_York"))
