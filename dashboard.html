@@ -303,6 +303,8 @@ tbody tr:hover td{background:rgba(76,141,255,.05)}
       <div class="view" id="vRes">
         <div class="champ" id="champ"></div>
         <table><thead><tr><th>#</th><th>STRATEGY</th><th>TRADES</th><th>WIN %</th><th>TOTAL R (60 DAYS)</th><th>FIRST 40 D</th><th>LAST 20 D</th><th>LAST YEAR</th><th>STATUS</th></tr></thead><tbody id="lbRows"></tbody></table>
+        <div class="k" style="margin:14px 2px 6px">COPY SCOUT · OTHER TRADERS, CHECKED ON REAL PRICES</div>
+        <table><thead><tr><th>CHANNEL</th><th>CALLS</th><th>VERIFIED</th><th>TO TP1</th><th>PROFIT FACTOR</th><th>TOTAL R</th><th>STATUS</th></tr></thead><tbody id="cpRows"></tbody></table>
         <div class="k" style="margin:14px 2px 6px">NIGHTLY DEEP RESEARCH · 10-YEAR TESTS</div>
         <table><thead><tr><th>TESTED</th><th>STRATEGY</th><th>MARKET THEN</th><th>SHARPE 15–20</th><th>SHARPE 21–25</th><th>RETURN/YR</th><th>VERDICT</th></tr></thead><tbody id="resRows"></tbody></table></div>
       <div class="view" id="vLog"><div class="champ" id="recHead" style="margin:10px"></div><table><thead><tr><th>TIME</th><th>SIDE</th><th>ENTRY / ZONE</th><th>STOP</th><th>TP1 / TP2</th><th>SCORER</th><th>REVIEW</th></tr></thead><tbody id="rows"></tbody></table></div>
@@ -345,6 +347,7 @@ const CREW = {
   tide:    {nick:"FUND TRACKER",   role:"Weekly fund positioning (CFTC)",col:"#66e0d0", home:"lab"},
   vault:   {nick:"VALIDATOR",  role:"Checks setups over the last year",col:"#e8c37a", home:"chart"},
   coach:   {nick:"WEEKLY REPORT",  role:"Posts weekly results to the group",col:"#7dffcf", home:"alerts"},
+  copy:    {nick:"COPY SCOUT", role:"Follows proven traders · crew must agree",col:"#ff9ad5", home:"flow"},
   manager: {nick:"TRADE MANAGER", role:"Breakeven, news & exit warnings on open calls",col:"#9be15d", home:"journal"},
   archive: {nick:"TRADE TRACKER", role:"Tracks results · calibrates SCORER",col:"#8db8ff", home:"journal"},
   notifier:{nick:"TELEGRAM", role:"Posts approved calls to Telegram",     col:"#3dffa2", home:"alerts"},
@@ -839,6 +842,10 @@ function render(){
     <span style="color:var(--dim)">${(at.levels||[]).map(l=>esc(l.name)+" "+l.price).join(" · ")}</span></div>`:"")+
     (it.etf?`<div class="cs" style="margin-top:8px"><b style="color:${bcol(it.etf.bias)}">FLOW (ETFs): ${esc(it.etf.bias)}</b> · ${esc(it.etf.why)}</div>`:"")+
     (td?`<div class="cs" style="margin-top:8px"><b style="color:${td.crowd==="BALANCED"?"#8db8ff":"var(--gold)"}">FUND TRACKER: ${esc(td.crowd)}</b> · ${esc(td.why)} (CFTC report ${esc(td.report_date)})</div>`:"")||`<div class="cn dim">SCANNING…</div>`;
+  const cb=state.copy_board||[];
+  cpRows.innerHTML=cb.length?cb.map(b=>`<tr><td style="font-weight:700">${esc(b.channel)}</td><td>${b.calls}</td><td>${b.closed}</td><td>${b.win_rate==null?"—":(b.win_rate*100).toFixed(0)+"%"}</td>
+    <td>${b.pf==null?"—":b.pf}</td><td class="${b.total_R>0?"ok":b.total_R<0?"failed":""}">${b.total_R>0?"+":""}${b.total_R}R</td><td>${b.proven?'<span class="badge ok">PROVEN</span>':'<span class="badge">ON TRIAL</span>'}</td></tr>`).join("")
+    :`<tr><td colspan="7" class="empty">Copy Scout is reading the channels…</td></tr>`;
   const rc=state.record||{};
   recHead.innerHTML=`<div class="k">TRADE TRACKER · LIVE TRACK RECORD${rc.since?" · since "+tm(rc.since):""}</div>
     <div class="cn" style="color:${(rc.total_R||0)>0?"var(--g)":(rc.total_R||0)<0?"var(--r)":"#8db8ff"}">${rc.closed?((rc.total_R>0?"+":"")+rc.total_R+"R"):"NO CLOSED CALLS YET"}</div>

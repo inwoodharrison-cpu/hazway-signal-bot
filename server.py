@@ -46,6 +46,7 @@ AGENTS = {
     "vault":    {"name": "VALIDATOR · 1-YEAR CHECK", "status": "idle", "last": None, "note": "checks setups over the last year"},
     "coach":    {"name": "WEEKLY REPORT · SUNDAY RESULTS", "status": "idle", "last": None, "note": "posts results every Sunday 18:00 UK"},
     "manager":  {"name": "TRADE MANAGER · LOOKS AFTER OPEN CALLS", "status": "idle", "last": None, "note": "breakeven, news, macro, opposite-setup and stall warnings"},
+    "copy":     {"name": "COPY SCOUT · PROVEN TRADERS", "status": "idle", "last": None, "note": "follows top-ranked gold channels, verifies every call on real prices"},
     "archive":  {"name": "TRADE TRACKER · RESULTS + LEARNING",        "status": "idle", "last": None, "note": "trade journal ready"},
 }
 EVENTS = deque(maxlen=60)   # task feed for the dashboard
@@ -328,6 +329,7 @@ async def _start():
     asyncio.create_task(agents.coach_loop(sys.modules[__name__]))
     asyncio.create_task(agents.intel_loop(sys.modules[__name__]))
     asyncio.create_task(agents.manager_loop(sys.modules[__name__]))
+    asyncio.create_task(agents.copy_loop(sys.modules[__name__]))
 
 def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")
@@ -414,7 +416,7 @@ def research_rows(n=30):
 def state():
     sigs = recent(30)
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()},
+    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()}, "copy_board": _settings_get("copy_board"),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
                       "sells": sum(s["side"] == "SELL" for s in sigs),

@@ -574,6 +574,85 @@ async def manager_loop(S):
             S.mark("manager", "failed", f"manager error: {str(e)[:100]}")
         await asyncio.sleep(60)
 
+# ── COPY SCOUT: proven traders' calls, checked by the crew ─
+async def copy_loop(S):
+    import copyscout as CS
+    await asyncio.sleep(60)
+    chans, chans_at = [], 0
+    while True:
+        try:
+            if time.time() - chans_at > 6 * 3600:
+                chans = await asyncio.to_thread(CS.discover); chans_at = time.time()
+            st = get_settings(S); calls = dict(st.get("copy_calls") or {})
+            c = LAST.get("c1") or LAST.get("c") or []
+            if not c:   # market closed / no live candles yet: fetch some real prices to verify past calls
+                try: c = await S.fetch_candles("1min", 5000) if S.TD_KEY else to_candles(await asyncio.to_thread(_yf, "5d", "1m"))
+                except Exception: c = []
+            new = 0
+            for ch in chans:
+                try: posts = await asyncio.to_thread(CS.read_channel, ch)
+                except Exception: continue
+                for p in posts:
+                    sg = CS.parse(p["text"])
+                    if not sg: continue
+                    k = CS.key(ch, sg)
+                    if k in calls: continue
+                    calls[k] = {"ch": ch, "post": p["post"], "time": p["time"], **sg, "status": None, "R": None}; new += 1
+                await asyncio.sleep(2)
+            # verify outcomes against real prices
+            for k, x in calls.items():
+                if x["status"] is None and c and x["time"] >= c[0]["time"]:
+                    o, r = CS.outcome(x, c)
+                    if o: x["status"], x["R"] = o, r
+            # leaderboard: proven = 10+ verified calls and profit factor >= 1.1
+            board = {}
+            for x in calls.values():
+                b = board.setdefault(x["ch"], {"channel": x["ch"], "calls": 0, "closed": 0, "wins": 0, "won_R": 0.0, "lost_R": 0.0})
+                b["calls"] += 1
+                if x["status"]:
+                    b["closed"] += 1
+                    if x["R"] > 0: b["wins"] += 1; b["won_R"] += x["R"]
+                    else: b["lost_R"] += -x["R"]
+            for b in board.values():
+                b["pf"] = round(b["won_R"] / b["lost_R"], 2) if b["lost_R"] else (99.0 if b["won_R"] else None)
+                b["win_rate"] = round(b["wins"] / b["closed"], 2) if b["closed"] else None
+                b["total_R"] = round(b["won_R"] - b["lost_R"], 1)
+                b["proven"] = b["closed"] >= 10 and (b["pf"] or 0) >= 1.1
+            rows = sorted(board.values(), key=lambda b: (b["proven"], b["total_R"]), reverse=True)
+            calls = dict(sorted(calls.items(), key=lambda kv: kv[1]["time"])[-1500:])
+            set_setting(S, "copy_calls", calls); set_setting(S, "copy_board", rows)
+            # fresh calls from proven channels -> crew check -> post if they agree
+            proven = {b["channel"]: b for b in rows if b["proven"]}
+            if market_status()[0] and c:
+                sent = set(st.get("copy_sent") or [])
+                for k, x in calls.items():
+                    if k in sent or x["ch"] not in proven or time.time() - x["time"] > 15 * 60: continue
+                    sent.add(k); px = c[-1]["close"]; b = proven[x["ch"]]
+                    if abs(px - x["entry"]) > abs(x["entry"] - x["sl"]):
+                        S.mark("copy", "ok", f"{x['ch']} {x['side']} @ {x['entry']} skipped: price already moved too far"); continue
+                    risk_p = abs(x["entry"] - x["sl"]) / PIP
+                    sig = {"symbol": "XAUUSD", "tf": "5", "side": x["side"], "entry": x["entry"], "sl": x["sl"], "tp1": x["tp1"],
+                           "tp2": round(x["entry"] + (3 if x["side"] == "BUY" else -3) * abs(x["entry"] - x["sl"]), 2),
+                           "risk_pips": round(risk_p, 1), "setup": f"SNIPER · Copy: {x['ch']}", "time": x["time"]}
+                    why = hedge(S, sig, st)
+                    if why: S.mark("copy", "failed", f"{x['ch']} {x['side']}: Risk Guard said no ({why})"); continue
+                    sc, parts = quant_score(sig, c, None)
+                    if sc < st["min_score"]:
+                        S.mark("copy", "failed", f"{x['ch']} {x['side']}: crew disagrees (score {sc}/10)"); continue
+                    double = any(r["side"] == x["side"] and abs(r["time"] - x["time"]) < 1800 for r in (st.get("recent_setups") or []))
+                    sig["why"] = build_why("Copy: " + x["ch"], sig, parts, st)
+                    sig["why"]["how"] = (("⭐ DOUBLE CONFIRMATION: our Scanner called this too. " if double else "") +
+                                         f"✅ Proven trader + Hazway crew agree. {x['ch']}: {b['closed']} verified calls, "
+                                         f"{(b['win_rate'] or 0) * 100:.0f}% to TP1, profit factor {b['pf']}, {b['total_R']:+.1f}R (checked on real prices).")
+                    S.mark("copy", "ok", f"CONFIRMED {x['ch']} {x['side']} @ {x['entry']} · crew score {sc}/10" + (" · DOUBLE" if double else ""))
+                    await S.process(sig, json.dumps(sig), quant=(sc, parts))
+                set_setting(S, "copy_sent", sorted(sent)[-500:])
+            S.mark("copy", "ok", f"following {len(chans)} channels · {len(calls)} calls checked · proven: "
+                   + (", ".join(list(proven)[:3]) or "none yet (need 10 verified calls, PF ≥ 1.1)") + (f" · {new} new" if new else ""), feed=bool(new))
+        except Exception as e:
+            S.mark("copy", "failed", f"copy scout error: {str(e)[:100]}")
+        await asyncio.sleep(180 if market_status()[0] else 1800)
+
 # ── WHY: plain-English reasons for every call ──────────────
 NICE = {"Trend": "1h trend", "Daily trend": "daily trend", "Session": "session", "Stop size": "stop size", "Volatility": "volatility",
         "News": "News Watch", "Macro": "dollar & yields", "Levels": "key level", "Positioning": "fund positioning", "ETF flows": "ETF flows"}
