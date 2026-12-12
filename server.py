@@ -518,6 +518,21 @@ def research_rows(n=30):
     with db() as con:
         return [dict(x) for x in con.execute("SELECT * FROM research ORDER BY id DESC LIMIT ?", (n,))]
 
+
+def market_bias():
+    """One read of the market for the page colours: price structure counts double, then dollar/yields, ETF flows,
+    real yields and the retail crowd (read against). Green = bullish, red = bearish, neither = neutral."""
+    it = agents.INTEL; parts = []
+    def b(x): return 1 if x == "BULLISH" else -1 if x == "BEARISH" else 0
+    for key, label, w in (("structure", "price structure", 2), ("macro", "dollar & yields", 1), ("etf", "ETF flows", 1),
+                          ("real_yields", "real yields", 1), ("crowd", "retail crowd (faded)", 1)):
+        x = (it.get(key) or {}).get("bias")
+        if x: parts.append({"name": label, "bias": x, "w": w})
+    score = sum(b(p["bias"]) * p["w"] for p in parts)
+    bias = "BULLISH" if score >= 2 else "BEARISH" if score <= -2 else "NEUTRAL"
+    return {"bias": bias, "score": score, "parts": parts,
+            "why": ", ".join(f"{p['name']} {p['bias'].lower()}" for p in parts if p["bias"] in ("BULLISH", "BEARISH")) or "no clear lean"}
+
 @app.get("/api/state")
 def state():
     sigs = recent(30)
@@ -525,7 +540,7 @@ def state():
         try: x["raw_council"] = {k: v for k, v in (json.loads(x.get("raw") or "{}").get("council") or {}).items() if k != "votes"} or None
         except Exception: x["raw_council"] = None
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
+    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
         "waiting": [{"side": w["sig"]["side"], "entry": w["sig"]["entry"], "strat": w["strat"], "until": w["until"]} for w in agents.WAITING.values()], "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()}, "market": dict(zip(("open", "note"), agents.market_status())), "server_time": now(), "copy_board": _settings_get("copy_board"),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
@@ -734,6 +749,15 @@ async def replay_api(day: str):
                                   rows, agents.vault_ok, st.get("agent_accuracy") or {})
     REPLAY_CACHE[key] = res
     return res
+
+@app.get("/api/pulse")
+def pulse():
+    return {"bias": market_bias(), "market": dict(zip(("open", "note"), agents.market_status()))}
+
+@app.get("/static/hz.{ext}")
+def hz_static(ext: str):
+    if ext not in ("css", "js"): raise HTTPException(404)
+    return FileResponse(HERE / "static" / f"hz.{ext}", media_type="text/css" if ext == "css" else "application/javascript", headers={"Cache-Control": "no-store"})
 
 @app.get("/static/lwc.js")
 def lwc():

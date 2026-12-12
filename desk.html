@@ -123,7 +123,19 @@ body.mobile .pipe{display:flex;overflow-x:auto}body.mobile .pipe div{min-width:1
 .ag .c .t>span:first-child{min-width:0;overflow:hidden}.ag .c .t .nmw{white-space:nowrap}.ag .c .t .rl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
 .rlg{position:absolute;left:10px;bottom:8px;font:600 8px var(--mono);color:var(--d);display:flex;align-items:center;gap:5px;flex-wrap:wrap;pointer-events:none;right:10px}.rlg i{width:9px;height:9px;border-radius:50%;border:2px solid;display:inline-block;margin-left:4px}
 body.mobile .pt{flex-wrap:wrap}body.mobile .pt .r{margin-left:0;width:100%}
+body.bull{--l:#10301f;--l2:#18492f;--bg:#020704}
+body.bull .hdr{background:linear-gradient(180deg,#06180d,#030805);border-bottom-color:rgba(34,227,155,.45)}
+body.bull .pn{background:linear-gradient(180deg,#05120a,#030806)}
+body.bear{--l:#331019;--l2:#4d1824;--bg:#070204}
+body.bear .hdr{background:linear-gradient(180deg,#1a070c,#080305);border-bottom-color:rgba(255,77,109,.45)}
+body.bear .pn{background:linear-gradient(180deg,#12060a,#080305)}
+body,.hdr,.pn{transition:background .8s,border-color .8s}
+.sw{display:flex;border:1px solid var(--l2);border-radius:3px;overflow:hidden}.sw a{font:800 9px var(--mono);letter-spacing:.16em;padding:6px 11px;color:var(--d);text-decoration:none}.sw a.on{background:var(--gold);color:#000}
+body.bull .sw a.on{background:var(--g)}body.bear .sw a.on{background:var(--r)}
+.biasB{font:800 9px var(--mono);letter-spacing:.14em;padding:5px 9px;border:1px solid var(--gold);color:var(--gold);border-radius:2px;white-space:nowrap;cursor:help}
+body.bull .biasB{border-color:var(--g);color:var(--g);box-shadow:0 0 12px rgba(34,227,155,.3)}body.bear .biasB{border-color:var(--r);color:var(--r);box-shadow:0 0 12px rgba(255,77,109,.3)}
 </style>
+<link rel="stylesheet" href="/static/hz.css">
 </head>
 <body>
 <div class="hdr">
@@ -133,8 +145,8 @@ body.mobile .pt{flex-wrap:wrap}body.mobile .pt .r{margin-left:0;width:100%}
     <div class="keep"><b id="hPx" class="gd">—</b><span>XAUUSD spot</span></div>
     <div><b id="hR">—</b><span>Paper account</span></div><div><b id="hCalls">—</b><span>Calls</span></div>
     <div><b id="hTested">—</b><span>Combos tested</span></div>
-    <div class="keep"><div class="clock" id="clk">--:--:--</div></div><span class="dim mono" style="font-size:9px">UTC</span>
-    <span class="badge" id="hOn">CREW ONLINE</span><a class="modeb" href="/os" style="border-color:#ff2a3a;color:#ff2a3a;text-decoration:none">HAZWAY_OS ↗</a><span class="modeb" id="simB" style="border-color:#f6c343;color:#f6c343">▶ SIMULATE</span><span class="modeb" id="modeB">📱 MOBILE</span>
+    <div class="keep"><div class="clock" id="clk">--:--:--</div></div><span class="dim mono" style="font-size:9px">UK</span>
+    <span class="badge" id="hOn">CREW ONLINE</span><span class="modeb" id="simB" style="border-color:#f6c343;color:#f6c343">▶ SIMULATE</span><span class="modeb" id="modeB">📱 MOBILE</span>
   </div>
 </div>
 <div class="strip"><span class="g">● <b id="sOn">—</b> AGENTS LIVE</span><span>SESSION <b id="sSes">—</b></span><span>BIAS <b id="sBias">—</b></span>
@@ -488,7 +500,7 @@ function simApply(s){if(!SIM)return s;const sc=simScript(SIM.p),step=Math.min(sc
   simStep.textContent=step>=sc.length?"FINISHED · PRESS STOP SIM":`STEP ${step}/${sc.length}`;
   if(step>=sc.length+3){SIM=null;simB.textContent="▶ SIMULATE";simBan.style.display="none"}
   return s}
-async function poll(){try{const s=simApply(await (await fetch("/api/state")).json());const now=performance.now();
+async function poll(){try{const s=simApply(await (await fetch("/api/state")).json());if(s.bias&&window.HZ)HZ.setBias(s.bias);const now=performance.now();
   for(const [k,a] of Object.entries(s.agents)){if(prevNote[k]!==undefined&&prevNote[k]!==a.note)flare[k]=now+6000;prevNote[k]=a.note}
   S=s;const on=Object.values(s.agents).filter(a=>a.status!=="off").length;sOn.textContent=on;hOn.textContent=on+"/"+Object.keys(s.agents).length+" ONLINE";
   const lb=s.leaderboard||{},it=s.intel||{},nw=s.news||{},r=s.record||{};sSes.textContent=lb.session||"—";
@@ -537,10 +549,11 @@ function renderNow(){const s=S;if(!s.agents)return;const m=s.market||{open:true}
       <p>${esc(a.note||"—")}</p>${trainLine(k,s)}<div class="w">${a.last?"last update "+ukt(a.last)+" UK · "+ago(a.last):"hasn't run yet"}${stale?' · <span style="color:#ffb020">quiet for a while</span>':""}</div></div>`}).join("")}
 document.addEventListener("click",e=>{const t=e.target.closest(".ag .c,.pipe div[data-k]");if(!t)return;openK=t.dataset.k;drawnK=null;drawer.classList.add("on");renderDrawer()});
 setInterval(renderNow,1000);
-setInterval(()=>clk.textContent=new Date().toLocaleTimeString("en-GB",{timeZone:"UTC"}),1000);
+setInterval(()=>clk.textContent=new Date().toLocaleTimeString("en-GB",{timeZone:"Europe/London"}),1000);
 setMode(_m||(innerWidth<1200?"mobile":"desktop"),false);
 addEventListener("resize",()=>{let m=null;try{m=localStorage.getItem("hazDeskMode")}catch(e){}if(!m){const want=innerWidth<1200?"mobile":"desktop";if(!document.body.classList.contains(want))setMode(want,false)}});
 loadSeries();poll();setInterval(poll,2000);setInterval(loadSeries,30000);
 </script>
+<script src="/static/hz.js"></script>
 </body>
 </html>

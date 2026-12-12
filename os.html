@@ -5,42 +5,43 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#050203;--pn:#0c0507;--l:#3a0d12;--l2:#5c141c;--r:#ff2a3a;--r2:#ff5a66;--rd:#a3101c;--g:#2bff88;--d:#9b7a7e;--dd:#5e4346;--t:#f4e6e7;
+:root{--neg:#ff2a3a;--g:#2bff88;--t:#f4e6e7;
+  --bg:#050402;--pn:#0c0a05;--l:#3a300d;--l2:#5c4b14;--a:#f6c343;--a2:#ffd76e;--ac:246,195,67;--d:#9b927a;--dd:#5e5643;
   --mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{background:var(--bg);color:var(--t);font:500 12px var(--mono);-webkit-font-smoothing:antialiased}
-body{min-height:100vh;background:radial-gradient(ellipse at 50% -10%,rgba(255,42,58,.18),transparent 55%),radial-gradient(ellipse at 100% 100%,rgba(255,42,58,.08),transparent 50%),var(--bg)}
+body{min-height:100vh;background:radial-gradient(ellipse at 50% -10%,rgba(var(--ac),.18),transparent 55%),radial-gradient(ellipse at 100% 100%,rgba(var(--ac),.08),transparent 50%),var(--bg)}
 body:after{content:"";position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0 1px,transparent 1px 3px);z-index:50}
 a{color:inherit;text-decoration:none}
-.up{color:var(--g)}.dn{color:var(--r)}.dim{color:var(--d)}.ddim{color:var(--dd)}
+.up{color:var(--g)}.dn{color:var(--neg)}.dim{color:var(--d)}.ddim{color:var(--dd)}
 /* top bar */
 .top{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--l);position:sticky;top:0;background:rgba(5,2,3,.92);backdrop-filter:blur(6px);z-index:20;flex-wrap:wrap}
 .logo{display:flex;align-items:center;gap:8px;font:800 15px var(--mono);letter-spacing:.32em}
-.logo i{width:12px;height:12px;border-radius:50%;background:var(--r);box-shadow:0 0 12px var(--r),0 0 30px var(--r)}
+.logo i{width:12px;height:12px;border-radius:50%;background:var(--a);box-shadow:0 0 12px var(--a),0 0 30px var(--a)}
 .logo small{font:600 8px var(--mono);letter-spacing:.2em;color:var(--dd);display:block}
 .nav{display:flex;gap:2px;flex-wrap:wrap}
 .nav button{background:none;border:1px solid transparent;color:var(--d);font:700 9.5px var(--mono);letter-spacing:.14em;padding:6px 9px;cursor:pointer;border-radius:2px}
-.nav button.on{color:#fff;border-color:var(--r);background:rgba(255,42,58,.12);box-shadow:inset 0 0 12px rgba(255,42,58,.25)}
+.nav button.on{color:#fff;border-color:var(--a);background:rgba(var(--ac),.12);box-shadow:inset 0 0 12px rgba(var(--ac),.25)}
 .sp{flex:1}
 .pill{font:700 9px var(--mono);letter-spacing:.14em;padding:5px 9px;border:1px solid var(--l2);border-radius:2px;color:var(--d);white-space:nowrap}
 .pill.live{color:var(--g);border-color:#1d6b42}.pill.live:before{content:"● "}.pill.closed{color:#ffb020;border-color:#6b4a10}
-.btn{font:700 9px var(--mono);letter-spacing:.14em;padding:5px 9px;border:1px solid var(--r);color:var(--r);background:none;cursor:pointer;border-radius:2px}
-.btn.on{background:var(--r);color:#000}
+.btn{font:700 9px var(--mono);letter-spacing:.14em;padding:5px 9px;border:1px solid var(--a);color:var(--a);background:none;cursor:pointer;border-radius:2px}
+.btn.on{background:var(--a);color:#000}
 .clk{font:600 12px var(--mono);color:var(--t)}
 /* phase banner */
 .phase{display:flex;align-items:center;gap:12px;padding:16px 16px 6px;flex-wrap:wrap}
-.phase .tag{font:700 15px var(--mono);letter-spacing:.06em;border:1.5px solid var(--r);padding:7px 14px;color:#fff;box-shadow:0 0 18px rgba(255,42,58,.35),inset 0 0 18px rgba(255,42,58,.12);text-shadow:0 0 10px rgba(255,90,102,.6)}
+.phase .tag{font:700 15px var(--mono);letter-spacing:.06em;border:1.5px solid var(--a);padding:7px 14px;color:#fff;box-shadow:0 0 18px rgba(var(--ac),.35),inset 0 0 18px rgba(var(--ac),.12);text-shadow:0 0 10px rgba(255,90,102,.6)}
 .phase .sub{color:var(--d);font-size:10.5px;letter-spacing:.06em;max-width:720px;line-height:1.5}
 section{display:none;padding:10px 16px 30px}section.on{display:block;animation:fade .35s}
 @keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1}}
 .g{display:grid;gap:10px}
-.pn{background:linear-gradient(180deg,rgba(255,42,58,.045),transparent 40%),var(--pn);border:1px solid var(--l);border-radius:3px;position:relative;min-width:0}
-.pn:before,.pn:after{content:"";position:absolute;width:10px;height:10px;border:1.5px solid var(--r);opacity:.8}
+.pn{background:linear-gradient(180deg,rgba(var(--ac),.045),transparent 40%),var(--pn);border:1px solid var(--l);border-radius:3px;position:relative;min-width:0}
+.pn:before,.pn:after{content:"";position:absolute;width:10px;height:10px;border:1.5px solid var(--a);opacity:.8}
 .pn:before{top:-1px;left:-1px;border-right:0;border-bottom:0}.pn:after{bottom:-1px;right:-1px;border-left:0;border-top:0}
-.ph{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:9px 12px 7px;border-bottom:1px solid var(--l);font:800 9.5px var(--mono);letter-spacing:.18em;color:var(--r2)}
+.ph{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:9px 12px 7px;border-bottom:1px solid var(--l);font:800 9.5px var(--mono);letter-spacing:.18em;color:var(--a2)}
 .ph span{font-weight:500;letter-spacing:.06em;color:var(--dd);text-align:right}
 .pb{padding:12px}
-.big{font:800 clamp(44px,7vw,84px)/1 var(--mono);letter-spacing:-.02em;text-shadow:0 0 30px rgba(255,42,58,.35)}
+.big{font:800 clamp(44px,7vw,84px)/1 var(--mono);letter-spacing:-.02em;text-shadow:0 0 30px rgba(var(--ac),.35)}
 .lbl{font:700 8.5px var(--mono);letter-spacing:.2em;color:var(--dd);text-transform:uppercase}
 .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
 .kv div{border:1px solid var(--l);padding:9px 10px;border-radius:2px;background:rgba(0,0,0,.25)}
@@ -48,42 +49,42 @@ section{display:none;padding:10px 16px 30px}section.on{display:block;animation:f
 .empty{color:var(--d);padding:18px 12px;line-height:1.6;font-size:11px}
 /* proving ground tiles */
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:5px;position:relative;overflow:hidden;padding:2px}
-.tiles .scan{position:absolute;top:0;bottom:0;width:3px;background:var(--r);box-shadow:0 0 18px var(--r),0 0 40px var(--r);left:0;animation:scan 4.5s linear infinite;pointer-events:none;opacity:.85}
+.tiles .scan{position:absolute;top:0;bottom:0;width:3px;background:var(--a);box-shadow:0 0 18px var(--a),0 0 40px var(--a);left:0;animation:scan 4.5s linear infinite;pointer-events:none;opacity:.85}
 @keyframes scan{from{left:-3%}to{left:103%}}
 .tile{border:1px solid var(--l);padding:7px 7px 8px;border-radius:2px;min-height:66px;display:flex;flex-direction:column;justify-content:space-between;background:rgba(0,0,0,.3);cursor:pointer;transition:.2s}
 .tile .n{font:700 8.5px var(--mono);line-height:1.25;color:var(--t);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .tile .r{font:800 13px var(--mono)}.tile .b{height:3px;background:var(--l);margin-top:4px;position:relative}.tile .b i{position:absolute;left:0;top:0;bottom:0}
 .tile .s{font:700 7px var(--mono);letter-spacing:.14em;color:var(--dd);display:flex;justify-content:space-between}
-.tile.q{border-color:#1d6b42}.tile.armed{border-color:var(--r);box-shadow:0 0 14px rgba(255,42,58,.35),inset 0 0 14px rgba(255,42,58,.15)}
+.tile.q{border-color:#1d6b42}.tile.armed{border-color:var(--a);box-shadow:0 0 14px rgba(var(--ac),.35),inset 0 0 14px rgba(var(--ac),.15)}
 .tile.testing{border-color:#fff;animation:blink .8s infinite alternate}@keyframes blink{to{box-shadow:0 0 18px rgba(255,255,255,.5)}}
 .tile.none{opacity:.45}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:9px;color:var(--d);margin-top:8px}.legend i{display:inline-block;width:9px;height:9px;border:1.5px solid;margin-right:5px;vertical-align:-1px}
 /* breeding */
 canvas{display:block;width:100%}
-.tip{position:absolute;pointer-events:none;background:rgba(10,3,5,.95);border:1px solid var(--r);padding:7px 9px;font-size:10px;line-height:1.5;display:none;z-index:5;max-width:240px}
+.tip{position:absolute;pointer-events:none;background:rgba(10,3,5,.95);border:1px solid var(--a);padding:7px 9px;font-size:10px;line-height:1.5;display:none;z-index:5;max-width:240px}
 .list .it{display:grid;grid-template-columns:1fr auto;gap:6px;padding:7px 10px;border-bottom:1px solid var(--l);cursor:pointer;font-size:10.5px}
-.list .it.on{background:rgba(255,42,58,.12);box-shadow:inset 2px 0 0 var(--r)}
+.list .it.on{background:rgba(var(--ac),.12);box-shadow:inset 2px 0 0 var(--a)}
 .list .it small{display:block;color:var(--dd);font-size:8.5px;margin-top:2px}
 .stats{display:grid;grid-template-columns:1fr auto;gap:5px 10px;font-size:10.5px;padding:10px 12px}
 .stats span{color:var(--d)}.stats b{text-align:right}
 /* deployed */
 .ses{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 .ses div{border:1px solid var(--l);padding:8px;min-height:110px;border-radius:2px}
-.ses div.on{border-color:var(--r);background:rgba(255,42,58,.08);box-shadow:0 0 18px rgba(255,42,58,.2)}
-.ses h4{font:800 9px var(--mono);letter-spacing:.18em;color:var(--r2);margin-bottom:6px;display:flex;justify-content:space-between}
+.ses div.on{border-color:var(--a);background:rgba(var(--ac),.08);box-shadow:0 0 18px rgba(var(--ac),.2)}
+.ses h4{font:800 9px var(--mono);letter-spacing:.18em;color:var(--a2);margin-bottom:6px;display:flex;justify-content:space-between}
 .ses p{font-size:9.5px;line-height:1.35;margin:4px 0;padding-left:8px;border-left:2px solid var(--l2)}
 .ctl{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .chk{display:flex;flex-wrap:wrap;gap:5px}
-.chk span{font:700 9px var(--mono);padding:4px 7px;border:1px solid var(--l2);color:var(--dd)}.chk span.on{border-color:var(--r);color:#fff}.chk span.on:before{content:"■ ";color:var(--r)}
+.chk span{font:700 9px var(--mono);padding:4px 7px;border:1px solid var(--l2);color:var(--dd)}.chk span.on{border-color:var(--a);color:#fff}.chk span.on:before{content:"■ ";color:var(--a)}
 .rules{font-size:10px;line-height:1.7;color:var(--d)}.rules b{color:var(--t)}
 .feed{height:340px;overflow:auto;font:500 10.5px/1.55 var(--mono);padding:8px 10px;background:#030102}
 .feed div{white-space:pre-wrap;word-break:break-word}.feed .ts{color:var(--dd)}.feed .ag{font-weight:800}
-.feed div:last-child:after{content:"█";color:var(--r);animation:cur .9s steps(1) infinite;margin-left:2px}@keyframes cur{50%{opacity:0}}
+.feed div:last-child:after{content:"█";color:var(--a);animation:cur .9s steps(1) infinite;margin-left:2px}@keyframes cur{50%{opacity:0}}
 .tape{max-height:340px;overflow:auto}
 .tape table,.vt{width:100%;border-collapse:collapse;font-size:10.5px}
 .tape td,.tape th,.vt td,.vt th{padding:6px 8px;border-bottom:1px solid rgba(58,13,18,.7);text-align:left;white-space:nowrap}
 .tape th,.vt th{font:700 8px var(--mono);letter-spacing:.16em;color:var(--dd);position:sticky;top:0;background:var(--pn)}
-.vt tr{cursor:pointer}.vt tr:hover td{background:rgba(255,42,58,.06)}
+.vt tr{cursor:pointer}.vt tr:hover td{background:rgba(var(--ac),.06)}
 .stamp{display:inline-block;font:800 11px var(--mono);letter-spacing:.2em;padding:4px 10px;border:2px solid;transform:rotate(-3deg)}
 .ovr{overflow:auto}
 .foot{padding:14px 16px 30px;color:var(--dd);font-size:9px;letter-spacing:.1em;line-height:1.7;border-top:1px solid var(--l)}
@@ -92,15 +93,21 @@ select{background:#0b0406;color:var(--t);border:1px solid var(--l2);font:600 10.
   section{padding:8px 10px 24px}.phase{padding:12px 10px 4px}.phase .tag{font-size:12.5px}.ses{grid-template-columns:1fr 1fr}.ctl{grid-template-columns:1fr}
   .cols2,.cols3,.cols21{grid-template-columns:1fr!important}.feed{height:300px}}
 .cols2{grid-template-columns:1fr 1fr}.cols3{grid-template-columns:1fr 1fr 1fr}.cols21{grid-template-columns:1.6fr 1fr}
-</style></head><body>
+body.bear{--bg:#050203;--pn:#0c0507;--l:#3a0d12;--l2:#5c141c;--a:#ff2a3a;--a2:#ff5a66;--ac:255,42,58;--d:#9b7a7e;--dd:#5e4346}
+body.bull{--bg:#020503;--pn:#050c08;--l:#0d3a22;--l2:#145c34;--a:#19e07a;--a2:#6dffb4;--ac:25,224,122;--d:#7a9b88;--dd:#43604f}
+body,.pn,.top{transition:background .8s,border-color .8s}
+.sw{display:flex;border:1px solid var(--l2);border-radius:3px;overflow:hidden}.sw a{font:800 9px var(--mono);letter-spacing:.16em;padding:6px 11px;color:var(--d)}.sw a.on{background:var(--a);color:#000}
+.bias{font:800 9px var(--mono);letter-spacing:.14em;padding:5px 9px;border:1px solid var(--a);color:var(--a);border-radius:2px;white-space:nowrap;cursor:help;box-shadow:0 0 12px rgba(var(--ac),.3)}
+</style><link rel="stylesheet" href="/static/hz.css">
+</head><body>
 <div class="top">
-  <div class="logo"><i></i><div>HAZWAY_OS<small>GOLD SIGNAL ENGINE · XAUUSD</small></div></div>
+  <div class="logo" style="font-size:12px;letter-spacing:.24em">OS<small>STRATEGY ENGINE · XAUUSD</small></div>
   <div class="nav" id="nav"></div>
   <div class="sp"></div>
-  <span class="pill" id="mkt">—</span>
+  
   <button class="btn" id="auto">AUTO ▶</button>
-  <span class="clk" id="clk">—</span>
-  <a class="pill" href="/" style="color:var(--t)">DESK ↗</a>
+  
+  
 </div>
 <div class="phase"><div class="tag" id="ptag">&gt;&gt;&gt; PHASE 01 // PROVING GROUND</div><div class="sub" id="psub"></div></div>
 
@@ -109,7 +116,7 @@ select{background:#0b0406;color:var(--t);border:1px solid var(--l2);font:600 10.
  <div class="g cols21">
   <div class="pn"><div class="ph">SCANNING STRATEGIES<span id="p1info">—</span></div><div class="pb">
     <div class="tiles" id="tiles"><div class="scan"></div></div>
-    <div class="legend"><span><i style="border-color:#fff"></i>being backtested now</span><span><i style="border-color:var(--r)"></i>armed for a session</span><span><i style="border-color:#1d6b42"></i>passed the 60-day test</span><span><i style="border-color:var(--l)"></i>failed / not tested yet</span></div>
+    <div class="legend"><span><i style="border-color:#fff"></i>being backtested now</span><span><i style="border-color:var(--a)"></i>armed for a session</span><span><i style="border-color:#1d6b42"></i>passed the 60-day test</span><span><i style="border-color:var(--l)"></i>failed / not tested yet</span></div>
   </div></div>
   <div class="g">
    <div class="pn"><div class="ph">COMBOS TESTED<span>VECTORBT OPTIMIZER · ALL TIME</span></div><div class="pb">
@@ -181,6 +188,7 @@ const PH=[["PROVING GROUND","Every strategy in the line-up gets backtested on th
  ["DEPLOYED LIVE","The survivors are armed for each session. The agents scan, score, vote and post calls, and every result lands on the tape."],
  ["STRATEGY VAULT","Every strategy the engine has tested, with its real numbers."],
  ["PROOF","What the Telegram group actually received, and how a £10,000 account following every call would stand."]];
+const ACC=()=>getComputedStyle(document.body).getPropertyValue("--a").trim(),ACR=()=>getComputedStyle(document.body).getPropertyValue("--ac").trim();
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const fmt=n=>n==null?"—":Number(n).toLocaleString("en-GB");
 const sgn=(n,d=1)=>n==null?"—":(n>=0?"+":"")+Number(n).toFixed(d);
@@ -202,7 +210,7 @@ function go(i){cur=i;document.querySelectorAll("section").forEach((s,j)=>s.class
 const autoB=()=>{document.getElementById("auto").classList.toggle("on",auto);document.getElementById("auto").textContent=auto?"AUTO ■":"AUTO ▶"};
 document.getElementById("auto").onclick=()=>{auto=!auto;autoB()};
 setInterval(()=>{if(auto)go((cur+1)%4)},14000);
-setInterval(()=>clk.textContent=new Date().toLocaleTimeString("en-GB",{timeZone:"Europe/London"})+" UK",1000);
+
 /* data */
 async function loadLab(){try{L=await (await fetch("/api/lab")).json();renderLab()}catch(e){}}
 async function loadState(){try{S=await (await fetch("/api/state")).json();renderLive()}catch(e){}}
@@ -217,7 +225,7 @@ function renderP1(){const lab=L.lab||{},rows=L.rows||[],by={},arm=armedSet();row
   tiles.innerHTML='<div class="scan"></div>'+names.map(n=>{const r=by[n],tf=TFN[L.lineup[n]]||"",R=r?r.total_R:null,
       cls=testing.includes(n)?"testing":arm.has(n)?"armed":r&&r.qualified?"q":r?"":"none",w=R==null?0:Math.min(100,Math.abs(R)*3);
       return `<div class="tile ${cls}" data-n="${esc(n)}"><div class="n">${esc(n.replace(/ (1m|5m|15m|1h)\b/,""))}</div>
-        <div><div class="s"><span>${tf}</span><span>${r?r.trades+" TRADES":"NOT TESTED"}</span></div><div class="r ${R>=0?"up":"dn"}">${R==null?"—":sgn(R)+"R"}</div><div class="b"><i style="width:${w}%;background:${R>=0?"var(--g)":"var(--r)"}"></i></div></div></div>`}).join("");
+        <div><div class="s"><span>${tf}</span><span>${r?r.trades+" TRADES":"NOT TESTED"}</span></div><div class="r ${R>=0?"up":"dn"}">${R==null?"—":sgn(R)+"R"}</div><div class="b"><i style="width:${w}%;background:${R>=0?"var(--g)":"var(--neg)"}"></i></div></div></div>`}).join("");
   p1info.textContent=`${names.length} STRATEGIES · ${rows.filter(r=>r.qualified).length} PASSED · ${arm.size} ARMED`;
   countUp(combos,lab.combos||0);
   const ls=lab.last_sweep;combosSub.innerHTML=ls?`${fmt(lab.sweeps)} sweep${lab.sweeps>1?"s":""} so far · last one tested <b>${fmt(ls.tried)}</b> combos in <b>${ls.sec}s</b> (${fmt(Math.round(ls.tried/Math.max(ls.sec,.1)))} a second) and handed <b>${ls.kept}</b> survivors to the Backtester · ${ago(ls.at)}`:"No sweep recorded yet. The Optimizer runs every hour while gold is open.";
@@ -243,7 +251,7 @@ function drawCloud(t){const c=document.getElementById("cloud");if(!c.offsetParen
   const xs=cloudPts.map(p=>p[2]),ys=cloudPts.map(p=>p[3]),q=(a,k)=>a.slice().sort((m,n)=>m-n)[Math.floor(a.length*k)],
     x0=Math.min(q(xs,.02),-1),x1=Math.max(q(xs,.98),1),y0=Math.min(q(ys,.02),-1),y1=Math.max(q(ys,.98),1),P=34,
     X=v=>P+(Math.max(x0,Math.min(x1,v))-x0)/(x1-x0)*(W-P-10),Y=v=>H-P-(Math.max(y0,Math.min(y1,v))-y0)/(y1-y0)*(H-P-10);
-  x.strokeStyle="rgba(255,42,58,.25)";x.lineWidth=1;x.setLineDash([3,5]);x.beginPath();x.moveTo(X(0),6);x.lineTo(X(0),H-P);x.moveTo(P,Y(0));x.lineTo(W-8,Y(0));x.stroke();x.setLineDash([]);
+  x.strokeStyle=`rgba(${ACR()},.25)`;x.lineWidth=1;x.setLineDash([3,5]);x.beginPath();x.moveTo(X(0),6);x.lineTo(X(0),H-P);x.moveTo(P,Y(0));x.lineTo(W-8,Y(0));x.stroke();x.setLineDash([]);
   x.fillStyle="rgba(43,255,136,.05)";x.fillRect(X(0),6,W-8-X(0),Y(0)-6);
   x.fillStyle="#5e4346";x.font="700 8px JetBrains Mono";x.fillText("FIRST 40 DAYS PROFIT % →",P,H-12);x.save();x.translate(11,H-P);x.rotate(-1.571);x.fillText("LAST 20 DAYS PROFIT % →",0,0);x.restore();
   x.fillStyle="#2bff88";x.fillText("SURVIVORS",W-80,18);
@@ -254,7 +262,7 @@ function drawCloud(t){const c=document.getElementById("cloud");if(!c.offsetParen
 function drawEq(){const c=document.getElementById("eq");if(!c.offsetParent)return;const [x,W,H]=fitC(c);const rs=(L.curves||{})[sel]||[];
   if(rs.length<2){x.fillStyle="#9b7a7e";x.font="10px JetBrains Mono";x.fillText(sel?"Trade-by-trade results arrive with its next backtest.":"",4,20);return}
   let s=0;const eq=[0,...rs.map(r=>s+=r)],mn=Math.min(...eq),mx=Math.max(...eq),X=i=>i/(eq.length-1)*(W-20),Y=v=>H-14-(v-mn)/(mx-mn||1)*(H-26);
-  x.strokeStyle="rgba(255,42,58,.2)";x.beginPath();x.moveTo(0,Y(0));x.lineTo(W,Y(0));x.stroke();
+  x.strokeStyle=`rgba(${ACR()},.2)`;x.beginPath();x.moveTo(0,Y(0));x.lineTo(W,Y(0));x.stroke();
   const g=x.createLinearGradient(0,0,0,H);g.addColorStop(0,"rgba(43,255,136,.25)");g.addColorStop(1,"rgba(43,255,136,0)");
   x.beginPath();eq.forEach((v,i)=>i?x.lineTo(X(i),Y(v)):x.moveTo(X(i),Y(v)));x.strokeStyle=eq.at(-1)>=0?"#2bff88":"#ff2a3a";x.lineWidth=1.8;x.shadowColor=x.strokeStyle;x.shadowBlur=8;x.stroke();x.shadowBlur=0;
   x.lineTo(X(eq.length-1),H);x.lineTo(0,H);x.fillStyle=g;x.fill();
@@ -267,13 +275,13 @@ function tipAt(mx,my){const m=cloud._map;if(!m)return;let b=null,bd=12;for(const
 function renderP3(){const rs=rowsSorted();if(!rs.length){oosSel.innerHTML="";oosFwd.innerHTML='<div class="empty">No backtests yet.</div>';return}
   if(!sel)sel=rs[0].strategy;oosSel.innerHTML=rs.map(r=>`<option ${r.strategy===sel?"selected":""}>${esc(r.strategy)}</option>`).join("");
   const r=rs.find(x=>x.strategy===sel)||rs[0],a=r.first40_avg_R,b=r.last20_avg_R,mx=Math.max(Math.abs(a||0),Math.abs(b||0),.1);
-  const bar=(lab,v)=>`<div style="margin:10px 0"><div class="lbl">${lab}</div><div style="display:flex;align-items:center;gap:8px;margin-top:5px"><div style="flex:1;height:16px;background:rgba(255,42,58,.08);position:relative"><i style="position:absolute;left:0;top:0;bottom:0;width:${Math.abs(v||0)/mx*100}%;background:${v>=0?"var(--g)":"var(--r)"};box-shadow:0 0 12px ${v>=0?"var(--g)":"var(--r)"}"></i></div><b class="${v>=0?"up":"dn"}" style="min-width:66px;text-align:right">${sgn(v,2)}R</b></div></div>`;
+  const bar=(lab,v)=>`<div style="margin:10px 0"><div class="lbl">${lab}</div><div style="display:flex;align-items:center;gap:8px;margin-top:5px"><div style="flex:1;height:16px;background:rgba(var(--ac),.08);position:relative"><i style="position:absolute;left:0;top:0;bottom:0;width:${Math.abs(v||0)/mx*100}%;background:${v>=0?"var(--g)":"var(--neg)"};box-shadow:0 0 12px ${v>=0?"var(--g)":"var(--neg)"}"></i></div><b class="${v>=0?"up":"dn"}" style="min-width:66px;text-align:right">${sgn(v,2)}R</b></div></div>`;
   oosFwd.innerHTML=bar("First 40 days · average per trade",a)+bar("Last 20 days · data it wasn't judged on",b)+
     `<div style="margin-top:14px"><span class="stamp ${r.qualified?"up":"dn"}" style="border-color:currentColor">${r.qualified?"PASSED":"FAILED"}</span></div><div class="dim" style="font-size:10px;margin-top:10px;line-height:1.5">Rule: ${esc(L.rules.qualify)}.</div>`;
   const v=(L.vault||{})[r.strategy];vMeta.textContent=L.vault_meta?"12 MONTHS · "+String(L.vault_meta.built||"").slice(0,10):"";
   oosVault.innerHTML=v?`<div style="display:flex;justify-content:space-between;align-items:center"><span class="stamp ${v.pass?"up":"dn"}" style="border-color:currentColor">${v.pass?"PASSED":"FAILED"}</span><b class="${v.total_R>=0?"up":"dn"}" style="font-size:20px">${sgn(v.total_R)}R</b></div>
     <div class="dim" style="font-size:10px;margin:8px 0">${v.trades} trades over the year · up in ${v.years_up} of ${v.years_active} quarters</div>
-    ${Object.entries(v.years||{}).map(([q,x])=>`<div style="display:grid;grid-template-columns:96px 1fr 60px;gap:6px;align-items:center;font-size:10px;margin:4px 0"><span class="dim">${esc(q)}</span><div style="height:9px;background:rgba(255,42,58,.08);position:relative"><i style="position:absolute;top:0;bottom:0;${x.R>=0?"left:50%":"right:50%"};width:${Math.min(50,Math.abs(x.R)/2)}%;background:${x.R>=0?"var(--g)":"var(--r)"}"></i></div><b class="${x.R>=0?"up":"dn"}" style="text-align:right">${sgn(x.R)}R</b></div>`).join("")}
+    ${Object.entries(v.years||{}).map(([q,x])=>`<div style="display:grid;grid-template-columns:96px 1fr 60px;gap:6px;align-items:center;font-size:10px;margin:4px 0"><span class="dim">${esc(q)}</span><div style="height:9px;background:rgba(var(--ac),.08);position:relative"><i style="position:absolute;top:0;bottom:0;${x.R>=0?"left:50%":"right:50%"};width:${Math.min(50,Math.abs(x.R)/2)}%;background:${x.R>=0?"var(--g)":"var(--neg)"}"></i></div><b class="${x.R>=0?"up":"dn"}" style="text-align:right">${sgn(x.R)}R</b></div>`).join("")}
     <div class="lbl" style="margin-top:10px">By session</div>${Object.entries(v.sessions||{}).map(([s,x])=>`<div style="display:flex;justify-content:space-between;font-size:10px;margin:3px 0"><span>${s} <span class="dim">${x.trades} trades</span></span><b class="${x.pass?"up":"dn"}">${sgn(x.R)}R ${x.pass?"✓":"✗"}</b></div>`).join("")}
     <div class="dim" style="font-size:9px;margin-top:8px;line-height:1.5">${esc((L.vault_meta||{}).rule||"")}</div>`:'<div class="empty">This strategy isn\'t in the 1-year vault (the Optimizer\'s ⚡ finds are newer than it). It is judged on the 60-day test only.</div>';
   draw()}
@@ -285,7 +293,7 @@ function drawMC(){const c=document.getElementById("mc");if(!c.offsetParent)retur
   let s=0;const real=[0,...rs.map(r=>s+=r)],all=paths.flat(),mn=Math.min(...all),mx=Math.max(...all),X=i=>i/(real.length-1)*(W-4),Y=v=>H-8-(v-mn)/(mx-mn||1)*(H-16);
   const dd=paths.map(p=>{let pk=-1e9,m=0;p.forEach(v=>{pk=Math.max(pk,v);m=Math.max(m,pk-v)});return m}).sort((a,b)=>a-b);
   paths.forEach((p,k)=>{x.beginPath();p.forEach((v,i)=>i?x.lineTo(X(i),Y(v)):x.moveTo(X(i),Y(v)));x.strokeStyle=`hsla(${(k*37)%360},90%,62%,.35)`;x.lineWidth=1;x.stroke()});
-  x.beginPath();real.forEach((v,i)=>i?x.lineTo(X(i),Y(v)):x.moveTo(X(i),Y(v)));x.strokeStyle="#fff";x.lineWidth=2.2;x.shadowColor="#ff2a3a";x.shadowBlur=12;x.stroke();x.shadowBlur=0;
+  x.beginPath();real.forEach((v,i)=>i?x.lineTo(X(i),Y(v)):x.moveTo(X(i),Y(v)));x.strokeStyle="#fff";x.lineWidth=2.2;x.shadowColor=ACC();x.shadowBlur=12;x.stroke();x.shadowBlur=0;
   mcInfo.textContent=`60 RESHUFFLES OF ${rs.length} REAL TRADES`;mcSub.innerHTML=`White = the real order. Coloured = the same trades in random orders. Ends at <b class="${real.at(-1)>=0?"up":"dn"}">${sgn(real.at(-1))}R</b> either way; the luck is in the path. Worst drawdown in 95% of orders: <b class="dn">−${dd[Math.floor(dd.length*.95)].toFixed(1)}R</b>.`}
 /* ── PHASE 04 + live ── */
 function renderP4(){const ses=L.sessions||[],now=L.session,hrs={ASIA:"21:00–07:00",LONDON:"07:00–12:00",OVERLAP:"12:00–16:00","NEW YORK":"16:00–21:00"};
@@ -295,7 +303,7 @@ function renderP4(){const ses=L.sessions||[],now=L.session,hrs={ASIA:"21:00–07
     <div class="lbl" style="margin:12px 0 6px">Sessions</div><div class="chk">${ses.map(s=>`<span class="${(L.by_session[s]||[]).length?"on":""}">${s}</span>`).join("")}</div>
     <div class="lbl" style="margin:12px 0 6px">Market</div><div class="chk"><span class="on">XAUUSD</span></div></div>
     <div class="rules">Risk per call <b>${rl.risk_pct.join("% or ")}%</b> (Head Trader decides)<br>Max stop <b>${rl.max_stop_pips} pips</b> (${rl.max_stop_pips_1h} on 1h)<br>Targets <b>${esc(rl.tp)}</b><br>Max calls a day <b>${rl.max_calls_day}</b><br>Pause <b>${rl.pause_hours} hours</b> after <b>${rl.pause_after_stops} stops</b> in a row<br>Red-folder news: sit out <b>${rl.news_before_min} min before</b> to <b>${rl.news_after_min} min after</b><br>Entry zone <b>${Math.round(rl.entry_zone_pct*100)}%</b> of the stop</div>`}
-function renderLive(){if(!S)return;const m=S.market||{};mkt.className="pill "+(m.open?"live":"closed");mkt.textContent=m.open?"LIVE":"MARKET CLOSED";mkt.title=m.note||"";
+function renderLive(){if(!S)return;if(S.bias&&window.HZ)HZ.setBias(S.bias);
   const FN={real_yields:"REAL YIELDS · FRED (10y TIPS)",gold_vol:"GOLD VOLATILITY · CBOE GVZ via FRED",gld_holdings:"GLD TONNES · SPDR official archive",crowd:"RETAIL CROWD · Myfxbook",spot_5m:"SPOT GOLD 5M · Dukascopy",spot_1m:"SPOT GOLD 1M · Dukascopy"};
   feedsBox.innerHTML=Object.entries(S.feeds||{}).map(([k,f])=>`<div><b class="${f.ok?"up":"dn"}">${f.ok?"●":"○"}</b> <b>${FN[k]||k}</b> <span class="ddim">${f.at?ago(f.at):""}</span><br><span class="dim">${esc(f.note)}</span></div>`).join("")||'<div class="dim">checking feeds…</div>';
   // engine feed
@@ -317,11 +325,11 @@ function renderLive(){if(!S)return;const m=S.market||{};mkt.className="pill "+(m
   const rc=S.record||{};rec.innerHTML=`<div><span class="lbl">Calls</span><b>${rc.calls||0}</b></div><div><span class="lbl">Closed</span><b>${rc.closed||0}</b></div><div><span class="lbl">Win rate</span><b>${rc.win_rate==null?"—":Math.round(rc.win_rate*100)+"%"}</b></div><div><span class="lbl">Total</span><b class="${(rc.total_R||0)>=0?"up":"dn"}">${sgn(rc.total_R||0)}R</b></div><div><span class="lbl">TP2</span><b class="up">${rc.tp2||0}</b></div><div><span class="lbl">Breakeven</span><b>${rc.be||0}</b></div><div><span class="lbl">Stopped</span><b class="dn">${rc.sl||0}</b></div><div><span class="lbl">Since</span><b style="font-size:12px">${rc.since?ukt(rc.since):"—"}</b></div>`;
   // right-now panel (phase 01)
   const A=S.agents||{},pick=["optimizer","researcher","vault","listener","head"];
-  p1now.innerHTML=pick.map(k=>A[k]?`<div style="margin:4px 0"><b style="color:var(--r2)">${AGN[k]}</b> <span class="ddim">${ago(A[k].last)}</span><br>${esc(A[k].note)}</div>`:"").join("");
+  p1now.innerHTML=pick.map(k=>A[k]?`<div style="margin:4px 0"><b style="color:var(--a2)">${AGN[k]}</b> <span class="ddim">${ago(A[k].last)}</span><br>${esc(A[k].note)}</div>`:"").join("");
   if(L)renderP1()}
 function renderVault(){const rs=rowsSorted(),arm=armedSet();vtInfo.textContent=`${rs.length} STRATEGIES · 60-DAY BACKTEST + 1-YEAR CHECK · CLICK A ROW FOR ITS CURVES`;
   vt.innerHTML='<tr><th>#</th><th>STRATEGY</th><th>TF</th><th>TRADES</th><th>WIN</th><th>AVG</th><th>TOTAL</th><th>FIRST 40</th><th>LAST 20</th><th>ENTRY</th><th>1 YEAR</th><th>STATUS</th></tr>'+
-   rs.map((r,i)=>{const v=(L.vault||{})[r.strategy];return `<tr data-n="${esc(r.strategy)}"><td class="ddim">${String(i+1).padStart(2,"0")}</td><td>${esc(r.strategy)}</td><td class="dim">${TFN[L.lineup[r.strategy]]||""}</td><td>${r.trades}</td><td>${Math.round(r.win_rate*100)}%</td><td class="${r.avg_R>=0?"up":"dn"}">${sgn(r.avg_R,2)}</td><td class="${r.total_R>=0?"up":"dn"}"><b>${sgn(r.total_R)}R</b></td><td class="${r.first40_avg_R>=0?"up":"dn"}">${sgn(r.first40_avg_R,2)}</td><td class="${r.last20_avg_R>=0?"up":"dn"}">${sgn(r.last20_avg_R,2)}</td><td class="dim">${esc(r.entry_label)}</td><td class="${v?(v.pass?"up":"dn"):"ddim"}">${v?(v.pass?"✓ ":"✗ ")+sgn(v.total_R)+"R":"—"}</td><td>${arm.has(r.strategy)?'<b style="color:var(--r)">ARMED</b>':r.benched?'<span class="dn">BENCHED</span>':r.qualified?'<span class="up">QUALIFIED</span>':'<span class="ddim">FAILED</span>'}</td></tr>`}).join("");
+   rs.map((r,i)=>{const v=(L.vault||{})[r.strategy];return `<tr data-n="${esc(r.strategy)}"><td class="ddim">${String(i+1).padStart(2,"0")}</td><td>${esc(r.strategy)}</td><td class="dim">${TFN[L.lineup[r.strategy]]||""}</td><td>${r.trades}</td><td>${Math.round(r.win_rate*100)}%</td><td class="${r.avg_R>=0?"up":"dn"}">${sgn(r.avg_R,2)}</td><td class="${r.total_R>=0?"up":"dn"}"><b>${sgn(r.total_R)}R</b></td><td class="${r.first40_avg_R>=0?"up":"dn"}">${sgn(r.first40_avg_R,2)}</td><td class="${r.last20_avg_R>=0?"up":"dn"}">${sgn(r.last20_avg_R,2)}</td><td class="dim">${esc(r.entry_label)}</td><td class="${v?(v.pass?"up":"dn"):"ddim"}">${v?(v.pass?"✓ ":"✗ ")+sgn(v.total_R)+"R":"—"}</td><td>${arm.has(r.strategy)?'<b style="color:var(--a)">ARMED</b>':r.benched?'<span class="dn">BENCHED</span>':r.qualified?'<span class="up">QUALIFIED</span>':'<span class="ddim">FAILED</span>'}</td></tr>`}).join("");
   vt.onclick=e=>{const t=e.target.closest("tr[data-n]");if(t){sel=t.dataset.n;renderP2();renderP3();go(2)}}}
 function drawPaper(){const c=document.getElementById("pcurve");if(!c.offsetParent||!S)return;const [x,W,H]=fitC(c);const tr=(S.paper||{}).trades||[];
   if(!tr.length){x.fillStyle="#9b7a7e";x.font="10px JetBrains Mono";x.fillText("Starts at £10,000. The line appears after the first closed call.",4,20);pcSub.textContent="";return}
@@ -334,4 +342,5 @@ function draw(t){t=t||performance.now();if(!L)return;if(cur===1){drawCloud(t);dr
 addEventListener("resize",()=>draw());
 go(0);loadLab();loadState();setInterval(loadState,3000);setInterval(loadLab,30000);
 </script>
+<script src="/static/hz.js"></script>
 </body></html>
