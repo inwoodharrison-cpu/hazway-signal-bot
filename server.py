@@ -195,7 +195,7 @@ def group_msg(sig, ai):
     buy = sig["side"] == "BUY"
     tf = {"1": "1m", "5": "5m", "15": "15m", "60": "1h", "240": "4h"}.get(str(sig["tf"]), f"{sig['tf']}m")
     w = sig.get("why") or {}
-    lines = [f"{'🟢 <b>BUY' if buy else '🔴 <b>SELL'} GOLD</b> · {tf}",
+    lines = [f"{'🟢 <b>Buying gold</b>' if buy else '🔴 <b>Selling gold</b>'} ({tf})",
              f"Entry <code>{fmt(entry_zone(sig)[0])}–{fmt(entry_zone(sig)[1])}</code>",
              f"SL <code>{fmt(sig['sl'])}</code> · TP1 <code>{fmt(sig['tp1'])}</code> · TP2 <code>{fmt(sig['tp2'])}</code>"]
     dist = abs(float(sig["entry"]) - float(sig["sl"]))
@@ -205,27 +205,27 @@ def group_msg(sig, ai):
     top = (w.get("for") or [])[:1]
     if top: lines.append(f"✅ {top[0][:70]}")
     if w.get("against"): lines.append(f"⚠️ {w['against'][0][:70]}")
-    lines.append("<i>SL to entry at TP1 · details below 👇</i>")
+    lines.append("Stop to entry once TP1 hits. Why I'm taking it is below 👇")
     return "\n".join(lines)
 
 def details_msg(sig, ai):
     """Posted as a reply under the call, for anyone who wants the full reasoning."""
-    w = sig.get("why") or {}; lines = ["📋 <b>Why this trade</b>"]
-    if w.get("strategy"): lines += [f"<b>{w['strategy']}</b>" + (f": <i>{w['how']}</i>" if w.get("how") else "")]
+    w = sig.get("why") or {}; lines = ["Here's why I'm in this one:"]
+    if w.get("strategy"): lines += [f"The setup is {w['strategy']}" + (f". {w['how']}" if w.get("how") else ".")]
     for x in (w.get("for") or [])[:5]: lines.append(f"✅ {x}")
-    if w.get("level"): lines.append(f"📍 nearest {w['level']}")
+    if w.get("level"): lines.append(f"📍 Nearest {w['level']}")
     for x in (w.get("against") or [])[:2]: lines.append(f"⚠️ {x}")
-    if w.get("stats"): lines.append(f"📊 {w['stats']}")
-    if w.get("mc"): lines.append(f"🎲 {w['mc']}")
+    if w.get("stats"): lines.append(f"📊 {w['stats'].replace('Backtest, last 60 days:', 'Over the last 60 days this setup did')}")
+    if w.get("mc"): lines.append(f"🎲 {w['mc'].replace('Monte Carlo: worst likely drawdown', 'Worst run to expect:').replace(', up to', ', and up to')}")
     dist = abs(float(sig["entry"]) - float(sig["sl"]))
     if dist > 0:
         rp = float(sig.get("risk_pct") or 1); fx = gbpusd(); lot = lambda bal: max(0.01, round(bal * rp / 100 * fx / (dist * 100), 2))
         lines.append(f"📐 {rp:g}% risk: £1k {lot(1000)} · £5k {lot(5000)} · £10k {lot(10000)} · £25k {lot(25000)} lots")
     co = sig.get("council") or {}
     if co:
-        lines.append(f"🧠 Team vote: {co['support']}% support · {len(co.get('for', []))} for, {len(co.get('against', []))} against · market {str(co.get('regime') or '?').lower()}")
+        n_for, n_against = len(co.get("for", [])), len(co.get("against", []))
+        lines.append(f"🧠 The team's {co['support']}% behind it ({n_for} for, {n_against} against), and the market's {str(co.get('regime') or 'mixed').lower()} right now.")
     elif ai.get("score"): lines.append(f"🤖 Score {ai['score']}/10")
-    lines.append("<i>Hazway Gold Signals VIP · not financial advice</i>")
     return "\n".join(lines)
 
 def admin_msg(sig, ai, posted):
@@ -315,15 +315,15 @@ async def check_trades(candles):
             hit_tp2 = c["high"] >= s["tp2"] if buy else c["low"] <= s["tp2"]
             if hit_sl:   # checked first: same-bar ties count as the stop (conservative)
                 if s["status"] == "TP1":
-                    new, note = "BE", "🔒 Price back to entry. TP1 banked, rest closed at breakeven."
+                    new, note = "BE", "Price came back to entry. TP1's already banked, so the rest closes at breakeven. No harm done 👍"
                 else:
-                    new, note = "SL", f"❌ Stop loss hit (−{s['risk_pips']:.0f} pips). On to the next one."
+                    new, note = "SL", f"Stopped out on this one (−{s['risk_pips']:.0f} pips). It happens, we stick to the plan and go again 💪"
                 break
             if hit_tp2:
-                new, note = "TP2", f"🎯🎯 <b>TP2 HIT</b>  +{abs(s['tp2'] - s['entry']) / PIP:.0f} pips. Full target smashed 💰"
+                new, note = "TP2", f"TP2 hit 🎯 +{abs(s['tp2'] - s['entry']) / PIP:.0f} pips. Full target, great trade if you caught it 💰"
                 break
             if hit_tp1 and s["status"] == "OPEN":
-                new, note = "TP1", f"✅ <b>TP1 HIT</b>  +{abs(s['tp1'] - s['entry']) / PIP:.0f} pips. Move SL to entry 🔒"
+                new, note = "TP1", f"TP1 hit ✅ +{abs(s['tp1'] - s['entry']) / PIP:.0f} pips. Move your stop to entry, it's a free trade from here 🔒"
                 break
         if not new:
             continue
@@ -332,7 +332,7 @@ async def check_trades(candles):
         mark("archive", "ok", f"signal #{s['id']} {s['side']} → {new}")
         if TG_TOKEN and TG_GROUP and s.get("tg_msg_id"):
             try:
-                await tg_send(TG_GROUP, f"{note}\n<i>{s['side']} XAUUSD @ {fmt(s['entry'])}</i>", reply_to=s["tg_msg_id"])
+                await tg_send(TG_GROUP, note, reply_to=s["tg_msg_id"])
                 mark("notifier", "ok", f"group update: #{s['id']} {new}")
             except Exception as e:
                 mark("notifier", "failed", f"group update failed: {e}")

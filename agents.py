@@ -425,9 +425,9 @@ def week_report(S):
     with S.db() as con:
         rows = con.execute("SELECT status, setup, side FROM signals WHERE received >= ?", (since,)).fetchall()
     closed = [r for r in rows if r[0] in R_OF]; tot = sum(R_OF[r[0]] for r in closed)
-    lines = [f"🟡 <b>{S.GROUP_NAME}</b>", "", "📊 <b>WEEKLY RESULTS</b>", ""]
+    lines = ["📊 <b>Here's how the week went</b>", ""]
     if not rows:
-        lines += ["No calls this week: nothing met the crew's rules.", "We only call setups that pass every check."]
+        lines += ["No calls this week. Nothing lined up well enough, and I'd rather sit out than force a trade."]
     else:
         lines += [f"Calls: <b>{len(rows)}</b>  ·  closed: {len(closed)}  ·  still open: {len(rows) - len(closed)}",
                   f"🎯 Full target (TP2): {sum(r[0] == 'TP2' for r in closed)}",
@@ -442,7 +442,6 @@ def week_report(S):
     rec = track_record(S)
     if rec["closed"]:
         lines += ["", f"All-time: {rec['closed']} closed calls · {rec['win_rate'] * 100:.0f}% winners · {rec['total_R']:+.1f}R"]
-    lines += ["", "<i>Hazway · results are tracked automatically · not financial advice</i>"]
     return "\n".join(lines)
 
 async def coach_loop(S):
@@ -537,23 +536,23 @@ async def herald_alerts(S, n):
     if not (S.TG_TOKEN and S.TG_GROUP): return
     from zoneinfo import ZoneInfo
     st = get_settings(S); sent = set(st.get("herald_sent") or []); now = dt.datetime.now(dt.timezone.utc)
-    head = f"🟡 <b>{S.GROUP_NAME}</b>\n\n"
+    head = ""
     for e in n.get("red_folder") or []:
         if e["country"] != "USD": continue
         mins = (dt.datetime.fromisoformat(e["time"]) - now).total_seconds() / 60
         key = "pre:" + e["time"] + e["title"]
         if 0 < mins <= 30 and key not in sent:
-            await S.tg_send(S.TG_GROUP, head + f"⚠️ <b>RED FOLDER NEWS IN {round(mins)} MIN</b>\n\n"
+            await S.tg_send(S.TG_GROUP, head + f"⚠️ Heads up, big news in {round(mins)} min\n\n"
                 f"🇺🇸 <b>{e['title']}</b> · {_uk(e['time']):%H:%M} UK\nForecast <code>{e['forecast'] or '—'}</code> · previous <code>{e['previous'] or '—'}</code>\n"
-                f"📈 {e['expect']}\n\n⏸ The crew stands aside from 30 min before to 15 min after.\n<i>Hazway · News Watch</i>")
+                f"📈 {e['expect'][0].upper() + e['expect'][1:]}.\n\nI'm sitting out until 15 min after it's out. Protect any open trades.")
             sent.add(key); S.mark("news", "ok", f"posted red-folder warning: {e['title']}")
     uk = dt.datetime.now(ZoneInfo("Europe/London")); dkey = "day:" + uk.date().isoformat()
     today = [e for e in (n.get("red_folder") or []) if _uk(e["time"]).date() == uk.date()]
     if uk.hour >= 7 and dkey not in sent and uk.weekday() < 5:
         if today:
             lines = [f"{_uk(e['time']):%H:%M}  {e['country']}  <b>{e['title']}</b>  (f {e['forecast'] or '—'} / p {e['previous'] or '—'})" for e in today]
-            await S.tg_send(S.TG_GROUP, head + "📅 <b>TODAY'S RED FOLDER NEWS</b> (UK time)\n\n" + "\n".join(lines) +
-                            "\n\nExpect sharp moves on gold around these times.\n<i>Hazway · News Watch</i>")
+            await S.tg_send(S.TG_GROUP, head + "📅 Big news today (UK time):\n\n" + "\n".join(lines) +
+                            "\n\nGold can whip around these times, so be careful.")
             S.mark("news", "ok", f"posted today's {len(today)} red-folder events")
         sent.add(dkey)
     set_setting(S, "herald_sent", sorted(sent)[-200:])
@@ -623,25 +622,25 @@ async def manager_loop(S):
                 r_now = ((px - t["entry"]) if buy else (t["entry"] - px)) / risk
                 msgs = []
                 if t["status"] == "OPEN" and r_now >= 1.5:
-                    msgs.append(("be", f"🔒 <b>Move stop to breakeven</b> ({t['entry']:.2f}). Trade is +{r_now:.1f}R, close to TP1."))
+                    msgs.append(("be", f"We're +{r_now:.1f}R and nearly at TP1. I'd move the stop to breakeven ({t['entry']:.2f}) now 🔒"))
                 nh = NEWS.get("next_high"); m2 = NEWS.get("mins_to_next")
                 if nh and m2 is not None and 0 <= m2 <= 30:
-                    msgs.append(("news" + nh["time"], f"⚠️ <b>{nh['title']} in {m2} min.</b> Expect a spike: consider taking partial profit or moving the stop to entry."))
+                    msgs.append(("news" + nh["time"], f"⚠️ {nh['title']} is out in {m2} min and it could spike. Worth taking some profit or moving the stop to entry."))
                 mb = (INTEL.get("macro") or {}).get("bias")
                 if mb and ((mb == "BEARISH") == buy) and mb != "NEUTRAL":
-                    msgs.append(("macro", f"🌐 <b>Dollar/yields have turned against this trade</b> ({(INTEL['macro'].get('why') or '')[:80]}). Tighten the stop."))
+                    msgs.append(("macro", f"The dollar and yields have turned against this one ({(INTEL['macro'].get('why') or '')[:70]}). I'd tighten the stop."))
                 opp = [x for x in (st.get("recent_setups") or []) if x["side"] != t["side"] and x["time"] > int(dt.datetime.fromisoformat(t["received"]).timestamp())]
                 if opp:
-                    msgs.append(("opp", f"🔄 <b>Opposite setup just appeared</b> ({opp[-1]['strat']}). Consider closing or locking in profit."))
+                    msgs.append(("opp", "A setup's just shown up the other way. I'd lock in some profit or think about closing."))
                 age_h = (now - dt.datetime.fromisoformat(t["received"])).total_seconds() / 3600
                 if t["status"] == "OPEN" and age_h >= 8:
-                    msgs.append(("stall", f"⏳ <b>Trade has stalled</b> ({age_h:.0f}h without TP1, now {r_now:+.1f}R). Consider closing at market."))
+                    msgs.append(("stall", f"This one's stalled ({age_h:.0f}h and no TP1, sitting at {r_now:+.1f}R). Fine to close it at market if you want out."))
                 for key, text in msgs:
                     k = f"{t['id']}:{key}"
                     if k in sent: continue
                     sent.add(k); notes.append(f"#{t['id']} {text.split('</b>')[0].split('<b>')[-1]}")
                     if S.TG_TOKEN and S.TG_GROUP and t.get("tg_msg_id"):
-                        try: await S.tg_send(S.TG_GROUP, f"{text}\n<i>{t['side']} XAUUSD @ {t['entry']:.2f} · Hazway Trade Manager</i>", reply_to=t["tg_msg_id"])
+                        try: await S.tg_send(S.TG_GROUP, text, reply_to=t["tg_msg_id"])
                         except Exception: pass
             set_setting(S, "mgr_sent", sorted(sent)[-400:])
             for n in notes: S.mark("manager", "ok", n)
