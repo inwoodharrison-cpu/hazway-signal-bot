@@ -705,7 +705,7 @@ async def chart(tf: int = 5):
                                 "color": "#3dffa2" if x["side"] == "BUY" else "#ff4d6d",
                                 "shape": "arrowUp" if x["side"] == "BUY" else "arrowDown", "text": f"{x['side']} · {short}"})
         sigs.sort(key=lambda x: x["time"])
-        res = {"signals": sigs, "markers": markers, "lines": [], "armed": None}
+        res = {"signals": sigs, "markers": [], "lines": [], "armed": None}   # chart arrows = only trades the team approved and called
         # trades the crew actually called: gold arrows + entry/SL/TP lines for the latest open one
         called = []
         with db() as con:
