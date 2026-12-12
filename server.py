@@ -729,6 +729,11 @@ async def chart(tf: int = 5):
                 [{"name": z["type"] + (" top" if k == "top" else " bottom"), "price": z[k]} for z in ((agents.INTEL.get("smc") or {}).get("zones") or [])[:3] for k in ("top", "bot")]
         res["levels"] = extra + [l for l in ((agents.INTEL.get("atlas") or {}).get("levels") or [])
                          if bars and min(x["low"] for x in bars[-200:]) - 30 < l["price"] < max(x["high"] for x in bars[-200:]) + 30]
+        try:
+            import smc as _smc
+            res["zones"] = _smc.supply_demand(base) + _smc.key_zones(res["levels"], base)
+        except Exception:
+            res["zones"] = []
         data = {"ok": True, "symbol": "XAUUSD", "tf": tf, "candles": bars, **res,
                 "strategy": ", ".join(calling) if calling else "nothing calling this session",
                 "called": called, "last_call": live, "updated": now(),
@@ -766,11 +771,27 @@ async def markets_api():
 
 REPLAY_CACHE = {}
 
+HISTORY_DAYS = 400   # how far back Replay and chart scroll-back can go (Dukascopy real spot, cached by month)
+
+def _duka_dir():
+    return os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "history")
+
+async def _history(start, end, minutes=5):
+    import feeds
+    c = await asyncio.to_thread(feeds.spot_range, start, end, minutes, _duka_dir())
+    return [x for x in c if agents.trading_bar(x["time"])]
+
 @app.get("/api/replay/days")
 async def replay_days():
+    """Every trading day of roughly the last year can be replayed (real spot history), most recent first."""
     import replay as RP
-    c = await _replay_candles()
-    return {"days": RP.available_days(c)}
+    from zoneinfo import ZoneInfo
+    today = dt.datetime.now(ZoneInfo("Europe/London")).date()
+    days = [(today - dt.timedelta(days=i)) for i in range(1, HISTORY_DAYS)]
+    days = [d.isoformat() for d in days if d.weekday() < 5]
+    try: recent = RP.available_days(await _replay_candles())
+    except Exception: recent = []
+    return {"days": sorted(set(days) | set(recent))[::-1], "oldest": days[-1] if days else None, "source": "Dukascopy real XAU/USD spot"}
 
 async def _replay_candles():
     if REPLAY_CACHE.get("c") and _time.time() - REPLAY_CACHE["at"] < 1800:
@@ -784,16 +805,19 @@ async def _replay_candles():
     REPLAY_CACHE.update(at=_time.time(), c=c)
     return c
 
-@app.get("/api/replay")
-async def replay_api(day: str):
+async def _replay_one(day):
     import replay as RP
     key = "r:" + day
     if REPLAY_CACHE.get(key): return REPLAY_CACHE[key]
+    d0 = dt.datetime.fromisoformat(day).replace(tzinfo=dt.timezone.utc)
     c = await _replay_candles()
+    if not RP.available_days(c) or day not in RP.available_days(c):
+        # older day: 30 days of real spot history before it (indicators need the run-up) plus the day itself
+        c = await _history(d0 - dt.timedelta(days=30), d0 + dt.timedelta(days=2))
     st = agents.get_settings(sys.modules[__name__])
     daily_above = None
     try:
-        dd = await asyncio.to_thread(agents._yf, "2y", "1d")
+        dd = await asyncio.to_thread(agents._yf, "3y", "1d")
         dd = dd[dd.index.date.astype(str) < day] if hasattr(dd.index.date, "astype") else dd
         daily_above = bool(dd.Close.iloc[-1] > dd.Close.rolling(200).mean().iloc[-1])
     except Exception:
@@ -802,8 +826,48 @@ async def replay_api(day: str):
     res = await asyncio.to_thread(RP.run, c, day, st.get("by_session") or {}, st.get("entry_mode") or {},
                                   agents.quant_score, st.get("min_score", 3), MAX_SL_PIPS, daily_above,
                                   rows, agents.vault_ok, st.get("agent_accuracy") or {})
-    REPLAY_CACHE[key] = res
+    if res.get("ok"): REPLAY_CACHE[key] = res
     return res
+
+@app.get("/api/replay")
+async def replay_api(day: str):
+    try: dt.date.fromisoformat(day)
+    except ValueError: raise HTTPException(400, "day must be YYYY-MM-DD")
+    return await _replay_one(day)
+
+@app.get("/api/replay/range")
+async def replay_range(start: str, end: str):
+    """Replay every trading day between two dates (max 31) and add the results up: calls, wins, R and paper £."""
+    try: a, b = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
+    except ValueError: raise HTTPException(400, "dates must be YYYY-MM-DD")
+    if b < a: a, b = b, a
+    days = [a + dt.timedelta(days=i) for i in range((b - a).days + 1)]
+    days = [d.isoformat() for d in days if d.weekday() < 5][:31]
+    out = []
+    for d in days:
+        try: r = await _replay_one(d)
+        except Exception as e: r = {"ok": False, "error": str(e)[:80]}
+        out.append({"day": d, "ok": r.get("ok", False), **(r.get("summary") or {}), "error": r.get("error")})
+    ok = [x for x in out if x["ok"]]
+    R = round(sum(x.get("R") or 0 for x in ok), 1); closed = sum(x.get("closed") or 0 for x in ok); wins = sum(x.get("wins") or 0 for x in ok)
+    bal = 10000.0
+    for x in ok: bal *= (1 + 0.01 * (x.get("R") or 0))    # 1% risk per R, day by day
+    return {"days": out, "total": {"days": len(ok), "calls": sum(x.get("calls") or 0 for x in ok), "closed": closed, "wins": wins,
+            "win_rate": round(wins / closed, 3) if closed else None, "R": R, "paper_gbp": round(bal, 2)},
+            "note": "Uses today's armed strategies, so older days can look better than they would have live. News and macro count as neutral."}
+
+@app.get("/api/history")
+async def history(tf: int = 5, before: int = 0, days: int = 10):
+    """Older real spot candles for scrolling the chart back (Dukascopy). tf in minutes: 1, 5, 15, 60, 240."""
+    if tf not in (1, 5, 15, 60, 240): raise HTTPException(400, "tf must be 1, 5, 15, 60 or 240")
+    end = dt.datetime.fromtimestamp(before or _time.time(), dt.timezone.utc)
+    span = {1: 2, 5: 10, 15: 20, 60: 60, 240: 200}[tf]
+    oldest = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=HISTORY_DAYS)
+    start = max(end - dt.timedelta(days=span), oldest)
+    if start >= end: return {"ok": True, "candles": [], "done": True}
+    c = await _history(start, end, 1 if tf == 1 else 5)
+    if tf not in (1, 5): c = _bars(c, tf)
+    return {"ok": True, "candles": [x for x in c if x["time"] < int(end.timestamp())], "done": start <= oldest}
 
 @app.get("/api/pulse")
 def pulse():

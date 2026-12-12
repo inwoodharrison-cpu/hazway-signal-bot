@@ -128,3 +128,34 @@ def spot_candles(minutes=5, days=60):
         return out
     except Exception as e:
         _bad(f"spot_{minutes}m", e); return None
+
+# ── Dukascopy history by month (cached on the server's disk) ─
+def spot_month(year, month, minutes=5, cache_dir=None):
+    """One calendar month of real XAU/USD spot bars. Past months are cached forever; the current month for an hour."""
+    import dukascopy_python as D
+    p = os.path.join(cache_dir, f"xau_{minutes}m_{year:04d}-{month:02d}.json") if cache_dir else None
+    now = dt.datetime.now(dt.timezone.utc); current = (year, month) == (now.year, now.month)
+    if p and os.path.exists(p) and (not current or time.time() - os.path.getmtime(p) < 3600):
+        try: return json.load(open(p))
+        except Exception: pass
+    start = dt.datetime(year, month, 1, tzinfo=dt.timezone.utc)
+    end = dt.datetime(year + (month == 12), month % 12 + 1, 1, tzinfo=dt.timezone.utc)
+    end = min(end, now.replace(second=0, microsecond=0))
+    bars = D.fetch_candles("XAU-USD", minutes, D.TimeUnit.MINUTE, D.OfferSide.BID, start, end)
+    out = [{"time": int(b.timestamp.timestamp()), "open": float(b.open), "high": float(b.high), "low": float(b.low), "close": float(b.close)}
+           for b in bars]
+    out = [c for c in out if c["high"] >= c["low"] > 0]
+    if p and out:
+        os.makedirs(cache_dir, exist_ok=True)
+        with open(p + ".tmp", "w") as f: json.dump(out, f, separators=(",", ":"))
+        os.replace(p + ".tmp", p)
+    return out
+
+def spot_range(start, end, minutes=5, cache_dir=None):
+    """Real spot bars between two UTC datetimes, stitched from cached months."""
+    out, y, m = [], start.year, start.month
+    while (y, m) <= (end.year, end.month):
+        out += spot_month(y, m, minutes, cache_dir)
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    a, b = int(start.timestamp()), int(end.timestamp())
+    return [c for c in out if a <= c["time"] < b]

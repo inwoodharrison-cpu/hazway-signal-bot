@@ -197,6 +197,13 @@ body.mobile .desks{grid-template-columns:1fr 1fr}
 .now2 .hl{font-size:16px}
 body.mobile .row2{grid-template-columns:1fr!important;height:auto!important}body.mobile #tapePn{height:440px!important;overflow:hidden}body.mobile .row2>.pn:last-child{height:420px}
 body.mobile .core{height:auto}
+#tc{position:relative}#zc{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:3}
+.rbar input[type=date]{background:#0b0e18;color:#e8ecf6;border:1px solid var(--l);font:600 10px var(--mono);padding:3px 6px;border-radius:3px;color-scheme:dark}
+.rbar #zBtn.on{border-color:#f6c343;color:#f6c343}
+.psum{position:absolute;left:10px;right:160px;top:64px;z-index:6;background:rgba(5,7,14,.95);border:1px solid var(--l2);border-radius:4px;padding:10px 12px;font:500 10.5px/1.6 var(--mono);display:none;max-height:calc(100% - 80px);overflow:auto}
+.psum.on{display:block}.psum b.u{color:var(--g)}.psum b.d{color:var(--r)}
+.psum table{width:100%;border-collapse:collapse;margin-top:6px}.psum td{padding:2px 6px;border-bottom:1px solid #111829;cursor:pointer}.psum td:first-child{color:var(--d)}
+body.mobile .psum{right:10px}
 </style>
 <link rel="stylesheet" href="/static/hz.css">
 </head>
@@ -224,13 +231,13 @@ body.mobile .core{height:auto}
 <div class="row2">
   <div class="pn" id="tapePn" style="position:relative"><div class="pt">LIVE CHART <span id="tapeSub">XAUUSD · CALLS · KEY LEVELS</span><span class="r" id="tPx">—</span></div>
     <div class="rbar"><span class="tfb"><button data-tf="1">1M</button><button class="on" data-tf="5">5M</button><button data-tf="15">15M</button><button data-tf="60">1H</button><button data-tf="240">4H</button></span>
-      <button class="rp" id="rpBtn">▶ REPLAY</button>
+      <button id="zBtn" class="on" title="Show supply/demand and key zones">▤ ZONES</button><button class="rp" id="rpBtn">▶ REPLAY</button>
       <span id="rpCtl" style="display:none;align-items:center;gap:6px;flex:1">
-        <select id="rpDay"></select><button id="rpPlay">❚❚</button><button id="rpStep">STEP ›</button>
+        <input type="date" id="rpDay"><button id="rpWeek" title="Replay the whole week ending on this date">WEEK Σ</button><button id="rpMonth" title="Replay the month ending on this date">MONTH Σ</button><button id="rpPlay">❚❚</button><button id="rpStep">STEP ›</button>
         <span class="spd"><button data-s="2">1×</button><button data-s="8" class="on">4×</button><button data-s="30">15×</button><button data-s="120">60×</button></span>
         <span class="prog"><i id="rpProg"></i></span><span class="lbl" id="rpLbl">—</span><button id="rpExit">EXIT</button></span></div>
     <div class="tape" style="height:calc(100% - 56px)"><div id="tc"></div><div class="ladder" id="ladder"></div></div>
-    <div class="rsum" id="rsum"></div></div>
+    <div class="rsum" id="rsum"></div><div class="psum" id="psum"></div></div>
   <div class="pn"><div class="pt">AGENT CHAT <span>THE TEAM TALKING AS IT WORKS · TAP 🏛 FOR THE LAST COUNCIL</span><span class="r" id="trN">—</span></div><div class="trace chat" id="trace"></div></div>
 </div>
 <div class="pn"><div class="pt">THE TEAM <div class="vsw" id="vsw"><button data-v="floor" class="on">▦ FLOOR</button><button data-v="rings">◎ RINGS</button></div><span id="vHint">EVERY AGENT, LIVE · INNER RING IS HOW A CALL IS MADE · TAP ANY AGENT</span><span class="r" id="stage">—</span></div>
@@ -422,6 +429,7 @@ function renderFloor(){if(VIEW!=="floor"||!S.agents)return;const m=S.market||{op
 floor.addEventListener("click",e=>{const t=e.target.closest(".dk");if(t){openK=t.dataset.k;drawnK=null;drawer.classList.add("on");renderDrawer()}});
 setInterval(renderFloor,2000);
 setTimeout(()=>setView(VIEW),300);
+
 /* ══════ COUNCIL TABLE ══════ */
 let seenCouncil=null,CTimers=[];
 function maybeCouncil(s){const c=(s.councils||[])[0];if(!c)return;if(seenCouncil===null){seenCouncil=c.t;if(Date.now()-new Date(c.t)<120000)showCouncil(c);return}
@@ -464,7 +472,42 @@ function drawEq(){const c=document.getElementById("eq"),[w,h]=fit(c),x=c.getCont
 const tch=LightweightCharts.createChart(document.getElementById("tc"),{layout:{background:{color:"transparent"},textColor:"#7d88a6",fontFamily:"JetBrains Mono",fontSize:9},
   grid:{vertLines:{color:"#0b0f1c"},horzLines:{color:"#0b0f1c"}},rightPriceScale:{borderColor:"#141a2c"},timeScale:{borderColor:"#141a2c",timeVisible:true},autoSize:true});
 const tcs=tch.addCandlestickSeries({upColor:"#22e39b",downColor:"#ff4d6d",borderVisible:false,wickUpColor:"#22e39b",wickDownColor:"#ff4d6d"});let tl=[];
-function tapeLoad(d){tcs.setData(d.candles.slice(-220));tcs.setMarkers(d.markers||[]);tl.forEach(l=>tcs.removePriceLine(l));tl=[];
+/* ══════ ZONES on the live chart: supply/demand (shaded) + key zones (where several levels agree) ══════ */
+let ZONES=[],showZ=true;const zc=document.createElement("canvas");zc.id="zc";document.getElementById("tc").appendChild(zc);
+zBtn.onclick=()=>{showZ=!showZ;zBtn.classList.toggle("on",showZ);drawZones()};
+function drawZones(){const r=zc.getBoundingClientRect(),dp=devicePixelRatio||1;if(!r.width)return;zc.width=r.width*dp;zc.height=r.height*dp;const x=zc.getContext("2d");x.setTransform(dp,0,0,dp,0,0);x.clearRect(0,0,r.width,r.height);
+  if(!showZ||RP||!ZONES.length)return;const W=tch.timeScale().width();
+  const used=[];for(const z of ZONES){const y1=tcs.priceToCoordinate(z.top),y2=tcs.priceToCoordinate(z.bottom);if(y1==null||y2==null)continue;
+    const c=z.type==="demand"?[34,227,155]:z.type==="supply"?[255,77,109]:[246,195,67];let x0=0;
+    if(z.start){const t=tch.timeScale().timeToCoordinate(z.start);x0=t==null?0:Math.max(0,t)}
+    const top=Math.min(y1,y2),h=Math.max(2,Math.abs(y2-y1));x.fillStyle=`rgba(${c},${z.type==="key"?.07:z.fresh?.16:.09})`;x.fillRect(x0,top,W-x0,h);
+    x.strokeStyle=`rgba(${c},${z.type==="key"?.5:.7})`;x.lineWidth=1;x.setLineDash(z.type==="key"?[4,4]:[]);x.strokeRect(x0+.5,top+.5,W-x0-1,h-1);x.setLineDash([]);
+    const lab=z.type==="key"?`KEY ZONE · ${z.count} levels`:`${z.type.toUpperCase()} ${z.tf>=60?z.tf/60+"H":z.tf+"M"}${z.fresh?" · fresh":` · tested ${z.tests}×`}`;
+    x.font="700 8.5px JetBrains Mono, monospace";const tw=x.measureText(lab).width;x.fillStyle=`rgba(${c},.95)`;const ly=top+(h>12?11:-3);if(used.every(u=>Math.abs(u-ly)>11)){used.push(ly);x.fillText(lab,Math.max(x0+4,W-tw-6),ly)}}}
+tch.timeScale().subscribeVisibleLogicalRangeChange(()=>{drawZones();maybeHistory()});new ResizeObserver(()=>drawZones()).observe(document.getElementById("tc"));setInterval(drawZones,700);
+/* ══════ SCROLL BACK: older real candles load in as you drag left (Dukascopy spot, about a year) ══════ */
+const HIST={},histBusy={},histDone={};let tapeFit=true,lastLive=[];
+function merged(tf,live){const m=new Map();(HIST[tf]||[]).forEach(x=>m.set(x.time,x));live.forEach(x=>m.set(x.time,x));return [...m.values()].sort((a,b)=>a.time-b.time)}
+async function maybeHistory(){if(RP)return;const lr=tch.timeScale().getVisibleLogicalRange();if(!lr||lr.from>15)return;const tf=liveTF;if(histBusy[tf]||histDone[tf])return;
+  const data=merged(tf,lastLive);if(!data.length)return;histBusy[tf]=true;tapeSub.textContent="loading older candles…";
+  try{const h=await (await fetch(`/api/history?tf=${tf}&before=${data[0].time}`)).json();if(h.ok&&tf===liveTF){
+      const before=data.length;HIST[tf]=[...h.candles,...(HIST[tf]||[])];if(h.done||!h.candles.length)histDone[tf]=true;
+      const nd=merged(tf,lastLive),add=nd.length-before;tcs.setData(nd);if(add>0){const r=tch.timeScale().getVisibleLogicalRange();tch.timeScale().setVisibleLogicalRange({from:r.from+add,to:r.to+add})}
+      tapeSub.textContent=`XAUUSD · ${new Date(nd[0].time*1000).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"})} → now · drag left for older`}}catch(e){}
+  histBusy[tf]=false}
+/* ══════ REPLAY A WEEK OR MONTH: every day re-traded, results added up ══════ */
+async function rpPeriod(days){const end=rpDay.value;if(!end)return;const e=new Date(end),s=new Date(e);s.setDate(e.getDate()-days+1);const start=s.toISOString().slice(0,10);
+  psum.classList.add("on");psum.innerHTML=`Re-trading every day from ${start} to ${end}… (first run of a month can take a minute)`;
+  try{const r=await (await fetch(`/api/replay/range?start=${start}&end=${end}`)).json(),t=r.total;
+    psum.innerHTML=`<b>${start} → ${end}</b> <span style="float:right;cursor:pointer" onclick="psum.classList.remove('on')">✕</span><br>
+      ${t.days} trading days · ${t.calls} calls · ${t.closed} closed · win rate ${t.win_rate==null?"—":Math.round(t.win_rate*100)+"%"} ·
+      <b class="${t.R>=0?"u":"d"}">${t.R>=0?"+":""}${t.R}R</b> · £10,000 → <b class="${t.paper_gbp>=10000?"u":"d"}">£${t.paper_gbp.toLocaleString("en-GB",{minimumFractionDigits:2})}</b> at 1% a trade
+      <table>${r.days.map(x=>`<tr data-d="${x.day}"><td>${x.day}</td><td>${x.ok?`${x.calls} calls`:"no data"}</td><td>${x.ok?`${x.wins||0}/${x.closed||0} won`:""}</td><td><b class="${(x.R||0)>=0?"u":"d"}">${x.ok?((x.R||0)>=0?"+":"")+(x.R||0)+"R":""}</b></td></tr>`).join("")}</table>
+      <div style="color:var(--d);margin-top:6px">${r.note} Tap a day to watch it.</div>`;
+    psum.querySelectorAll("tr[data-d]").forEach(tr=>tr.onclick=()=>{psum.classList.remove("on");rpDay.value=tr.dataset.d;rpStart(tr.dataset.d)})}
+  catch(e){psum.innerHTML="Couldn't run that period: "+e}}
+rpWeek.onclick=()=>rpPeriod(7);rpMonth.onclick=()=>rpPeriod(30);
+function tapeLoad(d){lastLive=d.candles;ZONES=d.zones||[];tcs.setData(merged(liveTF,d.candles));tcs.setMarkers((d.markers||[]).map(m=>/ · /.test(m.text||"")?{...m,text:""}:m));tl.forEach(l=>tcs.removePriceLine(l));tl=[];
   const lc=d.last_call;if(lc)[[lc.entry,"ENTRY","#f6c343"],[lc.sl,"SL","#ff4d6d"],[lc.tp1,"TP1","#22e39b"]].forEach(([p,t,c])=>tl.push(tcs.createPriceLine({price:p,color:c,lineWidth:1,title:t})));
   const px=d.candles.at(-1).close;tPx.textContent=px.toFixed(2);hPx.textContent=px.toFixed(2);cPx.textContent=px.toFixed(2);
   const lv=(d.levels||[]).slice().sort((a,b)=>b.price-a.price).slice(0,22);const mx=Math.max(...lv.map(l=>Math.abs(l.price-px)),1);
@@ -500,14 +543,14 @@ function renderDrawer(){if(!openK)return;drawer.classList.toggle("wide",openK===
 
 /* ══════ REPLAY: the whole crew, candle by candle ══════ */
 let liveTF=5,RP=null;
-document.querySelectorAll(".tfb button").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tfb button").forEach(x=>x.classList.toggle("on",x===b));liveTF=+b.dataset.tf;
+document.querySelectorAll(".tfb button").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tfb button").forEach(x=>x.classList.toggle("on",x===b));liveTF=+b.dataset.tf;tapeFit=true;
   if(RP){if(liveTF===1){liveTF=5;document.querySelector('.tfb button[data-tf="5"]').click();return}rpDraw(true)}else tapeFetch()});
-async function tapeFetch(){try{const d=await (await fetch("/api/chart?tf="+liveTF)).json();if(d.ok&&!RP){tapeLoad(d);tch.timeScale().fitContent()}}catch(e){}}
+async function tapeFetch(){try{const d=await (await fetch("/api/chart?tf="+liveTF)).json();if(d.ok&&!RP){tapeLoad(d);if(tapeFit){tapeFit=false;const n=merged(liveTF,d.candles).length;tch.timeScale().setVisibleLogicalRange({from:Math.max(0,n-220),to:n+3})}drawZones()}}catch(e){}}
 const agg=(c,tf)=>{if(tf<=5)return c;const o=[];let cur=null;for(const x of c){const b=x.time-x.time%(tf*60);if(cur&&cur.time===b){cur.high=Math.max(cur.high,x.high);cur.low=Math.min(cur.low,x.low);cur.close=x.close}else{cur={...x,time:b};o.push(cur)}}return o};
 rpBtn.onclick=async()=>{rpBtn.style.display="none";rpCtl.style.display="flex";const d=await (await fetch("/api/replay/days")).json();
-  rpDay.innerHTML=d.days.slice().reverse().map(x=>`<option>${x}</option>`).join("");rpStart(rpDay.value)};
-rpDay.onchange=()=>rpStart(rpDay.value);
-rpExit.onclick=()=>{RP=null;rpCtl.style.display="none";rpBtn.style.display="";tapePn.classList.remove("replaying");rsum.classList.remove("on");tapeSub.textContent="XAUUSD · KEY LEVELS · LIQUIDITY LADDER";tapeFetch();poll()};
+  rpDay.max=d.days[0];rpDay.min=d.oldest||d.days.at(-1);rpDay.value=d.days[0];rpStart(rpDay.value)};
+rpDay.onchange=()=>{const w=new Date(rpDay.value).getDay();if(w===0||w===6){rpLbl.textContent="gold is closed at weekends, pick a weekday";return}rpStart(rpDay.value)};
+rpExit.onclick=()=>{RP=null;tapeFit=true;rpCtl.style.display="none";rpBtn.style.display="";tapePn.classList.remove("replaying");rsum.classList.remove("on");tapeSub.textContent="XAUUSD · KEY LEVELS · LIQUIDITY LADDER";tapeFetch();poll()};
 rpPlay.onclick=()=>{if(!RP)return;RP.playing=!RP.playing;rpPlay.textContent=RP.playing?"❚❚":"▶"};
 rpStep.onclick=()=>{if(!RP)return;RP.playing=false;rpPlay.textContent="▶";rpAdvance()};
 document.querySelectorAll(".spd button").forEach(b=>b.onclick=()=>{document.querySelectorAll(".spd button").forEach(x=>x.classList.toggle("on",x===b));if(RP)RP.speed=+b.dataset.s});

@@ -168,3 +168,65 @@ def monte_carlo(rs, runs=1000, seed=7):
             s = s + 1 if v < 0 else 0; m = max(m, s)
         streaks.append(m)
     return {"dd95_R": round(float(np.percentile(dds, 95)), 1), "streak95": int(np.percentile(streaks, 95))}
+
+# ── SUPPLY & DEMAND ZONES ────────────────────────────────────
+def supply_demand(c5, tfs=(15, 60), keep=3):
+    """Classic supply/demand: a tight base (1-3 small candles) followed by a strong move away (>= 1.6x ATR).
+    Demand = base before a rally (buyers stepped in), supply = base before a drop. A zone is dropped once a candle
+    closes through it. Returns the nearest unbroken zones on each side of price, freshest first."""
+    out = []
+    if not c5: return out
+    px = c5[-1]["close"]
+    for tf in tfs:
+        b = bars(c5, tf)
+        if len(b) < 40: continue
+        rng = [x["high"] - x["low"] for x in b]
+        for i in range(15, len(b) - 3):
+            a = float(np.mean(rng[i - 14:i]))
+            if a <= 0: continue
+            for n in (1, 2, 3):                         # base of n candles ending at i
+                base = b[i - n + 1:i + 1]
+                if any(x["high"] - x["low"] > 0.6 * a for x in base): continue
+                move = b[i + 1:i + 3]
+                up = max(x["high"] for x in move) - base[-1]["close"]; dn = base[-1]["close"] - min(x["low"] for x in move)
+                if max(up, dn) < 1.6 * a: continue
+                kind = "demand" if up > dn else "supply"
+                if kind == "demand":
+                    lo = min(x["low"] for x in base); hi = max(max(x["open"], x["close"]) for x in base)
+                else:
+                    hi = max(x["high"] for x in base); lo = min(min(x["open"], x["close"]) for x in base)
+                if hi - lo < 0.05 * a: hi += 0.1 * a; lo -= 0.1 * a
+                after = b[i + 3:]
+                broken = any((x["close"] < lo) if kind == "demand" else (x["close"] > hi) for x in after)
+                if broken: continue
+                tests = sum(1 for x in after if (x["low"] <= hi) if kind == "demand") if kind == "demand" else sum(1 for x in after if x["high"] >= lo)
+                out.append({"type": kind, "top": round(hi, 2), "bottom": round(lo, 2), "start": base[0]["time"], "tf": tf,
+                            "strength": round(max(up, dn) / a, 1), "tests": int(tests), "fresh": tests == 0})
+                break
+    # keep the nearest few on the right side of price, preferring higher timeframe and fresher zones
+    dem = sorted([z for z in out if z["type"] == "demand" and z["top"] <= px * 1.002], key=lambda z: (px - z["top"], -z["tf"]))
+    sup = sorted([z for z in out if z["type"] == "supply" and z["bottom"] >= px * 0.998], key=lambda z: (z["bottom"] - px, -z["tf"]))
+    def dedupe(zs):
+        res = []
+        for z in zs:
+            if all(z["bottom"] > r["top"] or z["top"] < r["bottom"] for r in res): res.append(z)
+            if len(res) >= keep: break
+        return res
+    return dedupe(dem) + dedupe(sup)
+
+def key_zones(levels, c5, keep=4):
+    """Merge nearby key levels (day/week highs-lows, round numbers, equal highs/lows, order blocks) into bands.
+    A band where several levels agree is a stronger zone."""
+    if not levels or not c5: return []
+    a = atr(bars(c5, 60)) if len(c5) > 60 else atr(c5)
+    lv = sorted((l for l in levels if l.get("price")), key=lambda l: l["price"])
+    groups, cur = [], []
+    for l in lv:
+        if cur and l["price"] - cur[-1]["price"] > 0.35 * a: groups.append(cur); cur = []
+        cur.append(l)
+    if cur: groups.append(cur)
+    px = c5[-1]["close"]
+    zones = [{"type": "key", "top": round(max(l["price"] for l in g) + 0.08 * a, 2), "bottom": round(min(l["price"] for l in g) - 0.08 * a, 2),
+              "count": len(g), "names": [l.get("name", "") for l in g][:4]} for g in groups if len(g) >= 2]
+    zones.sort(key=lambda z: (-z["count"], abs((z["top"] + z["bottom"]) / 2 - px)))
+    return sorted(zones[:keep], key=lambda z: -z["top"])
