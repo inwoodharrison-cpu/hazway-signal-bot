@@ -45,6 +45,7 @@ AGENTS = {
     "tide":     {"name": "FUND TRACKER · CFTC POSITIONING", "status": "idle", "last": None, "note": "reads the weekly CFTC report on big funds in gold"},
     "vault":    {"name": "VALIDATOR · 1-YEAR CHECK", "status": "idle", "last": None, "note": "checks setups over the last year"},
     "coach":    {"name": "WEEKLY REPORT · SUNDAY RESULTS", "status": "idle", "last": None, "note": "posts results every Sunday 18:00 UK"},
+    "manager":  {"name": "TRADE MANAGER · LOOKS AFTER OPEN CALLS", "status": "idle", "last": None, "note": "breakeven, news, macro, opposite-setup and stall warnings"},
     "archive":  {"name": "TRADE TRACKER · RESULTS + LEARNING",        "status": "idle", "last": None, "note": "trade journal ready"},
 }
 EVENTS = deque(maxlen=60)   # task feed for the dashboard
@@ -326,6 +327,7 @@ async def _start():
     asyncio.create_task(agents.vault_loop(sys.modules[__name__]))
     asyncio.create_task(agents.coach_loop(sys.modules[__name__]))
     asyncio.create_task(agents.intel_loop(sys.modules[__name__]))
+    asyncio.create_task(agents.manager_loop(sys.modules[__name__]))
 
 def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")

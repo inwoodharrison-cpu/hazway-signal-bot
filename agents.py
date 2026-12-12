@@ -517,6 +517,63 @@ def market_status():
     uk = nxt.astimezone(ZoneInfo("Europe/London"))
     return False, f"market closed · reopens {uk:%a %H:%M} UK (in {hrs}h {mins}m)"
 
+# ── TRADE MANAGER: looks after every open call ─────────────
+async def manager_loop(S):
+    """Every minute while gold trades, for each open call:
+       · in profit 1.5R before TP1 -> 'move stop to breakeven'
+       · red-folder USD news within 30 min -> 'protect the trade'
+       · dollar & yields turn against it -> caution
+       · Scanner finds the opposite setup -> 'consider closing'
+       · open 8h without reaching TP1 -> 'trade has stalled'
+    Each warning is posted once, as a reply to the original call."""
+    import sqlite3
+    await asyncio.sleep(45)
+    while True:
+        try:
+            if not market_status()[0]:
+                S.mark("manager", "idle", market_status()[1], feed=False); await asyncio.sleep(300); continue
+            c = LAST.get("c")
+            with S.db() as con:
+                con.row_factory = sqlite3.Row
+                open_ = [dict(r) for r in con.execute("SELECT * FROM signals WHERE status IN ('OPEN','TP1') ORDER BY id")]
+            if not open_ or not c:
+                S.mark("manager", "idle", "no open calls to manage" if not open_ else "waiting for prices", feed=False)
+                await asyncio.sleep(60); continue
+            st = get_settings(S); sent = set(st.get("mgr_sent") or []); px = c[-1]["close"]; now = dt.datetime.now(dt.timezone.utc)
+            notes = []
+            for t in open_:
+                buy = t["side"] == "BUY"; risk = abs(t["entry"] - t["sl"]) or 1
+                r_now = ((px - t["entry"]) if buy else (t["entry"] - px)) / risk
+                msgs = []
+                if t["status"] == "OPEN" and r_now >= 1.5:
+                    msgs.append(("be", f"🔒 <b>Move stop to breakeven</b> ({t['entry']:.2f}). Trade is +{r_now:.1f}R, close to TP1."))
+                nh = NEWS.get("next_high"); m2 = NEWS.get("mins_to_next")
+                if nh and m2 is not None and 0 <= m2 <= 30:
+                    msgs.append(("news" + nh["time"], f"⚠️ <b>{nh['title']} in {m2} min.</b> Expect a spike: consider taking partial profit or moving the stop to entry."))
+                mb = (INTEL.get("macro") or {}).get("bias")
+                if mb and ((mb == "BEARISH") == buy) and mb != "NEUTRAL":
+                    msgs.append(("macro", f"🌐 <b>Dollar/yields have turned against this trade</b> ({(INTEL['macro'].get('why') or '')[:80]}). Tighten the stop."))
+                opp = [x for x in (st.get("recent_setups") or []) if x["side"] != t["side"] and x["time"] > int(dt.datetime.fromisoformat(t["received"]).timestamp())]
+                if opp:
+                    msgs.append(("opp", f"🔄 <b>Opposite setup just appeared</b> ({opp[-1]['strat']}). Consider closing or locking in profit."))
+                age_h = (now - dt.datetime.fromisoformat(t["received"])).total_seconds() / 3600
+                if t["status"] == "OPEN" and age_h >= 8:
+                    msgs.append(("stall", f"⏳ <b>Trade has stalled</b> ({age_h:.0f}h without TP1, now {r_now:+.1f}R). Consider closing at market."))
+                for key, text in msgs:
+                    k = f"{t['id']}:{key}"
+                    if k in sent: continue
+                    sent.add(k); notes.append(f"#{t['id']} {text.split('</b>')[0].split('<b>')[-1]}")
+                    if S.TG_TOKEN and S.TG_GROUP and t.get("tg_msg_id"):
+                        try: await S.tg_send(S.TG_GROUP, f"{text}\n<i>{t['side']} XAUUSD @ {t['entry']:.2f} · Hazway Trade Manager</i>", reply_to=t["tg_msg_id"])
+                        except Exception: pass
+            set_setting(S, "mgr_sent", sorted(sent)[-400:])
+            for n in notes: S.mark("manager", "ok", n)
+            if not notes:
+                S.mark("manager", "ok", f"managing {len(open_)} open call(s) · gold {px:.2f}", feed=False)
+        except Exception as e:
+            S.mark("manager", "failed", f"manager error: {str(e)[:100]}")
+        await asyncio.sleep(60)
+
 # ── WHY: plain-English reasons for every call ──────────────
 NICE = {"Trend": "1h trend", "Daily trend": "daily trend", "Session": "session", "Stop size": "stop size", "Volatility": "volatility",
         "News": "News Watch", "Macro": "dollar & yields", "Levels": "key level", "Positioning": "fund positioning", "ETF flows": "ETF flows"}
@@ -583,6 +640,9 @@ async def run(S):
                 fresh += [{**x, "strat": n} for x in SG.signals(n, c, (st.get("entry_mode") or {}).get(n, "market"), LAST.get("c1")) if (n, x["time"]) not in seen
                           and time.time() - x["time"] < 35 * 60 and n in (bys.get(SG.session_of(x["time"])) or [])]
             fresh.sort(key=lambda x: x["time"])
+            if fresh:
+                rs_ = (st.get("recent_setups") or []) + [{"side": x["side"], "time": x["time"], "strat": x["strat"]} for x in fresh]
+                set_setting(S, "recent_setups", rs_[-30:])
             S.mark("listener", "ok", f"gold {last_price:.2f} · {now_ses} session · calling: {', '.join(active) if active else 'nothing (no strategy qualified)'}", feed=False)
             probe = {"side": "BUY", "risk_pips": 50.0, "time": c[-1]["time"]}
             gate = hedge(S, {**probe}, st)
