@@ -569,6 +569,10 @@ def dashboard():
 
 @app.get("/preview", response_class=HTMLResponse)
 def preview():
+    return HTMLResponse((HERE / "floor.html").read_text(), headers={"Cache-Control": "no-store"})
+
+@app.get("/preview/mission", response_class=HTMLResponse)
+def preview_mission():
     return HTMLResponse((HERE / "mission.html").read_text(), headers={"Cache-Control": "no-store"})
 
 @app.get("/health")
