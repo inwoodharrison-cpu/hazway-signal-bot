@@ -531,7 +531,16 @@ function f3Draw(){
  for(const x of [-3.1,2.55])for(const z of [-1.8,0,1.8]){box(x,.15,z,.58,.46,.7,"#35495d");box(x,.61,z,.58,.11,.7,"#6b788b");box(x+(x<0?0:.46),.7,z,.12,.65,.7,"#43586f")}
  for(const z of [-3.5,2.95]){box(-.35,.15,z,.7,.5,.65,"#35495d");box(-.35,.65,z,.7,.1,.65,"#6b788b")}
  box(-3.1,.15,-5.05,6.2,2.25,.22,"#111c2d","#557490");box(-2.9,1.02,-4.79,5.8,1.15,.03,active?"#244f46":"#183449");
- const votes=(C?.votes||[]).slice(0,12);votes.forEach((v,i)=>{const x=-2.75+i*.44;box(x,1.12,-4.75,.3,Math.max(.12,(Number(v.conf)||0)/100*.85),.07,v.dir===C.side?"#22e39b":v.dir==="NEUTRAL"?"#8798ac":"#ff6178")});
+ const votes=(C?.votes||[]).slice(0,12);
+ // During a real council session, seat the voting agents at the central table.
+ if(active)votes.slice(0,8).forEach((v,i)=>{const p=f3Profiles[v.agent];if(!p)return;
+  const seats=[[-2.85,-1.45,1],[-2.85,.35,1],[-2.85,2.15,1],[2.85,-1.45,-1],[2.85,.35,-1],[2.85,2.15,-1],[0,-3.2,1],[0,3.25,-1]];
+  const [x,z,dir]=seats[i],[_name,accent,coat,skin,hat]=p,col=v.dir===C.side?"#22e39b":v.dir==="NEUTRAL"?"#8798ac":"#ff6178";
+  box(x-.23,.72,z-.24,.46,.53,.48,coat);box(x-.18,1.25,z-.18,.36,.38,.36,skin);box(x-.21,1.59,z-.21,.42,.11,.42,accent);
+  if(hat==="glasses"||hat==="visor")box(x+dir*.18-.03,1.39,z-.17,.06,.08,.34,accent);
+  box(x-.11,.79,z-.29,.22,.14,.12,col);
+ });
+ votes.forEach((v,i)=>{const x=-2.75+i*.44;box(x,1.12,-4.75,.3,Math.max(.12,(Number(v.conf)||0)/100*.85),.07,v.dir===C.side?"#22e39b":v.dir==="NEUTRAL"?"#8798ac":"#ff6178")});
  label("meeting",0,2.8,-.1,"COUNCIL ROOM",active?"#22e39b":"#f6c343",C?(String(C.verdict||"WAIT")+" · "+(C.support??"—")+"%"):"MEETING ROOM");
  // Each agent has a unique model, outfit, accessory, colour and monitor configuration.
  for(const s of f3Stations){const {k,x,z,dir}=s,p=f3Profiles[k],a=(S.agents||{})[k]||{},st=stOf(a,S.market||{open:true}),[lab,col]=STAT[st]||STAT.idle;const [role,accent,coat,skin,hat,mon]=p;
