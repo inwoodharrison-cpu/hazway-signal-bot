@@ -1048,6 +1048,7 @@ def hazway_visual_asset(lod: str, name: str):
 def lwc():
     return FileResponse(HERE / "static" / "lightweight-charts.js", media_type="application/javascript")
 
+@app.get("/city", response_class=HTMLResponse)
 @app.get("/", response_class=HTMLResponse)
 def dashboard():
     return HTMLResponse((HERE / "desk.html").read_text(), headers={"Cache-Control": "no-store"})   # HAZWAY DESK is the dashboard
