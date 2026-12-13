@@ -1,4 +1,5 @@
 // Read-only rendering of the existing Hazway API; no simulated trades or agent votes.
+import {agentTask} from '/city-v9/agents.js?v=12';
 let tab='overview',chosenCouncil='',tabOwner=null;
 const cache=new Map(),pending=new Map();
 export function commandTab(name){tab=name}
@@ -41,10 +42,10 @@ if(tab==='pipeline'){
 }
 if(tab==='tasks'){
  report('Agent task board','Uses the backend’s reported state. No invented progress percentages or completion times.');
- for(const k of roles.flat()){const a=agents[k],log=live.agent_log?.[k]||[],r=report((a?.name||k)+' · '+val(a?.status).toUpperCase(),a?.note||'No reported task');node(r,'p','Last update '+time(a?.last));for(const x of log.slice(0,3))node(r,'p',time(x.t)+' · '+val(x.note)+(x.n>1?' · '+x.n+' reports':''));if(options.onAgent){const b=node(r,'button','Visit agent');b.onclick=()=>options.onAgent(k)}}
+ for(const k of roles.flat()){const a=agents[k],log=live.agent_log?.[k]||[],task=agentTask(live,k),r=report((a?.name||k)+' · '+task.task,task.note||'No reported task');node(r,'p',task.role+' · Last update '+time(a?.last));for(const x of log.slice(0,3))node(r,'p',time(x.t)+' · '+val(x.note)+(x.n>1?' · '+x.n+' reports':''));if(options.onAgent){const b=node(r,'button','Visit agent');b.onclick=()=>options.onAgent(k)}}
 }
 if(tab==='health'){
- report('Market feed',live.market?.note||'Market status unavailable');const failed=Object.entries(agents).filter(([,a])=>a.status==='failed'||a.status==='off'||a.status==='paused');report('Agent service warnings · '+failed.length,failed.length?'Reported failed, off or paused agents':'No failed, off or paused agent in this snapshot');
+ report('Market feed',live.market?.note||'Market status unavailable');const failed=Object.entries(agents).filter(([k])=>['attention','offline','paused'].includes(agentTask(live,k).health)),decisions=Object.entries(agents).filter(([k])=>agentTask(live,k).health==='decision');report('Agent service warnings · '+failed.length,failed.length?'Reported attention, offline or paused states':'No reported service warnings in this snapshot');report('Recorded risk decisions · '+decisions.length,'Deliberate safety blocks are separated from service errors.');for(const [k,a] of decisions)report(a.name||k,agentTask(live,k).note);
  for(const [k,a] of failed)report(a.name||k,val(a.status)+' · '+val(a.note));
  for(const [name,f] of Object.entries(live.feeds||{}))report(name+' · '+val(f.status||f.state),val(f.note||f.error||f.why)+(f.at?' · '+time(f.at):''));
  report('Telegram queue',val(live.telegram?.queued)+' queued · '+val(live.telegram?.note||live.telegram?.status));
