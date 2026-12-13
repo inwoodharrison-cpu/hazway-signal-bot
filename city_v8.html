@@ -277,9 +277,10 @@ function drawAgentMonitor(c,key,snapshot){
  const log=(snapshot?.agent_log?.[key]||[]).filter(e=>e?.note),event=[...(snapshot?.chat||[]),...(snapshot?.events||[])].find(e=>e.agent===key&&e.note&&e.note!==a?.note);
  const earlier=log.find(e=>e.note!==a?.note)||event;
  ctx.fillStyle='#10263a';ctx.fillRect(12,345,W-24,H-357);
- text('PREVIOUS RECORDED ACTIVITY',24,375,22,'#a5c5df',700);
- wrap(earlier?.note||'No additional activity recorded',24,413,972,26,2);
- text(earlier?ukTime(earlier.t||earlier.at):'No fabricated activity',24,H-19,21,'#9bb6cb');
+ const evidence=snapshot?agentEvidence(snapshot,key):[];
+ text(evidence.length?'LATEST REPORTED MARKET EVIDENCE':'PREVIOUS RECORDED ACTIVITY',24,375,22,'#a5c5df',700);
+ wrap(evidence.length?evidence.slice(0,2).join(' / '):earlier?.note||'No additional activity recorded',24,413,972,26,2);
+ text(evidence.length?'Backend intelligence snapshot':earlier?ukTime(earlier.t||earlier.at):'No fabricated activity',24,H-19,21,'#9bb6cb');
 }
 
 function drawRows(c,title,rows,color='#5ce8ff'){const x=c.getContext('2d'),q=c.width/512,h=c.height/q;x.setTransform(q,0,0,q,0,0);x.fillStyle='#071423';x.fillRect(0,0,512,h);x.fillStyle=color;x.fillRect(0,0,512,4);x.fillStyle='#132b40';x.fillRect(0,5,512,43);x.fillStyle=color;x.font='bold 25px system-ui';x.fillText(title,16,34,480);let y=66;for(const [i,v] of rows.slice(0,6).entries()){x.font='600 19px system-ui';const words=String(v).split(/\s+/),lines=[];let line='';for(const word of words){const test=(line?line+' ':'')+word;if(x.measureText(test).width>472&&line){lines.push(line);line=word}else line=test}if(line)lines.push(line);const count=Math.min(2,lines.length),rh=count*23+7;if(y+rh>h-4)break;x.fillStyle=i%2?'#0c2032':'#10283b';x.fillRect(8,y-17,496,rh);x.fillStyle='#f0f7ff';for(let k=0;k<count;k++)x.fillText(lines[k]+(k===1&&lines.length>2?'…':''),16,y+k*23,480);y+=rh} }
@@ -299,6 +300,7 @@ function drawMarketChart(c,data,signals,market,replay){
  const y=p=>bottom-(p-lo)/(hi-lo)*(bottom-top),step=(right-left)/65;
  x.lineWidth=1;x.font='22px system-ui';x.strokeStyle='#23374b';x.fillStyle='#a7bfd5';
  for(let i=0;i<=5;i++){const p=lo+(hi-lo)*i/5,Y=y(p);x.beginPath();x.moveTo(left,Y);x.lineTo(right,Y);x.stroke();x.fillText(p.toFixed(2),right+15,Y+7)}
+ if(!futures&&!replay){const zones=(live?.intel?.smc?.zones||[]).filter(z=>Number.isFinite(z.top)&&Number.isFinite(z.bot)&&z.top>=lo&&z.bot<=hi).slice(0,4);x.save();x.beginPath();x.rect(left,top,right-left,bottom-top);x.clip();for(const z of zones){const a=y(Math.min(hi,z.top)),b=y(Math.max(lo,z.bot)),col=z.dir==='BULL'?'#58a5df':'#ef8297';x.globalAlpha=.13;x.fillStyle=col;x.fillRect(left,a,right-left,Math.max(2,b-a));x.globalAlpha=.8;x.strokeStyle=col;x.strokeRect(left,a,right-left,Math.max(2,b-a));x.font='600 18px system-ui';x.fillStyle=col;x.fillText(String(z.type||'ZONE')+' '+z.bot+'–'+z.top,right-310,Math.max(top+19,a+18),300)}x.restore()}
  for(let i=0;i<bars.length;i++){const b=bars[i],X=left+(65-bars.length+i+.5)*step,col=b.close>=b.open?'#53e0ae':'#f36b86';x.strokeStyle=x.fillStyle=col;x.lineWidth=2;x.beginPath();x.moveTo(X,y(b.high));x.lineTo(X,y(b.low));x.stroke();x.fillRect(X-step*.30,Math.min(y(b.open),y(b.close)),step*.60,Math.max(2,Math.abs(y(b.open)-y(b.close))));if(i%15===0){x.fillStyle='#94a9be';x.font='20px system-ui';x.fillText(new Date(b.time*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit'}),X-20,bottom+33)}}
  const levels=active&&!futures?[['ENTRY',active.entry,'#ffd16b'],['SL',active.sl,'#ff8297'],['TP1',active.tp1,'#61e8b1'],['TP2',active.tp2,'#61e8b1']]:[];
  if(!futures&&!replay){const atlas=live?.intel?.atlas,liq=live?.intel?.liquidity;for(const [v,col] of [[atlas?.support,'#66bfff'],[atlas?.resistance,'#ff9b9b'],[liq?.nearest_above,'#b799f9'],[liq?.nearest_below,'#b799f9']])if(v&&Number.isFinite(v.price))levels.push([v.name||'LEVEL',v.price,col])}
@@ -322,7 +324,7 @@ function selectCouncilRecord(){const all=live?.councils||[];return all.find(c=>c
 function startCouncilStage(c){if(!c||!inside||selected!==0)return;councilRecordId=councilId(c);councilStage={c,index:0,playing:true,next:performance.now()+6500};activeMonitor={council:true};newsBoardHidden=false;showPanel();updateDisplays();dirty=true}
 function stopCouncilStage(){councilStage=null;updateDisplays();if(inside&&selected===0&&activeMonitor?.council&&!newsBoardHidden)showPanel();dirty=true}
 function stepCouncilStage(delta){if(!councilStage)return;const max=(councilStage.c.votes||[]).filter(v=>v&&v.agent).length;councilStage.index=Math.max(0,Math.min(max,councilStage.index+delta));councilStage.next=performance.now()+6500;if(councilStage.index>=max)councilStage.playing=false;updateDisplays();if(!newsBoardHidden)showPanel();dirty=true}
-function updateCouncilStage(t){if(!councilStage)return;if(!inside||selected!==0){if(!busy){councilStage=null;dirty=true}return}if(!busy&&councilStage.playing&&t>=councilStage.next)stepCouncilStage(1)}
+function updateCouncilStage(t){councilQuick.hidden=!inside||selected!==0||busy;if(!councilStage)return;if(!inside||selected!==0){if(!busy){councilStage=null;dirty=true}return}if(!busy&&councilStage.playing&&t>=councilStage.next)stepCouncilStage(1)}
 function drawCouncilStage(c,p){
  const color=p.vote?.veto?'#ff8494':p.vote?.dir==='BUY'?'#62e3ad':p.vote?.dir==='SELL'?'#ff9ba8':p.vote?'#9bcaf2':p.c.verdict==='TAKE'?'#62e3ad':p.c.verdict==='SKIP'?'#ff8494':'#f4cf88';
  const ctx=c.getContext('2d'),q=c.width/1024,H=c.height/q;ctx.setTransform(q,0,0,q,0,0);ctx.fillStyle='#071524';ctx.fillRect(0,0,1024,H);ctx.fillStyle='#123047';ctx.fillRect(0,0,1024,94);ctx.fillStyle=color;ctx.fillRect(0,0,1024,7);
@@ -486,7 +488,8 @@ let gpuLabel='';try{const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_de
 const councilSeats=[];for(const z of [-2.5,.5])for(const x of [4.4,7.6]){const p=group(departments[0].interior,x,8,z);p.rotation.y=x<6?-Math.PI/2:Math.PI/2;councilSeats.push(p)}
 const agentViewer=createAgentViewer({T,stations,getRoom:()=>inside&&!busy?selected:-1,getLive:()=>live,onDirty:()=>{dirty=true},label,councilSeats,getCouncil:currentCouncilStage});
 // Spectator mode only follows newly received real decisions or failures, never generates them.
-const spectator=document.createElement('button');spectator.textContent='Follow live events';spectator.style.cssText='position:fixed;right:20px;top:54px;z-index:25';document.body.append(spectator);
+const councilQuick=document.createElement('button');councilQuick.textContent='Council room';councilQuick.style.cssText='position:fixed;right:20px;top:95px;z-index:25;border-color:#c4a15b';councilQuick.hidden=true;document.body.append(councilQuick);councilQuick.onclick=()=>{if(busy)return;activeMonitor={council:true};newsBoardHidden=false;showPanel()};
+ const spectator=document.createElement('button');spectator.textContent='Follow live events';spectator.style.cssText='position:fixed;right:20px;top:54px;z-index:25';document.body.append(spectator);
 let following=false,followSeen=new Set(),followSnapshot=null,followLast=0,followPending=null,followMode=null,followClock=0;
 function setFollowing(v){following=v;spectator.textContent=v?'Following events · stop':'Follow live events';followPending=null;followSnapshot=null;followSeen.clear();followMode=null}
 spectator.onclick=()=>setFollowing(!following);
