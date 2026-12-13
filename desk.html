@@ -1050,7 +1050,7 @@ for(let i=0;i<84;i++){const a=i*2*Math.PI/84,g=group(cityRoot,27.1*Math.cos(a),.
 for(let i=0;i<16;i++){const a=i*Math.PI/8;lamp(cityRoot,29.95*Math.cos(a),29.95*Math.sin(a));if(i%2===0)palm(cityRoot,23.3*Math.cos(a),23.3*Math.sin(a),1.12)}
 for(let i=0;i<4;i++){const a=Math.PI/4+i*Math.PI/2,p=group(cityRoot,20*Math.cos(a),.04,20*Math.sin(a));p.rotation.y=-a;box(p,0,0,0,9,.07,2.5,"#182d46",.2);rail(p,0,.06,1.18,8.8,.05,"#5fbbe7");rail(p,0,.06,-1.18,8.8,.05,"#5fbbe7")}
 const plaza=group(cityRoot);cyl(plaza,0,.12,0,7.8,.20,"#132b48",.5);flatRing(plaza,7.55,.10,.25,"#6acef4",1.1);flatRing(plaza,6.4,.045,.26,"#e2ba6f",.75);cyl(plaza,0,.38,0,3.6,.34,"#304968",.65);cyl(plaza,0,.65,0,3.35,.20,"#e5bd75",.75);cyl(plaza,0,.87,0,3.1,.27,"#102a47",.5);const plazaGate=mesh(plaza,new T.TorusGeometry(2.35,.095,10,72),mat("#85d4ff",.5,.24,1.25),0,3.27,0);const plazaGem=mesh(plaza,new T.IcosahedronGeometry(1.10,1),mat("#8bdfff",.58,.18,.65),0,3.27,0);citySign(plaza,0,1.02,3.65,5.3,.94,"HAZWAY CITY","LIVE TRADING NETWORK","#e4bd73");
-for(const [i,d] of cityDestinations.entries()){const p=group(cityRoot,d.x,.13,d.z);p.userData.cityKey=d.id;const modelFallback=group(p);cityBuildings.push({d,p,fallback:modelFallback});cityGlow(cityRoot,d.x,d.z,5.5,d.color);box(modelFallback,0,.12,0,d.w+1.9,.25,d.d+2.1,"#203b59",.5);box(p,0,.30,0,d.w+1.35,.10,d.d+1.45,d.color,.3,.35,.52);
+for(const [i,d] of cityDestinations.entries()){const p=group(cityRoot,d.x,.13,d.z);p.userData.cityKey=d.id;const modelFallback=group(p);cityBuildings.push({d,p,fallback:modelFallback});cityGlow(cityRoot,d.x,d.z,5.5,d.color);box(modelFallback,0,.12,0,d.w+1.9,.25,d.d+2.1,"#203b59",.5);box(modelFallback,0,.30,0,d.w+1.35,.10,d.d+1.45,d.color,.3,.35,.52);
 const hh=d.h;
 if(d.id==="meeting"){facadeTower(modelFallback,d.w,hh-3.1,d.d,i,d.color,.4);facadeTower(modelFallback,d.w*.72,2.5,d.d*.76,i+9,d.color,hh-2.7);cyl(modelFallback,0,hh+.85,0,.075,2.15,d.color,.4,.85);ball(modelFallback,0,hh+1.9,0,.13,.13,.13,d.color)}
 else if(d.id==="trading"){facadeTower(modelFallback,d.w*.92,hh,d.d*.9,i,d.color,.4);facadeTower(modelFallback,d.w*.53,hh*.58,d.d*.60,i+5,d.color,.4);for(const x of [-d.w*.28,d.w*.28])box(modelFallback,x,hh+.60,0,.16,.45,d.d*.7,d.color,.6,.35,.65)}
@@ -1061,7 +1061,7 @@ else {facadeTower(modelFallback,d.w,hh*.80,d.d,i,d.color,.4);facadeTower(modelFa
 const frontZ=d.d/2+.10;citySign(modelFallback,0,hh*.69,frontZ,d.w*.94,1.42,d.name,d.desc,d.color);citySign(modelFallback,0,1.08,frontZ+.13,d.w*.95,1.03,d.name,"ENTER / LIVE VIEW",d.color);
 for(const x of [-d.w*.45,d.w*.45]){box(modelFallback,x,1.0,frontZ+.12,.08,1.8,.09,d.color,.4,.35,.7);palm(p,x*1.25,frontZ+.88,.62)}
 const beacon=mesh(p,new T.OctahedronGeometry(.24),mat(d.color,.3,.3,.7),0,hh+2.2,0);cityBeacons.push({d,beacon});
-const sc=screen(p,0,hh*.41,frontZ+.14,d.w*.70,d.w*.38,d.color);cityDisplays.push({d,sc})}
+const displayHost=group(p,0,0,0);const sc=screen(displayHost,0,hh*.41,frontZ+.14,d.w*.70,d.w*.38,d.color);cityBuildings.at(-1).displayHost=displayHost;cityDisplays.push({d,sc})}
 // Low skyline outside the island adds depth without filling the scene with labels.
 for(let i=0;i<25;i++){const a=i*2*Math.PI/25,r=40+(i%3)*3,ht=3+((i*13)%9)*.66,g=group(cityRoot,r*Math.cos(a),-.45,r*Math.sin(a));facadeTower(g,2.5+(i%3)*.40,ht,2.5,i+33,"#284a6d",0)}
 function car(i){const g=group(cityRoot),fallback=group(g);const col=["#45d3e5","#edf1f5","#e8b56a","#806be9","#64e6ae","#ed6c84"][i%6];box(fallback,0,.18,0,.70,.24,1.37,col,.6,.35);box(fallback,0,.38,-.08,.54,.21,.69,"#183650",.5,.22);for(const x of [-.34,.34])for(const z of [-.45,.45]){const wheel=cyl(fallback,x,.12,z,.13,.075,"#0a1423",.1);wheel.rotation.z=Math.PI/2}for(const x of [-.22,.22]){box(fallback,x,.22,.69,.16,.055,.025,"#eff8ff",.2,.3,1.6);box(fallback,x,.20,-.69,.16,.052,.025,"#ff5867",.2,.3,.8)}cityCars.push({g,fallback,i,angle:i*.78,r:i%2?26.15:28.1,dir:i%2?-1:1})}
@@ -1122,7 +1122,7 @@ const vaultRoom=group(fs,0,0,39),vaultFallback=group(vaultRoom);box(vaultFallbac
 for(const x of [-7.1,7.1]){box(vaultFallback,x,1.9,0,.17,3.8,11.8,"#17283b",.3);box(vaultFallback,x,3.9,0,.20,.10,11.8,"#dfba70",.55,.38,.5)}
 box(vaultFallback,0,1.9,-5.85,14.5,3.8,.19,"#12273e",.4);for(const x of [-4.7,0,4.7])box(vaultFallback,x,3.82,-5.66,4.4,.06,.08,"#d8b876",.55,.45,.5);
 signage(vaultFallback,0,3.45,-5.65,10.3,.74,"PRIVATE TREASURY","PAPER PERFORMANCE / NOT ACTUAL ASSETS","#edc274");
-const vaultScreen=screen(vaultRoom,0,2.00,-5.65,6.5,1.85,"#e7bc66"),vaultChart=screen(vaultRoom,0,1.88,-3.55,4.0,1.65,"#6dd4ed");
+const vaultDisplayHost=group(vaultRoom);const vaultScreen=screen(vaultDisplayHost,0,2.00,-5.65,6.5,1.85,"#e7bc66"),vaultChart=screen(vaultRoom,0,1.88,-3.55,4.0,1.65,"#6dd4ed");
 for(const x of [-4.65,4.65]){box(vaultFallback,x,1.64,-4.82,3.1,3.12,1.5,"#243b52",.5);for(let j=0;j<3;j++){const y=.45+j*.89;box(vaultFallback,x,y,-4.03,3.0,.10,1.15,"#648099",.55);for(let a=0;a<3;a++)for(let b=0;b<2;b++){const gold=box(vaultFallback,x+(a-1)*.67,y+.19+b*.15,-3.91,.55,.14,.40,"#e7bc5e",.75,.26);gold.rotation.y=(a%2)*.06}}}
 const vdesk=group(vaultRoom,0,0,-.80),vdeskFallback=group(vdesk);box(vdeskFallback,0,.56,0,3.6,1.06,.92,"#2b465e",.55);box(vdeskFallback,0,1.13,0,3.82,.14,1.18,"#9b927c",.65);rail(vdeskFallback,0,1.22,.52,3.72,.06,"#deb970");const vaultDeskScreen=screen(vdesk,0,1.65,-.30,1.35,.79,"#e7c172");
 for(let j=0;j<8;j++){const x=-3.8+j*1.05;rail(vaultFallback,x,.08,3.5,.045,3.0,"#d4b573")}
@@ -1168,12 +1168,12 @@ function swapVisual(host,fallback,model,old){if(!model)return old;if(old)host.re
 async function applyCityModels(lod){
  if(requestedCity===lod)return;requestedCity=lod;
  // Load one at a time so mobile devices don't parse all meshes on one frame.
- for(const b of cityBuildings){if(requestedCity!==lod)return;const m=await loadGLB(blenderNames[b.d.id],lod);if(requestedCity!==lod)return;if(m)b.blender=swapVisual(b.p,b.fallback,m,b.blender)}
+ for(const b of cityBuildings){if(requestedCity!==lod)return;const m=await loadGLB(blenderNames[b.d.id],lod);if(requestedCity!==lod)return;if(m){b.blender=swapVisual(b.p,b.fallback,m,b.blender);b.displayHost.position.z=.24}}
  const vehicle=await loadGLB("city_vehicle",lod);if(requestedCity!==lod)return;if(vehicle)for(const c of cityCars)c.blender=swapVisual(c.g,c.fallback,vehicle,c.blender);
  appliedCity=lod;badge.textContent="HAZWAY CITY / "+lod.toUpperCase()+(cityBuildings.every(b=>b.blender)?" · BLENDER":" · MIXED MODELS");
 }
 let vaultBlender=null;
-async function applyVaultModel(lod){if(requestedVault===lod)return;requestedVault=lod;const m=await loadGLB("treasury_interior",lod);if(requestedVault!==lod||!m)return;vaultBlender=swapVisual(vaultRoom,vaultFallback,m,vaultBlender);vdeskFallback.visible=false;appliedVault=lod}
+async function applyVaultModel(lod){if(requestedVault===lod)return;requestedVault=lod;const m=await loadGLB("treasury_interior",lod);if(requestedVault!==lod||!m)return;vaultBlender=swapVisual(vaultRoom,vaultFallback,m,vaultBlender);vdeskFallback.visible=false;vdesk.position.z=.10;vaultWorker.position.z=1.08;vaultDisplayHost.position.z=.18;appliedVault=lod}
 
 function status(k){const st=stOf(S.agents?.[k]||{},S.market||{open:true});return[st,(STAT[st]||STAT.idle)[1]]}
 
