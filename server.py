@@ -1203,6 +1203,20 @@ def city_v7_preview():
     return FileResponse(HERE / "city_v7.html", media_type="text/html",
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
+# Isolated V8 preview; it consumes the existing read-only state endpoint.
+@app.get("/city-v8")
+@app.get("/city-v8/")
+def city_v8_preview():
+    from fastapi.responses import FileResponse
+    return FileResponse(HERE / "city_v8.html", media_type="text/html",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+@app.get("/city-v8/command.js")
+def city_v8_command():
+    from fastapi.responses import FileResponse
+    return FileResponse(HERE / "city_v8_command.js", media_type="text/javascript",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
 @app.get("/health")
 def health():
     return JSONResponse({"ok": True})
