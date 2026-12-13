@@ -1017,6 +1017,33 @@ def hz_static(ext: str):
     if ext not in ("css", "js"): raise HTTPException(404)
     return FileResponse(HERE / "static" / f"hz.{ext}", media_type="text/css" if ext == "css" else "application/javascript", headers={"Cache-Control": "no-store"})
 
+# Visual asset delivery only: explicit names, no arbitrary file paths.
+@app.get("/static/hazway-assets/{lod}/{name}.glb")
+def hazway_visual_asset(lod: str, name: str):
+    names = {"executive_hq", "trading_tower", "intelligence", "risk_command", "research_lab", "operations", "treasury", "city_vehicle", "treasury_interior"}
+    if lod not in {"desktop", "mobile"} or name not in names:
+        return JSONResponse({"error": "Asset not found"}, status_code=404)
+    path = HERE / "hazway_assets" / lod / (name + ".glb")
+    headers = {"Cache-Control": "public, max-age=86400"}
+    if path.is_file():
+        return FileResponse(path, media_type="model/gltf-binary", headers=headers)
+    # The uploaded archive is checked into GitHub. Read only fixed, allowlisted
+    # entries; never extract arbitrary files or write to the persistent volume.
+    from zipfile import ZipFile, BadZipFile
+    from fastapi.responses import Response
+    try:
+        with ZipFile(HERE / "hazway_assets_github.zip") as archive:
+            entry = archive.getinfo(f"hazway_assets/{lod}/{name}.glb")
+            if entry.file_size > 8 * 1024 * 1024:
+                return JSONResponse({"error": "Asset too large"}, status_code=404)
+            data = archive.read(entry)
+        if len(data) < 12 or data[:4] != b"glTF" or int.from_bytes(data[8:12], "little") != len(data):
+            return JSONResponse({"error": "Invalid asset"}, status_code=404)
+        return Response(data, media_type="model/gltf-binary", headers=headers)
+    except (OSError, KeyError, BadZipFile):
+        return JSONResponse({"error": "Asset not found"}, status_code=404)
+
+
 @app.get("/static/lwc.js")
 def lwc():
     return FileResponse(HERE / "static" / "lightweight-charts.js", media_type="application/javascript")
