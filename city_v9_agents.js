@@ -119,7 +119,19 @@ export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label}){
  if(eventId&&eventId!==r.lastEvent){if(r.lastEvent!==null){r.gestureUntil=t+3500;r.activity=t+12000;newAction(r,'Decision_Gesture')}r.lastEvent=eventId}
  const behavior=agentBehavior(snapshot,r.key,preview&&room===1),gesture=behavior.work&&t<r.gestureUntil,work=behavior.work;
  let walk=0;const chairZ=r.i===0?0:.90,chairYaw=Math.PI,desk=behavior.desk||room!==1;
- if(desk){const targetX=0,targetZ=chairZ;const dx=targetX-r.slot.position.x,dz=targetZ-r.slot.position.z;const dist=Math.hypot(dx,dz);if(dist>.035){const step=Math.min(dist,dt*1.1);r.slot.position.x+=dx/dist*step;r.slot.position.z+=dz/dist*step;const yaw=Math.atan2(dx,dz);r.slot.rotation.y+=Math.atan2(Math.sin(yaw-r.slot.rotation.y),Math.cos(yaw-r.slot.rotation.y))*Math.min(1,dt*9);walk=1;moving++}else{r.slot.position.x=targetX;r.slot.position.z=targetZ;r.slot.rotation.y+=Math.atan2(Math.sin(chairYaw-r.slot.rotation.y),Math.cos(chairYaw-r.slot.rotation.y))*Math.min(1,dt*9)}r.sit+=(Number(dist<=.035)-r.sit)*Math.min(1,dt*5)}else{const p=tradingPatrol(visibleSeconds,preview?0:r.lanePhase,r.x<0?1:-1);r.sit+=(0-r.sit)*Math.min(1,dt*5);if(r.sit<.08){const dx=p.x-r.slot.position.x,dz=p.z-r.slot.position.z,dist=Math.hypot(dx,dz),step=Math.min(dist,dt*1.15);if(dist>.001){r.slot.position.x+=dx/dist*step;r.slot.position.z+=dz/dist*step}const yaw=dist>.25?Math.atan2(dx,dz):p.yaw;r.slot.rotation.y+=Math.atan2(Math.sin(yaw-r.slot.rotation.y),Math.cos(yaw-r.slot.rotation.y))*Math.min(1,dt*9);walk=dist>.04?1:p.walk;if(walk>.05)moving++}}
+ if(desk){
+ const side=r.x<0?1:-1,lane=side*2.10,atChair=Math.hypot(r.slot.position.x,r.slot.position.z-chairZ)<=.035;
+ // A returning trader first follows the side lane to the chair row, then approaches laterally.
+ const targetX=room===1&&Math.abs(r.slot.position.z-chairZ)>.05&&Math.abs(r.slot.position.x)>1.55?lane:0,targetZ=chairZ;
+ const dx=targetX-r.slot.position.x,dz=targetZ-r.slot.position.z,dist=Math.hypot(dx,dz);
+ if(dist>.035){const step=Math.min(dist,dt*1.1);r.slot.position.x+=dx/dist*step;r.slot.position.z+=dz/dist*step;const yaw=Math.atan2(dx,dz);r.slot.rotation.y+=Math.atan2(Math.sin(yaw-r.slot.rotation.y),Math.cos(yaw-r.slot.rotation.y))*Math.min(1,dt*9);walk=1;moving++}
+ else if(atChair){r.slot.position.x=0;r.slot.position.z=chairZ;r.slot.rotation.y+=Math.atan2(Math.sin(chairYaw-r.slot.rotation.y),Math.cos(chairYaw-r.slot.rotation.y))*Math.min(1,dt*9)}
+ r.sit+=(Number(atChair)-r.sit)*Math.min(1,dt*5)
+ }else{
+ const p=tradingPatrol(visibleSeconds,preview?0:r.lanePhase,r.x<0?1:-1);r.sit+=(0-r.sit)*Math.min(1,dt*5);
+ if(r.sit<.08){const lane=(r.x<0?1:-1)*2.10,leaving=Math.abs(r.slot.position.x-lane)>.07,tx=leaving?lane:p.x,tz=leaving?chairZ:p.z;
+ const dx=tx-r.slot.position.x,dz=tz-r.slot.position.z,dist=Math.hypot(dx,dz),step=Math.min(dist,dt*1.15);if(dist>.001){r.slot.position.x+=dx/dist*step;r.slot.position.z+=dz/dist*step}
+ const yaw=dist>.25?Math.atan2(dx,dz):p.yaw;r.slot.rotation.y+=Math.atan2(Math.sin(yaw-r.slot.rotation.y),Math.cos(yaw-r.slot.rotation.y))*Math.min(1,dt*9);walk=dist>.04?1:p.walk;if(walk>.05)moving++}}
  r.walkBlend+=(walk-r.walkBlend)*(1-Math.exp(-10*dt));
  // Always start with the exported rest transforms, preventing drift even where clips omit joints.
  for(const b of r.bones.values()){b.b.quaternion.copy(b.rest);b.b.position.copy(b.position);b.b.scale.copy(b.scale)}
