@@ -1113,6 +1113,31 @@ def city_v6_asset(filename: str):
                 data = archive.read(info)
             if filename.endswith(".glb") and (len(data) < 12 or data[:4] != b"glTF" or int.from_bytes(data[4:8], "little") != 2 or int.from_bytes(data[8:12], "little") != len(data)):
                 continue
+            if filename == "city.glb":
+                # Remove waterfront nodes from the served GLB scene graph, before loading.
+                # Keep the original archives and all department/interior assets intact.
+                import json
+                import struct
+                json_size, chunk_kind = struct.unpack_from("<II", data, 12)
+                if chunk_kind == 0x4E4F534A and 20 + json_size <= len(data):
+                    gltf = json.loads(data[20:20 + json_size])
+                    excluded = ("webdistantskyline", "webmarina", "webpromenade",
+                                "webseawall", "webwaterfrontland")
+                    removed = {i for i, node in enumerate(gltf.get("nodes", []))
+                               if "".join(ch for ch in node.get("name", "").lower()
+                                          if ch.isalnum()).startswith(excluded)}
+                    if removed:
+                        for gltf_scene in gltf.get("scenes", []):
+                            if "nodes" in gltf_scene:
+                                gltf_scene["nodes"] = [i for i in gltf_scene["nodes"] if i not in removed]
+                        for node in gltf.get("nodes", []):
+                            if "children" in node:
+                                node["children"] = [i for i in node["children"] if i not in removed]
+                        payload = json.dumps(gltf, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+                        payload += b" " * (-len(payload) % 4)
+                        tail = data[20 + json_size:]
+                        data = (struct.pack("<4sII", b"glTF", 2, 20 + len(payload) + len(tail))
+                                + struct.pack("<II", len(payload), chunk_kind) + payload + tail)
             if filename == "index.html":
                 page = data.decode("utf-8")
                 nav = """<nav aria-label="Hazway navigation" style="position:fixed;bottom:16px;left:16px;z-index:10000;display:flex;gap:6px;flex-wrap:wrap;font:600 13px system-ui;background:#101820ed;padding:8px;border:1px solid #61758a;border-radius:12px"><a style="color:white;padding:8px;text-decoration:none" href="/">Trading dashboard</a><a style="color:white;padding:8px;text-decoration:none" href="/os">Hazway OS</a><a style="color:white;padding:8px;text-decoration:none" href="/city-v6">City V6</a></nav>"""
@@ -1131,6 +1156,7 @@ def city_v6_asset(filename: str):
                 source = source.replace("renderer.render(scene,camera)});", "if(hzDirty||transition||hzBusy){renderer.render(scene,camera);hzRendered++;hzDirty=false}});", 1)
                 source = source.replace("el.style.left=(v.x*.5+.5)*innerWidth+'px';el.style.top=(-v.y*.5+.5)*innerHeight+'px'", "el.style.left='0';el.style.top='0';el.style.transform='translate3d('+Math.round((v.x*.5+.5)*innerWidth)+'px,'+Math.round((-v.y*.5+.5)*innerHeight)+'px,0) translate(-50%,-50%)'", 1)
                 source = source.replace("controls.enableDamping=true;controls.maxDistance=500;", "controls.enableDamping=true;controls.dampingFactor=.09;controls.maxDistance=500;", 1)
+                source = source.replace("loader.loadAsync('./'+manifest.assets[key].file)", "loader.loadAsync('./'+manifest.assets[key].file+(key==='city'?'?scene=compact-1':''))", 1)
                 # Retain the original exported lighting, materials and antialiasing.
                 # Avoid speculative geometry merging and avoid a fixed frame-rate cap.
                 source = source.replace("if(key==='city'){const warm=()=>load('trading').catch(()=>{});if('requestIdleCallback' in window)requestIdleCallback(warm,{timeout:5000});else setTimeout(warm,1500)}", "")
@@ -1164,7 +1190,7 @@ hzRatio(Math.min(hzMax,.8));
 requestAnimationFrame(hzMeasure);
 """
                 data = source.encode("utf-8")
-            return Response(data, media_type=allowed[filename], headers={"Cache-Control": "public, max-age=3600" if filename.endswith(".glb") else "no-store", "X-Content-Type-Options": "nosniff"})
+            return Response(data, media_type=allowed[filename], headers={"Cache-Control": "public, max-age=3600" if filename.endswith(".glb") and filename != "city.glb" else "no-store", "X-Content-Type-Options": "nosniff"})
         except (OSError, KeyError, BadZipFile, RuntimeError):
             continue
     raise HTTPException(404)
