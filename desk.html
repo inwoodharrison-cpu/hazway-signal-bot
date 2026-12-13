@@ -231,6 +231,18 @@ body.mobile .f3-room canvas{height:420px}body.mobile .f3-tools{gap:4px}body.mobi
 .hzgl-engine{position:absolute;top:8px;right:8px;border:1px solid #48677e;background:#102131e8;color:#b7e6ef;padding:5px 7px;font:700 8px var(--mono);letter-spacing:.14em}
 .f3-room .hzgl{z-index:0}.f3-room .hzgl canvas{height:100%!important}.f3-room>canvas{position:relative;z-index:1}.f3-room .f3-badge{z-index:2}.core>.hzgl{z-index:0}.core>#rx{z-index:1}.core>.ovl,.core>.ticket,.core>.rlg{z-index:2}
 @media(max-width:600px){.hzgl-label{font-size:7px;padding:2px 3px}.hzgl-label.room{font-size:8px}}
+
+/* immersive control-room presentation */
+.hzgl{background:#060b13}.hzgl-engine{font-size:8px;background:#07101ce8;border-color:#a7894f;color:#edd4a0;right:10px;top:10px}
+.hzgl-label.agent{font-size:9px;background:#09121ee8;border-radius:4px;padding:4px 6px;box-shadow:0 2px 10px #0007}
+.hzgl-label.room{background:#101c2aee;color:#f4d7a1;border-color:#aa8950;padding:5px 9px;border-radius:3px}.hzgl-label.core{background:#071425ed;color:#fff0c8;border-color:#d0a557;min-width:90px}
+.hzgl-hud{position:absolute;bottom:12px;left:12px;right:12px;display:flex;justify-content:space-between;align-items:end;gap:10px;pointer-events:none;font:600 9px var(--mono);color:#b4c3d4}
+.hzgl-hud .hzstats{display:flex;gap:0;border:1px solid #384d62;background:#091422e9;border-radius:6px;overflow:hidden;box-shadow:0 4px 18px #0007}.hzstat{padding:8px 12px;border-right:1px solid #344459;min-width:68px}.hzstat:last-child{border:0}.hzstat small{display:block;font-size:7px;color:#9aaec0;letter-spacing:.09em}.hzstat b{display:block;color:#f2e2bc;font-size:13px;margin-top:3px}
+.hzgl-hud .hzlocation{color:#ebcc91;text-align:right;letter-spacing:.12em;text-shadow:0 1px 7px #000}.hzgl-hud .hzlocation small{display:block;margin-top:5px;color:#9cb1c5;letter-spacing:0}
+.hzgl-nav{position:absolute;left:10px;top:35px;display:flex;gap:4px;flex-wrap:wrap;max-width:75%;z-index:3;pointer-events:auto}.hzgl-nav button{padding:5px 8px;border:1px solid #43566a;background:#0c1728e8;color:#bcd2e1;font:700 9px var(--mono);border-radius:4px;cursor:pointer}.hzgl-nav button:hover,.hzgl-nav button.on{color:#f5d394;border-color:#ba9757;background:#1f2730}.hzgl-nav button:focus-visible{outline:2px solid #e0b975}
+.f3-room .hzgl{z-index:1}.f3-room>canvas{z-index:2}.f3-room .f3-badge{z-index:3}.core>.hzgl{z-index:1}.core>#rx{z-index:2}.core>.ovl,.core>.ticket,.core>.rlg{z-index:3}.hzgl-nav{z-index:4}
+.f3-tools{background:linear-gradient(110deg,#111c2a,#0a111d);border:1px solid #344358;padding:9px;border-radius:7px}.f3-tools .f3-title{font-size:11px;color:#e5c388}.f3-tools button,.f3-tools select{color:#cedce8}.f3-info{background:linear-gradient(100deg,#142333,#091523);padding:12px;border-color:#40576a}
+@media(max-width:600px){.hzgl-hud{left:5px;right:5px;bottom:7px}.hzstat{padding:5px 7px;min-width:48px}.hzstat b{font-size:10px}.hzstat small{font-size:6px}.hzgl-hud .hzlocation{display:none}.hzgl-label.agent{font-size:7px;padding:2px 4px}.hzgl-nav{top:30px;max-width:95%}.hzgl-nav button{font-size:8px;padding:4px 6px}.f3-room canvas{height:460px!important}}
 </style>
 <link rel="stylesheet" href="/static/hz.css">
 </head>
@@ -487,7 +499,7 @@ const f3Profiles={
  health:["Medic","#76e6c9","#26565a","#bd8966","coat",2],
  doctor:["Technician","#ff8791","#54363c","#93644c","headset",3]
 };
-const f3Cam={yaw:-0.20,pitch:0.88,zoom:1,x:0,z:0},f3Home={...f3Cam};let f3Selected="meeting",f3Canvas=null,f3Hits=[],f3Drag=null,f3Queued=false;
+const f3Cam={yaw:-.38,pitch:.72,zoom:1,x:0,z:0,mode:"overview"},f3Home={...f3Cam};let f3Selected="meeting",f3Canvas=null,f3Hits=[],f3Drag=null,f3Queued=false;
 const f3Departments=[
  {id:"trading",name:"01 / TRADING",color:"#d8b66b",x:-14,z:-7.8,keys:["listener","analyst","risk","regime","head","manager"]},
  {id:"intel",name:"02 / INTELLIGENCE",color:"#4cbbdf",x:14,z:-7.8,keys:["structure","liquidity","smc","atlas","news","macro","etf","tide","crowd","copy"]},
@@ -495,7 +507,10 @@ const f3Departments=[
  {id:"operations",name:"04 / OPERATIONS",color:"#6bc9ad",x:14,z:7.8,keys:["notifier","archive","health","doctor"]}
 ];
 const f3Stations=f3Departments.flatMap(d=>d.keys.map((k,i)=>{const n=Math.ceil(d.keys.length/2);return {k,x:d.x+(i<n?-4:4),z:d.z+((i%n)-(n-1)/2)*2.85,dir:i<n?1:-1,department:d.id}}));
-function f3Focus(k){const d=f3Departments.find(d=>d.id===k);if(d){f3Cam.x=d.x;f3Cam.z=d.z;f3Cam.zoom=2.1;f3Select(d.keys[0])}else if(k==="meeting"){f3Cam.x=0;f3Cam.z=0;f3Cam.zoom=2.0;f3Select("meeting")}else{Object.assign(f3Cam,f3Home);f3Schedule()}}
+
+function f3Focus(k){const d=f3Departments.find(d=>d.id===k);if(d){Object.assign(f3Cam,{x:d.x,z:d.z,yaw:d.x<0?.60:-.60,pitch:.39,zoom:2.45,mode:"room"});f3Select(d.keys[0])}else if(k==="meeting"){Object.assign(f3Cam,{x:0,z:0,yaw:.10,pitch:.38,zoom:2.55,mode:"council"});f3Select("meeting")}else{Object.assign(f3Cam,f3Home);f3Schedule()}const sel=document.getElementById("f3-dept");if(sel)sel.value=k}
+function f3Visit(k){const p=f3Stations.find(s=>s.k===k);if(!p){f3Focus("meeting");return}Object.assign(f3Cam,{x:p.x,z:p.z,yaw:p.dir===1?-.88:.88,pitch:.28,zoom:2.6,mode:"desk"});f3Select(k);const sel=document.getElementById("f3-dept");if(sel)sel.value=p.department}
+
 function f3Select(k){f3Selected=k;const sel=document.getElementById("f3-select");if(sel)sel.value=k;f3Info();f3Schedule()}
 function f3Open(){if(f3Selected==="meeting"){cBtn.click();return}openK=f3Selected;drawnK=null;drawer.classList.add("on");renderDrawer()}
 function f3Info(){const d=document.getElementById("f3-info");if(!d)return;const a=(S.agents||{})[f3Selected],p=f3Profiles[f3Selected],c=(S.councils||[])[0],m=S.market||{open:true};
@@ -506,14 +521,14 @@ function f3Info(){const d=document.getElementById("f3-info");if(!d)return;const 
  d.querySelector("button").textContent=f3Selected==="meeting"?"OPEN COUNCIL":"OPEN AGENT";
 }
 function f3SetStyle(v){f3Style=v;try{localStorage.setItem("hazFloorStyle",v)}catch(e){}f3Canvas=null;floor.innerHTML="";renderFloor()}
-function f3Init(){floor.innerHTML='<div class="f3-tools"><span class="f3-title">HAZWAY / INSTITUTIONAL HQ</span><button data-act="left" aria-label="Rotate left">↶</button><button data-act="right" aria-label="Rotate right">↷</button><button data-act="in" aria-label="Zoom in">＋</button><button data-act="out" aria-label="Zoom out">−</button><button data-act="reset">RESET</button><button data-act="meeting">COUNCIL</button><select id="f3-dept" aria-label="Focus department"><option value="all">HQ OVERVIEW</option><option value="trading">TRADING</option><option value="intel">INTELLIGENCE</option><option value="research">RESEARCH</option><option value="operations">OPERATIONS</option><option value="meeting">COUNCIL ROOM</option></select><button data-act="flat">TERMINALS</button><select id="f3-select" aria-label="Select agent"></select></div><div class="f3-room"><canvas tabindex="0" aria-label="Interactive 3D trading floor. Drag to rotate, arrow keys to rotate, plus and minus to zoom, select an agent for details."></canvas><div class="f3-badge">LIVE FLOOR · DRAG TO ORBIT</div></div><div class="f3-info" id="f3-info"><i class="dot"></i><strong></strong><span class="f3-detail"></span><button>OPEN</button></div>';
- const select=document.getElementById("f3-select");for(const k of ["meeting",...Object.keys(f3Profiles)]){const op=document.createElement("option");op.value=k;op.textContent=k==="meeting"?"Council meeting room":(A[k]||[k])[0]+" · "+f3Profiles[k][0];select.append(op)}select.value=f3Selected;select.onchange=()=>{const p=f3Stations.find(s=>s.k===select.value);if(p){f3Cam.x=p.x;f3Cam.z=p.z;f3Cam.zoom=2.2;f3Select(p.k)}else f3Focus("meeting")};floor.querySelector("#f3-dept").onchange=e=>f3Focus(e.target.value);
- floor.querySelector(".f3-tools").onclick=e=>{const a=e.target.dataset.act;if(!a)return;if(a==="flat")return f3SetStyle("flat");if(a==="meeting"){f3Focus("meeting");return}if(a==="left")f3Cam.yaw-=.24;if(a==="right")f3Cam.yaw+=.24;if(a==="in")f3Cam.zoom=Math.min(2.6,f3Cam.zoom*1.18);if(a==="out")f3Cam.zoom=Math.max(.65,f3Cam.zoom/1.18);if(a==="reset"){Object.assign(f3Cam,f3Home);floor.querySelector("#f3-dept").value="all"}f3Schedule()};
+function f3Init(){floor.innerHTML='<div class="f3-tools"><span class="f3-title">HAZWAY / EXECUTIVE HEADQUARTERS</span><button data-act="left" aria-label="Rotate left">↶</button><button data-act="right" aria-label="Rotate right">↷</button><button data-act="in" aria-label="Zoom in">＋</button><button data-act="out" aria-label="Zoom out">−</button><button data-act="reset">HQ OVERVIEW</button><button data-act="meeting">COUNCIL ROOM</button><button data-act="visit">ENTER DESK</button><select id="f3-dept" aria-label="Focus department"><option value="all">HQ OVERVIEW</option><option value="trading">TRADING</option><option value="intel">INTELLIGENCE</option><option value="research">RESEARCH</option><option value="operations">OPERATIONS</option><option value="meeting">COUNCIL ROOM</option></select><button data-act="flat">TERMINALS</button><select id="f3-select" aria-label="Select agent"></select></div><div class="f3-room"><canvas tabindex="0" aria-label="Interactive 3D trading floor. Drag to rotate, arrow keys to rotate, plus and minus to zoom, select an agent for details."></canvas><div class="f3-badge">LIVE HEADQUARTERS / DRAG TO ORBIT</div></div><div class="f3-info" id="f3-info"><i class="dot"></i><strong></strong><span class="f3-detail"></span><button>OPEN</button></div>';
+ const select=document.getElementById("f3-select");for(const k of ["meeting",...Object.keys(f3Profiles)]){const op=document.createElement("option");op.value=k;op.textContent=k==="meeting"?"Council meeting room":(A[k]||[k])[0]+" · "+f3Profiles[k][0];select.append(op)}select.value=f3Selected;select.onchange=()=>f3Visit(select.value);floor.querySelector("#f3-dept").onchange=e=>f3Focus(e.target.value);
+ floor.querySelector(".f3-tools").onclick=e=>{const a=e.target.dataset.act;if(!a)return;if(a==="flat")return f3SetStyle("flat");if(a==="meeting"){f3Focus("meeting");return}if(a==="visit"){f3Visit(f3Selected);return}if(a==="left")f3Cam.yaw-=.24;if(a==="right")f3Cam.yaw+=.24;if(a==="in")f3Cam.zoom=Math.min(2.6,f3Cam.zoom*1.18);if(a==="out")f3Cam.zoom=Math.max(.65,f3Cam.zoom/1.18);if(a==="reset"){Object.assign(f3Cam,f3Home);floor.querySelector("#f3-dept").value="all"}f3Schedule()};
  document.querySelector("#f3-info button").onclick=f3Open;
  f3Canvas=floor.querySelector("canvas");const cv=f3Canvas;
  cv.onpointerdown=e=>{f3Drag={x:e.clientX,y:e.clientY,yaw:f3Cam.yaw,pitch:f3Cam.pitch,moved:false};cv.setPointerCapture(e.pointerId)};
  cv.onpointermove=e=>{if(!f3Drag)return;let dx=e.clientX-f3Drag.x,dy=e.clientY-f3Drag.y;if(Math.abs(dx)+Math.abs(dy)>6)f3Drag.moved=true;if(f3Drag.moved){f3Cam.yaw=f3Drag.yaw+dx*.008;f3Cam.pitch=Math.max(.35,Math.min(1.35,f3Drag.pitch+dy*.006));f3Schedule()}};
- cv.onpointerup=e=>{if(f3Drag&&!f3Drag.moved){const b=cv.getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top;let best=null,dist=Infinity;for(const hit of f3Hits){const n=Math.hypot(hit.x-x,hit.y-y);if(n<hit.r&&n<dist){best=hit;dist=n}}if(best){f3Select(best.k)}}f3Drag=null};
+ cv.onpointerup=e=>{if(f3Drag&&!f3Drag.moved){const b=cv.getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top;let best=null,dist=Infinity;for(const hit of f3Hits){const n=Math.hypot(hit.x-x,hit.y-y);if(n<hit.r&&n<dist){best=hit;dist=n}}if(best){if(f3Selected===best.k)f3Visit(best.k);else f3Select(best.k)}}f3Drag=null};
  cv.onpointercancel=()=>{f3Drag=null};cv.onwheel=e=>{e.preventDefault();f3Cam.zoom=Math.max(.65,Math.min(2.6,f3Cam.zoom*Math.exp(-e.deltaY*.001)));f3Schedule()};
  cv.onkeydown=e=>{if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","+","=","-","Enter"].includes(e.key))return;e.preventDefault();if(e.key==="Enter")return f3Open();if(e.key==="ArrowLeft")f3Cam.yaw-=.15;if(e.key==="ArrowRight")f3Cam.yaw+=.15;if(e.key==="ArrowUp")f3Cam.pitch=Math.min(1.35,f3Cam.pitch+.1);if(e.key==="ArrowDown")f3Cam.pitch=Math.max(.35,f3Cam.pitch-.1);if(e.key==="+"||e.key==="=")f3Cam.zoom=Math.min(2.6,f3Cam.zoom*1.15);if(e.key==="-")f3Cam.zoom=Math.max(.65,f3Cam.zoom/1.15);f3Schedule()};
 }
@@ -921,8 +936,16 @@ loadSeries();poll();setInterval(poll,2000);setInterval(loadSeries,30000);
 (async function(){
 let T;try{T=await import("https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js")}catch(e){try{T=await import("https://unpkg.com/three@0.160.0/build/three.module.js")}catch(e){return}}
 const state=window.Haz3D={active:null};let renderer;
-try{renderer=new T.WebGLRenderer({antialias:true,powerPreference:"high-performance"});renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.2;renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap}catch(e){return}
-const root=document.createElement("div");root.className="hzgl";root.append(renderer.domElement);const labels=document.createElement("div");labels.className="hzgl-labels";root.append(labels);const badge=document.createElement("span");badge.className="hzgl-engine";badge.textContent="HAZWAY 3.0 / WEBGL";root.append(badge);
+try{renderer=new T.WebGLRenderer({antialias:true,powerPreference:"high-performance"});renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.03;renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap}catch(e){return}
+const root=document.createElement("div");root.className="hzgl";root.append(renderer.domElement);const labels=document.createElement("div");labels.className="hzgl-labels";root.append(labels);const badge=document.createElement("span");badge.className="hzgl-engine";badge.textContent="HAZWAY HQ 4.0 / LIVE 3D";root.append(badge);
+const hud=document.createElement("div");hud.className="hzgl-hud";hud.innerHTML='<div class="hzstats"><div class="hzstat"><small>XAUUSD</small><b data-hz="price">—</b></div><div class="hzstat"><small>AGENTS</small><b data-hz="agents">—</b></div><div class="hzstat"><small>COUNCIL</small><b data-hz="council">—</b></div><div class="hzstat"><small>MARKET</small><b data-hz="market">—</b></div></div><div class="hzlocation"><span></span><small></small></div>';root.append(hud);
+const nav=document.createElement("div");nav.className="hzgl-nav";nav.innerHTML='<button data-cam="overview">OVERVIEW</button><button data-cam="front">COMMAND VIEW</button><button data-cam="orbit">ORBIT</button><button data-cam="zoom-in">＋</button><button data-cam="zoom-out">−</button>';const ringView={yaw:.22,pitch:.82,zoom:1,orbit:false};let ringDrag=null,ringMoved=false;const setRingPreset=(p)=>{if(p==="overview")Object.assign(ringView,{yaw:.22,pitch:.90,zoom:1,orbit:false});if(p==="front")Object.assign(ringView,{yaw:.16,pitch:.43,zoom:1.18,orbit:false});if(p==="orbit")ringView.orbit=!ringView.orbit;if(p==="zoom-in")ringView.zoom=Math.min(1.8,ringView.zoom*1.18);if(p==="zoom-out")ringView.zoom=Math.max(.75,ringView.zoom/1.18);nav.querySelector('[data-cam="orbit"]').classList.toggle("on",ringView.orbit)};
+nav.addEventListener("click",e=>{const b=e.target.closest("button");if(b)setRingPreset(b.dataset.cam)});
+const ringControl=document.createElement("div");ringControl.className="hzgl-nav";ringControl.style.cssText="left:10px;top:65px;display:none";ringControl.append(nav);rx.parentNode.append(ringControl);
+rx.style.touchAction="none";rx.addEventListener("pointerdown",e=>{if(window.Haz3D?.active!=="rings")return;ringMoved=false;ringDrag={x:e.clientX,y:e.clientY,yaw:ringView.yaw,pitch:ringView.pitch};rx.setPointerCapture?.(e.pointerId)});
+rx.addEventListener("pointermove",e=>{if(!ringDrag)return;const dx=e.clientX-ringDrag.x,dy=e.clientY-ringDrag.y;if(Math.abs(dx)+Math.abs(dy)>7){ringMoved=true;ringView.orbit=false;ringView.yaw=ringDrag.yaw+dx*.008;ringView.pitch=Math.max(.30,Math.min(1.25,ringDrag.pitch+dy*.006))}});
+rx.addEventListener("pointerup",()=>{ringDrag=null;if(ringMoved)setTimeout(()=>ringMoved=false,100)});rx.addEventListener("pointercancel",()=>{ringDrag=null;ringMoved=false});rx.addEventListener("click",e=>{if(ringMoved){e.preventDefault();e.stopImmediatePropagation()}},true);rx.addEventListener("wheel",e=>{if(window.Haz3D?.active!=="rings")return;e.preventDefault();ringView.zoom=Math.max(.75,Math.min(1.8,ringView.zoom*Math.exp(-e.deltaY*.001)))},{passive:false});
+
 const fs=new T.Scene(),rs=new T.Scene();fs.background=new T.Color("#142332");rs.background=new T.Color("#040b17");fs.fog=new T.Fog("#142332",90,170);
 const fc=new T.PerspectiveCamera(42,1,.1,250),rcam=new T.PerspectiveCamera(40,1,.1,180),tmp=new T.Vector3();
 const mats=new Map(),cube=new T.BoxGeometry(1,1,1),orb=new T.SphereGeometry(1,16,12),cylinder=new T.CylinderGeometry(1,1,1,24),cap=new T.CapsuleGeometry(.5,.5,4,10);
@@ -939,7 +962,7 @@ const floorTags=[],ringTags=[],agents=new Map(),ringAgents=new Map(),links=[];
 function tag(arr,p,k,title,x,y,z,type="agent",sub=""){const anchor=group(p,x,y,z);arr.push({k,title,anchor,type,sub,el:null})}
 function glass(p,x,y,z,w,h,d){return mesh(p,cube,new T.MeshPhysicalMaterial({color:0x9ad5ed,metalness:.12,roughness:.1,transparent:true,opacity:.14,depthWrite:false}),x,y,z,w,h,d,false)}
 function rail(p,x,y,z,w,d,c){box(p,x,y,z,w,.035,d,c,.3,.35,.45)}
-function avatar(p,k,scale=1){const [role,accent,coat,skin,hat]=f3Profiles[k];const i=Object.keys(f3Profiles).indexOf(k),g=group(p);g.scale.setScalar(scale);const width=.96+(i%5)*.035,hair=["#26212b","#50362b","#161e29","#75604a","#383035","#69412f"][i%6];
+function avatarLegacy(p,k,scale=1){const [role,accent,coat,skin,hat]=f3Profiles[k];const i=Object.keys(f3Profiles).indexOf(k),g=group(p);g.scale.setScalar(scale);const width=.96+(i%5)*.035,hair=["#26212b","#50362b","#161e29","#75604a","#383035","#69412f"][i%6];
 for(const side of [-1,1]){body(g,side*.16,.43,0,.25,.53,.27,"#202c39");box(g,side*.16,.11,.1,.26,.15,.41,"#101a23");const arm=body(g,side*.38*width,1.05,.02,.21,.51,.23,coat);arm.rotation.z=side*.18;ball(g,side*.44,.80,.09,.11,.13,.105,skin)}
 body(g,0,1.08,0,.73*width,.81,.46,coat);box(g,0,1.28,.23,.21,.34,.06,hat==="tie"?accent:skin);cyl(g,0,1.50,0,.105,.14,skin);ball(g,0,1.73,0,.23*width,.28,.22,skin);ball(g,0,1.91,-.045,.24*width,.135,.23,hair);ball(g,0,1.73,-.15,.23,.22,.105,hair);
 for(const side of [-1,1]){ball(g,side*.226,1.72,0,.055,.075,.055,skin);ball(g,side*.084,1.76,.208,.027,.025,.024,"#243140")}ball(g,0,1.69,.23,.04,.05,.04,skin);
@@ -950,56 +973,136 @@ if(hat==="hood")ball(g,0,1.77,-.13,.28,.30,.16,coat);
 if(["vest","armor","coat"].includes(hat))box(g,0,1.14,.24,.42,.25,.05,accent);
 if(hat==="tie")box(g,0,1.19,.267,.10,.33,.04,accent);
 box(g,-.19,1.31,.247,.115,.065,.02,accent,.4,.35);return g}
+
+function avatar(p,k,scale=1){
+ const [role,accent,coat,skin,hat]=f3Profiles[k],i=Object.keys(f3Profiles).indexOf(k),g=group(p);g.scale.setScalar(scale*(.93+(i%6)*.025));
+ const hair=["#171a21","#50362b","#262025","#a18e73","#202b33","#69412f","#c1b6a1","#372825"][i%8],width=.90+(i%5)*.05,trousers=["#172430","#242b37","#293743","#2f303b","#182331"][i%5],shoe=i%3===0?"#39312c":"#111923";
+ const hips=group(g,0,.84,0),upper=group(hips,0,0,0),head=group(upper,0,.88,0),legs=[],arms=[];
+ // Individually proportioned heads, separate facial features and role-specific clothing.
+ ball(head,0,.10,0,.19*width,.245,.19,skin);ball(head,0,-.055,.045,.155,.12,.145,skin);
+ ball(head,0,.254,-.025,.205*width,.11,.19,hair);ball(head,0,.102,-.132,.19*width,.175,.07,hair);
+ for(const s of [-1,1]){ball(head,s*.185,.08,0,.042,.066,.044,skin);ball(head,s*.073,.13,.17,.046,.026,.018,"#e0ddd7");ball(head,s*.073,.13,.185,.017,.018,.009,i%3===0?"#466a69":"#292f37");const brow=box(head,s*.074,.177,.172,.085,.014,.012,hair);brow.rotation.z=s*.08}
+ ball(head,0,.075,.188,.037,.049,.037,skin);ball(head,0,-.008,.164,.050,.012,.014,"#80574e");
+ if(i%4===0){ball(head,0,-.055,.1,.145,.11,.09,hair);ball(head,0,-.015,.17,.045,.014,.012,"#795349")}
+ if(i%5===1){ball(head,0,.08,-.15,.19,.17,.14,hair);ball(head,0,-.05,-.18,.13,.15,.11,hair)}
+ if(i%5===3){for(let j=0;j<5;j++){const a=j*.75;ball(head,Math.sin(a)*.13,.25+.025*(j%2),-.03+Math.cos(a)*.09,.078,.075,.083,hair)}}
+ if(["cap","helmet","beanie","beret"].includes(hat)){ball(head,hat==="beret"?.05:0,.278,0,.225,.11,.21,accent);if(hat!=="beanie")box(head,0,.25,.18,.36,.034,.22,accent)}
+ if(hat==="glasses"||hat==="visor"){for(const s of [-1,1]){box(head,s*.074,.133,.192,.13,.072,.035,hat==="visor"?accent:"#263c50",.5,.24);box(head,s*.074,.133,.213,.10,.047,.006,hat==="visor"?accent:"#7390a2",.45,.2)}box(head,0,.133,.201,.043,.018,.018,"#263c50")}
+ if(hat==="headset"){for(const s of [-1,1])ball(head,s*.207,.101,0,.065,.096,.075,accent);const band=mesh(head,new T.TorusGeometry(.20,.018,6,24,Math.PI),mat(accent,.5,.5),0,.12,0);box(head,.19,-.005,.14,.024,.024,.21,accent)}
+ if(hat==="hood")ball(head,0,.09,-.105,.23,.26,.12,coat);
+ // Tailored jacket, collar, lapels, buttons and sleeves; live arm and leg joints.
+ body(upper,0,.32,0,.59*width,.69,.38,coat);cyl(upper,0,.72,0,.095,.15,skin,.03);
+ box(upper,0,.45,.191,.24,.38,.035,i%4===2?"#1a2633":"#c4d0d6");
+ for(const s of [-1,1]){const lapel=box(upper,s*.11,.47,.224,.085,.28,.025,coat,.08,.8);lapel.rotation.z=s*.24}
+ if(hat==="tie"||i%4===0){const tie=box(upper,0,.42,.228,.075,.29,.019,accent);tie.rotation.z=(i%3-1)*.045}
+ if(["vest","armor","coat"].includes(hat)){box(upper,0,.24,.204,.36,.22,.035,coat);box(upper,0,.33,.227,.33,.021,.015,accent)}
+ for(let j=0;j<3;j++)ball(upper,.025,.14+j*.087,.211,.014,.014,.009,"#a7997c");box(upper,-.17,.58,.226,.10,.052,.017,accent,.4,.35);
+ for(const s of [-1,1]){
+  const arm=group(upper,s*.30*width,.57,0);body(arm,0,-.16,0,.18,.33,.19,coat);const elbow=group(arm,0,-.32,0);body(elbow,0,-.13,0,.145,.29,.16,coat);box(elbow,0,-.238,0,.14,.045,.14,"#b8c4cc");ball(elbow,0,-.30,.025,.078,.091,.075,skin);arms.push({arm,elbow,s});
+  const hip=group(hips,s*.143,0,0);body(hip,0,-.19,0,.235,.42,.24,trousers);const knee=group(hip,0,-.38,0);body(knee,0,-.16,0,.19,.36,.20,trousers);box(knee,0,-.36,.06,.215,.11,.34,shoe,.16,.56);legs.push({hip,knee,s});
+ }
+ g.userData.pose={hips,upper,head,legs,arms};return g
+}
+function poseAvatar(g,seat,walking,t,phase){const p=g.userData.pose;if(!p)return;const sit=seat&&!walking,step=walking?Math.sin(t*.010+phase):0;p.hips.position.y=sit?.64:.84+(walking?Math.abs(step)*.025:0);p.upper.rotation.x=sit?.09:walking?.045:0;p.head.rotation.y=walking?step*.025:Math.sin(t*.00085+phase)*.04;for(const l of p.legs){l.hip.rotation.x=sit?-1.44:step*l.s*.38;l.knee.rotation.x=sit?1.44:Math.max(0,-step*l.s)*.43}for(const a of p.arms){a.arm.rotation.x=sit?-.48:-step*a.s*.25;a.arm.rotation.z=a.s*(sit?.10:.13);a.elbow.rotation.x=sit?-.89:walking?-.16:-.08}}
+
 function screen(p,x,y,z,w,h,accent,back=false){const c=document.createElement("canvas");c.width=320;c.height=180;const ctx=c.getContext("2d"),tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;box(p,x,y,z,w+.07,h+.07,.09,"#111c29",.62,.28);const pl=mesh(p,new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map:tex}),x,y,z+(back?-.051:.051),1,1,1,false);if(back)pl.rotation.y=Math.PI;return{ctx,tex,accent,prev:""}}
-function paint(sc,title,note,status){const key=title+"|"+note+"|"+status;if(key===sc.prev)return;sc.prev=key;const c=sc.ctx;c.fillStyle="#06121d";c.fillRect(0,0,320,180);c.fillStyle=sc.accent;c.fillRect(0,0,320,4);c.font="bold 17px monospace";c.fillText(title,10,27);c.font="13px monospace";c.fillStyle="#83bfcb";c.fillText(status,10,48);c.fillStyle="#e5edf5";c.font="13px monospace";let line="",y=72;for(const word of String(note||"Awaiting live status").split(/\s+/)){if((line+word).length>38){c.fillText(line,10,y);line="";y+=17;if(y>168)break}line+=word+" "}if(y<=168)c.fillText(line,10,y);sc.tex.needsUpdate=true}
-const building=group(fs);box(building,0,-.48,0,47,.8,33,"#203040",.55,.45);box(building,0,-.12,0,46.7,.09,32.7,"#b79658",.65,.35);box(building,0,0,0,46,.16,32,"#536370",.1,.76);
-for(let x=-22;x<23;x+=2)for(let z=-15;z<16;z+=2)box(building,x,.089,z,1.98,.025,1.98,(x+z)%4?"#334453":"#3c4c5a",.05,.8);
-for(const d of f3Departments){const g=group(building,d.x,.10,d.z);box(g,0,.04,0,17.2,.08,14,d.id==="trading"?"#263f50":d.id==="intel"?"#2c4054":d.id==="research"?"#403c51":"#314b47");
+
+function paint(sc,title,note,status,kind="log",k=""){const candles=(series[5]||[]).slice(-32),last=candles.at(-1),key=title+"|"+note+"|"+status+"|"+kind+"|"+(kind==="chart"?last?.close:"");if(key===sc.prev)return;sc.prev=key;const c=sc.ctx;c.fillStyle="#071320";c.fillRect(0,0,320,180);c.fillStyle=sc.accent;c.fillRect(0,0,320,4);c.font="bold 17px monospace";c.fillText(title.slice(0,26),10,26);c.font="11px monospace";c.fillStyle="#8db9cd";c.fillText(status,10,44);
+ if(kind==="chart"&&candles.length>1){const low=Math.min(...candles.map(x=>Number(x.low))),high=Math.max(...candles.map(x=>Number(x.high))),range=high-low||1,py=v=>166-(v-low)/range*104;c.strokeStyle="#20364a";c.lineWidth=1;for(let j=0;j<5;j++){c.beginPath();c.moveTo(9,62+j*25);c.lineTo(310,62+j*25);c.stroke()}candles.forEach((x,i)=>{const px=12+i*9.15,col=x.close>=x.open?"#36dba0":"#f06c80";c.strokeStyle=col;c.beginPath();c.moveTo(px,py(x.high));c.lineTo(px,py(x.low));c.stroke();c.fillStyle=col;c.fillRect(px-2.6,Math.min(py(x.open),py(x.close)),5.2,Math.max(1,Math.abs(py(x.open)-py(x.close))))});c.fillStyle="#e8dfc6";c.font="12px monospace";c.fillText("XAUUSD M5 "+Number(last.close).toFixed(2),10,57)}
+ else if(kind==="metrics"){const a=S.agents?.[k],latest=(S.agent_log||{})[k]||[],rows=[["STATUS",status],["UPDATES",String(latest.length)],["LAST",a?.last?new Date(a.last).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"}):"—"]];rows.forEach(([label,v],i)=>{c.fillStyle="#11283b";c.fillRect(10,59+i*34,300,28);c.fillStyle="#91a9bd";c.font="11px monospace";c.fillText(label,17,77+i*34);c.fillStyle="#e3e9f1";c.fillText(String(v).slice(0,19),141,77+i*34)})}
+ else{c.fillStyle="#e5edf5";c.font="13px monospace";let line="",y=69;for(const word of String(note||"Awaiting live status").split(/\s+/)){if((line+word).length>38){c.fillText(line,10,y);line="";y+=16;if(y>168)break}line+=word+" "}if(y<=168)c.fillText(line,10,y)}sc.tex.needsUpdate=true
+}
+function signage(parent,x,y,z,w,h,title,sub,color,rotation=0){const c=document.createElement("canvas");c.width=768;c.height=192;const g=c.getContext("2d");g.fillStyle="#101d2b";g.fillRect(0,0,768,192);g.fillStyle=color;g.fillRect(0,0,8,192);g.fillStyle="#f1e6d0";g.font="bold 46px system-ui";g.fillText(title,30,76);g.font="23px monospace";g.fillStyle="#a8bfd2";g.fillText(sub,33,126);const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;const s=group(parent,x,y,z);s.rotation.y=rotation;box(s,0,0,0,w+.08,h+.08,.13,"#344553",.55,.35);mesh(s,new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map:tex}),0,0,.075,1,1,1,false);return s}
+
+const building=group(fs);box(building,0,-.48,0,47,.8,33,"#17252f",.65,.4);box(building,0,-.12,0,46.7,.09,32.7,"#c0a16a",.7,.31);box(building,0,0,0,46,.16,32,"#344552",.15,.54);
+
+const tileCount=23*16,tiles=new T.InstancedMesh(cube,mat("#ffffff",.15,.63),tileCount),dummy=new T.Object3D();let ti=0;for(let x=-22;x<23;x+=2)for(let z=-15;z<16;z+=2){dummy.position.set(x,.089,z);dummy.scale.set(1.98,.025,1.98);dummy.updateMatrix();tiles.setMatrixAt(ti,dummy.matrix);tiles.setColorAt(ti,new T.Color((x+z)%4?"#344654":"#3b4d59"));ti++}tiles.receiveShadow=true;building.add(tiles);
+const rear=group(building,0,0,-15.8);box(rear,0,1.7,0,46,.24,.13,"#516677",.55);box(rear,0,4.05,0,46,.18,.14,"#8395a1",.55);for(let x=-22;x<=22;x+=4){glass(rear,x,2.6,0,3.92,2.62,.07);box(rear,x-2,2.65,0,.10,2.86,.1,"#738592",.65)}
+const skyline=group(fs,0,-.6,-27);for(let i=0;i<30;i++){const x=-46+i*3.15,z=-(i%3)*3.2,ht=3.8+((i*17)%11)*.76;const tower=box(skyline,x,ht/2,z,2.55,ht,2.2,i%3===0?"#1b3045":"#152536",.25,.65);for(let f=1;f<ht;f+=1.2){if((i+Math.floor(f))%3===0)continue;box(skyline,x,f,z+1.115,1.7,.14,.028,i%4===0?"#d7b87a":"#6386a4",.1,.6,.7)}}
+signage(building,0,2.05,10.2,4.9,1.08,"HAZWAY","EXECUTIVE TRADING HQ","#d1ad65");box(building,0,.58,10.45,5.5,.93,1.65,"#273b4e",.45,.45);box(building,0,1.09,10.45,5.7,.13,1.83,"#b6a282",.5,.38);rail(building,0,1.18,11.3,5.5,.045,"#d5b57a");
+for(const x of [-3.8,3.8]){box(building,x,.50,13.1,2,.33,.82,"#354c60");box(building,x,.85,13.45,2,.50,.19,"#42596e");box(building,x-.94,.70,13.1,.17,.45,.82,"#405568");box(building,x+.94,.70,13.1,.17,.45,.82,"#405568")}
+
+const roomScreens=[];for(const d of f3Departments){const g=group(building,d.x,.10,d.z);box(g,0,.04,0,17.2,.08,14,d.id==="trading"?"#263f50":d.id==="intel"?"#2c4054":d.id==="research"?"#403c51":"#314b47");
 for(const z of [-7,7]){box(g,0,.16,z,17.2,.25,.14,"#526778",.5);glass(g,0,1.4,z,17.2,2.22,.08);box(g,0,2.54,z,17.2,.10,.12,"#a0b3c3",.6);rail(g,0,.10,z*.98,17,.08,d.color);for(let x=-8.6;x<=8.6;x+=4.3)box(g,x,1.35,z,.08,2.48,.08,"#8da2b1",.5)}
 const x=d.x<0?8.6:-8.6;for(const z of [-4.8,4.8]){glass(g,x,1.4,z,.08,2.2,4.4);box(g,x,2.54,z,.11,.10,4.4,"#a0b3c3",.5)}
 for(const z of [-6,6]){const x=d.x<0?-7.4:7.4;cyl(g,x,.36,z,.35,.6,"#c4b69b");for(let i=0;i<5;i++)ball(g,x+Math.cos(i*1.4)*.2,.89+(i%2)*.16,z+Math.sin(i*1.4)*.2,.23,.34,.23,"#34745d")}
+
+const subs={trading:"SIGNALS / RISK / EXECUTION",intel:"MARKET STRUCTURE / MACRO",research:"TESTING / VALIDATION",operations:"DELIVERY / SYSTEM HEALTH"};
+signage(g,0,2.75,-6.7,7.0,1.0,d.name,subs[d.id],d.color);
+for(const x of [-5.2,5.2]){box(g,x,2.77,0,4.8,.10,.15,"#566675",.5,.45);rail(g,x,2.69,0,4.7,.08,"#e4e0c9")}
+const deskWall=d.id==="trading"?"EXECUTION CONTROL":d.id==="intel"?"INTELLIGENCE WALL":d.id==="research"?"STRATEGY RESEARCH":"OPERATIONS CONTROL";const wall=screen(g,0,1.68,-6.68,4.9,1.25,d.color);wall.kind=d.id==="trading"||d.id==="intel"?"chart":"log";roomScreens.push({d,wall,title:deskWall});
 tag(floorTags,g,d.id,d.name,0,3.15,-5.8,"room")}
 for(const x of [-5.65,5.65])rail(building,x,.13,0,.11,31,"#e1bb68");
 const council=group(building);box(council,0,.16,0,10,.22,13,"#20374c",.2,.65);
-for(const x of [-5,5]){glass(council,x,1.75,0,.09,3,13);box(council,x,3.27,0,.13,.11,13,"#b49a69",.65);for(let z=-6.5;z<=6.5;z+=3.25)box(council,x,1.72,z,.12,3.1,.12,"#839aa9",.6)}
+for(const x of [-5,5]){for(const z of [-3.85,3.85])glass(council,x,1.75,z,.09,3,5.3);box(council,x,3.27,0,.13,.11,13,"#b49a69",.65);for(const z of [-6.5,-1.2,1.2,6.5])box(council,x,1.72,z,.12,3.1,.12,"#839aa9",.6);rail(council,x,.29,0,.1,2.4,"#d8b36b")}
 glass(council,0,1.75,-6.5,10,3,.09);box(council,0,3.27,-6.5,10,.11,.13,"#b49a69",.65);
-const table=group(council);table.scale.z=1.4;cyl(table,0,.58,0,1.6,.85,"#293947",.6);cyl(table,0,1.05,0,2.55,.19,"#bfa16b",.7);cyl(table,0,1.18,0,2.43,.06,"#183345");cyl(table,0,1.23,0,1.13,.045,"#356275",.4,.45);
-const seats=Array.from({length:12},(_,i)=>{const a=i*Math.PI/6,x=3.35*Math.cos(a),z=4.65*Math.sin(a);return{x,z,rot:Math.atan2(-x,-z)}});
-for(const s of seats){const ch=group(council,s.x,.24,s.z);ch.rotation.y=s.rot;cyl(ch,0,.24,0,.28,.45,"#23313d",.65);box(ch,0,.54,0,.73,.13,.69,"#465a70");box(ch,0,.89,-.31,.75,.68,.14,"#3c5368")}
+const table=group(council);table.scale.z=1.36;cyl(table,0,.58,0,1.7,.85,"#293947",.6);cyl(table,0,1.05,0,2.80,.19,"#bfa16b",.7);cyl(table,0,1.18,0,2.68,.06,"#132b3a",.45,.5);cyl(table,0,1.23,0,1.18,.045,"#356275",.4,.45);
+const seats=Array.from({length:24},(_,i)=>{const a=i*Math.PI/12,x=3.83*Math.cos(a),z=5.12*Math.sin(a);return{x,z,rot:Math.atan2(-x,-z)}});
+
+for(const s of seats){const ch=group(council,s.x,.24,s.z);ch.rotation.y=s.rot;cyl(ch,0,.24,0,.25,.45,"#23313d",.65);box(ch,0,.54,0,.66,.13,.65,"#405569");box(ch,0,.89,-.29,.67,.67,.14,"#3c5368");const pad=box(council,s.x*.72,1.26,s.z*.72,.36,.035,.24,"#718b9d",.45,.4);pad.rotation.y=s.rot}
+signage(council,0,3.53,-6.05,7.65,.62,"HAZWAY / EXECUTIVE COUNCIL","LIVE DECISION SYSTEM","#d4b26f");
+for(const z of [-3,0,3]){box(council,0,3.22,z,5.2,.08,.12,"#8c9ba4",.65);rail(council,0,3.15,z,5.0,.08,"#f1e1b9")}
+
 const board=screen(council,0,2.32,-6.17,7.7,1.7,"#e0b972");
 tag(floorTags,council,"meeting","EXECUTIVE COUNCIL",0,3.75,0,"room","COUNCIL");
 for(const s of f3Stations){const k=s.k,p=f3Profiles[k],g=group(building,s.x,.21,s.z),accent=p[1];g.rotation.y=s.dir===1?Math.PI/2:-Math.PI/2;
 box(g,0,.49,.76,2.30,.95,.16,"#586f80",.5);box(g,0,1.02,.75,2.55,.13,1.24,"#a1a9ab",.35,.42);box(g,0,1.11,.68,2.43,.04,1.1,"#223747");rail(g,0,1.14,1.26,2.4,.035,accent);
 const ch=group(g,0,0,-.44);cyl(ch,0,.29,0,.3,.45,"#283b4c",.6);box(ch,0,.55,0,.72,.15,.68,"#465c70");box(ch,0,.91,-.33,.73,.7,.15,"#3c5066");
-const screens=[];for(let i=0;i<p[5];i++){const x=(i-(p[5]-1)/2)*.78;box(g,x,1.23,.97,.11,.21,.17,"#8999a4",.6);screens.push(screen(g,x,1.58,.99,.72,.48,accent,true))}
+
+const screens=[];for(let i=0;i<p[5];i++){const x=(i-(p[5]-1)/2)*.78,sg=group(g,x,1.58,.99);sg.rotation.y=(i-(p[5]-1)/2)*-.14;box(g,x,1.23,.97,.11,.21,.17,"#8999a4",.6);const sc=screen(sg,0,0,0,.73,.49,accent,true);sc.kind=i===0?"log":i===1&&["listener","analyst","risk","regime","head","manager","structure","liquidity","smc","atlas","macro","researcher","optimizer"].includes(k)?"chart":"metrics";screens.push(sc)}
+for(let n=0;n<4;n++)box(g,-.28+n*.13,1.17,.36,.115,.02,.18,"#41515e");box(g,-1.02,1.18,.46,.24,.09,.36,"#263845");cyl(g,.91,1.24,.42,.075,.17,iColor(k),.2);function iColor(k){return f3Profiles[k][1]}
 box(g,0,1.15,.36,.66,.033,.22,"#8b9aa2");box(g,.51,1.15,.36,.12,.04,.19,"#a2aeb5");const status=cyl(g,1.08,1.22,.73,.09,.15,accent,.3,.6);
-const av=avatar(building,k,.86),home=new T.Vector3(s.x-s.dir*.6,.25,s.z);av.position.copy(home);av.rotation.y=g.rotation.y;tag(floorTags,av,k,A[k][0],0,2.35,0,"agent",p[0]);agents.set(k,{av,home,rot:g.rotation.y,status,screens})}
+
+const av=avatar(building,k,.94),home=new T.Vector3(s.x-s.dir*.44,.25,s.z);av.position.copy(home);av.rotation.y=g.rotation.y;poseAvatar(av,true,false,0,0);tag(floorTags,av,k,A[k][0],0,2.20,0,"agent",p[0]);agents.set(k,{av,home,rot:g.rotation.y,status,screens,s,seatIndex:-1,route:[]})}
+
 // Real 3D ring architecture, each agent owns a distinct platform.
 const radii=[4.15,7.0,9.75],heights=[1.55,.85,.20],colors=["#e3b85d","#45c5e8","#a58bef"];
 cyl(rs,0,-.58,0,11.1,.62,"#22364a",.75);cyl(rs,0,-.21,0,10.8,.11,"#101d30",.65);
 function torus(p,r,t,y,c,e=0){const o=mesh(p,new T.TorusGeometry(r,t,8,96),mat(c,.72,.32,e),0,y,0);o.rotation.x=Math.PI/2;return o}
 for(let i=0;i<3;i++){torus(rs,radii[i],.25,heights[i]-.16,"#40566d");torus(rs,radii[i],.07,heights[i]+.1,colors[i],.75);torus(rs,radii[i]-.32,.025,heights[i],colors[i],.35);for(let j=0;j<48;j++){const a=j*Math.PI/24;box(rs,radii[i]*Math.cos(a),heights[i]+.12,radii[i]*Math.sin(a),.12,.04,.30,colors[i],.4,.4,.3).rotation.y=-a}}
 const reactor=group(rs);cyl(reactor,0,.43,0,2.25,1.45,"#31475d",.75);cyl(reactor,0,1.23,0,2.12,.19,"#b59b65",.75);cyl(reactor,0,1.55,0,1.68,.53,"#1e374c",.65);torus(reactor,1.73,.07,1.85,"#e7b955",.95);
-const crystal=mesh(reactor,new T.IcosahedronGeometry(.88,1),mat("#48bde0",.55,.23,.65),0,2.72,0);tag(ringTags,reactor,"core","COMMAND CORE",0,4,0,"core");
-RINGS.forEach((keys,i)=>keys.forEach((k,j)=>{const a=-Math.PI/2+j/keys.length*Math.PI*2+i*.24,x=radii[i]*Math.cos(a),z=radii[i]*Math.sin(a),p=group(rs,x,heights[i],z);cyl(p,0,.16,0,.63,.32,"#354d64",.7);cyl(p,0,.38,0,.53,.15,colors[i],.55,.3);const av=avatar(p,k,.43);av.position.y=.47;av.rotation.y=Math.atan2(-x,-z);const beacon=mesh(p,new T.OctahedronGeometry(.22),mat(A[k][1],.45,.3,.45),.48,.92,0);tag(ringTags,p,k,A[k][0],0,1.52,0);ringAgents.set(k,{p,beacon})}));
+
+const crystal=mesh(reactor,new T.IcosahedronGeometry(.88,2),mat("#48bde0",.55,.23,.65),0,2.72,0);const cage=group(reactor,0,2.72,0);for(let j=0;j<3;j++){const o=torus(cage,1.31,.036,0,j===1?"#e7b955":"#59cae8",.9);o.rotation.set(Math.PI/3+j*.72,j*.72,j*.5)}
+const coreHalo=torus(reactor,2.25,.025,1.86,"#c8a766",.9);
+for(let j=0;j<8;j++){const a=j*Math.PI/4;box(reactor,Math.cos(a)*1.9,.92,Math.sin(a)*1.9,.10,.65,.10,"#7da6b9",.4,.3,.65)}
+tag(ringTags,reactor,"core","COMMAND CORE",0,4.05,0,"core");
+RINGS.forEach((keys,i)=>keys.forEach((k,j)=>{const a=-Math.PI/2+j/keys.length*Math.PI*2+i*.24,x=radii[i]*Math.cos(a),z=radii[i]*Math.sin(a),p=group(rs,x,heights[i],z);cyl(p,0,.16,0,.63,.32,"#354d64",.7);cyl(p,0,.38,0,.53,.15,colors[i],.55,.3);const av=avatar(p,k,.48);av.position.y=.47;av.rotation.y=Math.atan2(-x,-z);const halo=torus(p,.58,.032,.48,colors[i],.55);const beacon=mesh(p,new T.OctahedronGeometry(.22),mat(A[k][1],.45,.3,.45),.48,.92,0);tag(ringTags,p,k,A[k][0],0,1.52,0);ringAgents.set(k,{p,beacon,halo,av})}));
 function connect(a,b,c){const n=ringAgents.get(a),m=ringAgents.get(b);if(!n||!m)return;const v=n.p.position.clone().add(new T.Vector3(0,.65,0)),w=m.p.position.clone().add(new T.Vector3(0,.65,0)),mid=v.clone().lerp(w,.5);mid.y+=.8;const curve=new T.QuadraticBezierCurve3(v,mid,w);const line=new T.Line(new T.BufferGeometry().setFromPoints(curve.getPoints(24)),new T.LineBasicMaterial({color:c,transparent:true,opacity:.14}));rs.add(line);const pulse=ball(rs,0,0,0,.11,.11,.11,c);pulse.visible=false;links.push({a,b,curve,line,pulse})}
 RINGS[0].slice(0,-1).forEach((k,i)=>connect(k,RINGS[0][i+1],colors[0]));RINGS[1].forEach(k=>connect(k,"regime",colors[1]));RINGS[2].forEach(k=>connect(k,"listener",colors[2]));
 function status(k){const st=stOf(S.agents?.[k]||{},S.market||{open:true});return[st,(STAT[st]||STAT.idle)[1]]}
-let previous=null,w0=0,h0=0,frameAt=0,dataAt=0;
-function restore(){if(previous)previous.style.opacity="";root.remove();previous=null;state.active=null;w0=h0=0}
-function mount(target,which){if(previous===target&&state.active===which)return;restore();for(const t of [...floorTags,...ringTags]){t.el=null;t.last=null}labels.replaceChildren();target.parentNode.insertBefore(root,target);target.style.opacity="0";previous=target;state.active=which}
+let previous=null,w0=0,h0=0,frameAt=0,dataAt=0;const viewPos=new T.Vector3(),viewLook=new T.Vector3(),goalPos=new T.Vector3(),goalLook=new T.Vector3();let lastMode="";
+function restore(){if(previous)previous.style.opacity="";root.remove();ringControl.style.display="none";previous=null;state.active=null;w0=h0=0}
+function mount(target,which){if(previous===target&&state.active===which)return;restore();for(const t of [...floorTags,...ringTags]){t.el=null;t.last=null}labels.replaceChildren();target.parentNode.insertBefore(root,target);target.style.opacity="0";previous=target;state.active=which;ringControl.style.display=which==="rings"?"block":"none";badge.textContent=which==="floor"?"HAZWAY HQ 4.0 / LIVE 3D":"HAZWAY / COMMAND CENTRE 4.0"}
 function label(t,title,sub,color,x,y,visible){if(!t.el){t.el=document.createElement("div");t.el.className="hzgl-label "+t.type;labels.append(t.el)}const key=title+"|"+sub+"|"+color;if(t.last!==key){t.last=key;t.el.replaceChildren(document.createTextNode(title));if(sub){const s=document.createElement("small");s.textContent=sub;t.el.append(s)}t.el.style.borderColor=color}t.el.style.left=x+"px";t.el.style.top=y+"px";t.el.style.display=visible?"":"none"}
 renderer.domElement.addEventListener("webglcontextlost",e=>{e.preventDefault();state.failed=true;restore()});
 function tick(t){requestAnimationFrame(tick);if(state.failed||document.hidden||t-frameAt<40)return;const dt=Math.min(.15,(t-frameAt)/1000);frameAt=t;try{
 const isFloor=VIEW==="floor"&&f3Style==="3d",target=isFloor?f3Canvas:VIEW==="rings"?rx:null;if(!target?.isConnected||!target.offsetWidth||!target.offsetHeight){if(state.active)restore();return}mount(target,isFloor?"floor":"rings");const w=target.clientWidth,h=target.clientHeight;if(w<40||h<40)return;if(w!==w0||h!==h0){renderer.setSize(w,h,false);w0=w;h0=h}
-const cam=isFloor?fc:rcam;cam.aspect=w/h;if(isFloor){const d=76/Math.max(.65,f3Cam.zoom)*Math.max(1,1.35/cam.aspect),p=f3Cam.pitch,a=f3Cam.yaw;cam.position.set(f3Cam.x+d*Math.sin(a)*Math.cos(p),d*Math.sin(p),f3Cam.z+d*Math.cos(a)*Math.cos(p));cam.lookAt(f3Cam.x,.5,f3Cam.z)}else{const d=33*Math.max(1,1.12/cam.aspect);cam.position.set(d*.18,d*.78,d*.6);cam.lookAt(0,.65,0)}cam.updateProjectionMatrix();cam.updateMatrixWorld();
+
+const cam=isFloor?fc:rcam;cam.aspect=w/h;
+if(isFloor){const mode=f3Cam.mode||"overview",mobile=cam.aspect<.9,fit=Math.max(1,1.15/cam.aspect),dist=mode==="desk"?14:mode==="council"?30:mode==="room"?43:77,d=dist/Math.max(.65,f3Cam.zoom)*(mode==="overview"?fit:Math.max(1,.85/cam.aspect)),p=f3Cam.pitch,a=f3Cam.yaw,ty=mode==="desk"?1.18:mode==="council"?1.15:mode==="room"?.8:.45;
+goalLook.set(f3Cam.x,ty,f3Cam.z);goalPos.set(f3Cam.x+d*Math.sin(a)*Math.cos(p),ty+d*Math.sin(p),f3Cam.z+d*Math.cos(a)*Math.cos(p));cam.fov=mode==="desk"?49:mode==="council"?47:mode==="room"?45:42;
+if(lastMode!=="floor"){viewPos.copy(goalPos);viewLook.copy(goalLook)}else{viewPos.lerp(goalPos,Math.min(1,dt*5.5));viewLook.lerp(goalLook,Math.min(1,dt*5.5))}cam.position.copy(viewPos);cam.lookAt(viewLook);
+}else{if(ringView.orbit)ringView.yaw+=dt*.16;const d=32/Math.max(.75,ringView.zoom)*Math.max(1,1.04/cam.aspect),p=ringView.pitch,a=ringView.yaw;cam.position.set(d*Math.sin(a)*Math.cos(p),.65+d*Math.sin(p),d*Math.cos(a)*Math.cos(p));cam.lookAt(0,.85,0)}
+lastMode=isFloor?"floor":"rings";cam.updateProjectionMatrix();cam.updateMatrixWorld();
+
 const C=(S.councils||[])[0],meeting=!!(C&&Date.now()-new Date(C.t)<120000),voters=meeting?(C.votes||[]).filter(v=>agents.has(v.agent)):[],refresh=t-dataAt>900;
 if(refresh)dataAt=t;
-if(isFloor){for(const [k,a] of agents){const [st,col]=status(k),i=voters.findIndex(v=>v.agent===k),seat=i>=0&&i<seats.length?seats[i]:null,dest=seat?new T.Vector3(seat.x,.25,seat.z):a.home;a.av.position.lerp(dest,Math.min(1,dt*2.5));a.av.rotation.y=seat?seat.rot:a.rot;a.status.material=mat(col,.25,.4,.7);if(refresh)for(const sc of a.screens)paint(sc,A[k][0],S.agents?.[k]?.note,st.toUpperCase())}if(refresh)paint(board,"COUNCIL / HAZWAY",C?(C.verdict||"WAIT")+" | "+(C.support??"—")+"% support | "+(C.side||"")+" | "+voters.length+" active voters":"No council decision recorded",meeting?"ACTIVE MEETING":"STANDBY")}
-else{crystal.rotation.y=t*.0005;crystal.material=mat(meeting?(C.verdict==="TAKE"?"#22e39b":C.verdict==="SKIP"?"#ff4d6d":"#e7b955"):"#48bde0",.55,.23,.65);for(const [k,n] of ringAgents){const [st,col]=status(k),v=voters.find(v=>v.agent===k),vc=v?(v.dir===C.side?"#22e39b":v.dir==="NEUTRAL"?"#94a3b8":"#ff4d6d"):col;n.beacon.material=mat(vc,.45,.3,st==="running"||v?1:.35);n.beacon.rotation.y=t*.001}for(const l of links){const hot=flare[l.a]>t||flare[l.b]>t||meeting&&voters.some(v=>v.agent===l.a);l.line.material.opacity=hot?.85:.13;l.pulse.visible=!!hot;if(hot)l.pulse.position.copy(l.curve.getPoint((t*.0008)%1))}}
-renderer.render(isFloor?fs:rs,cam);
+
+if(isFloor){for(const [k,a] of agents){const [st,col]=status(k),i=voters.findIndex(v=>v.agent===k),si=i>=0&&i<seats.length?i:-1,seat=si>=0?seats[si]:null;
+ if(a.seatIndex!==si){const s=a.s,side=Math.sign(s.x),corridor=side*5.25,doorX=side*4.86,doorZ=f3Departments.find(d=>d.id===s.department)?.z||0;const v=(x,z)=>new T.Vector3(x,.25,z);
+ a.route=seat?[v(s.x,doorZ),v(corridor,doorZ),v(corridor,0),v(doorX,0),v(seat.x,seat.z)]:[v(doorX,0),v(corridor,0),v(corridor,doorZ),v(s.x,doorZ),a.home.clone()];a.seatIndex=si}
+ const dest=a.route[0]||a.home,delta=dest.clone().sub(a.av.position),dist=delta.length();let walking=a.route.length>0&&dist>.10;
+ if(a.route.length){if(dist<.10){a.av.position.copy(dest);a.route.shift()}else{a.av.position.addScaledVector(delta,Math.min(1,dt*4.2/dist));a.av.rotation.y=Math.atan2(delta.x,delta.z)}}else a.av.rotation.y=seat?seat.rot:a.rot;
+ poseAvatar(a.av,!walking,walking,t,Number(Object.keys(f3Profiles).indexOf(k))*.83);
+ a.status.material=mat(col,.25,.4,.7);if(refresh)for(const sc of a.screens)paint(sc,A[k][0],S.agents?.[k]?.note,st.toUpperCase(),sc.kind,k)
+ }
+ if(refresh){paint(board,"COUNCIL / HAZWAY",C?(C.verdict||"WAIT")+" | "+(C.support??"—")+"% support | "+(C.side||"")+" | "+voters.length+" active voters":"No council decision recorded",meeting?"ACTIVE MEETING":"STANDBY");
+ for(const {d,wall,title} of roomScreens){const active=d.keys.filter(k=>status(k)[0]==="running"||status(k)[0]==="ok").length;paint(wall,title,active+" / "+d.keys.length+" reporting | "+(S.agents?.[d.keys[0]]?.note||"Awaiting live updates"),active+" ACTIVE",wall.kind,d.keys[0])}}
+}
+else{crystal.rotation.y=t*.0005;cage.rotation.y=-t*.00026;cage.rotation.z=Math.sin(t*.0004)*.12;crystal.material=mat(meeting?(C.verdict==="TAKE"?"#22e39b":C.verdict==="SKIP"?"#ff4d6d":"#e7b955"):"#48bde0",.55,.23,.65);for(const [k,n] of ringAgents){const [st,col]=status(k),v=voters.find(v=>v.agent===k),vc=v?(v.dir===C.side?"#22e39b":v.dir==="NEUTRAL"?"#94a3b8":"#ff4d6d"):col;n.beacon.material=mat(vc,.45,.3,st==="running"||v?1:.35);n.beacon.rotation.y=t*.001;n.halo.material=mat(vc,.65,.32,st==="running"||v?.agent?1.1:.3);n.beacon.scale.setScalar(st==="running"?1+.16*Math.sin(t*.006):1);poseAvatar(n.av,false,false,t,Object.keys(f3Profiles).indexOf(k))}for(const l of links){const hot=flare[l.a]>t||flare[l.b]>t||meeting&&voters.some(v=>v.agent===l.a);l.line.material.opacity=hot?.85:.13;l.pulse.visible=!!hot;if(hot)l.pulse.position.copy(l.curve.getPoint((t*.0008)%1))}}
+if(refresh){hud.querySelector('[data-hz="price"]').textContent=(cPx.textContent||"—").trim();hud.querySelector('[data-hz="agents"]').textContent=Object.keys(S.agents||{}).filter(k=>["running","ok"].includes(status(k)[0])).length+"/"+Object.keys(f3Profiles).length;hud.querySelector('[data-hz="council"]').textContent=meeting?String(C.verdict||"VOTING"):"STANDBY";hud.querySelector('[data-hz="market"]').textContent=S.market?.open===undefined?"—":S.market.open?"OPEN":"CLOSED";hud.querySelector(".hzlocation span").textContent=isFloor?(f3Cam.mode==="desk"?A[f3Selected]?.[0]||"DESK":f3Cam.mode==="council"?"EXECUTIVE COUNCIL":f3Cam.mode==="room"?"DEPARTMENT VIEW":"EXECUTIVE HQ"):"3D COMMAND CENTRE";hud.querySelector(".hzlocation small").textContent=isFloor?"Choose a department • enter any desk":"Drag to rotate • tap an agent"}renderer.render(isFloor?fs:rs,cam);
 if(isFloor)f3Hits=[];else POS={};for(const q of isFloor?floorTags:ringTags){q.anchor.getWorldPosition(tmp);tmp.project(cam);const x=(tmp.x*.5+.5)*w,y=(-tmp.y*.5+.5)*h;let title=q.title,sub=q.sub,col="#8ca5bd";if(q.type==="agent"){const [st,c]=status(q.k);col=c;sub=isFloor&&q.k===f3Selected?q.sub+" / "+st.toUpperCase():"";if(isFloor)f3Hits.push({k:q.k,x,y:y+4,r:Math.max(15,w/50)});else POS[q.k]=[x,y]}if(q.k==="meeting"){sub=meeting?(C.verdict||"WAIT")+" / "+(C.support??"—")+"%":"STANDBY";col=meeting?"#22e39b":"#d6b66d";f3Hits.push({k:"meeting",x,y,r:28})}if(q.k==="core"){title=(cPx.textContent||"—").trim();sub=meeting?(C.verdict||"WAIT")+" / "+(C.support??"—")+"%":S.market?.open?"COMMAND CORE":"MARKET CLOSED";col="#e4ba69"}
-label(q,title,sub,col,x,y,tmp.z<1&&tmp.z>-1&&x>0&&x<w&&y>0&&y<h&&(!isFloor||q.type!=="agent"||f3Cam.zoom>1.35||q.k===f3Selected||w>1100))}
+label(q,title,sub,col,x,y,tmp.z<1&&tmp.z>-1&&x>0&&x<w&&y>0&&y<h&&(!isFloor||q.type!=="agent"||f3Cam.mode!=="overview"||q.k===f3Selected||w>1100))}
 }catch(e){console.error("Hazway WebGL fallback",e);state.failed=true;restore()}}
 requestAnimationFrame(tick)
 })().catch(e=>console.warn("Hazway 3D engine unavailable",e));
