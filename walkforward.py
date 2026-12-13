@@ -13,10 +13,10 @@ import datetime as dt
 
 SESSION_PICKS = 3
 
-def picks_from(c_train, min_win=None):
+def picks_from(c_train, min_win=None, top_n=SESSION_PICKS, check_days=None):
     """Rows + per-session picks from a training window, exactly like the live Backtester (no vault fallback)."""
     import agents, strategies as SG
-    cut = c_train[int(len(c_train) * 2 / 3)]["time"]
+    cut = (c_train[-1]["time"] - check_days * 86400) if check_days else c_train[int(len(c_train) * 2 / 3)]["time"]
     rows = []
     for name in SG.LINEUP:
         if SG.tf_of(name) == 1 or "⚡" in name: continue
@@ -29,7 +29,7 @@ def picks_from(c_train, min_win=None):
         sR = lambda b: ((b.get("sessions") or {}).get(ses) or {}).get("R", 0)
         pick = sorted([b for b in rows if b.get("qualified") and sR(b) > 0 and (min_win is None or (b.get("win_rate") or 0) >= min_win) and ((b.get("sessions") or {}).get(ses) or {}).get("trades", 0) >= 2],
                       key=lambda b: -sR(b))
-        by_session[ses] = [b["strategy"] for b in pick[:SESSION_PICKS]]
+        by_session[ses] = [b["strategy"] for b in pick[:top_n]]
     return rows, by_session, {b["strategy"]: b.get("entry", "market") for b in rows}
 
 VARIANTS = {
@@ -38,6 +38,9 @@ VARIANTS = {
     "strict":     {"label": "Stricter council", "desc": "only trades with 75%+ council support", "th": {"full": 80, "half": 75}},
     "high_win":   {"label": "High-win strategies", "desc": "only strategies that won 45%+ of trades in the 60 days before", "min_win": 0.45},
     "trend_lock": {"label": "Trend lock", "desc": "only trades in the direction of the 1h AND 4h trend", "trend_lock": True},
+    "year":        {"label": "Year memory", "desc": "picks from the 12 months before each month (still profitable over the last 60 days)", "train": 365, "repick": "month"},
+    "year_strict": {"label": "Year memory + strict council", "desc": "year memory, and only 75%+ council support", "train": 365, "repick": "month", "th": {"full": 80, "half": 75}},
+    "year_best1":  {"label": "Best single strategy", "desc": "only the one best strategy per session over the 12 months before, 75%+ council", "train": 365, "repick": "month", "top_n": 1, "th": {"full": 80, "half": 75}},
 }
 
 def run(c, weeks, quant_score, min_score=3, max_sl=80, progress=None, variant="baseline"):
@@ -45,14 +48,22 @@ def run(c, weeks, quant_score, min_score=3, max_sl=80, progress=None, variant="b
     """c: real 5-min spot candles covering the test weeks plus 60+ days before the first one.
     weeks: list of Monday dates (dt.date). Returns per-week results and a full trade log."""
     import replay as RP
-    out, trades = [], []
+    out, trades = [], []; cache = {}
+    train_days = V.get("train", 60)
     for k, monday in enumerate(weeks):
         w0 = int(dt.datetime.combine(monday, dt.time(), dt.timezone.utc).timestamp())
-        train = [x for x in c if w0 - 60 * 86400 <= x["time"] < w0]
-        if len(train) < 5000:
+        key = (monday.year, monday.month) if V.get("repick") == "month" else monday
+        if key in cache:
+            rows, by_session, entry_mode = cache[key]; train = None
+        else:
+            t_end = int(dt.datetime(monday.year, monday.month, 1, tzinfo=dt.timezone.utc).timestamp()) if V.get("repick") == "month" else w0
+            train = [x for x in c if t_end - train_days * 86400 <= x["time"] < t_end]
+        if train is not None and len(train) < 5000 * train_days / 60 * 0.6:
             out.append({"week": monday.isoformat(), "ok": False, "error": "not enough history"}); continue
-        if progress: progress(f"walk-forward: week of {monday:%d %b} ({k + 1}/{len(weeks)}) · picking strategies from the 60 days before it")
-        rows, by_session, entry_mode = picks_from(train, V.get("min_win"))
+        if train is not None:
+            if progress: progress(f"walk-forward: week of {monday:%d %b} ({k + 1}/{len(weeks)}) · picking strategies from the {train_days} days before it")
+            rows, by_session, entry_mode = picks_from(train, V.get("min_win"), V.get("top_n", SESSION_PICKS), 60 if train_days > 60 else None)
+            cache[key] = (rows, by_session, entry_mode)
         rowmap = {r["strategy"]: r for r in rows}
         wk = {"week": monday.isoformat(), "ok": True, "picks": by_session, "calls": 0, "closed": 0, "wins": 0, "R": 0.0}
         for d in range(5):

@@ -771,7 +771,7 @@ async def markets_api():
 
 REPLAY_CACHE = {}
 
-HISTORY_DAYS = 400   # how far back Replay and chart scroll-back can go (Dukascopy real spot, cached by month)
+HISTORY_DAYS = 800   # how far back Replay and chart scroll-back can go (Dukascopy real spot, cached by month)
 
 def _duka_dir():
     return os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "history")
@@ -945,7 +945,8 @@ async def _wf_compare(weeks_n, variants):
         today = dt.date.today(); last_mon = today - dt.timedelta(days=today.weekday() + 7)
         weeks = [last_mon - dt.timedelta(days=7 * i) for i in range(weeks_n)][::-1]
         WF["progress"] = "loading real spot gold history (Dukascopy)…"
-        c = await _history(dt.datetime.combine(weeks[0] - dt.timedelta(days=75), dt.time(), dt.timezone.utc),
+        back = max(W.VARIANTS[v].get("train", 60) for v in variants) + 45
+        c = await _history(dt.datetime.combine(weeks[0] - dt.timedelta(days=back), dt.time(), dt.timezone.utc),
                            dt.datetime.combine(weeks[-1] + dt.timedelta(days=8), dt.time(), dt.timezone.utc))
         st = agents.get_settings(sys.modules[__name__])
         for n, v in enumerate(variants):
@@ -964,10 +965,10 @@ async def _wf_compare(weeks_n, variants):
         WF.update(running=False, progress="")
 
 @app.post("/api/walkforward/compare")
-async def walkforward_compare(weeks: int = 26):
+async def walkforward_compare(weeks: int = 26, only: str = ""):
     import walkforward as W
     if WF["running"]: return {"ok": False, "msg": "already running"}
-    variants = [v for v in W.VARIANTS if v != "baseline"]
+    variants = [v for v in (only.split(",") if only else W.VARIANTS) if v in W.VARIANTS and v != "baseline"]
     WF.update(running=True, started=now(), progress="starting…")
     asyncio.create_task(_wf_compare(max(4, min(int(weeks), 26)), variants))
     return {"ok": True, "msg": f"testing {len(variants)} rule changes over {weeks} weeks"}
