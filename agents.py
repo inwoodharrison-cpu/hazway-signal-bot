@@ -1003,6 +1003,7 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True):
             S.mark(v["agent"], "failed" if v["veto"] else "ok", f"{sig['side']} @ {sig['entry']}: {'VETO · ' if v['veto'] else ''}{v['dir']} {v['conf']}% · {v['reason']}"[:160],feed=False, chat=True)
     d = CO.decide(sig, votes, reg, st.get("agent_accuracy") or {})
     COUNCILS.appendleft({"t": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "side": sig["side"], "entry": sig["entry"],
+                         "sl": sig.get("sl"), "tp1": sig.get("tp1"), "tp2": sig.get("tp2"),
                          "strat": strat, "tf": str(sig.get("tf") or ""), "regime": reg.get("regime"),
                          "votes": [{k: v.get(k) for k in ("agent", "dir", "conf", "reason", "veto")} for v in votes],
                          "verdict": d["verdict"], "support": d["support"], "risk_pct": d["risk_pct"], "headline": d["headline"]})

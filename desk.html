@@ -212,11 +212,13 @@ body.mobile .psum{right:10px}
 .replaying .ladder{visibility:hidden}
 </style>
 <link rel="stylesheet" href="/static/hz.css">
+<link rel="stylesheet" href="/static/floor/floor.css">
 </head>
 <body>
 <div id="cov"><div class="ctab" id="ctab"></div></div>
 <div class="hdr">
   <div class="logo"><i></i><div>HAZWAY DESK<small>WHAT THE TEAM IS DOING NOW · XAUUSD</small></div></div>
+  <button id="openFloor" class="modeb">3D FLOOR ↗</button>
   
   <div class="hs">
     <div class="keep"><b id="hPx" class="gd">—</b><span>XAUUSD spot</span></div>
@@ -246,10 +248,36 @@ body.mobile .psum{right:10px}
     <div class="rsum" id="rsum"></div><div class="psum" id="psum"></div></div>
   <div class="pn"><div class="pt">AGENT CHAT <span>THE TEAM TALKING AS IT WORKS · TAP 🏛 FOR THE LAST COUNCIL</span><span class="r" id="trN">—</span></div><div class="trace chat" id="trace"></div></div>
 </div>
-<div class="pn"><div class="pt">THE TEAM <div class="vsw" id="vsw"><button data-v="floor" class="on">▦ FLOOR</button><button data-v="rings">◎ RINGS</button></div><span id="vHint">EVERY AGENT, LIVE · INNER RING IS HOW A CALL IS MADE · TAP ANY AGENT</span><span class="r" id="stage">—</span></div>
+<div class="pn" id="team"><div class="pt">THE TEAM <div class="vsw" id="vsw"><button data-v="floor" class="on">Floor</button><button data-v="rings">Rings</button><button data-v="terminals">Terminals</button></div><span id="vHint">EVERY AGENT, LIVE · INNER RING IS HOW A CALL IS MADE · TAP ANY AGENT</span><span class="r" id="stage">—</span><button id="exitGrid" aria-label="Exit expanded terminals">✕</button></div>
  <div class="react">
   <div class="bank slimhide" id="bank"></div>
-  <div class="core"><div class="floor" id="floor"></div><canvas id="rx"></canvas>
+  <div class="core">
+    <div id="studio" hidden>
+      <div id="viewport"><canvas id="scene3d" tabindex="0" aria-label="3D team. Drag to orbit, shift-drag to pan, pinch or scroll to zoom. Use arrow keys to rotate or choose an agent."></canvas>
+        <div id="studioMessage" role="status">Preparing the floor…</div>
+        <div id="quote"></div>
+        <div id="studioTools">
+          <button data-action="council" aria-label="Council room">Council</button>
+          <select aria-label="Inspect an agent" id="agentPick"><option value="">Find agent</option></select>
+          <button data-action="expand" aria-label="Expand view"></button>
+        </div>
+        <div id="hoverAgent" hidden></div>
+        <div id="cameraTools" role="group" aria-label="Camera controls">
+          <button data-action="home" aria-label="Reset view"></button>
+          <button data-action="outside" aria-label="Outside view"></button>
+          <button data-action="pan" aria-pressed="false" aria-label="Pan instead of orbit"></button>
+          <button data-action="minus" aria-label="Zoom out"></button>
+          <button data-action="plus" aria-label="Zoom in"></button>
+        </div>
+        <div id="guide"></div>
+      </div>
+      <aside id="agentPanel" hidden aria-label="Agent activity">
+        <div class="panelHead"><span></span><button data-action="prev" aria-label="Previous agent"></button>
+          <button data-action="next" aria-label="Next agent"></button><button data-action="close" aria-label="Close agent"></button></div>
+        <div class="panelBody" tabindex="0"></div>
+      </aside>
+    </div>
+    <div class="floor" id="floor"></div><canvas id="rx"></canvas>
     <div class="ovl"><div><div class="px gd" id="cPx">—</div><small>XAUUSD · SPOT</small></div><div style="text-align:right"><div class="px" id="cScore">—</div><small>SCORER · BUY / SELL</small></div></div>
     <div class="ticket" id="ticket"></div><div class="rlg"><b style="color:#e8ecf6;width:100%">INNER RING: HOW A CALL IS MADE, STEPS 1→7 · MIDDLE: MARKET READERS · OUTER: RESEARCH + SYSTEM</b><i style="border-color:#38d9ff;border-style:solid;border-right-color:transparent"></i>working <i style="border-color:#22e39b"></i>done (shrinks as it ages) <i style="border-color:#ffb020;border-style:dashed"></i>paused <i style="border-color:#ff4d6d"></i>problem</div></div>
   <div class="ctl slimhide" id="ctl"></div>
@@ -328,7 +356,7 @@ function node(x,y,k,s,t,st,lab,ox,oy){const c=A[k][1],sc=STC[st]||STC.idle,act=f
   g.globalAlpha=st==="paused"||st==="idle"?.7:1;g.fillText(IC[k]||"•",0,1);g.globalAlpha=1;g.restore();
   if(lab){g.font=`700 ${W<500?7.5:8.5}px Inter`;g.textAlign="center";g.textBaseline="middle";const lx=ox===undefined?x:x+ox*(s+6)+ox*g.measureText(lab).width*.5*Math.abs(ox),ly=oy===undefined?y+s+(W<500?10:11):y+oy*(s+10);
     g.fillStyle="rgba(5,7,14,.7)";const tw=g.measureText(lab).width+6;g.fillRect(lx-tw/2,ly-6,tw,12);g.fillStyle=act?c:"rgba(200,210,235,.8)";g.fillText(lab,lx,ly);g.textBaseline="alphabetic"}}
-function frame(t){if(VIEW==="floor"||!rx.offsetWidth){requestAnimationFrame(frame);return}if(!W||W<80){rsz();if(W<80){requestAnimationFrame(frame);return}}g.setTransform(DPR,0,0,DPR,0,0);g.clearRect(0,0,W,H);
+function frame(t){if(VIEW!=="rings"||!flatMode||!rx.offsetWidth){requestAnimationFrame(frame);return}if(!W||W<80){rsz();if(W<80){requestAnimationFrame(frame);return}}g.setTransform(DPR,0,0,DPR,0,0);g.clearRect(0,0,W,H);
   const top=W<700?62:44,bot=W<700?52:36,cx=W/2,cy=top+(H-top-bot)/2,M=Math.min(W,H-top-bot),s=Math.max(10,Math.min(16,M*.034)),
         R3=M/2-s-(W<700?6:16),R2=R3*.73,R1=R3*.45,Rc=R1*.52,m=S.market||{open:true},rr=[R1,R2,R3];
   // HUD backdrop: ringed grid, ticks, slow radar sweep
@@ -411,10 +439,67 @@ function chatText(e){let n=e.note||"";const v=n.match(/^(BUY|SELL) @ ([\d.]+): (
   return n}
 
 /* ══════ THE FLOOR: every agent at a desk, its screen showing its real latest output ══════ */
-let VIEW="floor";try{VIEW=localStorage.getItem("hazView")||"floor"}catch(e){}
-function setView(v){VIEW=v;document.querySelector(".core").classList.toggle("fl",v==="floor");vsw.querySelectorAll("button").forEach(b=>b.classList.toggle("on",b.dataset.v===v));
-  vHint.textContent=v==="floor"?"EVERY SCREEN IS ONE AGENT'S LIVE FEED · NEWEST LINE IN WHITE · TAP A SCREEN":"EVERY AGENT, LIVE · INNER RING IS HOW A CALL IS MADE · TAP ANY AGENT";
-  try{localStorage.setItem("hazView",v)}catch(e){};if(v==="floor")renderFloor();else setTimeout(rsz,50)}
+const teamPanel=document.getElementById("team"), studioRoot=document.getElementById("studio");
+const viewLink=new URLSearchParams(location.search).get("view");
+const views=["floor","rings","terminals"];
+let VIEW="floor",flatMode=false,studioAPI=null,studioLoad=null,receivedAt=0;
+try{VIEW=localStorage.getItem("hazView")||VIEW}catch(e){}
+if(!views.includes(VIEW))VIEW="floor";
+if(views.includes(viewLink)){
+  VIEW=viewLink;
+  if(VIEW!=="terminals")teamPanel.classList.add("expanded");
+}
+openFloor.onclick=()=>{
+  if(!flatMode)teamPanel.classList.add("expanded");
+  setView("floor");
+  if(flatMode)teamPanel.scrollIntoView();
+};
+exitGrid.onclick=()=>{teamPanel.classList.remove("expanded");teamPanel.scrollIntoView({block:"center"})};
+const logTime=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/London",timeStyle:"medium"});
+function sceneData(){
+  const market=S.market, agents={}, rows=series[5]||[], lastVote=S.councils?.[0];
+  for(const [group,keys] of PODS)for(const k of keys){
+    const a=S.agents?.[k], logs=S.agent_log?.[k]||[];
+    const [status,color]=a?(STAT[stOf(a,market||{open:true})]||STAT.idle):["NO DATA","#94a3b8"];
+    const vote=lastVote?.votes?.find(v=>v.agent===k);
+    agents[k]={name:A[k][0],code:CODE[k],group,role:a?.name||"",status,color,last:a?.last,
+      note:a?.note||"Waiting for an update",lines:logs.slice(0,4).map(l=>(Number.isFinite(Date.parse(l.t))?logTime.format(new Date(l.t)):"")+"  "+l.note),
+      grades:S.accuracy?.[k],log:logs.map(l=>({date:l.t,n:l.n,note:l.note,status:(STAT[l.status]||STAT.idle)[0]})),
+      vote:vote?{...vote,at:lastVote.t}:null};
+  }
+  return {agents,price:rows.at(-1)?.close?.toFixed(2)||"—",bias:S.bias?.bias||"—",
+    market:market?(market.open?"OPEN":"CLOSED"):"—",sim:!!S.simulated,preview:!!S.preview,
+    receivedAt,series,council:lastVote||null,session:S.leaderboard?.session,armed:S.leaderboard?.by_session?.[S.leaderboard?.session]||[]};
+}
+function fallBack(err){
+  console.warn("Using standard desk views",err);
+  flatMode=true;openFloor.textContent="FLOOR ↗";
+  if(VIEW==="terminals")VIEW="floor";
+  setView(VIEW);
+}
+function setView(v){
+  VIEW=v;
+  const grid=v==="terminals"||(v==="floor"&&flatMode), show3D=!grid&&!flatMode;
+  document.querySelector(".core").classList.toggle("fl",grid);
+  teamPanel.classList.toggle("immersive",show3D);
+  if(flatMode)teamPanel.classList.remove("expanded");
+  studioRoot.hidden=!show3D;
+  vsw.querySelectorAll("button").forEach(b=>{
+    b.classList.toggle("on",b.dataset.v===v);
+    b.setAttribute("aria-pressed",b.dataset.v===v);
+    b.hidden=flatMode&&b.dataset.v==="terminals";
+  });
+  vHint.textContent=flatMode?"3D UNAVAILABLE · STANDARD VIEW":grid?"SELECT A TERMINAL TO INSPECT ITS LOG":v==="rings"?"INNER · THE CALL    /    MIDDLE · MARKETS    /    OUTER · RESEARCH & SYSTEM":"";
+  try{localStorage.setItem("hazView",v)}catch(e){}
+  if(!flatMode){
+    if(studioAPI){try{studioAPI.show(show3D?v:null)}catch(e){fallBack(e);return}}
+    else if(show3D&&!studioLoad)studioLoad=import("/static/floor/studio.js").then(module=>{
+      studioAPI=module.mount(studioRoot,sceneData,fallBack);
+      studioAPI.show(VIEW==="terminals"?null:VIEW);
+    }).catch(fallBack);
+  }
+  if(grid)renderFloor();else if(!show3D)setTimeout(rsz,50);
+}
 vsw.onclick=e=>{const b=e.target.closest("button");if(b)setView(b.dataset.v)};
 const PODS=[["THE CALL · HOW A TRADE IS MADE",["listener","analyst","risk","regime","head","notifier","manager"]],
   ["MARKET READERS",["structure","liquidity","smc","atlas","news","macro","etf","tide","crowd","copy"]],
@@ -429,8 +514,8 @@ function screenExtra(k,s){const it=s.intel||{},px=(series[5]||[]).slice(-60).map
   return ""}
 const CODE={listener:"SCAN",analyst:"SCOR",risk:"RISK",regime:"RGME",head:"HEAD",notifier:"TGRM",manager:"TMGR",structure:"STRC",liquidity:"LIQD",smc:"SMC",atlas:"LVLS",news:"NEWS",
   macro:"INVW",etf:"ETF",tide:"FUND",crowd:"CRWD",copy:"COPY",researcher:"BTST",optimizer:"OPTM",vault:"VALD",archive:"TRKR",coach:"WKLY",health:"HLTH",doctor:"DOC"};
-function hmT(t){return t?new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"}):""}
-function renderFloor(){if(VIEW!=="floor"||!S.agents)return;const m=S.market||{open:true},b=(S.bias||{}).bias||"NEUTRAL",rec=S.record||{},pap=S.paper||{};
+function hmT(t){return t?ukt(t):""}
+function renderFloor(){if(!document.querySelector(".core").classList.contains("fl")||!S.agents)return;const m=S.market||{open:true},b=(S.bias||{}).bias||"NEUTRAL",rec=S.record||{},pap=S.paper||{};
   const px=(series[5]||[]).slice(-1)[0],c0=(series[5]||[]).find(x=>x.time*1000>=new Date().setUTCHours(0,0,0,0)),chg=px&&c0?px.close-c0.open:0;
   const cvote=(S.councils||[])[0],live=cvote&&Date.now()-new Date(cvote.t)<120000,voters=new Set(live?(cvote.votes||[]).map(v=>v.agent):[]);
   const led=`<div class="led"><div>XAUUSD SPOT<b class="${chg>=0?"up":"dn"}">${px?px.close.toFixed(2):"—"} ${px&&c0?(chg>=0?"+":"")+chg.toFixed(2):""}</b></div>
@@ -445,12 +530,17 @@ function renderFloor(){if(VIEW!=="floor"||!S.agents)return;const m=S.market||{op
       <div class="now">${esc(a.note||"—")}</div><div class="hist">${hist}</div>${screenExtra(k,S).replace(/#f6c343/g,"#ffa028")}</div></div>`}).join("")}</div></div>`).join("")}
 floor.addEventListener("click",e=>{const t=e.target.closest(".dk");if(t){openK=t.dataset.k;drawnK=null;drawer.classList.add("on");renderDrawer()}});
 setInterval(renderFloor,2000);
-setTimeout(()=>setView(VIEW),300);
+setTimeout(()=>setView(VIEW),0);
 if(/[?&]sim=1/.test(location.search))setTimeout(()=>{if(!SIM)simB.click()},3500);
 
 /* ══════ COUNCIL TABLE ══════ */
 let seenCouncil=null,CTimers=[];
-function maybeCouncil(s){const c=(s.councils||[])[0];if(!c)return;if(seenCouncil===null){seenCouncil=c.t;if(Date.now()-new Date(c.t)<120000)showCouncil(c);return}
+function maybeCouncil(s){
+  if(!flatMode&&VIEW!=="terminals"){
+    const r=studioRoot.getBoundingClientRect();
+    if(r.bottom>0&&r.top<innerHeight)return;
+  }
+  const c=(s.councils||[])[0];if(!c)return;if(seenCouncil===null){seenCouncil=c.t;if(Date.now()-new Date(c.t)<120000)showCouncil(c);return}
   if(c.t!==seenCouncil){seenCouncil=c.t;if(Date.now()-new Date(c.t)<120000)showCouncil(c)}}
 function showCouncil(c){CTimers.forEach(clearTimeout);CTimers=[];ctab.dataset.s=c.support||0;const vs=(c.votes||[]).filter(v=>A[v.agent]),n=vs.length;
   const sideC=c.side==="BUY"?"var(--g)":"var(--r)",vc={TAKE:"var(--g)",WAIT:"var(--gold)",SKIP:"var(--r)"}[c.verdict]||"#fff";
@@ -473,7 +563,14 @@ function showCouncil(c){CTimers.forEach(clearTimeout);CTimers=[];ctab.dataset.s=
 ctab.addEventListener("click",e=>{if(e.target.closest(".x"))return;CTimers.forEach(clearTimeout);CTimers=[];const a=document.getElementById("cAuto");if(a)a.textContent="kept open · ✕ to close";
   document.getElementById("cVerd")?.classList.add("on");document.querySelectorAll(".seat").forEach(s=>s.classList.add("on"));const m=document.getElementById("cMeter");if(m&&m.style.width==="0%"){m.style.width=(+ctab.dataset.s||0)+"%";cSup.textContent=(+ctab.dataset.s||0)+"% of the weighted vote is for it"}});
 cov.addEventListener("click",e=>{if(e.target===cov)cov.classList.remove("on")});
-cBtn.onclick=()=>{const c=(S.councils||[])[0];if(c)showCouncil(c);else{ctab.innerHTML=`<button class="x" onclick="cov.classList.remove('on')">✕</button><h3>🏛 THE COUNCIL</h3><div class="sub" style="margin-top:10px;line-height:1.6">No council meeting since the bot last restarted. The council meets the moment the Scanner finds a setup: every agent votes and the Head Trader decides TAKE, WAIT or SKIP. Press ▶ SIMULATE to see one.</div>`;cov.classList.add("on")}};
+cBtn.onclick=()=>{
+  if(studioAPI&&!flatMode){
+    teamPanel.classList.add("expanded");
+    setView("floor");
+    studioAPI.meet();
+    return
+  }
+  const c=(S.councils||[])[0];if(c)showCouncil(c);else{ctab.innerHTML=`<button class="x" onclick="cov.classList.remove('on')">✕</button><h3>🏛 THE COUNCIL</h3><div class="sub" style="margin-top:10px;line-height:1.6">No council meeting since the bot last restarted. The council meets the moment the Scanner finds a setup: every agent votes and the Head Trader decides TAKE, WAIT or SKIP. Press ▶ SIMULATE to see one.</div>`;cov.classList.add("on")}};
 
 const gbp=v=>(v<0?"-":"")+"£"+Math.abs(v).toLocaleString("en-GB",{maximumFractionDigits:0});
 function renderPnl(s){const r=s.record||{},pa=s.paper||{balance:10000,pnl:0,pct:0,today:0,week:0,max_dd_pct:0,trades:[]};
@@ -689,14 +786,14 @@ function simScript(p){const e=p,sl=+(p-6).toFixed(1),t1=+(p+12).toFixed(1),t2=+(
  ["manager","ok","TP2 hit 🎯 +180 pips"],["archive","ok","BUY closed TP2 · +2.5R · logged to journal"],["coach","ok","added to this week's report"],
  ["head","ok","trade done · back to scanning"]]}
 function simApply(s){if(!SIM)return s;const sc=simScript(SIM.p),step=Math.min(sc.length,Math.floor((Date.now()-SIM.t0)/2000)+1);
-  s=JSON.parse(JSON.stringify(s));s.market={open:true,note:""};const base=Date.now()-step*2000;s.events=[];
+  s=JSON.parse(JSON.stringify(s));s.simulated=true;s.councils=[];s.market={open:true,note:""};const base=Date.now()-step*2000;s.events=[];
   for(const k of Object.keys(s.agents))if(A[k]){s.agents[k].status="idle";s.agents[k].note=s.agents[k].note.replace(/market closed.*$/,"waiting for its turn")}
   sc.slice(0,step).forEach(([k,st,n],i)=>{const t=new Date(base+i*2000).toISOString();Object.assign(s.agents[k]||(s.agents[k]={name:k}),{status:i===step-1&&st==="ok"&&step<sc.length?"running":st,note:n,last:t});
     s.events.unshift({t,agent:k,status:st,note:n});(s.agent_log[k]=s.agent_log[k]||[]).unshift({t,status:st,note:n,n:1})});
   const e=SIM.p,ph=step>=34?"TP2":step>=30?"TP1":step>=27?"OPEN":null;
   if(ph&&ph!=="TP2")s.signals=[{side:"BUY",entry:e,sl:ph==="TP1"?e:+(e-6).toFixed(1),tp1:+(e+12).toFixed(1),tp2:+(e+18).toFixed(1),status:ph,time:new Date(base).toISOString()},...(s.signals||[])];
   if(step>=24){const V=[["risk","BUY",0,"rules pass (60p stop)"],["news","NEUTRAL",0,"no red folder news soon"],["structure","BUY",65,"break of structure up on M15"],["liquidity","BUY",60,"sell-side liquidity swept, buyers stepped in"],["smc","BUY",55,"inside a bullish order block"],["atlas","BUY",60,"bounced off support"],["macro","BUY",55,"dollar falling from resistance"],["etf","BUY",50,"GLD holdings rising"],["tide","NEUTRAL",0,"fund positioning balanced"],["crowd","SELL",45,"retail 72% long: lean against"],["researcher","BUY",70,"+18R over 60 days"],["vault","BUY",60,"profitable over the last year"],["copy","BUY",70,"proven trader long"],["analyst","BUY",80,"scores 8/10"],["regime","BUY",50,"trending up"]];
-    s.councils=[{sim:true,t:new Date(SIM.t0+23*2000).toISOString(),side:"BUY",entry:e,strat:"Donchian breakout 15m (40)",tf:"15",regime:"TRENDING",votes:V.map(([agent,dir,conf,reason])=>({agent,dir,conf,reason,veto:false})),verdict:"TAKE",support:82,risk_pct:1,headline:"TAKE · 82% support · 12 for, 1 against · 1% risk"}]}
+    s.councils=[{sim:true,t:new Date(SIM.t0+23*2000).toISOString(),side:"BUY",entry:e,sl:+(e-6).toFixed(1),tp1:+(e+12).toFixed(1),tp2:+(e+18).toFixed(1),strat:"Donchian breakout 15m (40)",tf:"15",regime:"TRENDING",votes:V.map(([agent,dir,conf,reason])=>({agent,dir,conf,reason,veto:false})),verdict:"TAKE",support:82,risk_pct:1,headline:"TAKE · 82% support · 12 for, 1 against · 1% risk"}]}
   s.chat=s.events.slice();
   if(step>=19&&step<25)s.waiting=[{side:"BUY",entry:e,strat:"Donchian breakout 15m"}];
   simStep.textContent=step>=sc.length?"FINISHED · PRESS STOP SIM":`STEP ${step}/${sc.length}`;
@@ -704,7 +801,7 @@ function simApply(s){if(!SIM)return s;const sc=simScript(SIM.p),step=Math.min(sc
   return s}
 async function poll(){try{const s=simApply(await (await fetch("/api/state")).json());if(s.bias&&window.HZ)HZ.setBias(s.bias);const now=performance.now();
   for(const [k,a] of Object.entries(s.agents)){if(prevNote[k]!==undefined&&prevNote[k]!==a.note)flare[k]=now+6000;prevNote[k]=a.note}
-  S=s;const on=Object.values(s.agents).filter(a=>a.status!=="off").length;sOn.textContent=on;hOn.textContent=on+"/"+Object.keys(s.agents).length+" ONLINE";
+  S=s;receivedAt=Date.now();const on=Object.values(s.agents).filter(a=>a.status!=="off").length;sOn.textContent=on;hOn.textContent=on+"/"+Object.keys(s.agents).length+" ONLINE";
   const lb=s.leaderboard||{},it=s.intel||{},nw=s.news||{},r=s.record||{};sSes.textContent=lb.session||"—";
   const bias=[nw.bias,(it.macro||{}).bias,(it.etf||{}).bias,(it.structure||{}).bias].reduce((x,y)=>x+(y==="BULLISH"?1:y==="BEARISH"?-1:0),0);
   sBias.innerHTML=`<span class="${bias>0?"up":bias<0?"dn":""}">${bias>0?"+":""}${bias}</span>`;sGate.textContent=(s.agents.risk||{}).status==="failed"?"BLOCKED":(s.agents.risk||{}).status==="idle"?"STANDBY":"CLEAR";

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, Request, HTTPException
+from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 import time as _time
 import sdp, sys
@@ -993,6 +994,8 @@ def walkforward_get():
 @app.get("/api/pulse")
 def pulse():
     return {"bias": market_bias(), "market": dict(zip(("open", "note"), agents.market_status()))}
+
+app.mount("/static/floor", StaticFiles(directory=HERE / "static" / "floor"), name="floor")
 
 @app.get("/static/hz.{ext}")
 def hz_static(ext: str):
