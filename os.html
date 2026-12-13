@@ -184,8 +184,9 @@ body,.pn,.top{transition:background .8s,border-color .8s}
  <div class="pn" style="margin-bottom:10px"><div class="ph">RUN IT<span id="wfInfo">—</span></div><div class="pb" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
    <select id="wfWeeks"><option value="8">last 8 weeks</option><option value="12" selected>last 12 weeks</option><option value="26">last 26 weeks</option></select>
    <button class="btn" id="wfRun">▶ RUN WALK-FORWARD</button><span class="dim" id="wfProg" style="font-size:10.5px"></span></div></div>
+ <div class="pn" style="margin-bottom:10px"><div class="ph">RULE CHANGES COMPARED<span>SAME 26 WEEKS · SAME HONEST TEST · BEST BALANCE WINS</span></div><div class="tape" id="wfCmpT"></div></div>
  <div class="g cols2" style="margin-bottom:10px">
-  <div class="pn"><div class="ph">HONEST RESULT<span>NO HINDSIGHT</span></div><div class="pb kv" id="wfKv"></div></div>
+  <div class="pn"><div class="ph">HONEST RESULT<span>NO HINDSIGHT · AS IT IS NOW</span></div><div class="pb kv" id="wfKv"></div></div>
   <div class="pn"><div class="ph">R PER WEEK<span>GREEN = UP WEEK · RED = DOWN WEEK</span></div><div class="pb"><canvas id="wfBars" height="170"></canvas><div class="dim" id="wfCmp" style="font-size:10.5px;margin-top:8px;line-height:1.5"></div></div></div>
  </div>
  <div class="pn"><div class="ph">TRADE LOG<span>EVERY TRADE IT WOULD HAVE TAKEN · TAP A WEEK BAR TO FILTER</span></div><div class="tape" id="wfLog" style="max-height:420px"></div></div>
@@ -352,7 +353,10 @@ function drawPaper(){const c=document.getElementById("pcurve");if(!c.offsetParen
 
 /* ── WALK-FORWARD ── */
 let WFD=null,wfWeek=null;
-async function loadWF(){try{WFD=await (await fetch("/api/walkforward")).json();renderWF()}catch(e){}}
+async function loadWF(){try{WFD=await (await fetch("/api/walkforward")).json();renderWF();renderCmp(await (await fetch("/api/walkforward/variants")).json())}catch(e){}}
+function renderCmp(V){const vs=V.variants||{},keys=Object.keys(vs);if(!keys.length){wfCmpT.innerHTML='<div class="empty">No comparison yet.</div>';return}
+  wfCmpT.innerHTML=`<table><tr><th>RULE</th><th>WHAT IT CHANGES</th><th>TRADES</th><th>WIN RATE</th><th>TOTAL</th><th>£10,000 →</th><th>WORST DRAWDOWN</th><th>UP WEEKS</th></tr>${keys.map(k=>{const t=vs[k].total;
+    return `<tr><td><b>${esc(vs[k].label)}</b></td><td class="dim">${esc(vs[k].desc)}</td><td>${t.calls}</td><td><b class="${(t.win_rate||0)>=.5?"up":""}">${t.win_rate==null?"—":Math.round(t.win_rate*100)+"%"}</b></td><td class="${t.R>=0?"up":"dn"}"><b>${sgn(t.R)}R</b></td><td class="${t.paper_gbp>=10000?"up":"dn"}">£${t.paper_gbp.toLocaleString("en-GB",{maximumFractionDigits:0})}</td><td class="dn">${t.max_dd_pct}%</td><td>${t.weeks_up}/${t.weeks}</td></tr>`}).join("")}</table>`+(V.running?`<div class="empty">⏳ ${esc(V.progress||"")}</div>`:"")}
 wfRun.onclick=async()=>{const r=await (await fetch("/api/walkforward/run?weeks="+wfWeeks.value,{method:"POST"})).json();wfProg.textContent=r.msg;loadWF()};
 function renderWF(){const W=WFD||{},res=W.result;wfRun.disabled=!!W.running;wfRun.style.opacity=W.running?.4:1;
   wfProg.textContent=W.running?("⏳ "+(W.progress||"running…")+" · takes a few minutes, you can leave this page"):"";
