@@ -954,17 +954,22 @@ function cityEventDiff(prev,s,mode){
  }
  return {next,events};
 }
-let citySnapshot=null,cityEvent=null,cityEventUntil=0,cityFeedAt=0,cityFollow=false,cityMode="live";
+let citySnapshot=null,cityEvent=null,cityEventUntil=0,cityFeedAt=0,cityFollow=false,cityMode="live",cityQueue=[];
 function cityReceive(s){
- const mode=(typeof SIM!=="undefined"&&SIM)||s.councils?.[0]?.sim?"simulation":"live",now=performance.now();
- const r=cityEventDiff(citySnapshot,s,mode);
- if(mode!==cityMode){cityEvent=null;cityEventUntil=0}
+ const mode=(typeof SIM!=="undefined"&&SIM)||s.councils?.[0]?.sim?"simulation":"live",now=performance.now(),rebase=mode!==cityMode||!cityFresh(now);
+ const r=cityEventDiff(rebase?null:citySnapshot,s,mode);
+ if(rebase){cityEvent=null;cityEventUntil=0;cityQueue=[]}
  cityMode=mode;citySnapshot=r.next;cityFeedAt=now;
- if(r.events.length){cityEvent=r.events.at(-1);cityEventUntil=now+10000;
-   if(cityFollow&&f3Cam.mode==="city"&&f3Style==="3d"&&r.events.at(-1).targets.length<7){
-     const k=cityEvent.targets[0],d=cityDestinations.find(x=>x.id===k);
-     if(d){cityTransition++;Object.assign(f3Cam,{x:d.x,z:d.z,zoom:1.55,mode:"city",targetY:d.h*.40});f3Schedule()}
-   }
+ cityQueue.push(...r.events);if(cityQueue.length>12)cityQueue.splice(0,cityQueue.length-12);
+ cityAdvance(now);
+}
+function cityAdvance(now=performance.now()){
+ if(!cityFresh(now)){cityQueue=[];cityEvent=null;cityEventUntil=0;return}
+ if(now<cityEventUntil||!cityQueue.length)return;
+ cityEvent=cityQueue.shift();cityEventUntil=now+5500;
+ if(cityFollow&&f3Cam.mode==="city"&&f3Style==="3d"&&cityEvent.targets.length<7){
+   const d=cityDestinations.find(x=>x.id===cityEvent.targets[0]);
+   if(d){cityTransition++;Object.assign(f3Cam,{x:d.x,z:d.z,zoom:1.55,mode:"city",targetY:d.h*.40});f3Schedule()}
  }
 }
 function cityFresh(t=performance.now()){return cityFeedAt>0&&t-cityFeedAt<15000}
@@ -977,6 +982,7 @@ function cityStatusText(s){
  return open.length?open.length+" ACTIVE PAPER SIGNAL"+(open.length===1?"":"S"):s.market?.open===false?"MARKET CLOSED · MONITORING":s.waiting?.length?"SETUP AWAITING CONFIRMATION":s.market?.open===true?"MARKET OPEN · SCANNING":"MARKET STATUS UNKNOWN";
 }
 if(CITY_PAGE){
+ setInterval(()=>{cityAdvance();const el=floor.querySelector(".city-event-strip"),ev=cityLiveEvent();if(el){el.textContent=(cityMode==="simulation"?"SIMULATION · ":"")+cityStatusText(S);el.style.borderColor=ev?.color||(cityFresh()?"#55d9ff":"#e7b955")}},500);
  const panel=document.getElementById("teamPn"),b=document.getElementById("cityFullBtn");
  let expanded=false;
  function applyFull(v){expanded=v;panel.classList.toggle("city-expanded",v);document.body.classList.toggle("city-immersive",v);b.setAttribute("aria-pressed",String(v));b.textContent=v?"⛶ EXIT FULL SCREEN":"⛶ FULL SCREEN";f3Schedule()}
@@ -993,7 +999,7 @@ function simApply(s){if(!SIM)return s;const sc=simScript(SIM.p),step=Math.min(sc
   sc.slice(0,step).forEach(([k,st,n],i)=>{const t=new Date(base+i*2000).toISOString();Object.assign(s.agents[k]||(s.agents[k]={name:k}),{status:i===step-1&&st==="ok"&&step<sc.length?"running":st,note:n,last:t});
     s.events.unshift({t,agent:k,status:st,note:n});(s.agent_log[k]=s.agent_log[k]||[]).unshift({t,status:st,note:n,n:1})});
   const e=SIM.p,phaseAt=needle=>sc.findIndex(x=>x[2].includes(needle))+1,ph=step>=phaseAt("TP2 hit")?"TP2":step>=phaseAt("TP1 hit")?"TP1":step>=phaseAt("(SIM, not sent) 🟢")?"OPEN":null;
-  s.signals=ph?[{side:"BUY",entry:e,sl:ph==="TP1"||ph==="TP2"?e:+(e-6).toFixed(1),tp1:+(e+12).toFixed(1),tp2:+(e+18).toFixed(1),status:ph,time:new Date(base).toISOString()}]:[];
+  s.signals=ph?[{side:"BUY",entry:e,sl:ph==="TP1"||ph==="TP2"?e:+(e-6).toFixed(1),tp1:+(e+12).toFixed(1),tp2:+(e+18).toFixed(1),status:ph,time:new Date(SIM.t0).toISOString()}]:[];
   if(step>=24){const V=[["risk","BUY",0,"rules pass (60p stop)"],["news","NEUTRAL",0,"no red folder news soon"],["structure","BUY",65,"break of structure up on M15"],["liquidity","BUY",60,"sell-side liquidity swept, buyers stepped in"],["smc","BUY",55,"inside a bullish order block"],["atlas","BUY",60,"bounced off support"],["macro","BUY",55,"dollar falling from resistance"],["etf","BUY",50,"GLD holdings rising"],["tide","NEUTRAL",0,"fund positioning balanced"],["crowd","SELL",45,"retail 72% long: lean against"],["researcher","BUY",70,"+18R over 60 days"],["vault","BUY",60,"profitable over the last year"],["copy","BUY",70,"proven trader long"],["analyst","BUY",80,"scores 8/10"],["regime","BUY",50,"trending up"]];
     s.councils=[{sim:true,t:new Date(SIM.t0+23*2000).toISOString(),side:"BUY",entry:e,strat:"Donchian breakout 15m (40)",tf:"15",regime:"TRENDING",votes:V.map(([agent,dir,conf,reason])=>({agent,dir,conf,reason,veto:false})),verdict:"TAKE",support:82,risk_pct:1,headline:"TAKE · 82% support · 12 for, 1 against · 1% risk"}]}
   s.chat=s.events.slice();
@@ -1306,7 +1312,7 @@ if(lastMode!==(isCity?"city":"floor")){viewPos.copy(goalPos);viewLook.copy(goalL
 }else{if(ringView.orbit)ringView.yaw+=dt*.16;const d=32/Math.max(.75,ringView.zoom)*Math.max(1,1.04/cam.aspect),p=ringView.pitch,a=ringView.yaw;cam.position.set(d*Math.sin(a)*Math.cos(p),.65+d*Math.sin(p),d*Math.cos(a)*Math.cos(p));cam.lookAt(0,.85,0)}
 lastMode=isCity?"city":isFloor?"floor":"rings";cam.updateProjectionMatrix();cam.updateMatrixWorld();
 
-const C=(S.councils||[])[0],meeting=!!(C&&Date.now()-new Date(C.t)<120000),voters=meeting?(C.votes||[]).filter(v=>agents.has(v.agent)):[],refresh=t-dataAt>900;
+const C=(S.councils||[])[0],meeting=!!(cityFresh(t)&&C&&Date.now()-new Date(C.t)<120000),voters=meeting?(C.votes||[]).filter(v=>agents.has(v.agent)):[],refresh=t-dataAt>900;
 if(refresh)dataAt=t;
 
 if(isCity){applyCityModels(mobile?"mobile":"desktop");syncCity(S,t,dt,refresh,mobile);if(appliedCity===(mobile?"mobile":"desktop"))badge.textContent="HAZWAY CITY / "+appliedCity.toUpperCase()+(cityBuildings.every(b=>b.blender)?" · BLENDER":" · MIXED MODELS")}else if(isVault){applyVaultModel(mobile?"mobile":"desktop");syncVault(S,t,refresh);badge.textContent="PRIVATE TREASURY"+(appliedVault?" · BLENDER":"")}else if(isFloor){for(const [k,a] of agents){const [st,col]=status(k),i=voters.findIndex(v=>v.agent===k),si=i>=0&&i<seats.length?i:-1,seat=si>=0?seats[si]:null;
@@ -1321,7 +1327,7 @@ if(isCity){applyCityModels(mobile?"mobile":"desktop");syncCity(S,t,dt,refresh,mo
  for(const {d,wall,title} of roomScreens){const active=d.keys.filter(k=>status(k)[0]==="running"||status(k)[0]==="ok").length;paint(wall,title,active+" / "+d.keys.length+" reporting | "+(S.agents?.[d.keys[0]]?.note||"Awaiting live updates"),active+" ACTIVE",wall.kind,d.keys[0])}}
 }
 else{crystal.rotation.y=t*.0005;cage.rotation.y=-t*.00026;cage.rotation.z=Math.sin(t*.0004)*.12;crystal.material=mat(meeting?(C.verdict==="TAKE"?"#22e39b":C.verdict==="SKIP"?"#ff4d6d":"#e7b955"):"#48bde0",.55,.23,.65);for(const [k,n] of ringAgents){const [st,col]=status(k),v=voters.find(v=>v.agent===k),vc=v?(v.dir===C.side?"#22e39b":v.dir==="NEUTRAL"?"#94a3b8":"#ff4d6d"):col;n.beacon.material=mat(vc,.45,.3,st==="running"||v?1:.35);n.beacon.rotation.y=t*.001;n.halo.material=mat(vc,.65,.32,st==="running"||v?.agent?1.1:.3);n.beacon.scale.setScalar(st==="running"?1+.16*Math.sin(t*.006):1);poseAvatar(n.av,false,false,t,Object.keys(f3Profiles).indexOf(k))}for(const l of links){const hot=flare[l.a]>t||flare[l.b]>t||meeting&&voters.some(v=>v.agent===l.a);l.line.material.opacity=hot?.85:.13;l.pulse.visible=!!hot;if(hot)l.pulse.position.copy(l.curve.getPoint((t*.0008)%1))}}
-if(refresh){const strip=floor.querySelector(".city-event-strip"),ev=cityLiveEvent(t);if(strip){strip.textContent=(cityMode==="simulation"?"SIMULATION · ":"")+cityStatusText(S);strip.style.borderColor=ev?.color||(cityFresh(t)?"#55d9ff":"#e7b955")}const ts=cityTradeState(S),a=ts.latest;tradeStrip.querySelector("span").textContent=(typeof SIM!=="undefined"&&SIM?"SIMULATION · ":"")+(a?(ts.open?"SIGNAL · ":"LAST SIGNAL · ")+(a.side||"")+" "+(a.entry??"—")+" / "+ts.stage:"NO SIGNAL RECORDED");tradeStrip.querySelector("small").textContent=a?"SL "+(a.sl??"—")+" · TP1 "+(a.tp1??"—")+" · TP2 "+(a.tp2??"—")+" · "+ts.open+" OPEN · CHART PRICE "+(cPx.textContent||"—"):"WAITING FOR SIGNALS";tradeStrip.style.borderColor=ts.stage==="SL"?"#ff667e":ts.stage==="TP2"||ts.stage==="TP1"?"#5ed9af":"#75b8d7";hud.querySelector('[data-hz="price"]').textContent=(cPx.textContent||"—").trim();hud.querySelector('[data-hz="agents"]').textContent=Object.keys(S.agents||{}).filter(k=>["running","ok"].includes(status(k)[0])).length+"/"+Object.keys(f3Profiles).length;hud.querySelector('[data-hz="council"]').textContent=meeting?String(C.verdict||"VOTING"):"STANDBY";hud.querySelector('[data-hz="market"]').textContent=S.market?.open===undefined?"—":S.market.open?"OPEN":"CLOSED";hud.querySelector(".hzlocation span").textContent=isFloor?(f3Cam.mode==="city"?"HAZWAY CITY":f3Cam.mode==="treasury"?"PRIVATE TREASURY":f3Cam.mode==="desk"?A[f3Selected]?.[0]||"DESK":f3Cam.mode==="council"?"EXECUTIVE COUNCIL":f3Cam.mode==="room"?"DEPARTMENT VIEW":"EXECUTIVE HQ"):"3D COMMAND CENTRE";hud.querySelector(".hzlocation small").textContent=isFloor?(isCity?"Tap a building • drag to orbit":"City overview • choose a desk"):"Drag to rotate • tap an agent"}renderer.render(isCity?cityScene:isFloor?fs:rs,cam);
+if(refresh){const ts=cityTradeState(S),a=ts.latest;tradeStrip.querySelector("span").textContent=(typeof SIM!=="undefined"&&SIM?"SIMULATION · ":"")+(a?(ts.open?"SIGNAL · ":"LAST SIGNAL · ")+(a.side||"")+" "+(a.entry??"—")+" / "+ts.stage:"NO SIGNAL RECORDED");tradeStrip.querySelector("small").textContent=a?"SL "+(a.sl??"—")+" · TP1 "+(a.tp1??"—")+" · TP2 "+(a.tp2??"—")+" · "+ts.open+" OPEN · CHART PRICE "+(cPx.textContent||"—"):"WAITING FOR SIGNALS";tradeStrip.style.borderColor=ts.stage==="SL"?"#ff667e":ts.stage==="TP2"||ts.stage==="TP1"?"#5ed9af":"#75b8d7";hud.querySelector('[data-hz="price"]').textContent=(cPx.textContent||"—").trim();hud.querySelector('[data-hz="agents"]').textContent=Object.keys(S.agents||{}).filter(k=>["running","ok"].includes(status(k)[0])).length+"/"+Object.keys(f3Profiles).length;hud.querySelector('[data-hz="council"]').textContent=meeting?String(C.verdict||"VOTING"):"STANDBY";hud.querySelector('[data-hz="market"]').textContent=S.market?.open===undefined?"—":S.market.open?"OPEN":"CLOSED";hud.querySelector(".hzlocation span").textContent=isFloor?(f3Cam.mode==="city"?"HAZWAY CITY":f3Cam.mode==="treasury"?"PRIVATE TREASURY":f3Cam.mode==="desk"?A[f3Selected]?.[0]||"DESK":f3Cam.mode==="council"?"EXECUTIVE COUNCIL":f3Cam.mode==="room"?"DEPARTMENT VIEW":"EXECUTIVE HQ"):"3D COMMAND CENTRE";hud.querySelector(".hzlocation small").textContent=isFloor?(isCity?"Tap a building • drag to orbit":"City overview • choose a desk"):"Drag to rotate • tap an agent"}renderer.render(isCity?cityScene:isFloor?fs:rs,cam);
 if(isFloor)f3Hits=[];else POS={};for(const q of isCity||isVault?[]:isFloor?floorTags:ringTags){q.anchor.getWorldPosition(tmp);tmp.project(cam);const x=(tmp.x*.5+.5)*w,y=(-tmp.y*.5+.5)*h;let title=q.title,sub=q.sub,col="#8ca5bd";if(q.type==="agent"){const [st,c]=status(q.k);col=c;sub=isFloor&&q.k===f3Selected?q.sub+" / "+st.toUpperCase():"";if(isFloor)f3Hits.push({k:q.k,x,y:y+4,r:Math.max(15,w/50)});else POS[q.k]=[x,y]}if(q.k==="meeting"){sub=meeting?(C.verdict||"WAIT")+" / "+(C.support??"—")+"%":"STANDBY";col=meeting?"#22e39b":"#d6b66d";f3Hits.push({k:"meeting",x,y,r:28})}if(q.k==="core"){title=(cPx.textContent||"—").trim();sub=meeting?(C.verdict||"WAIT")+" / "+(C.support??"—")+"%":S.market?.open?"COMMAND CORE":"MARKET CLOSED";col="#e4ba69"}
 if(q.el)q.el.style.display="none"}
 }catch(e){console.error("Hazway WebGL fallback",e);state.failed=true;restore();markFallback()}}
