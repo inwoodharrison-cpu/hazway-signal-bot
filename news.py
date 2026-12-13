@@ -154,7 +154,26 @@ async def scan(S):
         bias, why = ai["bias"], f"Claude ({ai.get('confidence', '?')}/10): {ai.get('why', '')}"
 
     blackout = (mins_to_next is not None and 0 <= mins_to_next <= 30) or (mins_since is not None and mins_since <= 15)
+    # Read-only city calendar: expose the full available feed horizon without changing
+    # upcoming/red_folder, the news score, or any trading/risk decisions.
+    city_calendar = []
+    for event in sorted(cal, key=lambda e: e["time"]):
+        if dt.datetime.fromisoformat(event["time"]) < now:
+            continue
+        e = dict(event)
+        e["expect"] = expectation(e)
+        name = e.get("title", "").lower()
+        above = None
+        if e.get("country") == "USD":
+            if any(k in name for k in USD_UP_BULLISH):
+                above = "BULLISH"
+            elif any(k in name for k in USD_UP_BEARISH):
+                above = "BEARISH"
+        e["above_forecast"] = above
+        e["below_forecast"] = ("BEARISH" if above == "BULLISH" else "BULLISH") if above else None
+        city_calendar.append(e)
     return {"at": now.isoformat(timespec="seconds"), "bias": bias, "score": round(raw, 1), "why": why,
+            "city_calendar": city_calendar, "calendar_horizon": "Forex Factory current-week feed",
             "sources": sources_ok, "headlines": sorted(heads, key=lambda i: -abs(i["score"]))[:12],
             "released": released[:8], "upcoming": upcoming, "red_folder": red[:10],
             "next_high": nxt, "mins_to_next": round(mins_to_next) if mins_to_next is not None else None,
