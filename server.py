@@ -1030,10 +1030,6 @@ def lab_api():
 def hazway_os():
     return HTMLResponse((HERE / "os.html").read_text(), headers={"Cache-Control": "no-store"})
 
-@app.get("/floor", response_class=HTMLResponse)
-def hazway_floor():
-    return HTMLResponse((HERE / "floor.html").read_text(), headers={"Cache-Control": "no-store"})
-
 @app.get("/classic", response_class=HTMLResponse)
 def classic():
     return HTMLResponse((HERE / "dashboard.html").read_text(), headers={"Cache-Control": "no-store"})

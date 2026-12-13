@@ -1,10 +1,10 @@
-// HAZWAY shell: shared top bar (switch between DESK, OS and FLOOR) + colour theme from the live market bias.
+// HAZWAY shell: shared top bar (switch between DESK and OS) + colour theme from the live market bias.
 (function(){
-  const page = location.pathname.startsWith("/os") ? "os" : location.pathname.startsWith("/floor") ? "floor" : "desk";
+  const page = location.pathname.startsWith("/os") ? "os" : "desk";
   document.body.classList.add("hz", page);
   const bar = document.createElement("div"); bar.className = "hzbar";
   bar.innerHTML = `<a class="hzlogo" href="/"><i></i>HAZWAY</a>
-    <nav class="hznav"><a href="/" class="${page==="desk"?"on":""}">DESK<small>LIVE CONTROL ROOM</small></a><a href="/os" class="${page==="os"?"on":""}">OS<small>STRATEGY ENGINE</small></a><a href="/floor" class="${page==="floor"?"on":""}">FLOOR<small>THE TEAM AT WORK</small></a></nav>
+    <nav class="hznav"><a href="/" class="${page==="desk"?"on":""}">DESK<small>LIVE CONTROL ROOM</small></a><a href="/os" class="${page==="os"?"on":""}">OS<small>STRATEGY ENGINE</small></a></nav>
     <span class="hzsp"></span><span class="hzp b" id="hzBias">◆ NEUTRAL</span><span class="hzp" id="hzMkt">—</span><span class="hzclk" id="hzClk">—</span>`;
   document.body.prepend(bar);
   const why = document.createElement("div"); why.className = "hzwhy"; bar.after(why);
