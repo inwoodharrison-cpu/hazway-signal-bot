@@ -301,7 +301,12 @@ for etf in (5, 15):
 
 # live since 13 Dec 2026: walk-forward over 26 weeks with the strict council, +51.5R vs +45R, worst drawdown 5.3% vs 8.7%
 LINEUP.update(ZONE_LINEUP)
-ALL = {**LINEUP, **ZONE_LINEUP}   # every strategy the tests can use
+class _All(dict):
+    """Every strategy the tests can use, always current (the Optimizer adds ⚡ strategies to LINEUP while running)."""
+    def __getitem__(self, k): return LINEUP[k] if k in LINEUP else ZONE_LINEUP[k]
+    def __contains__(self, k): return k in LINEUP or k in ZONE_LINEUP
+    def get(self, k, d=None): return self[k] if k in self else d
+ALL = _All()
 
 FIB_LEVELS = (0.236, 0.382, 0.5, 0.618, 0.705, 0.786)
 ENTRIES = {"market": None, **{f"fib{str(f)[2:]}": f for f in FIB_LEVELS}}
