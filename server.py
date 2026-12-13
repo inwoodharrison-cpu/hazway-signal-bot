@@ -1236,13 +1236,57 @@ def city_v9_agents():
     return FileResponse(HERE / "city_v9_agents.js", media_type="text/javascript",
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
+# Only the user's already validated V9 agent pack may be published by the browser.
+# Persist it in the existing Railway volume, isolated from the trading database.
+_V9_PACK_SHA = "24349b1a51ae4f305e55e483432efc04116c30f69acd9b1538d5048a751573be"
+_V9_PACK_SIZE = 2219423
+_V9_PACK_PATH = Path("/data") / "hazway_city_assets" / "agents-v9-24349b1a.zip"
+
+def _v9_pack_file():
+    for path in (HERE / "Hazway_Agents_V9_GLB_FIXED.zip", _V9_PACK_PATH):
+        if path.is_file() and path.stat().st_size == _V9_PACK_SIZE:
+            return path
+    return None
+
 @app.get("/city-v9/agents.zip")
 def city_v9_agent_pack():
-    path = HERE / "Hazway_Agents_V9_GLB_FIXED.zip"
-    if not path.is_file():
-        raise HTTPException(404, "Character pack not hosted; use the local importer")
+    path = _v9_pack_file()
+    if path is None:
+        raise HTTPException(404, "The verified character pack has not been published")
     return FileResponse(path, media_type="application/zip",
-                        headers={"Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff"})
+                        headers={"Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"})
+
+@app.post("/city-v9/agents.zip")
+async def publish_v9_agent_pack(request: Request):
+    import hashlib, tempfile
+    if _v9_pack_file() is not None:
+        return {"ok": True, "already_hosted": True}
+    length = request.headers.get("content-length")
+    if length is not None and length != str(_V9_PACK_SIZE):
+        raise HTTPException(400, "Expected the exact validated V9 pack")
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > _V9_PACK_SIZE:
+            raise HTTPException(413, "Pack exceeds the validated size")
+        data.extend(chunk)
+    if len(data) != _V9_PACK_SIZE or hashlib.sha256(data).hexdigest() != _V9_PACK_SHA:
+        raise HTTPException(400, "Pack does not match the validated V9 asset")
+    if not Path("/data").is_dir():
+        raise HTTPException(503, "Persistent storage is unavailable")
+    _V9_PACK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=_V9_PACK_PATH.parent, prefix=".agents-", delete=False) as out:
+            tmp = Path(out.name)
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, _V9_PACK_PATH)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+    return {"ok": True, "already_hosted": False, "sha256": _V9_PACK_SHA}
+
 
 @app.get("/health")
 def health():
