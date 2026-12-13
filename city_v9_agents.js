@@ -1,3 +1,14 @@
+// Visual-only controller: market status and real agent state have priority over ambient motion.
+export function agentBehavior(snapshot,key,preview=false){
+ const a=snapshot?.agents?.[key],open=snapshot?.market?.open===true,closed=snapshot?.market?.open===false,status=a?.status||'unknown';
+ const background=['researcher','optimizer','vault','coach','health','doctor','archive','news','macro','etf','tide'].includes(key);
+ if(preview)return {desk:false,work:false,mode:'Motion test'};
+ if(['off','failed','error'].includes(status))return {desk:true,work:false,mode:status==='off'?'Offline':'Needs attention'};
+ if(open)return {desk:true,work:status==='running'||status==='ok',mode:status==='running'?'Working':status==='ok'?'Monitoring':'At desk · awaiting activity'};
+ if(status==='running')return {desk:true,work:true,mode:'Working'};
+ if(closed&&background)return {desk:true,work:status==='ok',mode:'Off-session monitoring'};
+ return {desk:!closed,work:false,mode:closed?'Market closed · ambient':'Awaiting market status'};
+}
 // Bounded local lanes: Trading Tower desks are 2.72 wide, 1.32 deep, 5 units apart.
 // Each actor's lane is at +/-2.10 from its own desk. No path crosses a desk, chair or adjacent row.
 // Decorative patrols are visual only; real events drive separate work/decision gestures.
@@ -54,8 +65,8 @@ export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label}){
  }
  async function loadStation(s){if(active.has(s.key)||failures.has(s.key)||!data||!loader)return;if(jobs.has(s.key))return jobs.get(s.key);const token=generation;const job=(async()=>{try{const gltf=await loader.parseAsync(data.get(models[s.key]).slice(0),'');if(token!==generation)return;const root=gltf.scene;root.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(root,true),size=bounds.getSize(new T.Vector3()),center=bounds.getCenter(new T.Vector3());if(!Number.isFinite(size.y)||size.y<.1||size.y>30)throw Error('Unexpected character bounds');const slot=new T.Group(),scale=1.83/size.y;slot.position.set(s.i===0?0:(s.x<0?1.82:-1.82),.17,s.i===0?.90:.72);slot.rotation.y=s.i===0?Math.PI:(s.x<0?Math.PI/2:-Math.PI/2);root.scale.setScalar(scale);root.position.set(-center.x*scale,-bounds.min.y*scale,-center.z*scale);if(s.i===1){const p=tradingPatrol(0,stations.filter(q=>q.i===s.i).indexOf(s)*3,s.x<0?1:-1);slot.position.x=p.x;slot.position.z=p.z;slot.rotation.y=p.yaw}slot.add(root);const bones=setupBones(root);if(!bones.has('thighl')||!bones.has('thighr')||!bones.has('head'))throw Error('Required humanoid bones missing');s.work.add(slot);
  // These exports have standing poses; place them beside the workstations, not through chairs.
- root.traverse(o=>{if(o.isSkinnedMesh){o.frustumCulled=false;o.castShadow=false;o.receiveShadow=false}});label(slot,(getLive()?.agents?.[s.key]?.name||s.key).split(' · ')[0].toUpperCase(),0,2.08,0,1.18);
- const mixer=new T.AnimationMixer(root),actions=new Map();for(const clip of gltf.animations){const a=mixer.clipAction(clip);if(clip.name==='Decision_Gesture'){a.setLoop(T.LoopOnce,1);a.clampWhenFinished=true}actions.set(clip.name,a)}const r={...s,slot,root,mixer,actions,bones,baseY:root.position.y,clock:0,phase:[...s.key].reduce((a,c)=>a+c.charCodeAt(0),0)*.137,current:null,lastEvent:null,gestureUntil:0,activity:0,lanePhase:stations.filter(q=>q.i===s.i).indexOf(s)*3,walkPhase:0,walkBlend:0};mixer.addEventListener('finished',e=>{if(e.action===r.actions.get('Decision_Gesture')){newAction(r,'Idle')}});active.set(s.key,r);s.fallback.visible=false;newAction(r,'Idle');mixer.update(.016);onDirty()}catch(e){console.warn('Hazway agent '+s.key,e);if(token===generation){failures.add(s.key);say('Model '+s.key+' failed to load')}}})();jobs.set(s.key,job);try{await job}finally{if(jobs.get(s.key)===job)jobs.delete(s.key)}}
+ root.traverse(o=>{if(o.isSkinnedMesh){o.frustumCulled=false;o.castShadow=false;o.receiveShadow=false}});const nameplate=label(slot,(getLive()?.agents?.[s.key]?.name||s.key).split(' · ')[0].toUpperCase(),0,2.08,0,1.18);
+ const mixer=new T.AnimationMixer(root),actions=new Map();for(const clip of gltf.animations){const a=mixer.clipAction(clip);if(clip.name==='Decision_Gesture'){a.setLoop(T.LoopOnce,1);a.clampWhenFinished=true}actions.set(clip.name,a)}const r={...s,slot,root,mixer,actions,bones,baseY:root.position.y,clock:0,sit:0,nameplate,home:slot.position.clone(),homeYaw:slot.rotation.y,phase:[...s.key].reduce((a,c)=>a+c.charCodeAt(0),0)*.137,current:null,lastEvent:null,gestureUntil:0,activity:0,lanePhase:stations.filter(q=>q.i===s.i).indexOf(s)*3,walkPhase:0,walkBlend:0};mixer.addEventListener('finished',e=>{if(e.action===r.actions.get('Decision_Gesture')){newAction(r,'Idle')}});active.set(s.key,r);s.fallback.visible=false;newAction(r,'Idle');mixer.update(.016);onDirty()}catch(e){console.warn('Hazway agent '+s.key,e);if(token===generation){failures.add(s.key);say('Model '+s.key+' failed to load')}}})();jobs.set(s.key,job);try{await job}finally{if(jobs.get(s.key)===job)jobs.delete(s.key)}}
  async function prepareRoom(room){await startup;if(!data)return false;await Promise.all(stations.filter(s=>s.i===room).map(loadStation));const count=stations.filter(s=>s.i===room&&active.has(s.key)).length,total=stations.filter(s=>s.i===room).length;say(count===total?'All '+count+' department characters ready':count+'/'+total+' department characters loaded');return count===total}
  // Deterministic full-body gait, based on the actual rig's local joint axes.
  function gait(r,dt,weight){r.walkPhase+=dt*2*Math.PI*1.35;const p=r.walkPhase,L=Math.sin(p),R=-L,b=weight;
@@ -67,6 +78,37 @@ export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label}){
  rotate(r,'pelvis','y',.05*L*b);rotate(r,'spine','y',-.06*L*b);rotate(r,'head','x',.03*Math.sin(p*2)*b);
  r.root.position.y=r.baseY+(.012+.021*Math.abs(L))*b;
  }
+  // Joint alignment in slot-relative coordinates: real bone positions, not fixed rest rotations.
+ const va=new T.Vector3(),vb=new T.Vector3(),vc=new T.Vector3(),qa=new T.Quaternion(),qb=new T.Quaternion();
+ function aim(r,key,child,dir,w=1){
+  const a=r.bones.get(key)?.b,b=r.bones.get(child)?.b;if(!a||!b)return;
+  a.updateWorldMatrix(true,true);a.getWorldPosition(va);b.getWorldPosition(vb);vb.sub(va).normalize();
+  r.slot.getWorldQuaternion(qa);vc.copy(dir).normalize().applyQuaternion(qa);qb.setFromUnitVectors(vb,vc);
+  a.getWorldQuaternion(qa);qb.multiply(qa);a.parent.getWorldQuaternion(qa).invert();qb.premultiply(qa);a.quaternion.slerp(qb,w);a.updateWorldMatrix(false,true)
+ }
+ function seatedPose(r,dt,work,gesture){
+  r.clock+=dt;const w=r.sit,p=r.clock+r.phase;
+  const f=new T.Vector3(0,-.08,1),d=new T.Vector3(0,-1,.02);
+  // Seat height is .515. Place the hip above the cushion, not the original standing root.
+  const hip=r.bones.get('pelvis')?.b;if(hip){hip.updateWorldMatrix(true,false);const h=r.slot.worldToLocal(hip.getWorldPosition(new T.Vector3())).y;r.root.position.y=r.baseY+(.60-r.slot.position.y-h)*w}
+  for(const side of ['l','r']){
+   aim(r,'thigh'+side,'shin'+side,f,w);aim(r,'shin'+side,'foot'+side,d,w);
+   const upper=r.bones.get('upperarm'+side)?.b,elbow=r.bones.get('forearm'+side)?.b,hand=r.bones.get('hand'+side)?.b;
+   if(!upper||!elbow||!hand)continue;
+   // Solve a two-link arm reach toward the keyboard, clamped to that agent's actual limb lengths.
+   upper.updateWorldMatrix(true,true);const a=r.slot.worldToLocal(upper.getWorldPosition(new T.Vector3())),e=r.slot.worldToLocal(elbow.getWorldPosition(new T.Vector3())),h=r.slot.worldToLocal(hand.getWorldPosition(new T.Vector3()));
+   const l1=a.distanceTo(e),l2=e.distanceTo(h),sign=side==='l'?1:-1;
+   const tap=work?Math.sin(p*11+(side==='l'?0:1.8))*.018:0;
+   const goal=new T.Vector3(sign*.19, (r.i===0?1.10:1.075)-r.slot.position.y+tap, r.i===0?.66:.70);
+   if(gesture&&side==='r'){goal.y+=.22;goal.z-=.08}
+   const ray=goal.clone().sub(a);if(l1<.005||l2<.005||ray.lengthSq()<1e-8)continue;
+   const len=Math.max(Math.abs(l1-l2)+.001,Math.min(l1+l2-.002,ray.length()));ray.normalize();
+   const pole=new T.Vector3(sign*.25,-1,0);pole.addScaledVector(ray,-pole.dot(ray)).normalize();
+   const proj=(l1*l1-l2*l2+len*len)/(2*len),bend=Math.sqrt(Math.max(0,l1*l1-proj*proj)),mid=a.clone().addScaledVector(ray,proj).addScaledVector(pole,bend),end=a.clone().addScaledVector(ray,len);
+   aim(r,'upperarm'+side,'forearm'+side,mid.clone().sub(a),w);aim(r,'forearm'+side,'hand'+side,end.sub(mid),w);
+  }
+  rotate(r,'head','y',Math.sin(p*.95)*.13*w);rotate(r,'head','x',(work?.12+.045*Math.sin(p*1.8):.035)*w);if(r.nameplate)r.nameplate.position.y=2.08-.43*w;
+ }
  function tick(t){const room=getRoom();previewButton.hidden=room!==1||!data;if(!data)return false;
  if(room!==lastRoom){if(lastRoom>=0)roomPhases.set(lastRoom,visibleSeconds);visibleSeconds=roomPhases.get(room)||0;lastRoom=room;lastTick=t;if(room>=0)prepareRoom(room).catch(e=>say(e.message))}
  if(room<0||t-lastTick<30){if(room<0)lastTick=t;return false}
@@ -75,17 +117,16 @@ export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label}){
  for(const r of active.values()){if(r.i!==room)continue;loaded++;const a=snapshot?.agents?.[r.key],latest=(snapshot?.chat||[]).find(e=>e.agent===r.key)||(snapshot?.events||[]).find(e=>e.agent===r.key);
  const eventId=latest?[latest.t,latest.note].join('|'):null;
  if(eventId&&eventId!==r.lastEvent){if(r.lastEvent!==null){r.gestureUntil=t+3500;r.activity=t+12000;newAction(r,'Decision_Gesture')}r.lastEvent=eventId}
- const gesture=t<r.gestureUntil,work=a?.status==='running'||t<r.activity;
- let walk=0;if(room===1){const p=tradingPatrol(visibleSeconds,preview?0:r.lanePhase,r.x<0?1:-1);
- r.slot.position.x=p.x;r.slot.position.z=p.z;r.slot.rotation.y=p.yaw;walk=p.walk;if(walk>.05)moving++}
+ const behavior=agentBehavior(snapshot,r.key,preview&&room===1),gesture=behavior.work&&t<r.gestureUntil,work=behavior.work;
+ let walk=0;const chairZ=r.i===0?0:.90,chairYaw=Math.PI,desk=behavior.desk||room!==1;
+ if(desk){const targetX=0,targetZ=chairZ;const dx=targetX-r.slot.position.x,dz=targetZ-r.slot.position.z;const dist=Math.hypot(dx,dz);if(dist>.035){const step=Math.min(dist,dt*1.1);r.slot.position.x+=dx/dist*step;r.slot.position.z+=dz/dist*step;const yaw=Math.atan2(dx,dz);r.slot.rotation.y+=Math.atan2(Math.sin(yaw-r.slot.rotation.y),Math.cos(yaw-r.slot.rotation.y))*Math.min(1,dt*9);walk=1;moving++}else{r.slot.position.x=targetX;r.slot.position.z=targetZ;r.slot.rotation.y+=Math.atan2(Math.sin(chairYaw-r.slot.rotation.y),Math.cos(chairYaw-r.slot.rotation.y))*Math.min(1,dt*9)}r.sit+=(Number(dist<=.035)-r.sit)*Math.min(1,dt*5)}else{const p=tradingPatrol(visibleSeconds,preview?0:r.lanePhase,r.x<0?1:-1);r.sit+=(0-r.sit)*Math.min(1,dt*5);if(r.sit<.08){const dx=p.x-r.slot.position.x,dz=p.z-r.slot.position.z,dist=Math.hypot(dx,dz),step=Math.min(dist,dt*1.15);if(dist>.001){r.slot.position.x+=dx/dist*step;r.slot.position.z+=dz/dist*step}const yaw=dist>.25?Math.atan2(dx,dz):p.yaw;r.slot.rotation.y+=Math.atan2(Math.sin(yaw-r.slot.rotation.y),Math.cos(yaw-r.slot.rotation.y))*Math.min(1,dt*9);walk=dist>.04?1:p.walk;if(walk>.05)moving++}}
  r.walkBlend+=(walk-r.walkBlend)*(1-Math.exp(-10*dt));
  // Always start with the exported rest transforms, preventing drift even where clips omit joints.
  for(const b of r.bones.values()){b.b.quaternion.copy(b.rest);b.b.position.copy(b.position);b.b.scale.copy(b.scale)}
  r.root.position.y=r.baseY;
- if(r.walkBlend>.05){gait(r,dt,r.walkBlend)}else{
- if(!gesture)newAction(r,work?'Observe':'Idle');r.mixer.update(dt);animateBody(r,dt,gesture?'gesture':work?'work':'idle')}
+ if(r.sit>.015){seatedPose(r,dt,work,gesture)}else if(r.walkBlend>.05){gait(r,dt,r.walkBlend)}else{if(!gesture)newAction(r,work?'Observe':'Idle');r.mixer.update(dt);animateBody(r,dt,gesture?'gesture':work?'work':'idle')}if(r.nameplate&&r.sit<=.015)r.nameplate.position.y=2.08;
  changed=true}
- if(room===1&&Math.floor(visibleSeconds*2)!==Math.floor((visibleSeconds-dt)*2))say(loaded+'/6 Trading Tower agents · '+moving+' walking · '+(preview?'visual test (no trades)':'ambient movement + live event gestures'));
+ if(Math.floor(visibleSeconds*2)!==Math.floor((visibleSeconds-dt)*2))say(loaded+' agents · '+moving+' walking · '+(preview&&room===1?'Motion test (visual only)':snapshot?.market?.open===true?'MARKET OPEN · desk operations':snapshot?.market?.open===false?'MARKET CLOSED · off-session':'Awaiting market feed'));
  return changed}
  return {tick,prepareRoom};
 }
