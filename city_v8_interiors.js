@@ -32,7 +32,7 @@ export function buildInterior(T,g,i,{box,group,materials,accents}){
  const workstation=(p)=>{round(p,2.72,.13,1.32,0,.88,0,k.graphite);round(p,2.52,.065,1.16,0,.975,0,k.stone);round(p,2.35,.045,.12,0,.92,.65,ac);
   for(const side of [-1,1]){const foot=round(p,.20,.78,1.08,side*1.10,.42,0,k.silver);foot.rotation.z=side*.08;round(p,.29,.11,1.24,side*1.1,.12,0,k.graphite)}
   round(p,1.92,1.0,.12,0,1.55,-.36,k.black);round(p,1.98,.055,.16,0,1.05,-.36,ac);round(p,.38,.14,.24,0,1.04,-.34,k.silver);
-  round(p,1.00,.055,.36,0,1.016,.14,k.black);for(let x=-.43;x<.44;x+=.095)for(let z=.025;z<.29;z+=.085)round(p,.071,.015,.061,x,1.05,z,k.silver);
+  round(p,1.00,.055,.36,0,1.016,.14,k.black);for(let x=-.43;x<.44;x+=.095)for(let z=.025;z<.29;z+=.085)box(p,.071,.015,.061,x,1.05,z,k.silver);
   round(p,.17,.06,.25,.66,1.025,.17,k.leather);chair(p,0,0,.90);
   for(const side of [-1,1])round(p,.10,.04,.42,side*1.05,1.018,.02,k.graphite);
  };
