@@ -1087,6 +1087,37 @@ def preview():
 
 
 
+
+# Hazway V6: read-only city viewer, isolated from the trading dashboard.
+@app.get("/city-v6")
+def city_v6_redirect():
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse("/city-v6/index.html?live=1")
+
+@app.get("/city-v6/{filename}")
+def city_v6_asset(filename: str):
+    from zipfile import ZipFile, BadZipFile
+    from fastapi.responses import Response
+    allowed = {"index.html": "text/html", "viewer.js": "application/javascript",
+               "manifest.json": "application/json"}
+    allowed.update({name + ".glb": "model/gltf-binary" for name in
+                    ("city", "trading", "executive", "signals", "research", "risk", "operations", "treasury")})
+    if filename not in allowed:
+        raise HTTPException(404)
+    for package in ("Hazway_V6_Part_1.zip", "Hazway_V6_Part_2.zip"):
+        try:
+            with ZipFile(HERE / package) as archive:
+                info = archive.getinfo(filename)
+                if info.file_size > 10 * 1024 * 1024:
+                    continue
+                data = archive.read(info)
+            if filename.endswith(".glb") and (len(data) < 12 or data[:4] != b"glTF" or int.from_bytes(data[4:8], "little") != 2 or int.from_bytes(data[8:12], "little") != len(data)):
+                continue
+            return Response(data, media_type=allowed[filename], headers={"Cache-Control": "public, max-age=3600" if filename.endswith(".glb") else "no-store", "X-Content-Type-Options": "nosniff"})
+        except (OSError, KeyError, BadZipFile, RuntimeError):
+            continue
+    raise HTTPException(404)
+
 @app.get("/health")
 def health():
     return JSONResponse({"ok": True})
