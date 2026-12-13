@@ -123,7 +123,7 @@ def validate_signal(sig):
         raise ValueError("invalid price or risk")
     if not (sl < entry < tp1 < tp2 if sig["side"] == "BUY" else tp2 < tp1 < entry < sl):
         raise ValueError("invalid stop or target direction")
-    actual = abs(entry - sl) / PIP
+    actual = round(abs(entry - sl) / PIP, 6)
     if abs(actual - risk) > 0.11:
         raise ValueError("risk does not match stop distance")
     sig.update(entry=entry, sl=sl, tp1=tp1, tp2=tp2, risk_pips=actual)
@@ -271,7 +271,7 @@ def admin_msg(sig, ai, posted):
     return (f"<b>{arrow} {sig['symbol']} · {sig['tf']}m</b>\n"
             f"Entry <code>{sig['entry']}</code> · zone <code>{fmt(entry_zone(sig)[0])}–{fmt(entry_zone(sig)[1])}</code>\nSL <code>{sig['sl']}</code> ({sig['risk_pips']} pips)\n"
             f"TP1 <code>{sig['tp1']}</code>\nTP2 <code>{sig['tp2']}</code>\n\n"
-            f"🤖 <b>{ai.get('verdict')}</b> · score {ai.get('score')}/10\n{ai.get('review')}\n\n"
+            f"🤖 <b>{ai.get('verdict')}</b> · score {ai.get('score') if ai.get('score') is not None else 'unavailable'}/10\n{ai.get('review')}\n\n"
             f"Group: {posted}\n<i>Hazway SDP Bot</i>")
 
 async def notify(sig: dict, ai: dict, sid: int):
