@@ -6,6 +6,7 @@ function requestReport(path,redraw){
  const old=cache.get(path);if(pending.has(path)||old&&Date.now()-old.at<60000)return;
  pending.add(path);fetch(path,{cache:'no-store',signal:AbortSignal.timeout(20000)}).then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json()}).then(data=>cache.set(path,{at:Date.now(),data})).catch(e=>cache.set(path,{at:Date.now(),error:String(e.message||e)})).finally(()=>{pending.delete(path);redraw()});
 }
+export function labReport(redraw){requestReport('/api/lab',redraw);return cache.get('/api/lab')}
 export function existingSystems(lab,wf){
  const n=v=>Number.isFinite(v)?v:null, rows=Array.isArray(lab?.rows)?lab.rows:[],vault=Object.entries(lab?.vault||{}),counts=lab?.lab||{},armed=[...new Set(Object.values(lab?.by_session||{}).flat().filter(v=>typeof v==='string'))],t=wf?.result?.total;
  return {strategies:lab?.lineup?Object.keys(lab.lineup).length:null,qualified:lab?rows.filter(r=>r.qualified).length:null,armed,combos:n(counts.combos),sweeps:n(counts.sweeps),backtests:n(counts.backtests),strategyTests:n(counts.strategy_tests),vault,rows,walk:t?{weeks:n(t.weeks),up:n(t.weeks_up),calls:n(t.calls),win:n(t.win_rate),R:n(t.R),dd:n(t.max_dd_pct)}:null};
