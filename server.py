@@ -1113,6 +1113,18 @@ def city_v6_asset(filename: str):
                 data = archive.read(info)
             if filename.endswith(".glb") and (len(data) < 12 or data[:4] != b"glTF" or int.from_bytes(data[4:8], "little") != 2 or int.from_bytes(data[8:12], "little") != len(data)):
                 continue
+            if filename == "viewer.js":
+                source = data.decode("utf-8")
+                source = source.replace("antialias:true", "antialias:false").replace("Math.min(devicePixelRatio,1.5)", "Math.min(devicePixelRatio,1)").replace("renderer.toneMapping=THREE.ACESFilmicToneMapping;", "renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;renderer.shadowMap.enabled=false;")
+                source = source.replace("0x9bb9ce", "0xb5c9db").replace("0xe8f6ff,0x66594b,2", "0xf1f6ff,0x9a8b78,1.8").replace("0xfff1d5,3", "0xfff3dc,2.3")
+                source = source.replace("env.dispose();pmrem.dispose();", "env.dispose();pmrem.dispose();scene.environmentIntensity=0.75;")
+                source = source.replace("let current='',model,sequence=0,state=null,transition=null;", "let current='',model,sequence=0,state=null,transition=null,dirty=true,lastDraw=0,slowFrames=0;controls.addEventListener('change',()=>{dirty=true});")
+                source = source.replace("current=key;pose(key);", "current=key;dirty=true;sun.intensity=key==='city'?2.3:0.8;scene.environmentIntensity=key==='city'?0.75:1.1;pose(key);")
+                source = source.replace("if(key==='city'){const warm=()=>load('trading').catch(()=>{});if('requestIdleCallback' in window)requestIdleCallback(warm,{timeout:5000});else setTimeout(warm,1500)}", "")
+                source = source.replace("renderer.setSize(innerWidth,innerHeight)});renderer.setAnimationLoop(()=>{", "renderer.setSize(innerWidth,innerHeight);dirty=true});renderer.setAnimationLoop(()=>{if(document.hidden)return;const now=performance.now();if(now-lastDraw<32)return;")
+                source = source.replace("controls.update();if(current==='city')", "controls.update();if(!dirty&&!transition)return;dirty=false;lastDraw=now;if(current==='city')")
+                source = source.replace("renderer.render(scene,camera)});", "renderer.render(scene,camera);if(performance.now()-now>24){if(++slowFrames>=5&&renderer.getPixelRatio()>.75){renderer.setPixelRatio(.75);dirty=true;slowFrames=0}}else slowFrames=0});")
+                data = source.encode("utf-8")
             return Response(data, media_type=allowed[filename], headers={"Cache-Control": "public, max-age=3600" if filename.endswith(".glb") else "no-store", "X-Content-Type-Options": "nosniff"})
         except (OSError, KeyError, BadZipFile, RuntimeError):
             continue
