@@ -1024,24 +1024,24 @@ def hazway_visual_asset(lod: str, name: str):
     if lod not in {"desktop", "mobile"} or name not in names:
         return JSONResponse({"error": "Asset not found"}, status_code=404)
     path = HERE / "hazway_assets" / lod / (name + ".glb")
-    headers = {"Cache-Control": "public, max-age=86400"}
-    if path.is_file():
-        return FileResponse(path, media_type="model/gltf-binary", headers=headers)
-    # The uploaded archive is checked into GitHub. Read only fixed, allowlisted
-    # entries; never extract arbitrary files or write to the persistent volume.
+    headers = {"Cache-Control": "no-store"}
     from zipfile import ZipFile, BadZipFile
     from fastapi.responses import Response
-    try:
-        with ZipFile(HERE / "hazway_assets_github.zip") as archive:
-            entry = archive.getinfo(f"hazway_assets/{lod}/{name}.glb")
-            if entry.file_size > 8 * 1024 * 1024:
-                return JSONResponse({"error": "Asset too large"}, status_code=404)
-            data = archive.read(entry)
-        if len(data) < 12 or data[:4] != b"glTF" or int.from_bytes(data[8:12], "little") != len(data):
-            return JSONResponse({"error": "Invalid asset"}, status_code=404)
-        return Response(data, media_type="model/gltf-binary", headers=headers)
-    except (OSError, KeyError, BadZipFile):
-        return JSONResponse({"error": "Asset not found"}, status_code=404)
+    # Prefer the verified V2 upload; keep original assets as a fallback.
+    for filename in ("hazway_city_v2_assets (1).zip", "hazway_assets_github.zip"):
+        if filename == "hazway_assets_github.zip" and path.is_file():
+            return FileResponse(path, media_type="model/gltf-binary", headers=headers)
+        try:
+            with ZipFile(HERE / filename) as archive:
+                entry = archive.getinfo(f"hazway_assets/{lod}/{name}.glb")
+                if entry.file_size > 8 * 1024 * 1024:
+                    continue
+                data = archive.read(entry)
+            if len(data) >= 12 and data[:4] == b"glTF" and int.from_bytes(data[4:8], "little") == 2 and int.from_bytes(data[8:12], "little") == len(data):
+                return Response(data, media_type="model/gltf-binary", headers=headers)
+        except (OSError, KeyError, BadZipFile, RuntimeError):
+            continue
+    return JSONResponse({"error": "Asset not found"}, status_code=404)
 
 
 @app.get("/static/lwc.js")
@@ -1086,6 +1086,37 @@ def preview():
     return RedirectResponse("/")
 
 
+
+
+# Hazway V6: read-only city viewer, isolated from the trading dashboard.
+@app.get("/city-v6")
+def city_v6_redirect():
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse("/city-v6/index.html?live=1")
+
+@app.get("/city-v6/{filename}")
+def city_v6_asset(filename: str):
+    from zipfile import ZipFile, BadZipFile
+    from fastapi.responses import Response
+    allowed = {"index.html": "text/html", "viewer.js": "application/javascript",
+               "manifest.json": "application/json"}
+    allowed.update({name + ".glb": "model/gltf-binary" for name in
+                    ("city", "trading", "executive", "signals", "research", "risk", "operations", "treasury")})
+    if filename not in allowed:
+        raise HTTPException(404)
+    for package in ("Hazway_V6_Part_1.zip", "Hazway_V6_Part_2.zip"):
+        try:
+            with ZipFile(HERE / package) as archive:
+                info = archive.getinfo(filename)
+                if info.file_size > 10 * 1024 * 1024:
+                    continue
+                data = archive.read(info)
+            if filename.endswith(".glb") and (len(data) < 12 or data[:4] != b"glTF" or int.from_bytes(data[4:8], "little") != 2 or int.from_bytes(data[8:12], "little") != len(data)):
+                continue
+            return Response(data, media_type=allowed[filename], headers={"Cache-Control": "public, max-age=3600" if filename.endswith(".glb") else "no-store", "X-Content-Type-Options": "nosniff"})
+        except (OSError, KeyError, BadZipFile, RuntimeError):
+            continue
+    raise HTTPException(404)
 
 @app.get("/health")
 def health():
