@@ -265,8 +265,8 @@ let marketChart=null,chartFetchBusy=false,chartFetchedAt=0;
 function drawMarketChart(c,data,signals,market,replay){
  const x=c.getContext('2d'),w=c.width,h=c.height,scale=w/1536;x.setTransform(scale,0,0,scale,0,0);const W=1536,H=h/scale;
  x.fillStyle='#081321';x.fillRect(0,0,W,H);x.fillStyle='#10253a';x.fillRect(0,0,W,102);
- x.fillStyle='#e4f2ff';x.font='700 43px system-ui';x.fillText('XAUUSD · GOLD / USD',34,49);
- x.font='24px system-ui';x.fillStyle='#a7bfd5';const label=replay?'HISTORICAL REPLAY · 5m':(market?.open===false?'MARKET CLOSED · 5m':'5m · '+(data?.feed||'FEED UNAVAILABLE'));x.fillText(label,36,86,1050);
+ x.fillStyle='#e4f2ff';x.font='700 43px system-ui';const futures=!replay&&/Yahoo/i.test(data?.feed||'');x.fillText(futures?'GC=F · GOLD FUTURES (FALLBACK)':'XAUUSD · GOLD / USD',34,49,1130);
+ x.font='24px system-ui';x.fillStyle='#a7bfd5';const label=replay?'HISTORICAL REPLAY · 5m':(market?.open===false?'MARKET CLOSED · ':'')+'5m · '+(data?.feed||'FEED UNAVAILABLE');x.fillText(label,36,86,1050);
  const raw=(data?.candles||[]).filter(b=>[b.open,b.high,b.low,b.close,b.time].every(Number.isFinite)),bars=raw.slice(-65),latest=bars.at(-1);
  if(!latest){x.fillStyle='#b7cfe0';x.font='32px system-ui';x.fillText(replay?'Waiting for first completed replay candle':'Waiting for real market feed',45,H/2);return}
  x.font='700 45px system-ui';x.fillStyle=latest.close>=latest.open?'#61e8b1':'#ff8297';x.textAlign='right';x.fillText(latest.close.toFixed(2),W-32,55);x.font='21px system-ui';x.fillStyle='#a7bfd5';x.fillText(new Date(latest.time*1000).toLocaleString('en-GB',{timeZone:'Europe/London',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})+' UK',W-32,86);x.textAlign='left';
@@ -276,9 +276,9 @@ function drawMarketChart(c,data,signals,market,replay){
  x.lineWidth=1;x.font='22px system-ui';x.strokeStyle='#23374b';x.fillStyle='#a7bfd5';
  for(let i=0;i<=5;i++){const p=lo+(hi-lo)*i/5,Y=y(p);x.beginPath();x.moveTo(left,Y);x.lineTo(right,Y);x.stroke();x.fillText(p.toFixed(2),right+15,Y+7)}
  for(let i=0;i<bars.length;i++){const b=bars[i],X=left+(65-bars.length+i+.5)*step,col=b.close>=b.open?'#53e0ae':'#f36b86';x.strokeStyle=x.fillStyle=col;x.lineWidth=2;x.beginPath();x.moveTo(X,y(b.high));x.lineTo(X,y(b.low));x.stroke();x.fillRect(X-step*.30,Math.min(y(b.open),y(b.close)),step*.60,Math.max(2,Math.abs(y(b.open)-y(b.close))));if(i%15===0){x.fillStyle='#94a9be';x.font='20px system-ui';x.fillText(new Date(b.time*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit'}),X-20,bottom+33)}}
- const levels=active?[['ENTRY',active.entry,'#ffd16b'],['SL',active.sl,'#ff8297'],['TP1',active.tp1,'#61e8b1'],['TP2',active.tp2,'#61e8b1']]:[];
+ const levels=active&&!futures?[['ENTRY',active.entry,'#ffd16b'],['SL',active.sl,'#ff8297'],['TP1',active.tp1,'#61e8b1'],['TP2',active.tp2,'#61e8b1']]:[];
  for(const [name,p,col] of levels){if(!Number.isFinite(p)||p<lo||p>hi)continue;const Y=y(p);x.strokeStyle=col;x.setLineDash([10,8]);x.beginPath();x.moveTo(left,Y);x.lineTo(right,Y);x.stroke();x.setLineDash([]);x.font='700 21px system-ui';x.fillStyle=col;x.fillText(name+' '+p.toFixed(2),left+7,Y-7)}
- x.fillStyle='#a7bfd5';x.font='20px system-ui';x.fillText(active?'ACTIVE CALL · '+active.side+' · '+active.status+' · Entry '+active.entry+' / SL '+active.sl+' / TP1 '+active.tp1+' / TP2 '+active.tp2:'No recorded open call · Price chart only',left,H-13,W-60);
+ x.fillStyle='#a7bfd5';x.font='20px system-ui';x.fillText(active&&!futures?'ACTIVE CALL · '+active.side+' · '+active.status+' · Entry '+active.entry+' / SL '+active.sl+' / TP1 '+active.tp1+' / TP2 '+active.tp2:futures?'Futures proxy · XAUUSD trade levels not overlaid':'No recorded open call · Price chart only',left,H-13,W-60);
 }
 async function refreshMarketChart(){if(replayMode||chartFetchBusy||!inside||![0,1].includes(selected)||Date.now()-chartFetchedAt<25000)return;chartFetchBusy=true;try{const r=await fetch('/api/chart?tf=5',{cache:'no-store'});if(!r.ok)throw Error();const data=await r.json();if(replayMode)return;if(data.ok&&Array.isArray(data.candles)){marketChart=data;chartFetchedAt=Date.now()}else marketChart=null}catch{marketChart=null}finally{chartFetchBusy=false;if(!replayMode&&inside&&[0,1].includes(selected)){if(!busy&&!motionActive){updateDisplays();dirty=true}else pendingSnapshot=true}}}
 
