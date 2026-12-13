@@ -168,25 +168,30 @@ body.bull .biasB{border-color:var(--g);color:var(--g);box-shadow:0 0 12px rgba(3
 .vsw button.on{background:var(--gold);color:#000}
 .floor{display:none;position:absolute;inset:0;overflow:auto;padding:10px 12px 12px;z-index:3;background:var(--p)}
 .core.fl .floor{display:block}.core.fl #rx,.core.fl .ovl,.core.fl .ticket,.core.fl .rlg{visibility:hidden}
-.pod{margin-bottom:10px}.pod h5{margin:0 0 6px;font:800 8.5px var(--mono);letter-spacing:.2em;color:var(--d);display:flex;gap:8px;align-items:center}
-.pod h5:after{content:"";flex:1;height:1px;background:var(--l)}
-.desks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
-.dk{cursor:pointer;display:flex;flex-direction:column;align-items:center}
-.scr{width:100%;height:84px;border-radius:5px 5px 2px 2px;border:2px solid #1a2035;background:#02040a;padding:5px 7px;position:relative;overflow:hidden;
-  font:500 8.5px/1.35 var(--mono);color:#b9c3dc;box-shadow:inset 0 0 18px rgba(0,0,0,.8);transition:border-color .3s,box-shadow .3s}
-.scr:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(255,255,255,.025) 0 1px,transparent 1px 3px);pointer-events:none}
-.scr .tt{display:flex;justify-content:space-between;font:800 7px var(--mono);letter-spacing:.14em;color:var(--dd);margin-bottom:3px}
-.scr .tx{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.scr svg{position:absolute;left:6px;right:6px;bottom:5px;width:calc(100% - 12px);height:22px}
-.dk.working .scr{box-shadow:inset 0 0 18px rgba(0,0,0,.6),0 0 14px var(--glow)}.dk.working .scr .tx:after{content:"▌";animation:cur .8s steps(1) infinite;color:var(--glow)}
-@keyframes cur{50%{opacity:0}}
-.dk.paused .scr{filter:brightness(.55) saturate(.6)}.dk.failed .scr{border-color:#ff4d6d!important;background:#1a0408}
-.stand{width:16px;height:7px;background:#1a2035}.tbl2{width:112%;height:6px;border-radius:3px;background:linear-gradient(180deg,#2a2f45,#151a2a)}
-.who{display:flex;align-items:center;gap:6px;margin-top:5px;font:800 8px var(--ui);letter-spacing:.1em;max-width:100%}
-.who .av{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;background:#060810;border:1.5px solid;flex:none}
-.who .st{font:800 6.5px var(--mono);padding:1px 4px;border-radius:2px;color:#000}
-.who span.n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dk.working .who .av{animation:bob .9s ease-in-out infinite alternate}@keyframes bob{to{transform:translateY(-2px)}}
+/* FLOOR = a real trading desk: banks of terminal screens, amber on black, each one an agent's live feed */
+.core.fl{background:#000}.floor{background:#000!important;padding:8px 10px 12px}
+.led{display:grid;grid-template-columns:repeat(6,1fr);gap:1px;background:#1a1a1a;border:1px solid #2a2a2a;margin-bottom:10px}
+.led div{background:#030303;padding:5px 8px;font:700 7.5px var(--mono);letter-spacing:.14em;color:#8a6a2a}
+.led b{display:block;font:700 15px var(--mono);letter-spacing:.02em;color:#ffa028;margin-top:2px;white-space:nowrap}
+.led b.up{color:#2bd46a}.led b.dn{color:#ff3b3b}
+.pod{margin-bottom:12px}.pod h5{margin:0 0 4px;font:700 8px var(--mono);letter-spacing:.22em;color:#6b6b6b;display:flex;gap:8px;align-items:center}
+.pod h5:after{content:"";flex:1;height:1px;background:#222}
+.desks{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:4px;padding:6px;background:#0b0b0b;border:1px solid #1d1d1d;border-bottom:5px solid #1a1a1a;box-shadow:0 6px 0 #070707}
+.dk{cursor:pointer;background:#111;border:1px solid #262626;padding:2px;border-radius:2px}
+.dk:hover{border-color:#555}
+.tm{background:#000;height:112px;display:flex;flex-direction:column;font:500 9px/1.4 var(--mono);color:#ffa028;overflow:hidden}
+.tm .fb{display:flex;align-items:center;gap:6px;background:#1f1f1f;padding:2px 5px;font:700 8px var(--mono);letter-spacing:.06em}
+.tm .fb .cd{background:#ffa028;color:#000;padding:0 4px}.tm .fb .nm{color:#fff;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tm .fb .ts{color:#777}.tm .fb .s{width:6px;height:6px;border-radius:50%}
+.tm .now{padding:3px 5px 1px;color:#f2f2f2;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.tm .hist{padding:0 5px;color:#a86a12;font-size:8px;line-height:1.35;overflow:hidden;flex:1}
+.tm .hist i{color:#5c5c5c;font-style:normal;margin-right:5px}
+.tm svg{height:16px;width:100%;display:block;margin-top:auto}
+.dk.working .tm .fb .cd{animation:blink 1s steps(1) infinite}@keyframes blink{50%{background:#fff}}
+.dk.working .tm .now:after{content:"_";animation:cur .8s steps(1) infinite}@keyframes cur{50%{opacity:0}}
+.dk.paused .tm{opacity:.5}.dk.failed{border-color:#ff3b3b}.dk.failed .tm .fb{background:#5a0a0a}
+.dk.vote{border-color:#ffa028;box-shadow:0 0 0 1px #ffa028}
+body.mobile .desks{grid-template-columns:1fr 1fr}body.mobile .led{grid-template-columns:repeat(3,1fr)}body.mobile .tm{height:104px}
 body.mobile .core.fl{aspect-ratio:auto;height:auto;max-height:none}body.mobile .core.fl .floor{position:relative;inset:auto}body.mobile .core.fl #rx{display:none}
 body.mobile .desks{grid-template-columns:1fr 1fr}
 .slimhide{display:none!important}
@@ -408,7 +413,7 @@ function chatText(e){let n=e.note||"";const v=n.match(/^(BUY|SELL) @ ([\d.]+): (
 /* ══════ THE FLOOR: every agent at a desk, its screen showing its real latest output ══════ */
 let VIEW="floor";try{VIEW=localStorage.getItem("hazView")||"floor"}catch(e){}
 function setView(v){VIEW=v;document.querySelector(".core").classList.toggle("fl",v==="floor");vsw.querySelectorAll("button").forEach(b=>b.classList.toggle("on",b.dataset.v===v));
-  vHint.textContent=v==="floor"?"EACH AGENT AT ITS DESK · ITS SCREEN SHOWS WHAT IT'S DOING NOW · TAP A SCREEN":"EVERY AGENT, LIVE · INNER RING IS HOW A CALL IS MADE · TAP ANY AGENT";
+  vHint.textContent=v==="floor"?"EVERY SCREEN IS ONE AGENT'S LIVE FEED · NEWEST LINE IN WHITE · TAP A SCREEN":"EVERY AGENT, LIVE · INNER RING IS HOW A CALL IS MADE · TAP ANY AGENT";
   try{localStorage.setItem("hazView",v)}catch(e){};if(v==="floor")renderFloor();else setTimeout(rsz,50)}
 vsw.onclick=e=>{const b=e.target.closest("button");if(b)setView(b.dataset.v)};
 const PODS=[["THE CALL · HOW A TRADE IS MADE",["listener","analyst","risk","regime","head","notifier","manager"]],
@@ -422,11 +427,22 @@ function screenExtra(k,s){const it=s.intel||{},px=(series[5]||[]).slice(-60).map
     return `<svg viewBox="0 0 100 22" preserveAspectRatio="none">${r.map((v,i)=>`<rect x="${i*8.3}" y="${v>=0?11-v/m*10:11}" width="6.5" height="${Math.abs(v)/m*10||.5}" fill="${v>=0?"#22e39b":"#ff4d6d"}"/>`).join("")}</svg>`}
   if(k==="archive"){const t=((s.paper||{}).trades||[]).map(x=>x.balance);return sparkSvg([10000,...t],"#22e39b")}
   return ""}
-function renderFloor(){if(VIEW!=="floor"||!S.agents)return;const m=S.market||{open:true};
-  floor.innerHTML=PODS.map(([t,ks])=>`<div class="pod"><h5>${t}</h5><div class="desks">${ks.filter(k=>S.agents[k]&&A[k]).map(k=>{const a=S.agents[k],st=stOf(a,m),[lab,col]=STAT[st]||STAT.idle,c=A[k][1];
-    const cls=st==="running"?"working":st==="paused"||st==="off"?"paused":st==="failed"?"failed":"";
-    return `<div class="dk ${cls}" data-k="${k}" style="--glow:${c}"><div class="scr" style="border-color:${c}55"><div class="tt"><span style="color:${c}">${A[k][0]}</span><span>${a.last?ago(a.last):""}</span></div><div class="tx">${esc(a.note||"—")}</div>${screenExtra(k,S)}</div>
-      <div class="stand"></div><div class="tbl2"></div><div class="who"><div class="av" style="border-color:${c}">${IC[k]||"•"}</div><span class="n" style="color:${c}">${A[k][0]}</span><span class="st" style="background:${col}">${lab}</span></div></div>`}).join("")}</div></div>`).join("")}
+const CODE={listener:"SCAN",analyst:"SCOR",risk:"RISK",regime:"RGME",head:"HEAD",notifier:"TGRM",manager:"TMGR",structure:"STRC",liquidity:"LIQD",smc:"SMC",atlas:"LVLS",news:"NEWS",
+  macro:"INVW",etf:"ETF",tide:"FUND",crowd:"CRWD",copy:"COPY",researcher:"BTST",optimizer:"OPTM",vault:"VALD",archive:"TRKR",coach:"WKLY",health:"HLTH",doctor:"DOC"};
+function hmT(t){return t?new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"}):""}
+function renderFloor(){if(VIEW!=="floor"||!S.agents)return;const m=S.market||{open:true},b=(S.bias||{}).bias||"NEUTRAL",rec=S.record||{},pap=S.paper||{};
+  const px=(series[5]||[]).slice(-1)[0],c0=(series[5]||[]).find(x=>x.time*1000>=new Date().setUTCHours(0,0,0,0)),chg=px&&c0?px.close-c0.open:0;
+  const cvote=(S.councils||[])[0],live=cvote&&Date.now()-new Date(cvote.t)<120000,voters=new Set(live?(cvote.votes||[]).map(v=>v.agent):[]);
+  const led=`<div class="led"><div>XAUUSD SPOT<b class="${chg>=0?"up":"dn"}">${px?px.close.toFixed(2):"—"} ${px&&c0?(chg>=0?"+":"")+chg.toFixed(2):""}</b></div>
+    <div>BIAS<b class="${b==="BULLISH"?"up":b==="BEARISH"?"dn":""}">${b}</b></div><div>MARKET<b class="${m.open?"up":""}">${m.open?"OPEN":"CLOSED"}</b></div>
+    <div>CALLS<b>${(S.stats||{}).total??0}</b></div><div>WIN RATE<b>${rec.win_rate!=null?Math.round(rec.win_rate*100)+"%":"—"}</b></div>
+    <div>PAPER<b class="${(pap.pnl||0)>=0?"up":"dn"}">£${Math.round(pap.balance??10000).toLocaleString("en-GB")}</b></div></div>`;
+  floor.innerHTML=led+PODS.map(([t,ks],i)=>`<div class="pod"><h5>DESK ${i+1} · ${t}</h5><div class="desks">${ks.filter(k=>S.agents[k]&&A[k]).map(k=>{const a=S.agents[k],st=stOf(a,m),[lab,col]=STAT[st]||STAT.idle;
+    const cls=(st==="running"?"working":st==="paused"||st==="off"?"paused":st==="failed"?"failed":"")+(voters.has(k)?" vote":"");
+    const hist=((S.agent_log||{})[k]||[]).slice(1,5).map(l=>`<div><i>${hmT(l.t)}</i>${esc(l.note)}</div>`).join("");
+    const vt=voters.has(k)?(()=>{const v=cvote.votes.find(x=>x.agent===k);return ` · VOTE ${v.dir===cvote.side?"FOR":v.dir==="NEUTRAL"?"—":"AGAINST"} ${v.conf??""}%`})():"";
+    return `<div class="dk ${cls}" data-k="${k}"><div class="tm"><div class="fb"><span class="cd">${CODE[k]||k.slice(0,4).toUpperCase()}</span><span class="nm">${A[k][0]}${vt}</span><span class="ts">${hmT(a.last)}</span><span class="s" style="background:${col}" title="${lab}"></span></div>
+      <div class="now">${esc(a.note||"—")}</div><div class="hist">${hist}</div>${screenExtra(k,S).replace(/#f6c343/g,"#ffa028")}</div></div>`}).join("")}</div></div>`).join("")}
 floor.addEventListener("click",e=>{const t=e.target.closest(".dk");if(t){openK=t.dataset.k;drawnK=null;drawer.classList.add("on");renderDrawer()}});
 setInterval(renderFloor,2000);
 setTimeout(()=>setView(VIEW),300);
