@@ -1217,6 +1217,12 @@ def city_v8_command():
     return FileResponse(HERE / "city_v8_command.js", media_type="text/javascript",
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
+@app.get("/city-v8/interiors.js")
+def city_v8_interiors():
+    from fastapi.responses import FileResponse
+    return FileResponse(HERE / "city_v8_interiors.js", media_type="text/javascript",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
 @app.get("/health")
 def health():
     return JSONResponse({"ok": True})
