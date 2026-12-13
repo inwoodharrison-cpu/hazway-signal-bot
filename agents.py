@@ -222,22 +222,29 @@ def ledger_drop(S):
     return dropped
 
 # ── ALPHA: nightly strategy tournament ─────────────────────
-def sim(c, sigs):
+BE50 = (5.0, 0.10)   # exit rule under test: at +50 pips take 10% off and move the stop to entry
+
+def sim(c, sigs, be50=False):
+    """Trade Manager rules: TP1 -> half off, stop to entry -> TP2 / stop. be50=True adds the +50-pip rule
+    (10% off and stop to entry the first time price is 50 pips in profit). Spread 2.5 pips per trade."""
     idx = {x["time"]: i for i, x in enumerate(c)}; Rs = []
     for s in sigs:
         if s["time"] not in idx: continue
         i0 = idx[s["time"]]; buy = s["side"] == "BUY"; e, sl = s["entry"], s["sl"]; risk = abs(e - sl)
-        stop, half, pnl, done = sl, False, 0.0, False
+        stop, half, pnl, done, size, be = sl, False, 0.0, False, 1.0, False
+        trig = e + BE50[0] if buy else e - BE50[0]
         for x in c[i0 + 1:i0 + 289]:
             if (x["low"] <= stop) if buy else (x["high"] >= stop):
-                pnl += (0.5 if half else 1) * ((stop - e) if buy else (e - stop)); done = True; break
+                pnl += size * ((stop - e) if buy else (e - stop)); done = True; break
+            if be50 and not be and ((x["high"] >= trig) if buy else (x["low"] <= trig)):
+                be = True; pnl += BE50[1] * BE50[0]; size -= BE50[1]; stop = e
             if not half and ((x["high"] >= s["tp1"]) if buy else (x["low"] <= s["tp1"])):
-                pnl += 0.5 * abs(s["tp1"] - e); half = True; stop = e
+                pnl += 0.5 * size * abs(s["tp1"] - e); size *= 0.5; half = True; stop = e
             if half and ((x["high"] >= s["tp2"]) if buy else (x["low"] <= s["tp2"])):
-                pnl += 0.5 * abs(s["tp2"] - e); done = True; break
+                pnl += size * abs(s["tp2"] - e); done = True; break
         if not done:
             last = c[min(i0 + 288, len(c) - 1)]["close"]
-            pnl += (0.5 if half else 1) * ((last - e) if buy else (e - last))
+            pnl += size * ((last - e) if buy else (e - last))
         Rs.append(((pnl - 0.25) / risk, s["time"]))
     return Rs
 
@@ -266,12 +273,20 @@ def test_variant(name, c, cut, c1=None, cut1=None):
         if st_["trades"] >= 8 and st_["total_R"] > runs[best][1]["total_R"] and (st_["qualified"] or not runs[best][1]["qualified"]):
             best = mode
     rs, out = runs[best]
+    # Researcher also tries the "+50 pips: 10% off, stop to entry" exit on the same signals (reported, not yet used live)
+    try:
+        rb = sim(base, SG.signals(name, c, best, c1), be50=True) if base else []
+        sb = _stats(rb, k)
+        be50 = {"total_R": sb["total_R"], "win_rate": sb["win_rate"], "qualified": sb["qualified"],
+                "last20_avg_R": sb["last20_avg_R"], "better": sb["total_R"] > out["total_R"]}
+    except Exception:
+        be50 = None
     import smc as SM
     mc = SM.monte_carlo([r for r, _ in rs]) or {}
     return {"strategy": name, **out, "rs": [round(r, 2) for r, _ in rs][-300:], "mc_dd95_R": mc.get("dd95_R"), "mc_streak95": mc.get("streak95"), "entry": best, "entry_label": SG.ENTRY_LABEL[best],
             "market_R": runs["market"][1]["total_R"],
             "fib_R": {SG.ENTRY_LABEL[m].replace(" entry", ""): runs[m][1]["total_R"] for m in SG.ENTRIES if m != "market"},
-            "tested": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "sessions": _by_session(rs)}
+            "tested": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "sessions": _by_session(rs), "be50": be50}
 
 def _by_session(rs):
     import strategies as SG
@@ -328,7 +343,7 @@ async def alpha_loop(S):
                     c1 = await asyncio.to_thread(feeds.spot_candles, 1, 21) or await asyncio.to_thread(yf_1m_month); cut1 = c1[int(len(c1) * 2 / 3)]["time"]
                 except Exception:
                     c1, cut1 = None, None
-            done_ = {r["strategy"] for r in ((get_settings(S).get("leaderboard") or {}).get("rows") or [])}
+            done_ = {r["strategy"] for r in ((get_settings(S).get("leaderboard") or {}).get("rows") or []) if "be50" in r}   # untested, or not yet tried with the +50-pip exit, go first
             fresh_ = [n for n in names if n not in done_]          # never-tested strategies jump the queue
             if fresh_: name = fresh_[0]
             else: name = names[i % len(names)]; i += 1
