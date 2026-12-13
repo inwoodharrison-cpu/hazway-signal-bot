@@ -144,5 +144,9 @@ export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label}){
  changed=true;animationErrors.delete(r.key)}catch(e){if(!animationErrors.has(r.key))console.error('Agent animation failed: '+r.key,e);animationErrors.set(r.key,String(e?.message||e))}}
  if(t-lastReport>500){lastReport=t;const expectedCount=stations.filter(s=>s.i===room).length;const errors=stations.filter(s=>s.i===room&&animationErrors.has(s.key)).map(s=>s.key+': '+animationErrors.get(s.key));say(loaded+'/'+expectedCount+' loaded · '+seated+' seated · '+moving+' walking · '+working+' animated work poses · '+(deskTest?'DESK TEST (visual only)':preview&&room===1?'WALK TEST (visual only)':snapshot?.market?.open===true?'MARKET OPEN · live behavior':snapshot?.market?.open===false?'MARKET CLOSED · off-session':'Awaiting market feed')+(errors.length?' · ANIMATION ERROR: '+errors[0]:''))}
  return changed}
- return {tick,prepareRoom};
+ const pickBox=new T.Box3(),pickLocalRay=new T.Ray(),pickInverse=new T.Matrix4(),pickHit=new T.Vector3(),pickWorld=new T.Vector3();
+ function pick(ray,room){let best=null;for(const r of active.values()){if(r.i!==room)continue;r.slot.updateWorldMatrix(true,false);pickInverse.copy(r.slot.matrixWorld).invert();pickLocalRay.copy(ray).applyMatrix4(pickInverse);
+ pickBox.min.set(-.43,0,-.42);pickBox.max.set(.43,1.94-.43*r.sit,.47+.30*r.sit);if(!pickLocalRay.intersectBox(pickBox,pickHit))continue;pickWorld.copy(pickHit).applyMatrix4(r.slot.matrixWorld);const distance=ray.origin.distanceTo(pickWorld);if(!best||distance<best.distance)best={key:r.key,distance}}return best}
+ function anchors(room){return [...active.values()].filter(r=>r.i===room).map(r=>({key:r.key,slot:r.slot,height:2.16-.43*r.sit}))}
+ return {tick,prepareRoom,pick,anchors};
 }
