@@ -31,7 +31,7 @@ export function tradingPatrol(seconds,phase,side){
 // Hazway V9: local character pack loader, real agent identity and event-driven animation.
 export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label}){
  const models={head:'head',coach:'council-strategist',listener:'scanner',structure:'breakout',liquidity:'volatility',smc:'setup',atlas:'session',manager:'trade-manager',analyst:'quant',copy:'copy',crowd:'crowd',tide:'tide',researcher:'mean-reversion',optimizer:'momentum',vault:'vault',risk:'risk-guard',regime:'regime',health:'compliance',doctor:'reversal',notifier:'listener',archive:'execution',news:'herald',macro:'macro',etf:'etf-flow'};
- const expected=new Set(Object.values(models));let data=null,loader=null,generation=0,loading=false,lastRoom=-2,lastTick=0;const active=new Map(),jobs=new Map(),failures=new Set();let startup,visibleSeconds=0,preview=false;const roomPhases=new Map();
+ const expected=new Set(Object.values(models));let data=null,loader=null,generation=0,loading=false,lastRoom=-2,lastTick=0;const active=new Map(),jobs=new Map(),failures=new Set();let startup,visibleSeconds=0,preview=false,deskTest=false,lastReport=0;const animationErrors=new Map();const roomPhases=new Map();
  // Never display legacy robots in V9, even before assets are available.
  for(const s of stations)s.fallback.visible=false;
  const input=document.createElement('input');input.type='file';input.accept='.zip,application/zip';input.hidden=true;document.body.append(input);
@@ -39,7 +39,11 @@ export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label}){
  const info=document.createElement('div');info.style.cssText='position:fixed;left:20px;top:163px;max-width:min(360px,90vw);padding:7px 9px;background:#0a192de8;color:#c0daeb;font:11px system-ui;z-index:22;border-radius:5px';info.textContent='Import the fixed 24-agent ZIP';document.body.append(info);
  button.onclick=()=>input.click();
  const say=t=>{info.textContent=t};
- const previewButton=document.createElement('button');previewButton.textContent='Motion test';previewButton.style.cssText='position:fixed;left:20px;top:206px;z-index:23';previewButton.hidden=true;document.body.append(previewButton);previewButton.onclick=()=>{preview=!preview;previewButton.textContent=preview?'Motion test: ON':'Motion test';if(preview)visibleSeconds=3.7;onDirty()};
+ const previewButton=document.createElement('button');previewButton.textContent='Motion test';previewButton.style.cssText='position:fixed;left:20px;top:206px;z-index:23';previewButton.hidden=true;document.body.append(previewButton);previewButton.onclick=()=>{preview=!preview;deskTest=false;deskButton.textContent='Test desk work';previewButton.textContent=preview?'Motion test: ON':'Motion test';if(preview)visibleSeconds=3.7;liveButton.hidden=!preview;onDirty()};
+ const deskButton=document.createElement('button');deskButton.textContent='Test desk work';deskButton.style.cssText='position:fixed;left:20px;top:244px;z-index:23';deskButton.hidden=true;document.body.append(deskButton);
+ const liveButton=document.createElement('button');liveButton.textContent='Return to live behavior';liveButton.style.cssText='position:fixed;left:20px;top:282px;z-index:23';liveButton.hidden=true;document.body.append(liveButton);
+ deskButton.onclick=()=>{deskTest=true;preview=false;previewButton.textContent='Motion test';deskButton.textContent='Desk test: ON';liveButton.hidden=false;onDirty()};
+ liveButton.onclick=()=>{deskTest=preview=false;deskButton.textContent='Test desk work';previewButton.textContent='Motion test';liveButton.hidden=true;onDirty()};
  function db(){return new Promise((resolve,reject)=>{const r=indexedDB.open('hazway-v9-characters',1);r.onupgradeneeded=()=>r.result.createObjectStore('packs');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
  async function cache(mode,value){const d=await db();try{return await new Promise((resolve,reject)=>{const tr=d.transaction('packs',mode),store=tr.objectStore('packs'),r=mode==='readwrite'?store.put(value,'v9'):store.get('v9');tr.oncomplete=()=>resolve(r.result);tr.onerror=()=>reject(tr.error);tr.onabort=()=>reject(tr.error)})}finally{d.close()}}
  async function parsePack(bytes){if(bytes.byteLength>15*1024*1024)throw Error('ZIP exceeds 15 MB');const {unzipSync}=await import('https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js');const entries=unzipSync(new Uint8Array(bytes),{filter:f=>/^agents\/[a-z-]+\.glb$/.test(f.name)&&expected.has(f.name.slice(7,-4))&&f.originalSize<=2*1024*1024});const out=new Map();for(const n of expected){const b=entries['agents/'+n+'.glb'];if(!b||b.length<20)throw Error('Missing model '+n);const v=new DataView(b.buffer,b.byteOffset,b.byteLength);if(v.getUint32(0,true)!==0x46546c67||v.getUint32(4,true)!==2||v.getUint32(8,true)!==b.length)throw Error('Invalid GLB '+n);out.set(n,b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength))}return out}
@@ -98,8 +102,8 @@ export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label}){
    // Solve a two-link arm reach toward the keyboard, clamped to that agent's actual limb lengths.
    upper.updateWorldMatrix(true,true);const a=r.slot.worldToLocal(upper.getWorldPosition(new T.Vector3())),e=r.slot.worldToLocal(elbow.getWorldPosition(new T.Vector3())),h=r.slot.worldToLocal(hand.getWorldPosition(new T.Vector3()));
    const l1=a.distanceTo(e),l2=e.distanceTo(h),sign=side==='l'?1:-1;
-   const tap=work?Math.sin(p*11+(side==='l'?0:1.8))*.018:0;
-   const goal=new T.Vector3(sign*.19, (r.i===0?1.10:1.075)-r.slot.position.y+tap, r.i===0?.66:.70);
+   const tap=work?Math.sin(p*9+(side==='l'?0:1.8))*.035:0;
+   const reach=work?.055*Math.sin(p*2.7+(side==='l'?0:2)):0;const goal=new T.Vector3(sign*.19+reach,(r.i===0?1.10:1.075)-r.slot.position.y+tap,(r.i===0?.66:.70)+(work?.045*Math.sin(p*4.2):0));
    if(gesture&&side==='r'){goal.y+=.22;goal.z-=.08}
    const ray=goal.clone().sub(a);if(l1<.005||l2<.005||ray.lengthSq()<1e-8)continue;
    const len=Math.max(Math.abs(l1-l2)+.001,Math.min(l1+l2-.002,ray.length()));ray.normalize();
@@ -107,17 +111,17 @@ export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label}){
    const proj=(l1*l1-l2*l2+len*len)/(2*len),bend=Math.sqrt(Math.max(0,l1*l1-proj*proj)),mid=a.clone().addScaledVector(ray,proj).addScaledVector(pole,bend),end=a.clone().addScaledVector(ray,len);
    aim(r,'upperarm'+side,'forearm'+side,mid.clone().sub(a),w);aim(r,'forearm'+side,'hand'+side,end.sub(mid),w);
   }
-  rotate(r,'head','y',Math.sin(p*.95)*.13*w);rotate(r,'head','x',(work?.12+.045*Math.sin(p*1.8):.035)*w);if(r.nameplate)r.nameplate.position.y=2.08-.43*w;
+  rotate(r,'head','y',Math.sin(p*1.1)*(work?.28:.12)*w);rotate(r,'head','x',(work?.14+.09*Math.sin(p*1.8):.035+.025*Math.sin(p))*w);if(r.nameplate)r.nameplate.position.y=2.08-.43*w;
  }
- function tick(t){const room=getRoom();previewButton.hidden=room!==1||!data;if(!data)return false;
+ function tick(t){const room=getRoom();previewButton.hidden=room!==1||!data;deskButton.hidden=room<0||!data;liveButton.hidden=room<0||!data||(!deskTest&&!preview);if(!data)return false;
  if(room!==lastRoom){if(lastRoom>=0)roomPhases.set(lastRoom,visibleSeconds);visibleSeconds=roomPhases.get(room)||0;lastRoom=room;lastTick=t;if(room>=0)prepareRoom(room).catch(e=>say(e.message))}
  if(room<0||t-lastTick<30){if(room<0)lastTick=t;return false}
  const dt=Math.max(0,Math.min(.15,(t-lastTick)/1000));lastTick=t;visibleSeconds+=dt;
- const snapshot=getLive();let changed=false,moving=0,loaded=0;
- for(const r of active.values()){if(r.i!==room)continue;loaded++;const a=snapshot?.agents?.[r.key],latest=(snapshot?.chat||[]).find(e=>e.agent===r.key)||(snapshot?.events||[]).find(e=>e.agent===r.key);
+ const snapshot=getLive();let changed=false,moving=0,loaded=0,seated=0,working=0;
+ for(const r of active.values()){if(r.i!==room)continue;loaded++;try{const a=snapshot?.agents?.[r.key],latest=(snapshot?.chat||[]).find(e=>e.agent===r.key)||(snapshot?.events||[]).find(e=>e.agent===r.key);
  const eventId=latest?[latest.t,latest.note].join('|'):null;
  if(eventId&&eventId!==r.lastEvent){if(r.lastEvent!==null){r.gestureUntil=t+3500;r.activity=t+12000;newAction(r,'Decision_Gesture')}r.lastEvent=eventId}
- const behavior=agentBehavior(snapshot,r.key,preview&&room===1),gesture=behavior.work&&t<r.gestureUntil,work=behavior.work;
+ const behavior=deskTest?{desk:true,work:true,mode:'VISUAL DESK TEST'}:agentBehavior(snapshot,r.key,preview&&room===1),gesture=behavior.work&&(deskTest?Math.sin(r.clock*.72+r.phase)>.91:t<r.gestureUntil),work=behavior.work;if(work)working++;
  let walk=0;const chairZ=r.i===0?0:.90,chairYaw=Math.PI,desk=behavior.desk||room!==1;
  if(desk){
  const side=r.x<0?1:-1,lane=side*2.10,atChair=Math.hypot(r.slot.position.x,r.slot.position.z-chairZ)<=.035;
@@ -136,9 +140,9 @@ export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label}){
  // Always start with the exported rest transforms, preventing drift even where clips omit joints.
  for(const b of r.bones.values()){b.b.quaternion.copy(b.rest);b.b.position.copy(b.position);b.b.scale.copy(b.scale)}
  r.root.position.y=r.baseY;
- if(r.sit>.015){seatedPose(r,dt,work,gesture)}else if(r.walkBlend>.05){gait(r,dt,r.walkBlend)}else{if(!gesture)newAction(r,work?'Observe':'Idle');r.mixer.update(dt);animateBody(r,dt,gesture?'gesture':work?'work':'idle')}if(r.nameplate&&r.sit<=.015)r.nameplate.position.y=2.08;
- changed=true}
- if(Math.floor(visibleSeconds*2)!==Math.floor((visibleSeconds-dt)*2))say(loaded+' agents · '+moving+' walking · '+(preview&&room===1?'Motion test (visual only)':snapshot?.market?.open===true?'MARKET OPEN · desk operations':snapshot?.market?.open===false?'MARKET CLOSED · off-session':'Awaiting market feed'));
+ if(r.sit>.015){seated++;seatedPose(r,dt,work,gesture)}else if(r.walkBlend>.05){gait(r,dt,r.walkBlend)}else{if(!gesture)newAction(r,work?'Observe':'Idle');r.mixer.update(dt);animateBody(r,dt,gesture?'gesture':work?'work':'idle')}if(r.nameplate&&r.sit<=.015)r.nameplate.position.y=2.08;
+ changed=true;animationErrors.delete(r.key)}catch(e){if(!animationErrors.has(r.key))console.error('Agent animation failed: '+r.key,e);animationErrors.set(r.key,String(e?.message||e))}}
+ if(t-lastReport>500){lastReport=t;const expectedCount=stations.filter(s=>s.i===room).length;const errors=stations.filter(s=>s.i===room&&animationErrors.has(s.key)).map(s=>s.key+': '+animationErrors.get(s.key));say(loaded+'/'+expectedCount+' loaded · '+seated+' seated · '+moving+' walking · '+working+' animated work poses · '+(deskTest?'DESK TEST (visual only)':preview&&room===1?'WALK TEST (visual only)':snapshot?.market?.open===true?'MARKET OPEN · live behavior':snapshot?.market?.open===false?'MARKET CLOSED · off-session':'Awaiting market feed')+(errors.length?' · ANIMATION ERROR: '+errors[0]:''))}
  return changed}
  return {tick,prepareRoom};
 }
