@@ -1113,46 +1113,16 @@ def city_v6_asset(filename: str):
                 data = archive.read(info)
             if filename.endswith(".glb") and (len(data) < 12 or data[:4] != b"glTF" or int.from_bytes(data[4:8], "little") != 2 or int.from_bytes(data[8:12], "little") != len(data)):
                 continue
+            if filename == "index.html":
+                page = data.decode("utf-8")
+                nav = """<nav aria-label="Hazway navigation" style="position:fixed;bottom:16px;left:16px;z-index:10000;display:flex;gap:6px;flex-wrap:wrap;font:600 13px system-ui;background:#101820ed;padding:8px;border:1px solid #61758a;border-radius:12px"><a style="color:white;padding:8px;text-decoration:none" href="/">Trading dashboard</a><a style="color:white;padding:8px;text-decoration:none" href="/os">Hazway OS</a><a style="color:white;padding:8px;text-decoration:none" href="/city-v6">City V6</a></nav>"""
+                page = page.replace("</body>", nav + "</body>") if "</body>" in page else page + nav
+                data = page.encode("utf-8")
             if filename == "viewer.js":
                 source = data.decode("utf-8")
-                source = "import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';\n" + source
-                source = source.replace("antialias:true", "antialias:false").replace("Math.min(devicePixelRatio,1.5)", "Math.min(devicePixelRatio,1)")
-                source = source.replace("renderer.toneMapping=THREE.ACESFilmicToneMapping;", "renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15;")
-                source = source.replace("0x9bb9ce", "0xaebfd0").replace("0xe8f6ff,0x66594b,2", "0xf1f6ff,0xb2a293,2").replace("0xfff1d5,3", "0xfff3dc,2.1")
-                source = source.replace("const loader=new GLTFLoader();", """const loader=new GLTFLoader();
-function batchStatic(root){
-  root.updateMatrixWorld(true);
-  const groups=new Map(), output=new THREE.Group();
-  root.traverse(o=>{
-    if(!o.isMesh || o.isSkinnedMesh || Array.isArray(o.material) || o.material.transparent || o.geometry.morphAttributes.position?.length)return;
-    const g=o.geometry.clone();
-    g.applyMatrix4(o.matrixWorld);
-    const key=o.material.uuid+'|'+Object.keys(g.attributes).sort().map(k=>k+':'+g.attributes[k].itemSize+':'+g.attributes[k].normalized+':'+g.attributes[k].array.constructor.name).join(',')+'|'+Boolean(g.index);
-    if(!groups.has(key))groups.set(key,[]);
-    groups.get(key).push({o,g});
-  });
-  for(const items of groups.values()){
-    if(items.length<2){items[0].g.dispose();continue}
-    const merged=mergeGeometries(items.map(x=>x.g),false);
-    for(const x of items)x.g.dispose();
-    if(!merged)continue;
-    merged.computeBoundingSphere();
-    const mesh=new THREE.Mesh(merged,items[0].o.material);
-    output.add(mesh);
-    for(const x of items)x.o.visible=false;
-  }
-  const result=new THREE.Group();result.add(root,output);return result;
-}
-""")
-                source = source.replace(".then(g=>g.scene)", ".then(g=>batchStatic(g.scene))")
-                source = source.replace("controls.enableDamping=true;controls.maxDistance=500;", "controls.enableDamping=true;controls.dampingFactor=0.12;controls.maxDistance=500;controls.minDistance=2;")
-                source = source.replace("controls.target.fromArray(c.target);controls.update()", "controls.target.fromArray(key==='city'?[0,5,0]:c.target);controls.maxDistance=key==='city'?500:35;controls.minDistance=key==='city'?20:0.5;controls.update()")
-                source = source.replace("let current='',model,sequence=0,state=null,transition=null;", "let current='',model,sequence=0,state=null,transition=null,dirty=true,lastDraw=0,slowFrames=0,fastFrames=0;controls.addEventListener('change',()=>{dirty=true});")
-                source = source.replace("current=key;pose(key);", "current=key;dirty=true;sun.intensity=key==='city'?2.1:1.1;scene.environmentIntensity=key==='city'?0.8:1.15;pose(key);")
+                # Retain the original exported lighting, materials and antialiasing.
+                # Avoid speculative geometry merging and avoid a fixed frame-rate cap.
                 source = source.replace("if(key==='city'){const warm=()=>load('trading').catch(()=>{});if('requestIdleCallback' in window)requestIdleCallback(warm,{timeout:5000});else setTimeout(warm,1500)}", "")
-                source = source.replace("renderer.setSize(innerWidth,innerHeight)});renderer.setAnimationLoop(()=>{", "renderer.setSize(innerWidth,innerHeight);dirty=true});renderer.setAnimationLoop(()=>{if(document.hidden)return;const now=performance.now();")
-                source = source.replace("controls.update();if(current==='city')", "controls.update();if(!dirty&&!transition){lastDraw=0;return}dirty=false;if(lastDraw){const dt=now-lastDraw;if(dt>24){slowFrames++;fastFrames=0}else{fastFrames++;slowFrames=0}if(slowFrames>=12&&renderer.getPixelRatio()>.65){renderer.setPixelRatio(Math.max(.65,renderer.getPixelRatio()-.15));slowFrames=0;dirty=true}else if(fastFrames>=120&&renderer.getPixelRatio()<Math.min(devicePixelRatio,1)){renderer.setPixelRatio(Math.min(devicePixelRatio,1,renderer.getPixelRatio()+.1));fastFrames=0;dirty=true}}lastDraw=now;if(current==='city')")
-                source = source.replace("const v=new THREE.Vector3(...pos).project(camera);", "const v=new THREE.Vector3(...pos).project(camera);")
                 data = source.encode("utf-8")
             return Response(data, media_type=allowed[filename], headers={"Cache-Control": "public, max-age=3600" if filename.endswith(".glb") else "no-store", "X-Content-Type-Options": "nosniff"})
         except (OSError, KeyError, BadZipFile, RuntimeError):
