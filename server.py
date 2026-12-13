@@ -1195,6 +1195,14 @@ requestAnimationFrame(hzMeasure);
             continue
     raise HTTPException(404)
 
+# Isolated V7 preview. Existing city routes and trading endpoints are unchanged.
+@app.get("/city-v7")
+@app.get("/city-v7/")
+def city_v7_preview():
+    from fastapi.responses import FileResponse
+    return FileResponse(HERE / "city_v7.html", media_type="text/html",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
 @app.get("/health")
 def health():
     return JSONResponse({"ok": True})
