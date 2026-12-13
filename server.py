@@ -1204,6 +1204,8 @@ def city_v7_preview():
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 # Isolated V8 preview; it consumes the existing read-only state endpoint.
+@app.get("/city-v9")
+@app.get("/city-v9/")
 @app.get("/city-v8")
 @app.get("/city-v8/")
 def city_v8_preview():
@@ -1228,6 +1230,19 @@ def city_v8_replay():
     from fastapi.responses import FileResponse
     return FileResponse(HERE / "city_v8_replay.js", media_type="text/javascript",
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+@app.get("/city-v9/agents.js")
+def city_v9_agents():
+    return FileResponse(HERE / "city_v9_agents.js", media_type="text/javascript",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+@app.get("/city-v9/agents.zip")
+def city_v9_agent_pack():
+    path = HERE / "Hazway_Agents_V9_GLB_FIXED.zip"
+    if not path.is_file():
+        raise HTTPException(404, "Character pack not hosted; use the local importer")
+    return FileResponse(path, media_type="application/zip",
+                        headers={"Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff"})
 
 @app.get("/health")
 def health():
