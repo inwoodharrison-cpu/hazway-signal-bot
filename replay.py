@@ -44,7 +44,7 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
     names = sorted({n for lst in by_session.values() for n in lst if n in SG.ALL and SG.ALL[n][2] != 1})
     if not names:   # nothing armed yet: use a sensible default line-up
         names = [n for n in SG.LINEUP if n.startswith("Hazway SDP 15m") or n.startswith("Donchian breakout 15m")][:3]
-    events, calls, rejected = [], [], []
+    events, calls, rejected, councils = [], [], [], []
     # all signals inside the day (each strategy's signals only depend on past candles)
     sigs = []
     for n in names:
@@ -102,6 +102,7 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
             if v["dir"] != "NEUTRAL" and v["conf"]:
                 events.append({"t": t, "agent": v["agent"], "note": f"{v['dir']} {v['conf']}% · {v['reason']}"[:150]})
         d = CO.decide(sig, votes, reg, accuracy or {}, th)
+        councils.append({"t": t, "side": s["side"], "entry": s["entry"], "strat": name, "tf": sig["tf"], "regime": reg.get("regime"), "votes": votes, "verdict": d["verdict"], "support": d["support"], "risk_pct": d["risk_pct"], "headline": d["headline"]})
         events.append({"t": t, "agent": "head", "note": f"{s['side']} @ {s['entry']} · {d['headline']}", "status": "ok" if d["verdict"] == "TAKE" else "failed"})
         if d["verdict"] != "TAKE":
             rejected.append({"time": t, "side": s["side"], "entry": s["entry"], "reason": f"Head Trader: {d['verdict']} ({d['support']}% support)", "strat": name}); continue
@@ -143,5 +144,5 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
         except Exception:
             zsnap = []
     return {"ok": True, "day": day, "zones": zsnap, "candles": c[max(0, i0 - 120):i1 + 1], "start": c[i0]["time"], "end": c[i1]["time"],
-            "events": events, "calls": calls, "rejected": rejected, "summary": summary, "strategies": names,
+            "events": events, "calls": calls, "rejected": rejected, "councils": councils, "summary": summary, "strategies": names,
             "note": "Replays use the Backtester's CURRENT picks, chosen with data that includes this day, so results can look better than live. News, dollar/yields, ETF flows and fund positioning count as neutral (no free history)."}
