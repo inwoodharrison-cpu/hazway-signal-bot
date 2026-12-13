@@ -1017,6 +1017,18 @@ def hz_static(ext: str):
     if ext not in ("css", "js"): raise HTTPException(404)
     return FileResponse(HERE / "static" / f"hz.{ext}", media_type="text/css" if ext == "css" else "application/javascript", headers={"Cache-Control": "no-store"})
 
+# Visual asset delivery only: explicit names, no arbitrary file paths.
+@app.get("/static/hazway-assets/{lod}/{name}.glb")
+def hazway_visual_asset(lod: str, name: str):
+    names = {"executive_hq", "trading_tower", "intelligence", "risk_command", "research_lab", "operations", "treasury", "city_vehicle", "treasury_interior"}
+    if lod not in {"desktop", "mobile"} or name not in names:
+        return JSONResponse({"error": "Asset not found"}, status_code=404)
+    path = HERE / "hazway_assets" / lod / (name + ".glb")
+    if not path.is_file():
+        return JSONResponse({"error": "Asset not found"}, status_code=404)
+    return FileResponse(path, media_type="model/gltf-binary", headers={"Cache-Control": "public, max-age=86400"})
+
+
 @app.get("/static/lwc.js")
 def lwc():
     return FileResponse(HERE / "static" / "lightweight-charts.js", media_type="application/javascript")
