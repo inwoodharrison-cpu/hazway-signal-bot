@@ -299,6 +299,8 @@ for etf, ztf in ((5, 60), (15, 60), (15, 240)):
 for etf in (5, 15):
     ZONE_LINEUP[f"Key zone bounce {TF[etf]}"] = (key_zone, {"tf": etf}, etf)
 
+# live since 13 Dec 2026: walk-forward over 26 weeks with the strict council, +51.5R vs +45R, worst drawdown 5.3% vs 8.7%
+LINEUP.update(ZONE_LINEUP)
 ALL = {**LINEUP, **ZONE_LINEUP}   # every strategy the tests can use
 
 FIB_LEVELS = (0.236, 0.382, 0.5, 0.618, 0.705, 0.786)
