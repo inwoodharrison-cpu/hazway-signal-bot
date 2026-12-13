@@ -328,7 +328,10 @@ async def alpha_loop(S):
                     c1 = await asyncio.to_thread(feeds.spot_candles, 1, 21) or await asyncio.to_thread(yf_1m_month); cut1 = c1[int(len(c1) * 2 / 3)]["time"]
                 except Exception:
                     c1, cut1 = None, None
-            name = names[i % len(names)]; i += 1
+            done_ = {r["strategy"] for r in ((get_settings(S).get("leaderboard") or {}).get("rows") or [])}
+            fresh_ = [n for n in names if n not in done_]          # never-tested strategies jump the queue
+            if fresh_: name = fresh_[0]
+            else: name = names[i % len(names)]; i += 1
             S.mark("researcher", "running", f"backtesting {name} ({i % len(names) or len(names)}/{len(names)})", feed=False)
             row = await asyncio.to_thread(test_variant, name, c, cut, c1, cut1)
             curves = lab_read(S, "curves.json", {}) or {}; curves[name] = row.pop("rs", []); lab_write(S, "curves.json", curves)
