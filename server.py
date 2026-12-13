@@ -1024,9 +1024,24 @@ def hazway_visual_asset(lod: str, name: str):
     if lod not in {"desktop", "mobile"} or name not in names:
         return JSONResponse({"error": "Asset not found"}, status_code=404)
     path = HERE / "hazway_assets" / lod / (name + ".glb")
-    if not path.is_file():
+    headers = {"Cache-Control": "public, max-age=86400"}
+    if path.is_file():
+        return FileResponse(path, media_type="model/gltf-binary", headers=headers)
+    # The uploaded archive is checked into GitHub. Read only fixed, allowlisted
+    # entries; never extract arbitrary files or write to the persistent volume.
+    from zipfile import ZipFile, BadZipFile
+    from fastapi.responses import Response
+    try:
+        with ZipFile(HERE / "hazway_assets_github.zip") as archive:
+            entry = archive.getinfo(f"hazway_assets/{lod}/{name}.glb")
+            if entry.file_size > 8 * 1024 * 1024:
+                return JSONResponse({"error": "Asset too large"}, status_code=404)
+            data = archive.read(entry)
+        if len(data) < 12 or data[:4] != b"glTF" or int.from_bytes(data[8:12], "little") != len(data):
+            return JSONResponse({"error": "Invalid asset"}, status_code=404)
+        return Response(data, media_type="model/gltf-binary", headers=headers)
+    except (OSError, KeyError, BadZipFile):
         return JSONResponse({"error": "Asset not found"}, status_code=404)
-    return FileResponse(path, media_type="model/gltf-binary", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/static/lwc.js")
