@@ -1,12 +1,12 @@
 # Hazway SDP Bot
 
-TradingView spots the setup → sends it to your server → Claude rates it → you get a Telegram alert → everything shows on a live dashboard. **It never places trades.** You decide and you place them.
+TradingView spots the setup → sends it to your server → Quant rates it → you get a Telegram alert → everything shows on a live dashboard. **It never places trades.** You decide and you place them.
 
 ```
 TradingView (hazway_sdp_bot.pine)
    │  alert() JSON webhook
    ▼
-server.py  ──►  Claude analyst (score 1-10, TAKE / CAUTION / SKIP)
+server.py  ──►  Quant + Risk Guard (score 0-10, TAKE / CAUTION / SKIP)
    │        ──►  Telegram message
    ▼
 dashboard  (agents panel, XAUUSD M5 chart, signal log)
@@ -29,12 +29,11 @@ pip install -r requirements.txt
 cp .env.example .env        # fill in your keys
 uvicorn server:app --host 0.0.0.0 --port 8000
 ```
-- Anthropic API key: console.anthropic.com
 - Telegram: message **@BotFather** → `/newbot` → copy the token. Send your bot a message, then open `https://api.telegram.org/bot<TOKEN>/getUpdates` to find your `chat.id`.
 - Dashboard: open `https://your-server/`
 
 ## Hazway Gold Signals group (Telegram)
-Every signal is posted to your group as a clean branded call: an entry zone, stop, TP1 (1:2) and TP2 (1:3), plus the Quant rating. You still get the full private alert with Claude's review. It also tells you whether the call went to the group.
+Every signal is posted to your group as a clean branded call: an entry zone, stop, TP1 (1:2) and TP2 (1:3), plus the Quant rating. You still get the full private alert with the rule-based Quant review. It also tells you whether the call went to the group.
 
 **Setup**
 1. In Telegram, create a group (or channel) called **Hazway Gold Signals**.
@@ -67,13 +66,15 @@ Spot prices can differ slightly between data feeds, so a signal may sit a bar or
 
 TradingView webhooks need a paid plan and 2-factor login turned on. TradingView only sends to port 80/443 and gives up after 3 seconds; the server answers instantly and does the Claude/Telegram work afterwards.
 
-**Lock it to TradingView:** once it's working, set `TV_IP_ONLY=1` in `.env`. Only TradingView's four official alert servers (52.89.214.238, 34.212.75.30, 54.218.53.128, 52.32.178.7) can then send signals. If you're behind a proxy like Railway/Render, it reads the real sender from `X-Forwarded-For`. Duplicate alerts are ignored automatically.
+**Lock it to TradingView:** once it's working, set `TV_IP_ONLY=1` in `.env`. Only TradingView's four official alert servers (52.89.214.238, 34.212.75.30, 54.218.53.128, 52.32.178.7) can then send signals. If you're behind a proxy like Railway/Render, it reads the real sender from `X-Forwarded-For`. Duplicate alerts are ignored automatically. The webhook requires a fresh signal timestamp, valid XAUUSD price geometry, a passing Risk Guard check and fresh closed spot candles from Twelve Data. If these are unavailable, or the score is below the configured minimum, the alert is held back. Quant scores of 7 or higher are TAKE; other passing scores are CAUTION. The autonomous scanner's existing council and Quant decisions are unchanged. No Anthropic key is required.
 
 The top bar shows **TRADINGVIEW LINKED** once a real alert from TradingView arrives (**TEST OK** for your own curl tests).
 
 ## Test without TradingView
+Replace `REPLACE_WITH_CURRENT_UNIX_SECONDS` with the current Unix timestamp before testing. A test may be held by normal risk or data gates.
+
 ```bash
-curl -X POST https://your-server/webhook -d '{"secret":"change-me","symbol":"XAUUSD","tf":"5","side":"BUY","entry":2650.4,"sl":2645.1,"tp1":2661.0,"tp2":2666.3,"risk_pips":53}'
+curl -X POST https://your-server/webhook -d '{"secret":"change-me","symbol":"XAUUSD","tf":"5","side":"BUY","entry":2650.4,"sl":2645.1,"tp1":2661.0,"tp2":2666.3,"risk_pips":53,"time":REPLACE_WITH_CURRENT_UNIX_SECONDS}'
 ```
 
 ## Notes

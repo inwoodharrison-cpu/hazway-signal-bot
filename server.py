@@ -1,8 +1,8 @@
 """
 HAZWAY SDP BOT — webhook server
-TradingView alert  ->  /webhook  ->  Claude analyst  ->  Telegram  ->  dashboard
+TradingView alert  ->  /webhook  ->  Quant analyst   ->  Telegram  ->  dashboard
 """
-import os, json, sqlite3, asyncio, datetime as dt
+import os, json, sqlite3, asyncio, datetime as dt, math
 from collections import deque
 from pathlib import Path
 
@@ -17,8 +17,6 @@ from dotenv import load_dotenv
 load_dotenv()
 
 SECRET          = os.getenv("WEBHOOK_SECRET", "change-me")
-ANTHROPIC_KEY   = os.getenv("ANTHROPIC_API_KEY", "")
-CLAUDE_MODEL    = os.getenv("CLAUDE_MODEL", "claude-sonnet-5-5")
 TG_TOKEN        = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TG_CHAT         = os.getenv("TELEGRAM_CHAT_ID", "")
 DB_PATH         = os.getenv("DB_PATH", "signals.db")
@@ -33,7 +31,7 @@ app = FastAPI(title="Hazway SDP Bot")
 AGENTS = {
     "listener": {"name": "SCANNER · FINDS SETUPS", "status": "idle", "last": None, "note": "waiting for TradingView"},
     "analyst":  {"name": "SCORER · RATES SETUPS 0-10",   "status": "idle", "last": None,
-                 "note": "scores setups 0-10" + (" + Claude review" if ANTHROPIC_KEY else " (Claude review off)")},
+                 "note": "rule-based Quant scores setups 0-10"},
     "notifier": {"name": "TELEGRAM · POSTS CALLS","status": "idle" if TG_TOKEN else "off", "last": None,
                  "note": ("ready · group linked" if os.getenv("TELEGRAM_GROUP_ID") else "ready") if TG_TOKEN else "no TELEGRAM_BOT_TOKEN"},
     "risk":     {"name": "RISK GUARD · BLOCKS BAD TRADES",       "status": "idle", "last": None, "note": "max stop 80 pips"},
@@ -109,42 +107,52 @@ def recent(n=20):
     with db() as con:
         return [dict(r) for r in con.execute("SELECT * FROM signals ORDER BY id DESC LIMIT ?", (n,))]
 
-# ── Claude analyst ────────────────────────────────────────────
-ANALYST_PROMPT = """You are the analyst for the Hazway SDP gold strategy.
-Rules of the strategy: price sweeps trendline liquidity, then structure flips; entry on the flip close;
-stop beyond the sweep with a hard cap of 80 pips; TP1 2R, TP2 3R.
+# ── Rule-based analyst ─────────────────────────────────────
+def quant_review(score, parts):
+    """Keep the established Quant verdict thresholds; no external AI request."""
+    return {"score": score, "verdict": "TAKE" if score >= 7 else "CAUTION",
+            "review": "QUANT: " + ", ".join(f"{k} {v:+g}" for k, v in parts.items())}
 
-New signal:
-{signal}
 
-Most recent previous signals (newest first):
-{history}
+def validate_signal(sig):
+    """Validate the price geometry and recompute risk using the configured pip size."""
+    if sig["side"] not in ("BUY", "SELL") or sig["symbol"] != "XAUUSD":
+        raise ValueError("expected an XAUUSD BUY or SELL")
+    entry, sl, tp1, tp2, risk = (float(sig[k]) for k in ("entry", "sl", "tp1", "tp2", "risk_pips"))
+    if not all(math.isfinite(v) and v > 0 for v in (entry, sl, tp1, tp2, risk)):
+        raise ValueError("invalid price or risk")
+    if not (sl < entry < tp1 < tp2 if sig["side"] == "BUY" else tp2 < tp1 < entry < sl):
+        raise ValueError("invalid stop or target direction")
+    actual = round(abs(entry - sl) / PIP, 6)
+    if abs(actual - risk) > 0.11:
+        raise ValueError("risk does not match stop distance")
+    sig.update(entry=entry, sl=sl, tp1=tp1, tp2=tp2, risk_pips=actual)
 
-Judge this signal only from the data given. Reply with JSON only, no prose around it:
-{{"score": <1-10 setup quality>, "verdict": "<TAKE | CAUTION | SKIP>",
-  "review": "<3 short lines: what's good, what's risky (e.g. stop near the 80-pip cap, signal against the last few, late in session), and how to manage it>"}}"""
 
-async def analyse(sig: dict, history: list) -> dict:
-    if not ANTHROPIC_KEY:
-        return {"score": None, "verdict": "—", "review": "Claude analyst off (add ANTHROPIC_API_KEY)."}
-    mark("analyst", "running", f"reviewing {sig['side']} {sig['symbol']}")
-    hist = [{k: h[k] for k in ("received", "side", "entry", "sl", "risk_pips", "verdict")} for h in history[:5]]
-    try:
-        async with httpx.AsyncClient(timeout=60) as c:
-            r = await c.post("https://api.anthropic.com/v1/messages",
-                headers={"x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01",
-                         "content-type": "application/json"},
-                json={"model": CLAUDE_MODEL, "max_tokens": 400,
-                      "messages": [{"role": "user", "content": ANALYST_PROMPT.format(
-                          signal=json.dumps(sig), history=json.dumps(hist))}]})
-            r.raise_for_status()
-            text = "".join(b.get("text", "") for b in r.json()["content"])
-            out = json.loads(text[text.find("{"): text.rfind("}") + 1])
-        mark("analyst", "ok", f"{out.get('verdict')} · score {out.get('score')}")
-        return out
-    except Exception as e:
-        mark("analyst", "failed", f"routine failed: {e}")
-        return {"score": None, "verdict": "—", "review": f"Analyst error: {e}"}
+def webhook_review(sig):
+    """Apply the existing Risk Guard and Quant to fresh spot candles only."""
+    st = agents.get_settings(sys.modules[__name__])
+    stamp = float(sig.get("time") or 0)
+    if stamp > 1e12:  # Pine sends time_close in milliseconds
+        stamp /= 1000
+    age = _time.time() - stamp
+    if not math.isfinite(age) or not -5 <= age <= 300:
+        return None, "missing, future or stale signal timestamp"
+    sig["time"] = int(stamp)
+    block = agents.hedge(sys.modules[__name__], sig, st)
+    if block:
+        return None, block
+    cache = agents.LAST
+    if not TD_KEY or cache.get("err") or _time.time() - cache.get("at", 0) > 600:
+        return None, "fresh spot market data unavailable"
+    candles = [c for c in (cache.get("c") or []) if c["time"] + 300 <= stamp]
+    if len(candles) < 60 or stamp - (candles[-1]["time"] + 300) > 600:
+        return None, "insufficient fresh closed spot candles"
+    score, parts = agents.quant_score(sig, candles, None)
+    if score < st["min_score"]:
+        return None, f"Quant score {score}/10 below minimum {st['min_score']}"
+    return quant_review(score, parts), None
+
 
 # ── Telegram: private admin alert + public signals group ──────
 TG_GROUP        = os.getenv("TELEGRAM_GROUP_ID", "")          # e.g. -1001234567890
@@ -254,7 +262,8 @@ def details_msg(sig, ai):
     if co:
         n_for, n_against = len(co.get("for", [])), len(co.get("against", []))
         lines.append(f"🧠 The team's {co['support']}% behind it ({n_for} for, {n_against} against), and the market's {str(co.get('regime') or 'mixed').lower()} right now.")
-    elif ai.get("score"): lines.append(f"🤖 Score {ai['score']}/10")
+    elif ai.get("score") is not None: lines.append(f"Quant score {ai['score']}/10")
+    if not w and ai.get("review"): lines.append(ai["review"])
     return "\n".join(lines)
 
 def admin_msg(sig, ai, posted):
@@ -262,7 +271,7 @@ def admin_msg(sig, ai, posted):
     return (f"<b>{arrow} {sig['symbol']} · {sig['tf']}m</b>\n"
             f"Entry <code>{sig['entry']}</code> · zone <code>{fmt(entry_zone(sig)[0])}–{fmt(entry_zone(sig)[1])}</code>\nSL <code>{sig['sl']}</code> ({sig['risk_pips']} pips)\n"
             f"TP1 <code>{sig['tp1']}</code>\nTP2 <code>{sig['tp2']}</code>\n\n"
-            f"🤖 <b>{ai.get('verdict')}</b> · score {ai.get('score')}/10\n{ai.get('review')}\n\n"
+            f"🤖 <b>{ai.get('verdict')}</b> · score {ai.get('score') if ai.get('score') is not None else 'unavailable'}/10\n{ai.get('review')}\n\n"
             f"Group: {posted}\n<i>Hazway SDP Bot</i>")
 
 async def notify(sig: dict, ai: dict, sid: int):
@@ -300,23 +309,28 @@ async def notify(sig: dict, ai: dict, sid: int):
 
 # ── pipeline ──────────────────────────────────────────────────
 async def process(sig: dict, raw: str, quant=None):
-    history = recent(5)
     mark("risk", "running", f"checking stop {sig['risk_pips']}p")
     cap = MAX_SL_PIPS * (2.5 if str(sig.get("tf")) == "60" else 1)
     if float(sig["risk_pips"]) > cap:
         mark("risk", "failed", f"blocked: stop {sig['risk_pips']}p > {cap:g}p cap")
         return
     mark("risk", "ok", f"stop {sig['risk_pips']}p within {cap:g}p cap")
-    if quant:
-        sc, parts = quant
-        ai = {"score": sc, "verdict": "TAKE" if sc >= 7 else "CAUTION",
-              "review": "QUANT: " + ", ".join(f"{k} {v}/2" for k, v in parts.items())}
-        if ANTHROPIC_KEY:
-            c = await analyse(sig, history)
-            if c.get("review"):
-                ai["review"] += "\nClaude: " + str(c["review"])
+    if quant is not None:
+        ai = quant_review(*quant)
     else:
-        ai = await analyse(sig, history)
+        try:
+            ai, block = webhook_review(sig)
+        except Exception as exc:
+            ai, block = None, f"Quant review unavailable ({type(exc).__name__})"
+        if block:
+            mark("analyst", "failed", f"TradingView held: {block}")
+            if TG_TOKEN and TG_CHAT:
+                try:
+                    await tg_send(TG_CHAT, admin_msg(sig, {"score": None, "verdict": "SKIP", "review": block}, "held by rule-based review"))
+                except Exception:
+                    mark("notifier", "failed", "private skip alert failed")
+            return
+    mark("analyst", "ok", f"{ai['verdict']} · Quant score {ai['score']}/10")
     with db() as con:
         cur = con.execute("""INSERT INTO signals(received,symbol,tf,side,entry,sl,tp1,tp2,risk_pips,setup,score,verdict,review,raw,status)
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'OPEN')""",
@@ -514,6 +528,10 @@ async def webhook(req: Request):
     missing = [k for k in ("symbol", "tf", "side", "entry", "sl", "tp1", "tp2", "risk_pips") if k not in sig]
     if missing:
         raise HTTPException(400, f"missing {missing}")
+    try:
+        validate_signal(sig)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise HTTPException(400, str(exc)) from exc
     key = (sig["symbol"], sig["side"], sig.get("time"), sig["entry"])
     if key in SEEN:
         return {"ok": True, "duplicate": True}
