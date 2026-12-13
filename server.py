@@ -1117,12 +1117,41 @@ def city_v6_asset(filename: str):
                 page = data.decode("utf-8")
                 nav = """<nav aria-label="Hazway navigation" style="position:fixed;bottom:16px;left:16px;z-index:10000;display:flex;gap:6px;flex-wrap:wrap;font:600 13px system-ui;background:#101820ed;padding:8px;border:1px solid #61758a;border-radius:12px"><a style="color:white;padding:8px;text-decoration:none" href="/">Trading dashboard</a><a style="color:white;padding:8px;text-decoration:none" href="/os">Hazway OS</a><a style="color:white;padding:8px;text-decoration:none" href="/city-v6">City V6</a></nav>"""
                 page = page.replace("</body>", nav + "</body>") if "</body>" in page else page + nav
+                hud = """<aside id="hz-render-status" style="position:fixed;right:12px;bottom:14px;z-index:10001;background:#101820e8;color:#fff;padding:8px 12px;border-radius:8px;font:12px system-ui;max-width:220px"><span id="hz-render-fps">Measuring rendering...</span> <button id="hz-render-quality" style="margin-left:5px;background:#293b4a;color:white;border:1px solid #61758a;border-radius:5px;padding:5px">Quality: Auto</button></aside>"""
+                page = page.replace("</body>", hud + "</body>") if "</body>" in page else page + hud
                 data = page.encode("utf-8")
             if filename == "viewer.js":
                 source = data.decode("utf-8")
                 # Retain the original exported lighting, materials and antialiasing.
                 # Avoid speculative geometry merging and avoid a fixed frame-rate cap.
                 source = source.replace("if(key==='city'){const warm=()=>load('trading').catch(()=>{});if('requestIdleCallback' in window)requestIdleCallback(warm,{timeout:5000});else setTimeout(warm,1500)}", "")
+                source += """
+// Non-destructive adaptive resolution and frame pacing measurement.
+const hzQualityButton=document.getElementById('hz-render-quality');
+const hzFpsText=document.getElementById('hz-render-fps');
+let hzMode=0,hzFrames=0,hzTime=performance.now(),hzSlow=0,hzFast=0;
+const hzMax=Math.min(window.devicePixelRatio||1,1.5);
+function hzRatio(value){if(Math.abs(renderer.getPixelRatio()-value)>.04)renderer.setPixelRatio(value);}
+hzQualityButton?.addEventListener('click',()=>{
+  hzMode=(hzMode+1)%3;hzSlow=hzFast=0;
+  hzQualityButton.textContent='Quality: '+['Auto','High','Smooth'][hzMode];
+  hzRatio(hzMode===2?0.8:hzMax);
+});
+function hzMeasure(t){
+  requestAnimationFrame(hzMeasure);
+  if(document.hidden){hzFrames=0;hzTime=t;return;}
+  hzFrames++;
+  if(t-hzTime<2000)return;
+  const fps=hzFrames*1000/(t-hzTime);hzFrames=0;hzTime=t;
+  if(hzFpsText)hzFpsText.textContent=Math.round(fps)+' FPS | '+renderer.getPixelRatio().toFixed(2)+'x';
+  if(hzMode!==0)return;
+  hzSlow=fps<28?hzSlow+1:0;hzFast=fps>54?hzFast+1:0;
+  const ratio=renderer.getPixelRatio();
+  if(hzSlow>=2){hzRatio(Math.max(.75,ratio-.15));hzSlow=0;}
+  if(hzFast>=5){hzRatio(Math.min(hzMax,ratio+.1));hzFast=0;}
+}
+requestAnimationFrame(hzMeasure);
+"""
                 data = source.encode("utf-8")
             return Response(data, media_type=allowed[filename], headers={"Cache-Control": "public, max-age=3600" if filename.endswith(".glb") else "no-store", "X-Content-Type-Options": "nosniff"})
         except (OSError, KeyError, BadZipFile, RuntimeError):
