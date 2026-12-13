@@ -145,7 +145,7 @@ function openDoor(d){doorState=d.d;d.d.goal=1}
 function closeDoorNow(d){d.d.goal=d.d.t=0;d.d.a.position.x=d.d.x-.82;d.d.b.position.x=d.d.x+.82;dirty=true}
 function setOtherDepartments(visible){departments.forEach((d,i)=>{d.g.visible=visible||i===selected;d.interior.visible=!visible&&i===selected});core.visible=visible;for(const o of districtOutdoor)o.visible=visible}
 const districtOutdoor=scene.children.filter(o=>o!==core&&!o.isLight&&!departments.some(d=>d.g===o));
-function sceneVisibility(){if(!move?.curve){return}const d=departments[selected],p=d.g.worldToLocal(camera.position.clone()),near=p.y<5.5&&p.z<12.6&&p.z>-10;for(const q of departments){q.interior.visible=q===d&&near;q.g.visible=q===d||!near}core.visible=!near;for(const o of districtOutdoor)o.visible=!near}
+function sceneVisibility(){if(!move?.curve){return}const d=departments[selected],p=d.g.worldToLocal(camera.position.clone()),near=p.y<(selected===0?13.2:5.5)&&p.z<12.6&&p.z>-10;for(const q of departments){q.interior.visible=q===d&&near;q.g.visible=q===d||!near}core.visible=!near;for(const o of districtOutdoor)o.visible=!near}
 
 let switching=false;
 function setNavBusy(v){departments.forEach(d=>{d.b.disabled=v});coreButton.disabled=v}
@@ -155,8 +155,7 @@ async function switchBuilding(i){if(busy||switching||i<0||i>=departments.length)
  if(coreFocus){coreFocus=false;panel.hidden=true;coreButton.textContent='AI CORE / LIVE COMMAND'}
  choose(i);pinned=i;angle=goal=departments[i].a;await enter();
  }finally{switching=false;setNavBusy(false);dirty=true}}
-// Preserve the outgoing view as a single static image and dissolve over the
-// already-rendered incoming room. Never expose the exterior or a black flash.
+// Compositor-only room switch: cover the old room and reveal the new room.
 const roomFade=document.createElement('div');roomFade.setAttribute('aria-hidden','true');roomFade.style.cssText='position:fixed;inset:0;width:100%;height:100%;object-fit:fill;opacity:0;pointer-events:none;z-index:100;visibility:hidden';document.body.append(roomFade);
 const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Compositor-only dip transition avoids synchronous WebGL-to-canvas readback.
