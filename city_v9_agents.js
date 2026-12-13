@@ -3,7 +3,7 @@ export function agentBehavior(snapshot,key,preview=false){
  const a=snapshot?.agents?.[key],open=snapshot?.market?.open===true,closed=snapshot?.market?.open===false,status=a?.status||'unknown';
  const background=['researcher','optimizer','vault','coach','health','doctor','archive','news','macro','etf','tide'].includes(key);
  if(preview)return {desk:false,work:false,mode:'Motion test'};
- if(['off','failed','error'].includes(status))return {desk:true,work:false,mode:status==='off'?'Offline':'Needs attention'};
+ if(['off','failed','error','paused'].includes(status))return {desk:true,work:false,mode:status==='off'?'Offline':'Needs attention'};
  if(open)return {desk:true,work:status==='running'||status==='ok',mode:status==='running'?'Working':status==='ok'?'Monitoring':'At desk · awaiting activity'};
  if(status==='running')return {desk:true,work:true,mode:'Working'};
  if(closed&&background)return {desk:true,work:status==='ok',mode:'Off-session monitoring'};
@@ -29,9 +29,9 @@ export function tradingPatrol(seconds,phase,side){
  return pose(zNear,deskYaw);
 }
 // Hazway V9: local character pack loader, real agent identity and event-driven animation.
-export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label}){
+export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label,councilSeats=[],getCouncil=()=>null}){
  const models={head:'head',coach:'council-strategist',listener:'scanner',structure:'breakout',liquidity:'volatility',smc:'setup',atlas:'session',manager:'trade-manager',analyst:'quant',copy:'copy',crowd:'crowd',tide:'tide',researcher:'mean-reversion',optimizer:'momentum',vault:'vault',risk:'risk-guard',regime:'regime',health:'compliance',doctor:'reversal',notifier:'listener',archive:'execution',news:'herald',macro:'macro',etf:'etf-flow'};
- const expected=new Set(Object.values(models));let data=null,loader=null,generation=0,loading=false,lastRoom=-2,lastTick=0;const active=new Map(),jobs=new Map(),failures=new Set();let startup,visibleSeconds=0,preview=false,deskTest=false,lastReport=0;const animationErrors=new Map();const roomPhases=new Map();
+ const expected=new Set(Object.values(models));let councilKey='',councilEpoch=0;let data=null,loader=null,generation=0,loading=false,lastRoom=-2,lastTick=0;const active=new Map(),jobs=new Map(),failures=new Set();let startup,visibleSeconds=0,preview=false,deskTest=false,lastReport=0;const animationErrors=new Map();const roomPhases=new Map();
  // Never display legacy robots in V9, even before assets are available.
  for(const s of stations)s.fallback.visible=false;
  const input=document.createElement('input');input.type='file';input.accept='.zip,application/zip';input.hidden=true;document.body.append(input);
@@ -47,7 +47,7 @@ export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label}){
  function db(){return new Promise((resolve,reject)=>{const r=indexedDB.open('hazway-v9-characters',1);r.onupgradeneeded=()=>r.result.createObjectStore('packs');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
  async function cache(mode,value){const d=await db();try{return await new Promise((resolve,reject)=>{const tr=d.transaction('packs',mode),store=tr.objectStore('packs'),r=mode==='readwrite'?store.put(value,'v9'):store.get('v9');tr.oncomplete=()=>resolve(r.result);tr.onerror=()=>reject(tr.error);tr.onabort=()=>reject(tr.error)})}finally{d.close()}}
  async function parsePack(bytes){if(bytes.byteLength>15*1024*1024)throw Error('ZIP exceeds 15 MB');const {unzipSync}=await import('https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js');const entries=unzipSync(new Uint8Array(bytes),{filter:f=>/^agents\/[a-z-]+\.glb$/.test(f.name)&&expected.has(f.name.slice(7,-4))&&f.originalSize<=2*1024*1024});const out=new Map();for(const n of expected){const b=entries['agents/'+n+'.glb'];if(!b||b.length<20)throw Error('Missing model '+n);const v=new DataView(b.buffer,b.byteOffset,b.byteLength);if(v.getUint32(0,true)!==0x46546c67||v.getUint32(4,true)!==2||v.getUint32(8,true)!==b.length)throw Error('Invalid GLB '+n);out.set(n,b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength))}return out}
- function disposeModel(r){r.mixer.stopAllAction();r.mixer.uncacheRoot(r.root);r.slot.removeFromParent();r.fallback.visible=false;r.root.traverse(o=>{if(o.isMesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material])m.dispose()}})}
+ function disposeModel(r){r.mixer.stopAllAction();r.mixer.uncacheRoot(r.root);r.slot.removeFromParent();if(r.fallback)r.fallback.visible=false;r.root.traverse(o=>{if(o.isMesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material])m.dispose()}})}
  async function publishPack(bytes){const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');if(bytes.byteLength!==2219423||hash!=='24349b1a51ae4f305e55e483432efc04116c30f69acd9b1538d5048a751573be')return false;const res=await fetch('/city-v9/agents.zip',{method:'POST',headers:{'Content-Type':'application/zip'},body:bytes,signal:AbortSignal.timeout(20000)});return res.ok}
  async function install(bytes,remember){if(loading)return;loading=true;button.disabled=true;say('Checking character pack…');try{const pack=await parsePack(bytes);const {GLTFLoader}=await import('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js');loader=new GLTFLoader();generation++;for(const r of active.values())disposeModel(r);active.clear();jobs.clear();failures.clear();data=pack;lastRoom=-2;say('24 models ready · preparing characters');button.hidden=true;if(remember){try{await cache('readwrite',bytes);say('24 models saved on this browser')}catch{say('24 models ready · browser storage unavailable')}try{if(await publishPack(bytes))say('24 characters permanently hosted on Railway')}catch(e){console.warn('Server publication failed',e)}}onDirty()}catch(e){button.hidden=false;say('Character pack not loaded: '+e.message)}finally{loading=false;button.disabled=false;input.value=''}}
  input.onchange=async()=>{const file=input.files?.[0];if(file){try{await install(await file.arrayBuffer(),true)}catch(e){say(e.message)}}};
@@ -67,10 +67,10 @@ export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label}){
   // Grounded weight shifts, rather than sliding through chairs or inventing walking clips.
   rotate(r,'pelvis','z',s*.025);rotate(r,'thighl','x',w*.028);rotate(r,'thighr','x',-w*.028);r.root.position.y=r.baseY+Math.sin(p*2.2)*.006;
  }
- async function loadStation(s){if(active.has(s.key)||failures.has(s.key)||!data||!loader)return;if(jobs.has(s.key))return jobs.get(s.key);const token=generation;const job=(async()=>{try{const gltf=await loader.parseAsync(data.get(models[s.key]).slice(0),'');if(token!==generation)return;const root=gltf.scene;root.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(root,true),size=bounds.getSize(new T.Vector3()),center=bounds.getCenter(new T.Vector3());if(!Number.isFinite(size.y)||size.y<.1||size.y>30)throw Error('Unexpected character bounds');const slot=new T.Group(),scale=1.83/size.y;slot.position.set(s.i===0?0:(s.x<0?1.82:-1.82),.17,s.i===0?.90:.72);slot.rotation.y=s.i===0?Math.PI:(s.x<0?Math.PI/2:-Math.PI/2);root.scale.setScalar(scale);root.position.set(-center.x*scale,-bounds.min.y*scale,-center.z*scale);if(s.i===1){const p=tradingPatrol(0,stations.filter(q=>q.i===s.i).indexOf(s)*3,s.x<0?1:-1);slot.position.x=p.x;slot.position.z=p.z;slot.rotation.y=p.yaw}slot.add(root);const bones=setupBones(root);if(!bones.has('thighl')||!bones.has('thighr')||!bones.has('head'))throw Error('Required humanoid bones missing');s.work.add(slot);
+ async function loadStation(s){const id=s.id||s.key;if(active.has(id)||failures.has(id)||!data||!loader)return;if(jobs.has(id))return jobs.get(id);const token=generation,epoch=councilEpoch;const job=(async()=>{try{const gltf=await loader.parseAsync(data.get(models[s.key]).slice(0),'');if(token!==generation||(s.remote&&epoch!==councilEpoch)){gltf.scene.traverse(o=>{if(o.isMesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material])m.dispose()}});return}const root=gltf.scene;root.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(root,true),size=bounds.getSize(new T.Vector3()),center=bounds.getCenter(new T.Vector3());if(!Number.isFinite(size.y)||size.y<.1||size.y>30)throw Error('Unexpected character bounds');const slot=new T.Group(),scale=1.83/size.y;slot.position.set(s.i===0?0:(s.x<0?1.82:-1.82),.17,s.i===0?.90:.72);slot.rotation.y=s.i===0?Math.PI:(s.x<0?Math.PI/2:-Math.PI/2);root.scale.setScalar(scale);root.position.set(-center.x*scale,-bounds.min.y*scale,-center.z*scale);if(s.i===1){const p=tradingPatrol(0,stations.filter(q=>q.i===s.i).indexOf(s)*3,s.x<0?1:-1);slot.position.x=p.x;slot.position.z=p.z;slot.rotation.y=p.yaw}if(s.remote){slot.position.set(0,.17,0);slot.rotation.y=Math.PI}slot.add(root);const bones=setupBones(root);if(!bones.has('thighl')||!bones.has('thighr')||!bones.has('head'))throw Error('Required humanoid bones missing');s.work.add(slot);
  // These exports have standing poses; place them beside the workstations, not through chairs.
- root.traverse(o=>{if(o.isSkinnedMesh){o.frustumCulled=false;o.castShadow=false;o.receiveShadow=false}});const nameplate=label(slot,(getLive()?.agents?.[s.key]?.name||s.key).split(' · ')[0].toUpperCase(),0,2.08,0,1.18);
- const mixer=new T.AnimationMixer(root),actions=new Map();for(const clip of gltf.animations){const a=mixer.clipAction(clip);if(clip.name==='Decision_Gesture'){a.setLoop(T.LoopOnce,1);a.clampWhenFinished=true}actions.set(clip.name,a)}const r={...s,slot,root,mixer,actions,bones,baseY:root.position.y,clock:0,sit:0,nameplate,home:slot.position.clone(),homeYaw:slot.rotation.y,phase:[...s.key].reduce((a,c)=>a+c.charCodeAt(0),0)*.137,current:null,lastEvent:null,gestureUntil:0,activity:0,lanePhase:stations.filter(q=>q.i===s.i).indexOf(s)*3,walkPhase:0,walkBlend:0};mixer.addEventListener('finished',e=>{if(e.action===r.actions.get('Decision_Gesture')){newAction(r,'Idle')}});active.set(s.key,r);s.fallback.visible=false;newAction(r,'Idle');mixer.update(.016);onDirty()}catch(e){console.warn('Hazway agent '+s.key,e);if(token===generation){failures.add(s.key);say('Model '+s.key+' failed to load')}}})();jobs.set(s.key,job);try{await job}finally{if(jobs.get(s.key)===job)jobs.delete(s.key)}}
+ root.traverse(o=>{if(o.isSkinnedMesh){o.frustumCulled=false;o.castShadow=false;o.receiveShadow=false}});const nameplate=label(slot,(s.remote?'REMOTE · ':'')+(getLive()?.agents?.[s.key]?.name||s.key).split(' · ')[0].toUpperCase(),0,2.08,0,1.18);
+ const mixer=new T.AnimationMixer(root),actions=new Map();for(const clip of gltf.animations){const a=mixer.clipAction(clip);if(clip.name==='Decision_Gesture'){a.setLoop(T.LoopOnce,1);a.clampWhenFinished=true}actions.set(clip.name,a)}const r={...s,slot,root,mixer,actions,bones,baseY:root.position.y,clock:0,sit:s.remote?1:0,nameplate,home:slot.position.clone(),homeYaw:slot.rotation.y,phase:[...s.key].reduce((a,c)=>a+c.charCodeAt(0),0)*.137,current:null,lastEvent:null,gestureUntil:0,activity:0,lanePhase:stations.filter(q=>q.i===s.i).indexOf(s)*3,walkPhase:0,walkBlend:0};mixer.addEventListener('finished',e=>{if(e.action===r.actions.get('Decision_Gesture')){newAction(r,'Idle')}});active.set(id,r);if(s.fallback)s.fallback.visible=false;newAction(r,'Idle');mixer.update(.016);onDirty()}catch(e){console.warn('Hazway agent '+s.key,e);if(token===generation){failures.add(id);say('Model '+s.key+' failed to load')}}})();jobs.set(id,job);try{await job}finally{if(jobs.get(id)===job)jobs.delete(id)}}
  async function prepareRoom(room){await startup;if(!data)return false;await Promise.all(stations.filter(s=>s.i===room).map(loadStation));const count=stations.filter(s=>s.i===room&&active.has(s.key)).length,total=stations.filter(s=>s.i===room).length;say(count===total?'All '+count+' department characters ready':count+'/'+total+' department characters loaded');return count===total}
  // Deterministic full-body gait, based on the actual rig's local joint axes.
  function gait(r,dt,weight){r.walkPhase+=dt*2*Math.PI*1.35;const p=r.walkPhase,L=Math.sin(p),R=-L,b=weight;
@@ -90,7 +90,7 @@ export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label}){
   r.slot.getWorldQuaternion(qa);vc.copy(dir).normalize().applyQuaternion(qa);qb.setFromUnitVectors(vb,vc);
   a.getWorldQuaternion(qa);qb.multiply(qa);a.parent.getWorldQuaternion(qa).invert();qb.premultiply(qa);a.quaternion.slerp(qb,w);a.updateWorldMatrix(false,true)
  }
- function seatedPose(r,dt,work,gesture){
+ function seatedPose(r,dt,work,gesture,meeting=false){
   r.clock+=dt;const w=r.sit,p=r.clock+r.phase;
   const f=new T.Vector3(0,-.08,1),d=new T.Vector3(0,-1,.02);
   // Seat height is .515. Place the hip above the cushion, not the original standing root.
@@ -102,9 +102,9 @@ export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label}){
    // Solve a two-link arm reach toward the keyboard, clamped to that agent's actual limb lengths.
    upper.updateWorldMatrix(true,true);const a=r.slot.worldToLocal(upper.getWorldPosition(new T.Vector3())),e=r.slot.worldToLocal(elbow.getWorldPosition(new T.Vector3())),h=r.slot.worldToLocal(hand.getWorldPosition(new T.Vector3()));
    const l1=a.distanceTo(e),l2=e.distanceTo(h),sign=side==='l'?1:-1;
-   const tap=work?Math.sin(p*9+(side==='l'?0:1.8))*.035:0;
+   const role=r.key,typing=['listener','analyst','researcher','optimizer','health','doctor','notifier','archive','copy','tide'].includes(role),reading=['news','macro','etf','crowd','regime','risk','coach','vault','manager'].includes(role),pointing=['structure','liquidity','smc','atlas','head'].includes(role);const tap=work&&!meeting?Math.sin(p*(typing?9:reading?2.5:4.5)+(side==='l'?0:1.8))*(typing?.035:reading?.012:.02):0;
    const reach=work?.055*Math.sin(p*2.7+(side==='l'?0:2)):0;const goal=new T.Vector3(sign*.19+reach,(r.i===0?1.10:1.075)-r.slot.position.y+tap,(r.i===0?.66:.70)+(work?.045*Math.sin(p*4.2):0));
-   if(gesture&&side==='r'){goal.y+=.22;goal.z-=.08}
+   if(work&&!meeting&&pointing&&side==='r'){goal.y+=.12+.12*Math.max(0,Math.sin(p*1.5));goal.z+=.10}if(work&&!meeting&&reading&&side==='r'){goal.x-=.28;goal.z-=.08}if(gesture&&side==='r'){goal.y+=meeting?.32+.08*Math.sin(p*3):.22;goal.z-=.08}if(meeting&&!gesture){goal.y-=.09;goal.z-=.18}
    const ray=goal.clone().sub(a);if(l1<.005||l2<.005||ray.lengthSq()<1e-8)continue;
    const len=Math.max(Math.abs(l1-l2)+.001,Math.min(l1+l2-.002,ray.length()));ray.normalize();
    const pole=new T.Vector3(sign*.25,-1,0);pole.addScaledVector(ray,-pole.dot(ray)).normalize();
@@ -113,15 +113,26 @@ export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label}){
   }
   rotate(r,'head','y',Math.sin(p*1.1)*(work?.28:.12)*w);rotate(r,'head','x',(work?.14+.09*Math.sin(p*1.8):.035+.025*Math.sin(p))*w);if(r.nameplate)r.nameplate.position.y=2.08-.43*w;
  }
+ function syncCouncil(room){
+ const c=room===0?getCouncil():null;
+ const keys=c?.participants||[],signature=c?c.id+'|'+keys.join(','):'';
+ if(signature===councilKey)return;
+ councilKey=signature;councilEpoch++;
+ for(const [id,r] of active)if(r.remote){disposeModel(r);active.delete(id)}
+ for(const id of [...jobs.keys()])if(id.startsWith('remote:'))jobs.delete(id);
+ for(const id of [...failures])if(id.startsWith('remote:'))failures.delete(id);
+ if(!c||!data)return;
+ keys.filter(k=>k!=='head'&&k!=='coach'&&models[k]).slice(0,councilSeats.length).forEach((key,j)=>{loadStation({id:'remote:'+key,key,i:0,x:0,work:councilSeats[j],remote:true}).catch(e=>console.warn('Council avatar',e))});
+ }
  function tick(t){const room=getRoom();previewButton.hidden=room!==1||!data;deskButton.hidden=room<0||!data;liveButton.hidden=room<0||!data||(!deskTest&&!preview);if(!data)return false;
  if(room!==lastRoom){if(lastRoom>=0)roomPhases.set(lastRoom,visibleSeconds);visibleSeconds=roomPhases.get(room)||0;lastRoom=room;lastTick=t;if(room>=0)prepareRoom(room).catch(e=>say(e.message))}
- if(room<0||t-lastTick<30){if(room<0)lastTick=t;return false}
+ if(room<0||t-lastTick<30){if(room<0){lastTick=t;syncCouncil(-1)}return false}
  const dt=Math.max(0,Math.min(.15,(t-lastTick)/1000));lastTick=t;visibleSeconds+=dt;
- const snapshot=getLive();let changed=false,moving=0,loaded=0,seated=0,working=0;
- for(const r of active.values()){if(r.i!==room)continue;loaded++;try{const a=snapshot?.agents?.[r.key],latest=(snapshot?.chat||[]).find(e=>e.agent===r.key)||(snapshot?.events||[]).find(e=>e.agent===r.key);
+ syncCouncil(room);const snapshot=getLive(),council=room===0?getCouncil():null;let changed=false,moving=0,loaded=0,seated=0,working=0;
+ for(const r of active.values()){if(r.i!==room)continue;if(!r.remote)loaded++;try{const a=snapshot?.agents?.[r.key],latest=(snapshot?.chat||[]).find(e=>e.agent===r.key)||(snapshot?.events||[]).find(e=>e.agent===r.key);
  const eventId=latest?[latest.t,latest.note].join('|'):null;
  if(eventId&&eventId!==r.lastEvent){if(r.lastEvent!==null){r.gestureUntil=t+3500;r.activity=t+12000;newAction(r,'Decision_Gesture')}r.lastEvent=eventId}
- const behavior=deskTest?{desk:true,work:true,mode:'VISUAL DESK TEST'}:agentBehavior(snapshot,r.key,preview&&room===1),gesture=behavior.work&&(deskTest?Math.sin(r.clock*.72+r.phase)>.91:t<r.gestureUntil),work=behavior.work;if(work)working++;
+ const speaking=!!council&&council.speaker===r.key,meeting=!!council&&(r.remote||r.key==='head'||r.key==='coach');const behavior=meeting?{desk:true,work:speaking,mode:'COUNCIL PLAYBACK'}:deskTest?{desk:true,work:true,mode:'VISUAL DESK TEST'}:agentBehavior(snapshot,r.key,preview&&room===1),gesture=meeting?speaking:behavior.work&&(deskTest?Math.sin(r.clock*.72+r.phase)>.91:t<r.gestureUntil),work=behavior.work;if(work&&!r.remote)working++;
  let walk=0;const chairZ=r.i===0?0:.90,chairYaw=Math.PI,desk=behavior.desk||room!==1;
  if(desk){
  const side=r.x<0?1:-1,lane=side*2.10,atChair=Math.hypot(r.slot.position.x,r.slot.position.z-chairZ)<=.035;
@@ -140,7 +151,7 @@ export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label}){
  // Always start with the exported rest transforms, preventing drift even where clips omit joints.
  for(const b of r.bones.values()){b.b.quaternion.copy(b.rest);b.b.position.copy(b.position);b.b.scale.copy(b.scale)}
  r.root.position.y=r.baseY;
- if(r.sit>.015){seated++;seatedPose(r,dt,work,gesture)}else if(r.walkBlend>.05){gait(r,dt,r.walkBlend)}else{if(!gesture)newAction(r,work?'Observe':'Idle');r.mixer.update(dt);animateBody(r,dt,gesture?'gesture':work?'work':'idle')}if(r.nameplate&&r.sit<=.015)r.nameplate.position.y=2.08;
+ if(r.sit>.015){if(!r.remote)seated++;seatedPose(r,dt,work,gesture,meeting)}else if(r.walkBlend>.05){gait(r,dt,r.walkBlend)}else{if(!gesture)newAction(r,work?'Observe':'Idle');r.mixer.update(dt);animateBody(r,dt,gesture?'gesture':work?'work':'idle')}if(r.nameplate&&r.sit<=.015)r.nameplate.position.y=2.08;
  changed=true;animationErrors.delete(r.key)}catch(e){if(!animationErrors.has(r.key))console.error('Agent animation failed: '+r.key,e);animationErrors.set(r.key,String(e?.message||e))}}
  if(t-lastReport>500){lastReport=t;const expectedCount=stations.filter(s=>s.i===room).length;const errors=stations.filter(s=>s.i===room&&animationErrors.has(s.key)).map(s=>s.key+': '+animationErrors.get(s.key));say(loaded+'/'+expectedCount+' loaded · '+seated+' seated · '+moving+' walking · '+working+' animated work poses · '+(deskTest?'DESK TEST (visual only)':preview&&room===1?'WALK TEST (visual only)':snapshot?.market?.open===true?'MARKET OPEN · live behavior':snapshot?.market?.open===false?'MARKET CLOSED · off-session':'Awaiting market feed')+(errors.length?' · ANIMATION ERROR: '+errors[0]:''))}
  return changed}
