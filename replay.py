@@ -41,7 +41,7 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
     day_idx = [i for i, x in enumerate(c) if dt.datetime.fromtimestamp(x["time"], UK).date().isoformat() == day]
     if not day_idx: return {"ok": False, "error": "no data for that day"}
     i0, i1 = day_idx[0], day_idx[-1]
-    names = sorted({n for lst in by_session.values() for n in lst if n in SG.LINEUP and SG.LINEUP[n][2] != 1})
+    names = sorted({n for lst in by_session.values() for n in lst if n in SG.ALL and SG.ALL[n][2] != 1})
     if not names:   # nothing armed yet: use a sensible default line-up
         names = [n for n in SG.LINEUP if n.startswith("Hazway SDP 15m") or n.startswith("Donchian breakout 15m")][:3]
     events, calls, rejected = [], [], []
@@ -70,7 +70,7 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
         if trend_lock and not _with_trend(c, i, s["side"]):
             continue
         sig = {"side": s["side"], "entry": s["entry"], "sl": s["sl"], "tp1": s["tp1"], "tp2": s["tp2"],
-               "risk_pips": s["risk_pips"], "tf": str(SG.LINEUP[name][2]), "time": t, "setup": f"SNIPER · {name}"}
+               "risk_pips": s["risk_pips"], "tf": str(SG.ALL[name][2]), "time": t, "setup": f"SNIPER · {name}"}
         events.append({"t": t, "agent": "listener", "note": f"setup: {s['side']} @ {s['entry']} · {name}"})
         # Risk Guard
         h = dt.datetime.fromtimestamp(t, dt.timezone.utc).hour

@@ -118,7 +118,7 @@ def collect(sig, ctx):
     return votes
 
 # ── HEAD TRADER ──────────────────────────────────────────────
-TH = {"full": 70, "half": 58}   # Head Trader thresholds; training can replace them
+TH = {"full": 80, "half": 75}   # stricter council: walk-forward over 26 weeks (+45R vs +38.5R, drawdown 8.7% vs 11%)
 
 def decide(sig, votes, reg, accuracy, th=None):
     """Weighted support for the trade. accuracy: {agent: {"n", "right"}} plus {"agent@REGIME": ...} from training + live reviews."""

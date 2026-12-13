@@ -13,12 +13,12 @@ import datetime as dt
 
 SESSION_PICKS = 3
 
-def picks_from(c_train, min_win=None, top_n=SESSION_PICKS, check_days=None):
+def picks_from(c_train, min_win=None, top_n=SESSION_PICKS, check_days=None, zones=False):
     """Rows + per-session picks from a training window, exactly like the live Backtester (no vault fallback)."""
     import agents, strategies as SG
     cut = (c_train[-1]["time"] - check_days * 86400) if check_days else c_train[int(len(c_train) * 2 / 3)]["time"]
     rows = []
-    for name in SG.LINEUP:
+    for name in ({**SG.LINEUP, **SG.ZONE_LINEUP} if zones else SG.LINEUP):
         if SG.tf_of(name) == 1 or "⚡" in name: continue
         try:
             r = agents.test_variant(name, c_train, cut); r.pop("rs", None); rows.append(r)
@@ -33,7 +33,9 @@ def picks_from(c_train, min_win=None, top_n=SESSION_PICKS, check_days=None):
     return rows, by_session, {b["strategy"]: b.get("entry", "market") for b in rows}
 
 VARIANTS = {
-    "baseline":   {"label": "As it is now", "desc": "TP1 2R / TP2 3R, council 58%+"},
+    "baseline":   {"label": "Old council (58%+)", "desc": "TP1 2R / TP2 3R, council 58%+ (before 13 Dec)", "th": {"full": 70, "half": 58}},
+    "zones":      {"label": "Strict council + zone strategies", "desc": "adds supply/demand, liquidity-sweep and key-zone strategies to the pool (60-day picks)", "zones": True, "th": {"full": 80, "half": 75}},
+    "zones_year": {"label": "Year memory + zone strategies", "desc": "zone strategies added, picks from the 12 months before each month", "zones": True, "train": 365, "repick": "month"},
     "close_tp":   {"label": "Closer targets", "desc": "TP1 at 1R, TP2 at 2R", "tp": (1, 2)},
     "strict":     {"label": "Stricter council", "desc": "only trades with 75%+ council support", "th": {"full": 80, "half": 75}},
     "high_win":   {"label": "High-win strategies", "desc": "only strategies that won 45%+ of trades in the 60 days before", "min_win": 0.45},
@@ -62,7 +64,7 @@ def run(c, weeks, quant_score, min_score=3, max_sl=80, progress=None, variant="b
             out.append({"week": monday.isoformat(), "ok": False, "error": "not enough history"}); continue
         if train is not None:
             if progress: progress(f"walk-forward: week of {monday:%d %b} ({k + 1}/{len(weeks)}) · picking strategies from the {train_days} days before it")
-            rows, by_session, entry_mode = picks_from(train, V.get("min_win"), V.get("top_n", SESSION_PICKS), 60 if train_days > 60 else None)
+            rows, by_session, entry_mode = picks_from(train, V.get("min_win"), V.get("top_n", SESSION_PICKS), 60 if train_days > 60 else None, V.get("zones", False))
             cache[key] = (rows, by_session, entry_mode)
         rowmap = {r["strategy"]: r for r in rows}
         wk = {"week": monday.isoformat(), "ok": True, "picks": by_session, "calls": 0, "closed": 0, "wins": 0, "R": 0.0}

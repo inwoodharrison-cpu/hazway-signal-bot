@@ -169,6 +169,105 @@ def macd_trend(c, fast=12, slow=26):
         sig.append(make(d.time.iat[i], "SELL", d.close.iat[i], d.high.iloc[max(0, i - 10):i + 1].max() + 0.2 * a.iat[i]))
     return spaced([s for s in sig if s])
 
+# ── ZONE STRATEGIES (supply/demand, liquidity sweeps, key-level clusters) ─────────
+def _bars_up(c, tf_from, tf_to):
+    """Aggregate bars (tf_from minutes) to tf_to minutes. Each higher bar is stamped with the time of its LAST lower bar,
+    so a zone is only 'known' once that bar has closed (no peeking)."""
+    d = frame(c); n = max(1, tf_to // tf_from)
+    g = d.resample(f"{tf_to}min", label="left", closed="left").agg({"open": "first", "high": "max", "low": "min", "close": "last", "time": ["last", "count"]}).dropna()
+    g.columns = ["open", "high", "low", "close", "time", "n"]
+    g = g[g.n >= n]
+    return [{"time": int(r.time), "open": r.open, "high": r.high, "low": r.low, "close": r.close} for r in g.itertuples()]
+
+def _sd_zones(b):
+    """Supply/demand zones on bars b: a tight base (1-3 bars all < 0.6 ATR) then a move away >= 1.6 ATR within 2 bars.
+    Returns zones with 'known' = time the move finished (zone tradable only after that)."""
+    rng = [x["high"] - x["low"] for x in b]; out = []
+    for i in range(15, len(b) - 2):
+        a = sum(rng[i - 14:i]) / 14
+        if a <= 0: continue
+        for n in (1, 2, 3):
+            base = b[i - n + 1:i + 1]
+            if any(x["high"] - x["low"] > 0.6 * a for x in base): continue
+            mv = b[i + 1:i + 3]; ref = base[-1]["close"]
+            up = max(x["high"] for x in mv) - ref; dn = ref - min(x["low"] for x in mv)
+            if max(up, dn) < 1.6 * a: continue
+            if up > dn: out.append({"type": "D", "top": max(max(x["open"], x["close"]) for x in base), "bot": min(x["low"] for x in base), "known": b[i + 2]["time"], "a": a})
+            else: out.append({"type": "S", "top": max(x["high"] for x in base), "bot": min(min(x["open"], x["close"]) for x in base), "known": b[i + 2]["time"], "a": a})
+            break
+    return out
+
+def sd_zone(c, ztf=60, mode="touch", tf=15):
+    """Trade the FIRST return to a fresh supply/demand zone from a higher timeframe.
+    touch: limit entry at the zone edge, stop beyond the far side. rejection: wait for a candle to touch and close back out."""
+    zs = _sd_zones(_bars_up(c, tf, ztf)); sig = []
+    for z in zs:
+        buf = 0.15 * z["a"]
+        for x in c:
+            if x["time"] <= z["known"]: continue
+            if z["type"] == "D":
+                if x["close"] < z["bot"]: break                      # broken before it was traded
+                if x["low"] <= z["top"]:
+                    if mode == "touch": sig.append(make(x["time"], "BUY", z["top"], z["bot"] - buf))
+                    elif x["close"] > z["top"]: sig.append(make(x["time"], "BUY", x["close"], min(x["low"], z["bot"]) - buf))
+                    break
+            else:
+                if x["close"] > z["top"]: break
+                if x["high"] >= z["bot"]:
+                    if mode == "touch": sig.append(make(x["time"], "SELL", z["bot"], z["top"] + buf))
+                    elif x["close"] < z["bot"]: sig.append(make(x["time"], "SELL", x["close"], max(x["high"], z["top"]) + buf))
+                    break
+    return spaced([s for s in sig if s])
+
+def swing_sweep(c, look=40, zone_tf=None, tf=15):
+    """Liquidity sweep: price runs a recent swing low/high (where stops sit) and closes back inside, then we trade the reversal.
+    zone_tf: only take sweeps that happen inside a higher-timeframe supply/demand zone."""
+    d = frame(c); a = atr(d).values; H, L, C, T = d.high.values, d.low.values, d.close.values, d.time.values
+    zs = _sd_zones(_bars_up(c, tf, zone_tf)) if zone_tf else None
+    piv_h = [i for i in range(2, len(d) - 2) if H[i] >= H[i - 2:i + 3].max()]; piv_l = [i for i in range(2, len(d) - 2) if L[i] <= L[i - 2:i + 3].min()]
+    sig = []; ph = {}; pl = {}
+    for i in range(5, len(d)):
+        for p in [p for p in piv_h if p + 2 == i - 1]: ph[p] = H[p]          # a pivot is known 2 bars after it
+        for p in [p for p in piv_l if p + 2 == i - 1]: pl[p] = L[p]
+        for p, lv in list(pl.items()):
+            if i - p > look: pl.pop(p); continue
+            if L[i] < lv:
+                pl.pop(p)
+                if C[i] > lv and (zs is None or any(z["type"] == "D" and z["known"] < T[i] and z["bot"] - 0.2 * z["a"] <= L[i] <= z["top"] for z in zs)):
+                    sig.append(make(T[i], "BUY", C[i], L[i] - 0.2 * a[i]))
+        for p, lv in list(ph.items()):
+            if i - p > look: ph.pop(p); continue
+            if H[i] > lv:
+                ph.pop(p)
+                if C[i] < lv and (zs is None or any(z["type"] == "S" and z["known"] < T[i] and z["bot"] <= H[i] <= z["top"] + 0.2 * z["a"] for z in zs)):
+                    sig.append(make(T[i], "SELL", C[i], H[i] + 0.2 * a[i]))
+    return spaced([s for s in sig if s], gap=8 * 300)
+
+def key_zone(c, tf=15):
+    """Key zones: where 2+ levels cluster (previous day high/low, previous week high/low, $25 round numbers).
+    Trade a rejection candle: it pokes into the zone and closes back on the side it came from."""
+    d = frame(c); a = atr(d).values; day = d.index.normalize(); wk = d.index.to_period("W")
+    dd = d.groupby(day).agg(h=("high", "max"), l=("low", "min")); ww = d.groupby(wk).agg(h=("high", "max"), l=("low", "min"))
+    pdh = pd.Series(day, index=d.index).map(dd.h.shift()).values; pdl = pd.Series(day, index=d.index).map(dd.l.shift()).values
+    pwh = pd.Series(wk, index=d.index).map(ww.h.shift()).values; pwl = pd.Series(wk, index=d.index).map(ww.l.shift()).values
+    O, H, L, C, T = d.open.values, d.high.values, d.low.values, d.close.values, d.time.values
+    sig, used = [], {}
+    for i in range(20, len(d)):
+        if np.isnan(pdh[i]) or np.isnan(a[i]): continue
+        px = C[i]; rn = [round(px / 25) * 25 + k * 25 for k in (-1, 0, 1)]
+        lv = sorted([v for v in (pdh[i], pdl[i], pwh[i], pwl[i], *rn) if not np.isnan(v)])
+        tol = 0.35 * a[i]
+        for j in range(len(lv)):
+            grp = [v for v in lv if abs(v - lv[j]) <= tol]
+            if len(grp) < 2: continue
+            top, bot = max(grp) + 0.1 * a[i], min(grp) - 0.1 * a[i]; key = round(bot, 0)
+            if used.get(key, 0) > T[i] - 6 * 3600: continue          # one trade per zone per 6 hours
+            if O[i] > top and L[i] <= top and C[i] > top:
+                sig.append(make(T[i], "BUY", C[i], min(L[i], bot) - 0.2 * a[i])); used[key] = T[i]; break
+            if O[i] < bot and H[i] >= bot and C[i] < bot:
+                sig.append(make(T[i], "SELL", C[i], max(H[i], top) + 0.2 * a[i])); used[key] = T[i]; break
+    return spaced([s for s in sig if s])
+
 TF = {1: "1m", 5: "5m", 15: "15m", 60: "1h"}
 LINEUP = {}   # name -> (function, params, timeframe in minutes)
 for tf, lab in TF.items():
@@ -187,6 +286,20 @@ for st_ in ("mid", "range"):
     LINEUP[f"Asia breakout 5m ({'tight' if st_ == 'mid' else 'wide'} stop)"] = (asia_breakout, {"stop": st_}, 5)
 for st_ in ("candle", "wide"):
     LINEUP[f"NY opening range 5m ({st_} stop)"] = (ny_orb, {"stop": st_}, 5)
+
+# zone strategies (multi-timeframe): kept OUT of the live line-up until the walk-forward shows they add something
+ZONE_LINEUP = {}
+for etf, ztf in ((5, 60), (15, 60), (15, 240)):
+    zl = "1h" if ztf == 60 else "4h"
+    ZONE_LINEUP[f"S/D zone rejection {TF[etf]} ({zl} zones)"] = (sd_zone, {"ztf": ztf, "mode": "rejection", "tf": etf}, etf)
+for etf in (5, 15, 60):
+    ZONE_LINEUP[f"Liquidity sweep {TF[etf]}"] = (swing_sweep, {"tf": etf}, etf)
+for etf, ztf in ((5, 60), (15, 60), (15, 240)):
+    ZONE_LINEUP[f"Sweep into S/D zone {TF[etf]} ({'1h' if ztf == 60 else '4h'} zones)"] = (swing_sweep, {"tf": etf, "zone_tf": ztf}, etf)
+for etf in (5, 15):
+    ZONE_LINEUP[f"Key zone bounce {TF[etf]}"] = (key_zone, {"tf": etf}, etf)
+
+ALL = {**LINEUP, **ZONE_LINEUP}   # every strategy the tests can use
 
 FIB_LEVELS = (0.236, 0.382, 0.5, 0.618, 0.705, 0.786)
 ENTRIES = {"market": None, **{f"fib{str(f)[2:]}": f for f in FIB_LEVELS}}
@@ -218,11 +331,12 @@ def fib_entry(sigs, c, tf, f):
     return out
 
 def tf_of(name):
+    if name in ZONE_LINEUP: return ZONE_LINEUP[name][2]
     return LINEUP[name][2]
 
 def signals(name, c, entry="market", c1=None):
     """c = 5-min candles; c1 = 1-min candles (needed only for 1m strategies)."""
-    f, kw, tf = LINEUP[name]
+    f, kw, tf = ALL[name]
     base = c1 if tf == 1 else c
     if not base: return []
     sig = [x for x in f(base if tf == 1 else resample(base, tf), **kw) if x and x["risk_pips"] <= STOP_CAP[tf]]
@@ -242,6 +356,11 @@ DESC = {
     "MACD trend": "MACD turned back in the direction of the 200 EMA trend after a pullback: trend continuation.",
     "Asia breakout": "Break of the Asian session range at the London open.",
     "NY opening range": "Direction set by the first New York candle (08:20 ET) and traded with it.",
+    "S/D zone touch": "First return to a fresh supply/demand zone (where price left in a hurry): limit entry at the zone edge, stop beyond it.",
+    "S/D zone rejection": "Price came back into a fresh supply/demand zone and was rejected out of it: trading the reaction.",
+    "Liquidity sweep": "Price ran a recent swing high/low (where stops sit) and snapped back inside: the trapped side fuels the reversal.",
+    "Sweep into S/D zone": "A liquidity sweep that happened inside a higher-timeframe supply/demand zone: two reasons for the same reversal.",
+    "Key zone bounce": "Several key levels stack in one zone (yesterday's/last week's high or low, round numbers) and price rejected it.",
 }
 
 def describe(name):
