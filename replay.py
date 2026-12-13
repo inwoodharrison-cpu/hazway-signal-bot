@@ -21,7 +21,23 @@ def available_days(c):
     days = sorted({dt.datetime.fromtimestamp(x["time"], UK).date().isoformat() for x in c})
     return [d for d in days if sum(1 for x in c if dt.datetime.fromtimestamp(x["time"], UK).date().isoformat() == d) >= 60][-12:]
 
-def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, daily_above=None, rows=None, vault=None, accuracy=None, zones=True):
+def _with_trend(c, i, side):
+    """True if the trade agrees with BOTH the 1-hour and 4-hour trend (close vs its 50-bar average, average rising/falling)."""
+    import smc as SM
+    for tf in (60, 240):
+        b = SM.bars(c[max(0, i - 50 * tf // 5 - 200):i + 1], tf)
+        if len(b) < 52: return False
+        cl = [x["close"] for x in b]; k = 2 / 51; e = cl[0]; es = []
+        for v in cl: e = v * k + e * (1 - k); es.append(e)
+        up = cl[-1] > es[-1] and es[-1] > es[-4]; dn = cl[-1] < es[-1] and es[-1] < es[-4]
+        if (side == "BUY" and not up) or (side == "SELL" and not dn): return False
+    return True
+
+def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, daily_above=None, rows=None, vault=None, accuracy=None, zones=True,
+        tp=None, th=None, trend_lock=False):
+    """tp=(1, 2): targets at 1R/2R instead of 2R/3R. th: Head Trader thresholds. trend_lock: only trade with the 1h and 4h trend."""
+    R_OF = dict(globals()["R_OF"])
+    if tp: R_OF = {"TP2": round(0.5 * tp[0] + 0.5 * tp[1], 2), "BE": round(0.5 * tp[0], 2), "SL": -1.0}
     day_idx = [i for i, x in enumerate(c) if dt.datetime.fromtimestamp(x["time"], UK).date().isoformat() == day]
     if not day_idx: return {"ok": False, "error": "no data for that day"}
     i0, i1 = day_idx[0], day_idx[-1]
@@ -47,6 +63,11 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
         t = s["time"]; ses = SG.session_of(t); name = s["strat"]
         armed = by_session.get(ses) or names
         if by_session and name not in armed:
+            continue
+        if tp:
+            rk = abs(s["entry"] - s["sl"]); sg = 1 if s["side"] == "BUY" else -1
+            s = {**s, "tp1": round(s["entry"] + sg * tp[0] * rk, 2), "tp2": round(s["entry"] + sg * tp[1] * rk, 2)}
+        if trend_lock and not _with_trend(c, i, s["side"]):
             continue
         sig = {"side": s["side"], "entry": s["entry"], "sl": s["sl"], "tp1": s["tp1"], "tp2": s["tp2"],
                "risk_pips": s["risk_pips"], "tf": str(SG.LINEUP[name][2]), "time": t, "setup": f"SNIPER · {name}"}
@@ -80,7 +101,7 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
         for v in votes:
             if v["dir"] != "NEUTRAL" and v["conf"]:
                 events.append({"t": t, "agent": v["agent"], "note": f"{v['dir']} {v['conf']}% · {v['reason']}"[:150]})
-        d = CO.decide(sig, votes, reg, accuracy or {})
+        d = CO.decide(sig, votes, reg, accuracy or {}, th)
         events.append({"t": t, "agent": "head", "note": f"{s['side']} @ {s['entry']} · {d['headline']}", "status": "ok" if d["verdict"] == "TAKE" else "failed"})
         if d["verdict"] != "TAKE":
             rejected.append({"time": t, "side": s["side"], "entry": s["entry"], "reason": f"Head Trader: {d['verdict']} ({d['support']}% support)", "strat": name}); continue

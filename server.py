@@ -934,6 +934,55 @@ async def walkforward_run(weeks: int = 12):
     asyncio.create_task(_walkforward(weeks))
     return {"ok": True, "msg": f"walk-forward started for {weeks} weeks"}
 
+
+def _wf_variant_path(v):
+    return os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), f"wf_{v}.json")
+
+async def _wf_compare(weeks_n, variants):
+    """Run several rule changes through the same honest walk-forward, one after another, and save each result."""
+    import walkforward as W
+    try:
+        today = dt.date.today(); last_mon = today - dt.timedelta(days=today.weekday() + 7)
+        weeks = [last_mon - dt.timedelta(days=7 * i) for i in range(weeks_n)][::-1]
+        WF["progress"] = "loading real spot gold history (Dukascopy)…"
+        c = await _history(dt.datetime.combine(weeks[0] - dt.timedelta(days=75), dt.time(), dt.timezone.utc),
+                           dt.datetime.combine(weeks[-1] + dt.timedelta(days=8), dt.time(), dt.timezone.utc))
+        st = agents.get_settings(sys.modules[__name__])
+        for n, v in enumerate(variants):
+            lab = W.VARIANTS[v]["label"]
+            def prog(m, lab=lab, n=n):
+                WF["progress"] = f"[{n + 1}/{len(variants)} {lab}] " + m.replace("walk-forward: ", ""); mark("vault", "running", WF["progress"], feed=False)
+            res = await asyncio.to_thread(W.run, c, weeks, agents.quant_score, st.get("min_score", 3), MAX_SL_PIPS, prog, v)
+            res["meta"] = {"built": now(), "variant": v, **W.VARIANTS[v], "weeks": weeks_n, "from": weeks[0].isoformat(),
+                           "to": (weeks[-1] + dt.timedelta(days=4)).isoformat()}
+            res["meta"].pop("tp", None); res["meta"].pop("th", None)
+            json.dump(res, open(_wf_variant_path(v), "w"))
+        mark("vault", "ok", f"walk-forward comparison done: {len(variants)} rule changes tested over {weeks_n} weeks")
+    except Exception as e:
+        mark("vault", "failed", f"walk-forward comparison failed: {str(e)[:100]}")
+    finally:
+        WF.update(running=False, progress="")
+
+@app.post("/api/walkforward/compare")
+async def walkforward_compare(weeks: int = 26):
+    import walkforward as W
+    if WF["running"]: return {"ok": False, "msg": "already running"}
+    variants = [v for v in W.VARIANTS if v != "baseline"]
+    WF.update(running=True, started=now(), progress="starting…")
+    asyncio.create_task(_wf_compare(max(4, min(int(weeks), 26)), variants))
+    return {"ok": True, "msg": f"testing {len(variants)} rule changes over {weeks} weeks"}
+
+@app.get("/api/walkforward/variants")
+def walkforward_variants():
+    import walkforward as W
+    out = {}
+    for v in W.VARIANTS:
+        p = _wf_path() if v == "baseline" else _wf_variant_path(v)
+        try: r = json.load(open(p))
+        except Exception: continue
+        out[v] = {"label": W.VARIANTS[v]["label"], "desc": W.VARIANTS[v]["desc"], "total": r["total"], "built": (r.get("meta") or {}).get("built")}
+    return {**WF, "variants": out}
+
 @app.get("/api/walkforward")
 def walkforward_get():
     try: res = json.load(open(_wf_path()))

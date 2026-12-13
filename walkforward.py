@@ -13,7 +13,7 @@ import datetime as dt
 
 SESSION_PICKS = 3
 
-def picks_from(c_train):
+def picks_from(c_train, min_win=None):
     """Rows + per-session picks from a training window, exactly like the live Backtester (no vault fallback)."""
     import agents, strategies as SG
     cut = c_train[int(len(c_train) * 2 / 3)]["time"]
@@ -27,12 +27,21 @@ def picks_from(c_train):
     by_session = {}
     for ses in SG.SESSIONS:
         sR = lambda b: ((b.get("sessions") or {}).get(ses) or {}).get("R", 0)
-        pick = sorted([b for b in rows if b.get("qualified") and sR(b) > 0 and ((b.get("sessions") or {}).get(ses) or {}).get("trades", 0) >= 2],
+        pick = sorted([b for b in rows if b.get("qualified") and sR(b) > 0 and (min_win is None or (b.get("win_rate") or 0) >= min_win) and ((b.get("sessions") or {}).get(ses) or {}).get("trades", 0) >= 2],
                       key=lambda b: -sR(b))
         by_session[ses] = [b["strategy"] for b in pick[:SESSION_PICKS]]
     return rows, by_session, {b["strategy"]: b.get("entry", "market") for b in rows}
 
-def run(c, weeks, quant_score, min_score=3, max_sl=80, progress=None):
+VARIANTS = {
+    "baseline":   {"label": "As it is now", "desc": "TP1 2R / TP2 3R, council 58%+"},
+    "close_tp":   {"label": "Closer targets", "desc": "TP1 at 1R, TP2 at 2R", "tp": (1, 2)},
+    "strict":     {"label": "Stricter council", "desc": "only trades with 75%+ council support", "th": {"full": 80, "half": 75}},
+    "high_win":   {"label": "High-win strategies", "desc": "only strategies that won 45%+ of trades in the 60 days before", "min_win": 0.45},
+    "trend_lock": {"label": "Trend lock", "desc": "only trades in the direction of the 1h AND 4h trend", "trend_lock": True},
+}
+
+def run(c, weeks, quant_score, min_score=3, max_sl=80, progress=None, variant="baseline"):
+    V = VARIANTS.get(variant, {})
     """c: real 5-min spot candles covering the test weeks plus 60+ days before the first one.
     weeks: list of Monday dates (dt.date). Returns per-week results and a full trade log."""
     import replay as RP
@@ -43,7 +52,7 @@ def run(c, weeks, quant_score, min_score=3, max_sl=80, progress=None):
         if len(train) < 5000:
             out.append({"week": monday.isoformat(), "ok": False, "error": "not enough history"}); continue
         if progress: progress(f"walk-forward: week of {monday:%d %b} ({k + 1}/{len(weeks)}) · picking strategies from the 60 days before it")
-        rows, by_session, entry_mode = picks_from(train)
+        rows, by_session, entry_mode = picks_from(train, V.get("min_win"))
         rowmap = {r["strategy"]: r for r in rows}
         wk = {"week": monday.isoformat(), "ok": True, "picks": by_session, "calls": 0, "closed": 0, "wins": 0, "R": 0.0}
         for d in range(5):
@@ -53,7 +62,7 @@ def run(c, weeks, quant_score, min_score=3, max_sl=80, progress=None):
             cc = [x for x in c if w0 - 30 * 86400 <= x["time"] < d_end]
             try:
                 r = RP.run(cc, day.isoformat(), by_session, entry_mode, quant_score, min_score, max_sl, None, rowmap,
-                           lambda n: False, {}, zones=False)
+                           lambda n: False, {}, zones=False, tp=V.get("tp"), th=V.get("th"), trend_lock=V.get("trend_lock", False))
             except Exception as e:
                 r = {"ok": False, "error": str(e)}
             if not r.get("ok"): continue
