@@ -54,11 +54,11 @@ const dataLinks=[];for(let i=0;i<7;i++){const a=i*Math.PI*2/7,p=group(scene);p.r
 
 const names=['Executive HQ','Trading','Signals','Research','Risk','Operations','Treasury'];const keys=['executive','trading','signals','research','risk','operations','treasury'];const departments=[];let pinned=null,selected=0,angle=0,goal=0,inside=false,busy=false,dirty=true,move=null,last=performance.now(),doorState=null,frames=0,elapsed=0,draws=0,live=null;const target=new T.Vector3(0,3,0);
 // Facade trim sits outside the real portal, never across the entry path.
-function architecture(g,i,w,d,h){const ac=accents[i];const skin=materials.metal;
+function architecture(g,i,w,d,h,innerSide=0){const ac=accents[i];const skin=materials.metal;
  // Strong colored architectural panels on exterior side and back; keep entry gaps clear.
- for(const side of [-1,1]){box(g,.13,h*.58,d*.75,side*(w/2+.21),h*.55,0,inlays[i]);for(const z of [-d*.32,d*.32])box(g,.24,h*.85,.85,side*(w/2+.34),h*.5,z,panels[i]);box(g,.18,.24,d+.5,side*(w/2+.39),h+.55,0,ac)}
+ for(const side of [-1,1]){if(side===innerSide)continue;box(g,.13,h*.58,d*.75,side*(w/2+.21),h*.55,0,inlays[i]);for(const z of [-d*.32,d*.32])box(g,.24,h*.85,.85,side*(w/2+.34),h*.5,z,panels[i]);box(g,.18,.24,d+.5,side*(w/2+.39),h+.55,0,ac)}
  box(g,w*.78,h*.26,.13,0,h*.67,-d/2-.22,panels[i]);box(g,w*.86,.24,.19,0,h*.82,-d/2-.32,ac);for(const x of [-w/2+.65,w/2-.65])box(g,.65,h*.65,.18,x,h*.6,d/2+.24,panels[i]);
- for(const side of [-1,1]){for(let z=-d/2+1;z<d/2;z+=3){box(g,.2,h+.3,.18,side*(w/2+.24),h/2,z,skin)}
+ for(const side of [-1,1]){if(side===innerSide)continue;for(let z=-d/2+1;z<d/2;z+=3){box(g,.2,h+.3,.18,side*(w/2+.24),h/2,z,skin)}
  for(let y=3.6;y<h;y+=2.8){box(g,.22,.12,d,side*(w/2+.26),y,0,ac);box(g,w,.12,.22,0,y,-d/2-.23,skin)}
  for(const z of [-d/2,d/2])box(g,.42,h+.6,.42,side*(w/2+.22),h/2,z,skin)}
  for(let x=-w/2+1;x<w/2;x+=2.7){if(Math.abs(x)>2.15)box(g,.17,h,.16,x,h/2,d/2+.26,skin)}
@@ -81,7 +81,7 @@ function desk(g,x,y,z){box(g,2.6,.15,1.25,x,y+.85,z,materials.metal);box(g,.15,.
 function room(g,w,d,h){box(g,w,.18,d,0,.04,0,materials.floor);box(g,w,.2,d,0,h,0,materials.dark);box(g,.3,h,d,-w/2,h/2,0,materials.glass);box(g,.3,h,d,w/2,h/2,0,materials.glass);box(g,w,h,.3,0,h/2,-d/2,materials.glass);wall(g,w,h,d,d/2);box(g,w,.12,.12,0,h+.15,d/2,materials.cyan);box(g,.12,.12,d,-w/2,h+.15,0,materials.cyan);box(g,.12,.12,d,w/2,h+.15,0,materials.cyan)}
 for(let i=0;i<7;i++){const a=i*Math.PI*2/7,r=42,g=group(scene,Math.sin(a)*r,0,Math.cos(a)*r);g.rotation.y=a;const pad=box(g,23,.15,22,0,.02,0,materials.road);for(const x of [-11.3,11.3])box(g,.24,.08,21.7,x,.13,0,accents[i]);for(const z of [-10.8,10.8])box(g,22.5,.08,.24,0,.13,z,accents[i]);const highlight=ring(g,15,.55,.12,accents[i]);highlight.visible=false;let d,waypoints,look;
 if(i===0){ // two openable towers, skybridge with actual boardroom
- for(const x of [-6,6]){const tower=group(g,x,0,0);room(tower,9,20,16);architecture(tower,0,9,20,16);for(const z of [-10,10]){box(tower,.14,16,.14,-4.5,8,z,materials.cyan);box(tower,.14,16,.14,4.5,8,z,materials.cyan)}}
+ for(const x of [-6,6]){const tower=group(g,x,0,0);room(tower,9,20,16);architecture(tower,0,9,20,16,x<0?1:-1);for(const z of [-10,10]){box(tower,.14,16,.14,-4.5,8,z,materials.cyan);box(tower,.14,16,.14,4.5,8,z,materials.cyan)}}
  // Open lift shaft in left tower: no ceiling between entry and upper boardroom.
  // Bridge sits between the towers; its left and right ends are open.
  const bridge=group(g,0,8,0);box(bridge,3.1,.24,7,0,0,0,materials.floor);box(bridge,3.1,.2,7,0,4,0,materials.dark);box(bridge,3.1,3.8,.16,0,2,-3.5,materials.glass);box(bridge,3.1,3.8,.16,0,2,3.5,materials.glass);box(bridge,3.1,.12,.13,0,4.1,3.5,materials.cyan);
