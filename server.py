@@ -886,6 +886,60 @@ def welcome(who: str = "trader"):
     return HTMLResponse(page.replace("{{NAME_UPPER}}", html.escape(name.upper())).replace("{{NAME}}", html.escape(name)),
                         headers={"Cache-Control": "no-store"})
 
+
+# ── WALK-FORWARD: the honest backtest (runs in the background, results saved on the server) ──
+WF = {"running": False, "progress": "", "started": None}
+
+def _wf_path():
+    return os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "walkforward.json")
+
+async def _walkforward(weeks_n):
+    import walkforward as W
+    try:
+        today = dt.date.today(); last_mon = today - dt.timedelta(days=today.weekday() + 7)
+        weeks = [last_mon - dt.timedelta(days=7 * i) for i in range(weeks_n)][::-1]
+        WF["progress"] = "loading real spot gold history (Dukascopy)…"
+        c = await _history(dt.datetime.combine(weeks[0] - dt.timedelta(days=75), dt.time(), dt.timezone.utc),
+                           dt.datetime.combine(weeks[-1] + dt.timedelta(days=8), dt.time(), dt.timezone.utc))
+        st = agents.get_settings(sys.modules[__name__])
+        def prog(m):
+            WF["progress"] = m; mark("vault", "running", m, feed=False)
+        res = await asyncio.to_thread(W.run, c, weeks, agents.quant_score, st.get("min_score", 3), MAX_SL_PIPS, prog)
+        # the same weeks traded with TODAY's picks, to show how much hindsight flatters a normal backtest
+        WF["progress"] = "comparing with a normal backtest (today's picks)…"
+        cmpR, cmpCalls = 0.0, 0
+        for wk in weeks:
+            for d in range(5):
+                try:
+                    r = await _replay_one((wk + dt.timedelta(days=d)).isoformat(), zones=False)
+                    if r.get("ok"): cmpR += (r.get("summary") or {}).get("R") or 0; cmpCalls += (r.get("summary") or {}).get("calls") or 0
+                except Exception:
+                    pass
+        res["hindsight"] = {"R": round(cmpR, 1), "calls": cmpCalls}
+        res["meta"] = {"built": now(), "weeks": weeks_n, "from": weeks[0].isoformat(), "to": (weeks[-1] + dt.timedelta(days=4)).isoformat(),
+                       "data": "Dukascopy real XAU/USD spot, 5-min", "rule": "each week traded only with strategies picked from the 60 days before it"}
+        json.dump(res, open(_wf_path(), "w"))
+        t = res["total"]
+        mark("vault", "ok", f"walk-forward done: {t['weeks']} weeks, {t['calls']} calls, {t['R']:+.1f}R honest vs {cmpR:+.1f}R with hindsight")
+    except Exception as e:
+        mark("vault", "failed", f"walk-forward failed: {str(e)[:100]}")
+    finally:
+        WF.update(running=False, progress="")
+
+@app.post("/api/walkforward/run")
+async def walkforward_run(weeks: int = 12):
+    if WF["running"]: return {"ok": False, "msg": "already running", **WF}
+    weeks = max(4, min(int(weeks), 26))
+    WF.update(running=True, started=now(), progress="starting…")
+    asyncio.create_task(_walkforward(weeks))
+    return {"ok": True, "msg": f"walk-forward started for {weeks} weeks"}
+
+@app.get("/api/walkforward")
+def walkforward_get():
+    try: res = json.load(open(_wf_path()))
+    except Exception: res = None
+    return {**WF, "result": res}
+
 @app.get("/api/pulse")
 def pulse():
     return {"bias": market_bias(), "market": dict(zip(("open", "note"), agents.market_status()))}

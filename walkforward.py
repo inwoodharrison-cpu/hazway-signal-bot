@@ -1,0 +1,73 @@
+"""
+WALK-FORWARD TEST: the honest backtest.
+
+For every past week:
+  1. Pick strategies the way the Backtester does live, using ONLY the 60 days before that week
+     (same rules: qualified, profitable in the session, best 3 per session, best Fib/market entry).
+  2. Trade that week candle by candle with the full council and Head Trader (replay.run).
+So nothing from the week being traded (or after it) influences the picks. Older strategies the Optimizer
+found later (⚡) and the 1-year Validator are left out because they were built with today's data.
+News, macro, ETF and crowd agents count as neutral (no point-in-time history for them).
+"""
+import datetime as dt
+
+SESSION_PICKS = 3
+
+def picks_from(c_train):
+    """Rows + per-session picks from a training window, exactly like the live Backtester (no vault fallback)."""
+    import agents, strategies as SG
+    cut = c_train[int(len(c_train) * 2 / 3)]["time"]
+    rows = []
+    for name in SG.LINEUP:
+        if SG.tf_of(name) == 1 or "⚡" in name: continue
+        try:
+            r = agents.test_variant(name, c_train, cut); r.pop("rs", None); rows.append(r)
+        except Exception:
+            pass
+    by_session = {}
+    for ses in SG.SESSIONS:
+        sR = lambda b: ((b.get("sessions") or {}).get(ses) or {}).get("R", 0)
+        pick = sorted([b for b in rows if b.get("qualified") and sR(b) > 0 and ((b.get("sessions") or {}).get(ses) or {}).get("trades", 0) >= 2],
+                      key=lambda b: -sR(b))
+        by_session[ses] = [b["strategy"] for b in pick[:SESSION_PICKS]]
+    return rows, by_session, {b["strategy"]: b.get("entry", "market") for b in rows}
+
+def run(c, weeks, quant_score, min_score=3, max_sl=80, progress=None):
+    """c: real 5-min spot candles covering the test weeks plus 60+ days before the first one.
+    weeks: list of Monday dates (dt.date). Returns per-week results and a full trade log."""
+    import replay as RP
+    out, trades = [], []
+    for k, monday in enumerate(weeks):
+        w0 = int(dt.datetime.combine(monday, dt.time(), dt.timezone.utc).timestamp())
+        train = [x for x in c if w0 - 60 * 86400 <= x["time"] < w0]
+        if len(train) < 5000:
+            out.append({"week": monday.isoformat(), "ok": False, "error": "not enough history"}); continue
+        if progress: progress(f"walk-forward: week of {monday:%d %b} ({k + 1}/{len(weeks)}) · picking strategies from the 60 days before it")
+        rows, by_session, entry_mode = picks_from(train)
+        rowmap = {r["strategy"]: r for r in rows}
+        wk = {"week": monday.isoformat(), "ok": True, "picks": by_session, "calls": 0, "closed": 0, "wins": 0, "R": 0.0}
+        for d in range(5):
+            day = monday + dt.timedelta(days=d)
+            if progress: progress(f"walk-forward: trading {day:%a %d %b} with those picks ({k + 1}/{len(weeks)})")
+            d_end = int(dt.datetime.combine(day, dt.time(), dt.timezone.utc).timestamp()) + 3 * 86400
+            cc = [x for x in c if w0 - 30 * 86400 <= x["time"] < d_end]
+            try:
+                r = RP.run(cc, day.isoformat(), by_session, entry_mode, quant_score, min_score, max_sl, None, rowmap,
+                           lambda n: False, {}, zones=False)
+            except Exception as e:
+                r = {"ok": False, "error": str(e)}
+            if not r.get("ok"): continue
+            s = r.get("summary") or {}
+            wk["calls"] += s.get("calls", 0); wk["closed"] += s.get("closed", 0); wk["wins"] += s.get("wins", 0); wk["R"] += s.get("R") or 0
+            for t in r.get("calls") or []: trades.append({**t, "day": day.isoformat(), "week": monday.isoformat()})
+        wk["R"] = round(wk["R"], 1); out.append(wk)
+    bal, peak, dd = 10000.0, 10000.0, 0.0
+    for t in sorted(trades, key=lambda t: t["time"]):
+        if t.get("R") is None: t["gbp"] = None; t["balance"] = round(bal, 2); continue
+        g = bal * (t.get("risk_pct") or 1) / 100 * t["R"]; bal += g; peak = max(peak, bal); dd = max(dd, (peak - bal) / peak)
+        t["gbp"] = round(g, 2); t["balance"] = round(bal, 2)
+    ok = [w for w in out if w["ok"]]; closed = sum(w["closed"] for w in ok); wins = sum(w["wins"] for w in ok)
+    total = {"weeks": len(ok), "calls": sum(w["calls"] for w in ok), "closed": closed, "wins": wins,
+             "win_rate": round(wins / closed, 3) if closed else None, "R": round(sum(w["R"] for w in ok), 1),
+             "weeks_up": sum(w["R"] > 0 for w in ok), "paper_gbp": round(bal, 2), "max_dd_pct": round(dd * 100, 1)}
+    return {"weeks": out, "trades": sorted(trades, key=lambda t: t["time"]), "total": total}

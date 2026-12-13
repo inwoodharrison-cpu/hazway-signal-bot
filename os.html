@@ -179,6 +179,18 @@ body,.pn,.top{transition:background .8s,border-color .8s}
  <div class="pn" style="margin-top:10px"><div class="ph">CLOSED CALLS<span>WHAT THE GROUP ACTUALLY GOT</span></div><div class="tape" id="closed"></div></div>
 </section>
 
+<!-- WALK-FORWARD -->
+<section id="s6">
+ <div class="pn" style="margin-bottom:10px"><div class="ph">RUN IT<span id="wfInfo">—</span></div><div class="pb" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+   <select id="wfWeeks"><option value="8">last 8 weeks</option><option value="12" selected>last 12 weeks</option><option value="26">last 26 weeks</option></select>
+   <button class="btn" id="wfRun">▶ RUN WALK-FORWARD</button><span class="dim" id="wfProg" style="font-size:10.5px"></span></div></div>
+ <div class="g cols2" style="margin-bottom:10px">
+  <div class="pn"><div class="ph">HONEST RESULT<span>NO HINDSIGHT</span></div><div class="pb kv" id="wfKv"></div></div>
+  <div class="pn"><div class="ph">R PER WEEK<span>GREEN = UP WEEK · RED = DOWN WEEK</span></div><div class="pb"><canvas id="wfBars" height="170"></canvas><div class="dim" id="wfCmp" style="font-size:10.5px;margin-top:8px;line-height:1.5"></div></div></div>
+ </div>
+ <div class="pn"><div class="ph">TRADE LOG<span>EVERY TRADE IT WOULD HAVE TAKEN · TAP A WEEK BAR TO FILTER</span></div><div class="tape" id="wfLog" style="max-height:420px"></div></div>
+</section>
+
 <div class="foot">EVERY NUMBER ON THIS PAGE COMES FROM THE LIVE BOT: THE OPTIMIZER'S SWEEPS, THE BACKTESTER'S 60-DAY RESULTS, THE VALIDATOR'S 1-YEAR TEST, THE AGENTS' OWN LOGS AND THE CALLS POSTED TO TELEGRAM. NOTHING IS SIMULATED. SIGNALS ONLY · NO AUTO-TRADING · PAST RESULTS DON'T GUARANTEE FUTURE ONES.</div>
 
 <script>
@@ -187,7 +199,8 @@ const PH=[["PROVING GROUND","Every strategy in the line-up gets backtested on th
  ["OUT-OF-SAMPLE","A strategy has to keep working on data it was never tuned on: the last 20 days, then a full year of older gold it has never seen."],
  ["DEPLOYED LIVE","The survivors are armed for each session. The agents scan, score, vote and post calls, and every result lands on the tape."],
  ["STRATEGY VAULT","Every strategy the engine has tested, with its real numbers."],
- ["PROOF","What the Telegram group actually received, and how a £10,000 account following every call would stand."]];
+ ["PROOF","What the Telegram group actually received, and how a £10,000 account following every call would stand."],
+ ["WALK-FORWARD","The honest backtest. Each past week is traded only with the strategies the Backtester would have picked from the 60 days before it, so nothing from the future leaks in. This is the number to trust before going live."]];
 const ACC=()=>getComputedStyle(document.body).getPropertyValue("--a").trim(),ACR=()=>getComputedStyle(document.body).getPropertyValue("--ac").trim();
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const fmt=n=>n==null?"—":Number(n).toLocaleString("en-GB");
@@ -336,8 +349,30 @@ function drawPaper(){const c=document.getElementById("pcurve");if(!c.offsetParen
   const eq=[10000,...tr.map(t=>t.balance)],mn=Math.min(...eq),mx=Math.max(...eq),X=i=>i/(eq.length-1)*(W-4),Y=v=>H-8-(v-mn)/(mx-mn||1)*(H-16);
   x.beginPath();eq.forEach((v,i)=>i?x.lineTo(X(i),Y(v)):x.moveTo(X(i),Y(v)));x.strokeStyle=eq.at(-1)>=10000?"#2bff88":"#ff2a3a";x.lineWidth=2;x.shadowColor=x.strokeStyle;x.shadowBlur=10;x.stroke();x.shadowBlur=0;
   pcSub.textContent=`${tr.length} closed calls · £${eq.at(-1).toFixed(2)}`}
+
+/* ── WALK-FORWARD ── */
+let WFD=null,wfWeek=null;
+async function loadWF(){try{WFD=await (await fetch("/api/walkforward")).json();renderWF()}catch(e){}}
+wfRun.onclick=async()=>{const r=await (await fetch("/api/walkforward/run?weeks="+wfWeeks.value,{method:"POST"})).json();wfProg.textContent=r.msg;loadWF()};
+function renderWF(){const W=WFD||{},res=W.result;wfRun.disabled=!!W.running;wfRun.style.opacity=W.running?.4:1;
+  wfProg.textContent=W.running?("⏳ "+(W.progress||"running…")+" · takes a few minutes, you can leave this page"):"";
+  if(!res){wfInfo.textContent="NOT RUN YET";wfKv.innerHTML='<div class="empty" style="grid-column:1/-1">Press ▶ RUN WALK-FORWARD. It re-picks strategies week by week using only past data, then trades each week with the full council. Takes a few minutes.</div>';wfLog.innerHTML="";return}
+  const t=res.total,m=res.meta||{},h=res.hindsight||{};wfInfo.textContent=`${m.from} → ${m.to} · BUILT ${ago(m.built).toUpperCase()}`;
+  wfKv.innerHTML=`<div><span class="lbl">Weeks</span><b>${t.weeks}</b></div><div><span class="lbl">Up weeks</span><b>${t.weeks_up}/${t.weeks}</b></div><div><span class="lbl">Trades</span><b>${t.calls}</b></div>
+   <div><span class="lbl">Win rate</span><b>${t.win_rate==null?"—":Math.round(t.win_rate*100)+"%"}</b></div><div><span class="lbl">Total</span><b class="${t.R>=0?"up":"dn"}">${sgn(t.R)}R</b></div>
+   <div><span class="lbl">£10,000 →</span><b class="${t.paper_gbp>=10000?"up":"dn"}">£${t.paper_gbp.toLocaleString("en-GB",{maximumFractionDigits:0})}</b></div><div><span class="lbl">Worst drawdown</span><b class="dn">${t.max_dd_pct}%</b></div>
+   <div><span class="lbl">Verdict</span><b class="${t.R>0&&t.weeks_up>=t.weeks/2?"up":"dn"}" style="font-size:13px">${t.R>0&&t.weeks_up>=t.weeks/2?"HOLDS UP":t.R>0?"THIN EDGE":"NOT PROVEN"}</b></div>`;
+  wfCmp.innerHTML=`Same weeks with <b>today's</b> picks (a normal backtest): <b class="${(h.R||0)>=0?"up":"dn"}">${sgn(h.R)}R</b> from ${h.calls} trades. The gap between that and the honest <b class="${t.R>=0?"up":"dn"}">${sgn(t.R)}R</b> is how much hindsight flatters normal backtests.`;
+  drawWF();const tr=(res.trades||[]).filter(x=>!wfWeek||x.week===wfWeek);
+  wfLog.innerHTML=tr.length?`<table><tr><th>TIME (UK)</th><th>SIDE</th><th>ENTRY</th><th>STRATEGY</th><th>SUPPORT · RISK</th><th>RESULT</th><th>PIPS</th><th>R</th><th>£</th><th>BALANCE</th></tr>${tr.map(x=>`<tr><td class="dim">${new Date(x.time*1000).toLocaleString("en-GB",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})}</td><td class="${x.side==="BUY"?"up":"dn"}">${x.side==="BUY"?"▲ BUY":"▼ SELL"}</td><td>${x.entry}</td><td>${esc((x.strat||"").split(" (")[0])}</td><td class="dim">${x.support}% · ${x.risk_pct}%</td><td>${x.result}</td><td class="${(x.R||0)>0?"up":"dn"}">${x.pips==null?"—":sgn(x.pips,0)}</td><td class="${(x.R||0)>0?"up":"dn"}">${x.R==null?"—":sgn(x.R)+"R"}</td><td class="${(x.gbp||0)>=0?"up":"dn"}">${x.gbp==null?"—":(x.gbp>=0?"+£":"−£")+Math.abs(x.gbp).toFixed(2)}</td><td>£${(x.balance||0).toLocaleString("en-GB",{minimumFractionDigits:2})}</td></tr>`).join("")}</table>`+(wfWeek?`<div class="empty">Showing week of ${wfWeek} · <a href="#" onclick="wfWeek=null;renderWF();return false" style="color:var(--a)">show all</a></div>`:""):'<div class="empty">No trades.</div>'}
+function drawWF(){const c=document.getElementById("wfBars");if(!c.offsetParent||!WFD||!WFD.result)return;const [x,W,H]=fitC(c),wk=WFD.result.weeks.filter(w=>w.ok),mx=Math.max(1,...wk.map(w=>Math.abs(w.R))),bw=(W-10)/Math.max(1,wk.length);
+  x.strokeStyle="rgba(255,255,255,.15)";x.beginPath();x.moveTo(0,H/2);x.lineTo(W,H/2);x.stroke();c._wk=[];
+  wk.forEach((w,i)=>{const h=Math.abs(w.R)/mx*(H/2-14),bx=5+i*bw;x.fillStyle=w.R>=0?"#2bff88":"#ff2a3a";x.globalAlpha=!wfWeek||wfWeek===w.week?1:.3;x.fillRect(bx+2,w.R>=0?H/2-h:H/2,bw-4,Math.max(1,h));x.globalAlpha=1;
+    c._wk.push([bx,bx+bw,w.week]);x.fillStyle="#9b7a7e";x.font="8px JetBrains Mono";if(bw>26)x.fillText(w.week.slice(5),bx+2,H-2)})}
+wfBars.addEventListener("click",e=>{const r=wfBars._wk||[],hit=r.find(([a,b])=>e.offsetX>=a&&e.offsetX<b);wfWeek=hit?(wfWeek===hit[2]?null:hit[2]):null;renderWF()});
+setInterval(()=>{if(cur===6||(WFD&&WFD.running))loadWF()},5000);loadWF();
 function renderLab(){if(!L)return;renderP1();renderP2();renderP3();renderP4();renderVault()}
-function draw(t){t=t||performance.now();if(!L)return;if(cur===1){drawCloud(t);drawEq()}if(cur===2)drawMC();if(cur===5)drawPaper()}
+function draw(t){t=t||performance.now();if(!L)return;if(cur===1){drawCloud(t);drawEq()}if(cur===2)drawMC();if(cur===5)drawPaper();if(cur===6)drawWF()}
 (function loop(t){if(cur===1&&L)drawCloud(t);requestAnimationFrame(loop)})();
 addEventListener("resize",()=>draw());
 go(0);loadLab();loadState();setInterval(loadState,3000);setInterval(loadLab,30000);
