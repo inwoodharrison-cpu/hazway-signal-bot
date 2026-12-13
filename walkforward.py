@@ -42,6 +42,7 @@ VARIANTS = {
     "trend_lock": {"label": "Trend lock", "desc": "only trades in the direction of the 1h AND 4h trend", "trend_lock": True},
     "year":        {"label": "Year memory", "desc": "picks from the 12 months before each month (still profitable over the last 60 days)", "train": 365, "repick": "month"},
     "year_strict": {"label": "Year memory + strict council", "desc": "year memory, and only 75%+ council support", "train": 365, "repick": "month", "th": {"full": 80, "half": 75}},
+    "zones_sdp":  {"label": "Strict + zones + SDP always-on", "desc": "live setup, plus Hazway SDP 5m (swing 7) called on every signal at 0.5% risk", "zones": True, "th": {"full": 80, "half": 75}, "sdp_extra": 7},
     "year_best1":  {"label": "Best single strategy", "desc": "only the one best strategy per session over the 12 months before, 75%+ council", "train": 365, "repick": "month", "top_n": 1, "th": {"full": 80, "half": 75}},
 }
 
@@ -83,6 +84,7 @@ def run(c, weeks, quant_score, min_score=3, max_sl=80, progress=None, variant="b
             wk["calls"] += s.get("calls", 0); wk["closed"] += s.get("closed", 0); wk["wins"] += s.get("wins", 0); wk["R"] += s.get("R") or 0
             for t in r.get("calls") or []: trades.append({**t, "day": day.isoformat(), "week": monday.isoformat()})
         wk["R"] = round(wk["R"], 1); out.append(wk)
+    if V.get("sdp_extra"): _add_sdp(c, weeks, out, trades, V["sdp_extra"], max_sl)
     bal, peak, dd = 10000.0, 10000.0, 0.0
     for t in sorted(trades, key=lambda t: t["time"]):
         if t.get("R") is None: t["gbp"] = None; t["balance"] = round(bal, 2); continue
@@ -93,3 +95,34 @@ def run(c, weeks, quant_score, min_score=3, max_sl=80, progress=None, variant="b
              "win_rate": round(wins / closed, 3) if closed else None, "R": round(sum(w["R"] for w in ok), 1),
              "weeks_up": sum(w["R"] > 0 for w in ok), "paper_gbp": round(bal, 2), "max_dd_pct": round(dd * 100, 1)}
     return {"weeks": out, "trades": sorted(trades, key=lambda t: t["time"]), "total": total}
+
+
+def _add_sdp(c, weeks, out, trades, piv, max_sl):
+    """Always-on Hazway SDP: every signal in the test weeks, 0.5% risk, same exits as the replay
+    (TP1 -> stop to entry -> TP2 / BE / SL, stop checked first). Skips a signal the council already called."""
+    import bisect, sdp
+    from replay import R_OF
+    t0 = int(dt.datetime.combine(weeks[0], dt.time(), dt.timezone.utc).timestamp())
+    t1 = int(dt.datetime.combine(weeks[-1], dt.time(), dt.timezone.utc).timestamp()) + 5 * 86400
+    cc = [x for x in c if t0 - 10 * 86400 <= x["time"] < t1 + 3 * 86400]
+    ts = [x["time"] for x in cc]
+    byweek = {w["week"]: w for w in out if w.get("ok")}
+    for s in sdp.compute(cc, piv=piv, max_sl=max_sl)["signals"]:
+        if not (t0 <= s["time"] < t1): continue
+        if any(t["side"] == s["side"] and abs(t["time"] - s["time"]) <= 900 for t in trades): continue
+        day = dt.datetime.fromtimestamp(s["time"], dt.timezone.utc).date()
+        wk = (day - dt.timedelta(days=day.weekday())).isoformat()
+        if wk not in byweek: continue
+        buy = s["side"].upper() == "BUY"; sl = s["sl"]; half = False; result = None; close_t = None
+        for x in cc[bisect.bisect_right(ts, s["time"]):]:
+            if (x["low"] <= sl) if buy else (x["high"] >= sl):
+                result = "BE" if half else "SL"; close_t = x["time"]; break
+            if not half and ((x["high"] >= s["tp1"]) if buy else (x["low"] <= s["tp1"])):
+                half = True; sl = s["entry"]
+            if half and ((x["high"] >= s["tp2"]) if buy else (x["low"] <= s["tp2"])):
+                result = "TP2"; close_t = x["time"]; break
+        if result is None: continue
+        R = R_OF[result]
+        trades.append({**s, "strat": f"Hazway SDP 5m (swing {piv}) always-on", "risk_pct": 0.5, "result": result,
+                       "close_time": close_t, "R": R, "day": day.isoformat(), "week": wk})
+        w = byweek[wk]; w["calls"] += 1; w["closed"] += 1; w["wins"] += R > 0; w["R"] = round(w["R"] + R, 1)
