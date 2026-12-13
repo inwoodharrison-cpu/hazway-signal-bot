@@ -256,7 +256,7 @@ function renderP2(){const cl=L.cloud;cloudPts=cl?cl.points:[];
   fit.onclick=e=>{const t=e.target.closest(".it");if(t){sel=t.dataset.n;renderP2();renderP3()}};
   const r=rs.find(x=>x.strategy===sel);selName.innerHTML=r?`${esc(r.strategy)}<span>${r.qualified?'<b class="up">QUALIFIED</b>':'<b class="dn">FAILED</b>'}</span>`:"—";
   selStats.innerHTML=r?[["Trades (60 days)",r.trades],["Win rate",Math.round(r.win_rate*100)+"%"],["Average per trade",sgn(r.avg_R,2)+"R"],["Total",sgn(r.total_R)+"R"],
-    ["Best entry",r.entry_label],["Market entry total",sgn(r.market_R)+"R"],["Worst-case drawdown (95%)",r.mc_dd95_R!=null?"−"+Math.abs(r.mc_dd95_R).toFixed(1)+"R":"—"],["Worst losing streak (95%)",r.mc_streak95??"—"]]
+    ["Best entry",r.entry_label],["+50 pips exit (10% off, stop to entry)",r.be50?`${sgn(r.be50.total_R)}R · ${Math.round((r.be50.win_rate||0)*100)}% win · ${r.be50.better?"BETTER than now":"not better"}`:"testing soon"],["Market entry total",sgn(r.market_R)+"R"],["Worst-case drawdown (95%)",r.mc_dd95_R!=null?"−"+Math.abs(r.mc_dd95_R).toFixed(1)+"R":"—"],["Worst losing streak (95%)",r.mc_streak95??"—"]]
     .map(([k,v])=>`<span>${k}</span><b>${esc(v)}</b>`).join(""):"";
   draw()}
 function fitC(c){const r=c.getBoundingClientRect(),d=devicePixelRatio||1;c.width=r.width*d;c.height=(+c.getAttribute("height"))*d;c.style.height=c.getAttribute("height")+"px";const x=c.getContext("2d");x.setTransform(d,0,0,d,0,0);return [x,r.width,+c.getAttribute("height")]}
