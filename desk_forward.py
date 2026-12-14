@@ -13,6 +13,9 @@ def paper_result(sig, plan, minutes, reviewed_at, now):
     """Use only full minutes after review. Exact entry touch; conservative same-bar ordering."""
     start=(int(reviewed_at)//60+1)*60
     expiry=start+HORIZON
+    if not minutes: return None
+    # A provider's current incomplete/late minute is not a historical gap.
+    now=min(now,max(x["time"] for x in minutes)+60)
     if now<start+60: return None
     try:
         e,sl,t1,t2=(float(plan[k]) for k in ("entry","sl","tp1","tp2"))
@@ -60,7 +63,9 @@ def advance(con, minutes, now):
     exists=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_cases'").fetchone()
     if not exists: return
     rows=con.execute("SELECT case_id,evidence FROM desk_cases WHERE confirmed_at>=?",(int(now)-3*86400,)).fetchall()
-    done={(r[0],r[1]) for r in con.execute("SELECT case_id,variant FROM desk_forward WHERE version=?",(VERSION,))}
+    con.execute("DELETE FROM desk_forward WHERE case_id NOT IN (SELECT case_id FROM desk_cases)")
+    done={(r[0],r[1]) for r in con.execute("""SELECT f.case_id,f.variant FROM desk_forward f
+        JOIN desk_cases c ON c.case_id=f.case_id WHERE f.version=? AND c.confirmed_at>=?""",(VERSION,int(now)-3*86400))}
     for case_id,raw in rows:
         d=json.loads(raw)
         if d.get("forward_version")!=VERSION: continue
