@@ -129,6 +129,12 @@ def record_transfer(sender, recipient, note, kind="analysis_input"):
     DESK_TRANSFERS.appendleft(row)
     print(f"DESK_TRANSFER {sender} -> {recipient} [{kind}] {row['note']}", flush=True)
 
+@app.get("/api/desk/latency")
+def desk_latency():
+    return {"server_time": now(), "scanner": agents.SCAN_TIMING,
+            "stream_validation": STREAM.shadow_report(),
+            "publication_policy": "confirmed REST candles; existing strong-only gates"}
+
 @app.get("/api/desk/transfers")
 def desk_transfers():
     return {"server_time": now(), "transfers": list(DESK_TRANSFERS), "retention": "last 240 transfers in this process"}
