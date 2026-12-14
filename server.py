@@ -364,6 +364,17 @@ async def notify(sig: dict, ai: dict, sid: int):
 
 # ── pipeline ──────────────────────────────────────────────────
 async def process(sig: dict, raw: str, quant=None):
+    # Do not re-import a pre-reset signal after the clean-start cutover.
+    if LEDGER_RESET_AT is not None and sig.get("time") is not None:
+        try:
+            signal_time = float(sig["time"])
+            if signal_time > 1e12:
+                signal_time /= 1000
+            if math.isfinite(signal_time) and signal_time < LEDGER_RESET_AT:
+                mark("listener", "ok", "pre-reset signal ignored", feed=False)
+                return
+        except (ValueError, TypeError, OverflowError):
+            pass
     try: validate_signal(sig)
     except (ValueError, TypeError, KeyError, OverflowError) as exc:
         mark("risk","failed",f"invalid candidate: {exc}"); return
@@ -568,8 +579,58 @@ async def doctor_loop():
             mark("doctor", "failed", f"doctor error: {str(e)[:100]}")
         await asyncio.sleep(int(os.getenv('DOCTOR_EVERY','60')))
 
+# Owner-requested one-time clean paper ledger. Idempotent across restarts.
+# No public reset endpoint; keep trade IDs monotonic and preserve historical research.
+LEDGER_RESET_KEY = "ledger_reset_20261214_v1"
+LEDGER_RESET_AT = None
+
+def reset_paper_ledger_once():
+    global LEDGER_RESET_AT
+    import logging
+    log = logging.getLogger("uvicorn.error")
+    con = db()
+    try:
+        existing = con.execute("SELECT v FROM settings WHERE k=?", (LEDGER_RESET_KEY,)).fetchone()
+        if existing:
+            LEDGER_RESET_AT = dt.datetime.fromisoformat(json.loads(existing[0])).timestamp()
+            log.info("HAZWAY LEDGER RESET already applied at %s", json.loads(existing[0]))
+            return
+        # Preserve a private recovery snapshot before removing the active records.
+        count = con.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
+        if count:
+            folder = Path(DB_PATH).resolve().parent / "backups"
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / "pre_ledger_reset_20261214_v1.sqlite"
+            backup = sqlite3.connect(str(path))
+            try:
+                con.backup(backup)
+            finally:
+                backup.close()
+            os.chmod(path, 0o600)
+        con.execute("BEGIN IMMEDIATE")
+        if con.execute("SELECT v FROM settings WHERE k=?", (LEDGER_RESET_KEY,)).fetchone():
+            con.rollback()
+            return reset_paper_ledger_once()
+        stamp = dt.datetime.now(dt.timezone.utc).isoformat()
+        cleared = con.execute("DELETE FROM signals").rowcount
+        keys = ("reviewed", "agent_votes_raw", "agent_accuracy", "dropped", "mgr_sent", "recent_setups")
+        con.executemany("DELETE FROM settings WHERE k=?", [(k,) for k in keys])
+        con.execute("INSERT INTO settings(k,v) VALUES(?,?)", (LEDGER_RESET_KEY, json.dumps(stamp)))
+        remaining = con.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
+        if remaining:
+            raise RuntimeError("ledger reset verification failed")
+        con.commit()
+        LEDGER_RESET_AT = dt.datetime.fromisoformat(stamp).timestamp()
+        log.info("HAZWAY LEDGER RESET complete: removed=%s remaining=%s paper_start=10000 pnl=0 reset_at=%s", cleared, remaining, stamp)
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
 @app.on_event("startup")
 async def _start():
+    reset_paper_ledger_once()
     asyncio.create_task(tick_probe())
     for name in ("run", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
