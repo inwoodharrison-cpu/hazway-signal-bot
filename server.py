@@ -885,6 +885,41 @@ async def clear_hazway_group_history_once():
     mark("notifier","ok" if result.get("state")=="finished" and not result["failed_batches"] else "failed",
          f"Group history cleanup: {result['confirmed_batches']} accepted batches; {result['failed_batches']} failed; complete history not independently verified")
 
+async def telegram_delivery_test():
+    """Explicit one-shot operator request; never enters the signal or trade ledger."""
+    request_id = os.getenv("HAZWAY_TELEGRAM_TEST_ID", "").strip()
+    if not request_id:
+        return
+    # A persistent claim prevents duplicate messages across restarts.
+    key = "telegram_delivery_test:" + request_id[:100]
+    with db() as con:
+        claimed = con.execute("INSERT OR IGNORE INTO settings(k,v) VALUES(?,?)",
+                              (key,json.dumps({"state":"claimed","at":now()}))).rowcount
+    if not claimed:
+        return
+    result = {"state":"unavailable","at":now()}
+    chat = TG_GROUP or TG_CHAT
+    if TG_TOKEN and chat:
+        mark("notifier","running","Operator-requested paper test: sending labelled example")
+        try:
+            mid = await tg_send(chat,
+                "🧪 <b>HAZWAY • PAPER TEST ONLY</b>\n"
+                "<b>NOT A LIVE SIGNAL — DO NOT TRADE</b>\n\n"
+                "Instrument: XAUUSD\n"
+                "Example direction: BUY (fictional)\n"
+                "Entry / SL / TP1 / TP2: test placeholders only\n\n"
+                "This is a Telegram delivery test requested by the operator. "
+                "No order, paper position, market recommendation or performance record has been created.",
+                urgent=True)
+            result.update(state="telegram accepted",message_id=mid,at=now())
+        except Exception as exc:
+            result.update(state="failed or delivery uncertain",error_type=type(exc).__name__,at=now())
+    with db() as con:
+        con.execute("UPDATE settings SET v=? WHERE k=?",(json.dumps(result),key))
+    mark("notifier","ok" if result["state"]=="telegram accepted" else "failed",
+         "Paper-test delivery: "+result["state"])
+    print("HAZWAY_TELEGRAM_DELIVERY_TEST",json.dumps(result),flush=True)
+
 @app.on_event("startup")
 async def _start():
     reset_paper_ledger_once()
@@ -910,6 +945,7 @@ async def _start():
         print("V18_COMPLETION_TESTS_FAIL",type(e).__name__,str(e)[:100],flush=True)
     import trading_intelligence as TI
     app.state.intelligence_task=asyncio.create_task(TI.loop(sys.modules[__name__]))
+    app.state.telegram_delivery_test_task=asyncio.create_task(telegram_delivery_test())
 
 def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")
