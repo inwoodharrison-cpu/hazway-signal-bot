@@ -105,4 +105,6 @@ def main():
     print(f"ok: {len(c)} candles, {len(res['signals'])} signals in window, {len(st['open'])} open")
 
 if __name__ == "__main__":
-    main()
+    # Retired publisher: Railway council is the only authorised call source.
+    # Keep this scheduled workflow harmless, including old trade follow-ups.
+    print("Legacy direct publisher disabled: strong-only Railway council owns all calls.")
