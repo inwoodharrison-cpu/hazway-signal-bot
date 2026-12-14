@@ -134,6 +134,11 @@ def record_transfer(sender, recipient, note, kind="analysis_input"):
 def training_page():
     return FileResponse(HERE / "training_center.html",media_type="text/html",headers={"Cache-Control":"no-store"})
 
+@app.get("/api/training/city")
+def training_city_api():
+    import training_center as TC
+    return JSONResponse(TC.city_view(sys.modules[__name__]),headers={"Cache-Control":"no-store"})
+
 @app.get("/api/training/status")
 def training_status():
     import training_center as TC
