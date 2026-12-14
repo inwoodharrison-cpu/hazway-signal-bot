@@ -1207,6 +1207,8 @@ async def _start():
         print("V18_COMPLETION_TESTS_FAIL",type(e).__name__,str(e)[:100],flush=True)
     import trading_intelligence as TI
     app.state.intelligence_task=asyncio.create_task(TI.loop(sys.modules[__name__]))
+    import asia_paper as AP
+    app.state.asia_paper_task=asyncio.create_task(AP.loop(sys.modules[__name__]))
     app.state.telegram_delivery_test_task=asyncio.create_task(telegram_delivery_test())
     app.state.verification_task=asyncio.create_task(deploy_verification())
     app.state.notification_test_task=asyncio.create_task(group_notification_test())
