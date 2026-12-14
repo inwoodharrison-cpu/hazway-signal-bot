@@ -48,12 +48,12 @@ def replay(signal,candles,spread=.25,expiry_minutes=60,hold_minutes=1440):
     """TP1-only research comparison; ambiguous OHLC order is never credited."""
     from bisect import bisect_left
     if not math.isfinite(spread) or spread<0: raise ValueError("spread")
-    t=signal["time"]; start=((t+59)//60)*60
+    t=signal["time"]; start=(t//60+1)*60
     buy=signal["side"]=="BUY"; entry=signal["entry"]; stop=signal["sl"]; target=signal["tp1"]
     kind=signal["order_type"]; fill=None; fill_time=None; last=None
-    times=[b["time"] for b in candles]
     def done(status,r=None): return {"status":status,"R":r,"fill":fill,"fill_time":fill_time}
-    for b in candles[bisect_left(times,start):]:
+    for i in range(bisect_left(candles,start,key=lambda b:b["time"]),len(candles)):
+        b=candles[i]
         ts=b["time"]
         if ts<start: continue
         if last is None and ts!=start:return done("missing data")
@@ -118,7 +118,7 @@ def main():
     elif valid:
         import feeds
         start=dt.datetime.fromtimestamp(min(r["time"] for r in valid),UTC)
-        end=min(dt.datetime.now(UTC),dt.datetime.fromtimestamp(max(r["time"] for r in valid)+90000,UTC))
+        end=min(dt.datetime.now(UTC),dt.datetime.fromtimestamp(max(r["time"] for r in valid)+91000,UTC))
         candles=feeds.spot_range(start,end,1,a.cache_dir)
     else:candles=[]
     # Never use an unfinished minute.
