@@ -132,7 +132,7 @@ def record_transfer(sender, recipient, note, kind="analysis_input"):
 @app.get("/api/desk/latency")
 def desk_latency():
     return {"server_time": now(), "scanner": agents.SCAN_TIMING,
-            "stream_validation": STREAM.shadow_report(),
+            "stream_validation": STREAM.shadow_report(), "stream_detector": agents.STREAM_SCAN,
             "publication_policy": "confirmed REST candles; existing strong-only gates"}
 
 @app.get("/api/desk/transfers")
@@ -827,7 +827,7 @@ async def _start():
     asyncio.create_task(clear_hazway_group_history_once())
     if TD_KEY:
         asyncio.create_task(STREAM.run(TD_KEY, CHART_SYMBOL))
-    for name in ("run", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
+    for name in ("run", "stream_scan_loop", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
     TASKS["doctor_loop"] = asyncio.create_task(doctor_loop())
 
