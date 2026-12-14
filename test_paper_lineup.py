@@ -17,3 +17,21 @@ class PaperLineupTest(unittest.TestCase):
     def test_real_library_has_all_named_candidates(self):
         import strategies
         self.assertTrue(all(n in strategies.LINEUP for n in [*COMMON,*[n for v in PRIORITY.values() for n in v]]))
+
+    def test_london_breakout_winter_summer_and_no_lookahead(self):
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        from strategies import signals
+        for month in (1,7):
+            start=datetime(2026,month,5,0,0,tzinfo=ZoneInfo("Europe/London"))
+            rows=[{"time":int((start+timedelta(minutes=5*i)).timestamp()),"open":2000,"high":2001,"low":1999,"close":2000} for i in range(84)]
+            name="London breakout 5m (Asia range)"
+            self.assertEqual(signals(name,rows),[])
+            bar={"time":int((start+timedelta(hours=7)).timestamp()),"open":2000,"high":2003,"low":1999.5,"close":2002}
+            hit=signals(name,rows+[bar])
+            self.assertEqual(len(hit),1)
+            self.assertEqual(hit[0]["time"],bar["time"])
+            self.assertEqual(hit[0]["side"],"BUY")
+            self.assertEqual(signals(name,rows[1:]+[bar]),[])
+            later={**bar,"time":bar["time"]+300}
+            self.assertEqual(signals(name,rows+[later]),[])
