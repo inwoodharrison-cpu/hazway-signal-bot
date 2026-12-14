@@ -20,7 +20,7 @@ import sdp
 
 LDN = dt.timezone.utc
 PIP = 0.10
-DEFAULTS = {"piv": 5, "sweep_lookback": 30, "min_score": 3, "max_per_day": 10, "strategy": None, "active": [], "by_session": {}, "entry_mode": {}, "dropped": {}, "leaderboard": None}
+DEFAULTS = {"piv": 5, "sweep_lookback": 30, "min_score": 8, "max_per_day": 10, "strategy": None, "active": [], "by_session": {}, "entry_mode": {}, "dropped": {}, "leaderboard": None}
 
 # ── market data ─────────────────────────────────────────────
 def _yf(period, interval, start=None, end=None):
@@ -108,6 +108,9 @@ def get_settings(S):
         rows = dict(con.execute("SELECT k, v FROM settings").fetchall())
     out = dict(DEFAULTS)
     out.update({k: json.loads(v) for k, v in rows.items()})
+    # Provisional strong-only floor; promotion needs separate held-out research.
+    try: out["min_score"] = max(8, min(10, int(out["min_score"])))
+    except (ValueError, TypeError, OverflowError): out["min_score"] = 8
     return out
 
 def set_setting(S, k, v):
@@ -191,15 +194,11 @@ def ledger_calibrate(S, st):
     with S.db() as con:
         rows = con.execute("SELECT score, status FROM signals WHERE status IN ('TP2','BE','SL') AND score IS NOT NULL").fetchall()
     if len(rows) < 20:
-        return f"{len(rows)} closed calls; calibrating after 20"
+        return f"{len(rows)} closed calls · score floor {st['min_score']}/10 · collecting research evidence"
     df = pd.DataFrame(rows, columns=["score", "status"]); df["R"] = df.status.map(R_OF)
+    # Live closed trades are a selected sample, not an independent threshold test.
+    # Never loosen publication rules from a handful of previously approved trades.
     best = st["min_score"]
-    for s in range(3, 10):
-        sub = df[df.score >= s]
-        if len(sub) >= 10 and sub.R.mean() > 0:
-            best = s; break
-    if best != st["min_score"]:
-        set_setting(S, "min_score", best)
     win = (df.R > 0).mean()
     return f"{len(df)} closed · {win:.0%} win · avg {df.R.mean():+.2f}R · QUANT minimum {best}/10"
 
@@ -994,7 +993,36 @@ def copy_same_side(st, side, t):
 from collections import deque as _dq
 COUNCILS = _dq(maxlen=10)   # the last council meetings, for the desk's council table
 
-async def council_round(S, sig, strat, c, daily_above, st, announce=True):
+def record_desk_case(S, sig, strat, score, parts, decision, votes):
+    """Capture actual evaluated candidates, including rejects, outside trade/P&L ledger."""
+    from strong_policy import confirmed_at
+    t = confirmed_at(sig)
+    case_id = json.dumps([strat,t,sig["side"]],separators=(",",":"))
+    evidence = {"strategy":strat,"confirmed_at":t,"reviewed_at":time.time(),
+                "score":score,"score_parts":parts,"votes":votes,"decision":decision["verdict"],
+                "support":decision["support"],"signal":sig,
+                "scope":"council-reviewed candidate; not a published trade"}
+    with S.db() as con:
+        con.execute("""CREATE TABLE IF NOT EXISTS desk_cases(
+            case_id TEXT PRIMARY KEY, confirmed_at INTEGER NOT NULL, evidence TEXT NOT NULL,
+            selection TEXT NOT NULL DEFAULT 'not selected')""")
+        con.execute("CREATE INDEX IF NOT EXISTS desk_cases_time ON desk_cases(confirmed_at)")
+        con.execute("INSERT OR IGNORE INTO desk_cases(case_id,confirmed_at,evidence) VALUES(?,?,?)",
+                    (case_id,t,json.dumps(evidence,allow_nan=False)))
+        con.execute("DELETE FROM desk_cases WHERE confirmed_at < ?",(int(time.time())-180*86400,))
+    return case_id
+
+def choose_desk_case(cases):
+    """Rank genuinely approved candidates; never prefer a strategy by name/order.
+    This deterministic ranking is provisional, not a calibrated return prediction.
+    """
+    if not cases or len({x["sig"]["side"] for x in cases})!=1:
+        return None
+    return max(cases,key=lambda x:(-len(x["sig"]["execution_review"]["flags"]),
+                                  x["score"], x["sig"]["council"]["support"],
+                                  x["sig"]["time"]))
+
+async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess_only=False):
     import council as CO
     from strong_policy import timing_block, strong_review
     reg = INTEL.get("regime") or {}
@@ -1026,6 +1054,10 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True):
                           S.MAX_SL_PIPS*(2.5 if str(sig["tf"])=="60" else 1),S.PIP)
     sig["execution_review"]=plan
     INTEL["execution_review"]=plan
+    if plan.get("state")!="reviewed":
+        review["approved"]=False
+        review["reasons"].append("execution evidence missing or invalid")
+        d={**d,"verdict":"SKIP","risk_pct":0,"headline":"NO TRADE · execution evidence missing or invalid"}
     if plan.get("state")=="reviewed":
         note="Execution review · "+("; ".join(plan["flags"]) or "no immediate structural concern identified")
         S.mark("risk","ok" if not plan["flags"] else "running",note,feed=False,chat=True)
@@ -1035,11 +1067,16 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True):
                          "verdict": d["verdict"], "support": d["support"], "risk_pct": d["risk_pct"], "headline": d["headline"], "sdp_v4_review": sig["sdp_v4_review"], "strong_review": review, "execution_review": plan})
     S.mark("head", "ok" if d["verdict"] == "TAKE" else "running" if d["verdict"] == "WAIT" else "failed",
            f"{sig['side']} @ {sig['entry']} · {d['headline']}")
-    if d["verdict"] != "TAKE": return d["verdict"]
+    if d["verdict"] != "TAKE":
+        record_desk_case(S,sig,strat,sc,parts,d,votes)
+        return None if assess_only else d["verdict"]
     sig["risk_pct"] = d["risk_pct"]
     sig["council"] = {"votes": votes, "support": d["support"], "verdict": d["verdict"], "risk_pct": d["risk_pct"], "regime": reg.get("regime"),
                       "for": [f"{v['agent']}: {v['reason']}" for v in d["for"]], "against": [f"{v['agent']}: {v['reason']}" for v in d["against"]]}
     sig["why"] = build_why(strat, sig, parts, st)
+    case_id=record_desk_case(S,sig,strat,sc,parts,d,votes)
+    if assess_only:
+        return {"sig":sig,"score":sc,"parts":parts,"case_id":case_id}
     published=await S.process(sig, json.dumps(sig), quant=(sc, parts))
     return "TAKE" if published else "SKIP"
 
@@ -1192,12 +1229,24 @@ async def run(S):
             S.mark("risk", "failed" if gate else "ok", f"right now: {'blocked: ' + gate if gate else 'clear to trade'}", feed=False)
             sb, _ = quant_score(probe, c, daily_above); ss, _ = quant_score({**probe, "side": "SELL"}, c, daily_above)
             S.mark("analyst", "ok", f"market read: a BUY now would score {sb}/10, a SELL {ss}/10 (minimum {st['min_score']})", feed=False)
+            approved=[]
             for s in fresh:
                 sig = {"symbol":"XAUUSD","tf":s["tf"],"side":s["side"],"entry":s["entry"],"sl":s["sl"],
                        "tp1":s["tp1"],"tp2":s["tp2"],"risk_pips":s["risk_pips"],"setup":f"SNIPER · {s['strat']}","time":s["time"]}
                 S.mark("listener","running",f"strong-call review: {sig['side']} @ {sig['entry']}")
-                verdict=await council_round(S,sig,s["strat"],c,daily_above,st)
-                if verdict=="TAKE": break
+                case=await council_round(S,sig,s["strat"],c,daily_above,st,assess_only=True)
+                if case is not None: approved.append(case)
+            selected=choose_desk_case(approved)
+            if selected:
+                sig=selected["sig"]
+                S.mark("head","running",f"Selected strongest of {len(approved)} approved setups · {selected['score']}/10")
+                published=await S.process(sig,json.dumps(sig),quant=(selected["score"],selected["parts"]))
+                with S.db() as con:
+                    con.execute("UPDATE desk_cases SET selection=? WHERE case_id=?",
+                                ("ledger accepted; delivery tracked separately" if published else "final publication gate held",selected["case_id"]))
+                S.mark("head","ok",f"{'Ledger accepted' if published else 'NO TRADE · final gate held'} · {sig['side']} @ {sig['entry']}")
+            elif approved:
+                S.mark("head","ok","NO TRADE · unresolved opposing approved setups")
             # Publication has priority over trade-update messages.
             await S.check_trades(c)
         except Exception as e:
