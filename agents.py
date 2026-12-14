@@ -1297,17 +1297,27 @@ def build_why(name, sig, parts, st):
 # ── the crew loop ───────────────────────────────────────────
 SCAN_TIMING = {"mode":"confirmed candles; free feed event wake", "interval_s":15, "rest_interval_s":110, "last":None}
 
-def scan_candidates(c, c1, bys, dropped, entry_mode, seen, scan_now):
+def scan_candidates(c, c1, bys, dropped, entry_mode, seen, scan_now, diagnostics=None):
     import strategies as SG
     from strong_policy import confirmed_at, MAX_SIGNAL_AGE
     fresh=[]
     for n in sorted({m for lst in bys.values() for m in lst if m in SG.LINEUP}):
+        counts={"raw":0,"duplicate":0,"expired":0,"future":0,"session_excluded":0,"eligible":0}
+        if diagnostics is not None: diagnostics[n]=counts
         if n in dropped or entry_mode.get(n,"market")!="market":
+            counts["excluded"]="benched" if n in dropped else "entry_mode"
             continue
         tf=str(SG.LINEUP[n][2])
         for x in SG.signals(n,c,"market",c1):
+            counts["raw"]+=1
             sig0={**x,"strat":n,"tf":tf}
-            if (n,x["time"]) not in seen and 0<=scan_now-confirmed_at(sig0)<=MAX_SIGNAL_AGE and n in (bys.get(SG.session_of(x["time"])) or []):
+            age=scan_now-confirmed_at(sig0)
+            if (n,x["time"]) in seen: counts["duplicate"]+=1
+            elif age<0: counts["future"]+=1
+            elif age>MAX_SIGNAL_AGE: counts["expired"]+=1
+            elif n not in (bys.get(SG.session_of(x["time"])) or []): counts["session_excluded"]+=1
+            else:
+                counts["eligible"]+=1
                 fresh.append(sig0)
     return sorted(fresh,key=lambda x:(-confirmed_at(x),x["strat"]))
 
@@ -1421,7 +1431,9 @@ async def run(S):
             scan_now = time.time()
             seen = {(n,t) for n,t in seen if scan_now-t<3600}
             compute_start=time.monotonic()
-            fresh=await asyncio.to_thread(scan_candidates,c,LAST.get("c1"),bys,dropped,st.get("entry_mode") or {},set(seen),scan_now)
+            detection_diagnostics={}
+            fresh=await asyncio.to_thread(scan_candidates,c,LAST.get("c1"),bys,dropped,st.get("entry_mode") or {},set(seen),scan_now,detection_diagnostics)
+            print("HAZWAY_STRATEGY_DETECTION", {"session":now_ses,"strategies":detection_diagnostics}, flush=True)
             strategy_ms=round((time.monotonic()-compute_start)*1000,1)
             # Compare only shadow candidates still inside the live detector's evaluation window.
             by_key={candidate_key(x):x for x in fresh}
