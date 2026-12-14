@@ -153,6 +153,26 @@ def city_view(S):
     def room(name,rows,keys,active=False,stamp=None):
         return {"name":name,"rows":rows,"actors":{k:{"status":"running" if active else "ok" if stamp else "idle",
                 "note":rows[0] if rows else "Awaiting recorded paper evidence","last":dt.datetime.fromtimestamp(stamp,dt.timezone.utc).isoformat() if stamp else None} for k in keys}}
+    from asia_paper import research_report, schema as paper_schema
+    from strategies import LINEUP, session_of
+    start,end=bounds(day)
+    paper=research_report(S,start,end)
+    with S.db() as con:
+        paper_schema(con)
+        row=con.execute("SELECT checkpoint,evidence FROM all_session_scan_audit WHERE checkpoint>? AND checkpoint<=? ORDER BY checkpoint DESC LIMIT 1",(start,end)).fetchone()
+    latest_paper={**json.loads(row[1]),"checkpoint":row[0]} if row else None
+    coverage=paper["coverage"]
+    reviews=[x for x in S.DESK_TRANSFERS if x.get("kind")=="session_paper_review"]
+    scans=sum(x["scans"] for x in coverage.values())
+    checked=sum(x["checked"] for x in coverage.values())
+    due=sum(x["due"] for x in coverage.values())
+    resolved=sum(x["resolved"] for x in paper["strategies"])
+    candidates=sum(x["candidates"] for x in paper["strategies"])
+    paper.update({"day":day,"registered":[{"name":n,"tf":v[2]} for n,v in sorted(dict(LINEUP).items())],
+                  "latest_scan":latest_paper,"latest_review":reviews[0] if reviews else None,
+                  "current_session":session_of(time.time()),"market_open":S.agents.market_status()[0]})
+    scan_rows=[f"{scans} recorded scans · {checked}/{due} due checks",f"{candidates} candidates · {resolved} resolved",
+               *[f"{k}: {v['checked']}/{v['due']} checks · {v['partial']} partial scans" for k,v in coverage.items()]]
     p=phase["phase"]
     rooms=[
         room("Briefing Room",["Session "+day,"Readiness: "+("all checks clear" if checks["ready"] else "checks require attention"),
@@ -169,7 +189,11 @@ def city_view(S):
              *[k+": "+str(v.get("resolved",0))+" resolved" for k,v in groups.items()],
              "Independent validation required"],["researcher","optimizer","vault"],p=="testing sweep strategies",phase["at"] if p=="testing sweep strategies" else record.get("created_at"))
     ]
-    return {"server_time":dt.datetime.now(dt.timezone.utc).isoformat(),"day":day,"phase":phase,
+    rooms[1]["rows"] += scan_rows
+    rooms[2]["rows"] = scan_rows + ["Research outcomes overlap; not account P&L"] + rooms[2]["rows"]
+    rooms[3]["rows"] += ["Research review: "+reviews[0]["note"] if reviews else "No recorded research review this process"]
+    rooms[4]["rows"] = [f"{len(paper['registered'])} registered strategies",*scan_rows,"Paper only; no automatic promotion"]
+    return {"session_paper_research":paper,"server_time":dt.datetime.now(dt.timezone.utc).isoformat(),"day":day,"phase":phase,
             "latest":dict(attempt) if attempt else None,"rooms":rooms,"scope":"Training room avatars visualise recorded paper workflow, not additional independent live agents."}
 
 async def run_day(S,day):
