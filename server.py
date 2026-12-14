@@ -628,9 +628,62 @@ def reset_paper_ledger_once():
     finally:
         con.close()
 
+# Owner-requested removal of the retired development calls only.
+# Never infer adjacent message IDs: replies and unrelated messages may be interleaved.
+async def clear_retired_telegram_calls():
+    import logging
+    log = logging.getLogger("uvicorn.error")
+    key = "telegram_pre_reset_cleanup_20261214_v1"
+    with db() as con:
+        prior = con.execute("SELECT v FROM settings WHERE k=?", (key,)).fetchone()
+    if prior:
+        log.info("HAZWAY TELEGRAM CLEANUP already attempted: %s", prior[0])
+        return
+    if not TG_TOKEN or not TG_GROUP:
+        log.warning("HAZWAY TELEGRAM CLEANUP blocked: Telegram not configured")
+        return
+    path = Path(DB_PATH).resolve().parent / "backups" / "pre_ledger_reset_20261214_v1.sqlite"
+    if not path.is_file():
+        log.warning("HAZWAY TELEGRAM CLEANUP blocked: pre-reset backup unavailable")
+        return
+    try:
+        old = sqlite3.connect(path.as_uri()+"?mode=ro", uri=True)
+        try:
+            rows = old.execute("SELECT DISTINCT tg_msg_id FROM signals WHERE tg_msg_id IS NOT NULL").fetchall()
+        finally:
+            old.close()
+        ids = sorted({int(r[0]) for r in rows if r[0] and int(r[0])>0})
+        results = []
+        async with httpx.AsyncClient(timeout=8) as client:
+            for mid in ids:
+                try:
+                    response = await client.post(f"{TG_API}/bot{TG_TOKEN}/deleteMessage",
+                        json={"chat_id":TG_GROUP,"message_id":mid})
+                    data = response.json()
+                    if data.get("ok") and data.get("result") is True:
+                        result="deleted"
+                    elif "message to delete not found" in str(data.get("description","")).lower():
+                        result="not_found"
+                    else:
+                        result="rejected_"+str(data.get("error_code",response.status_code))
+                except Exception as e:
+                    result="unverified_"+type(e).__name__
+                results.append({"id":mid,"result":result})
+        counts = {k:sum(x["result"]==k for x in results) for k in ("deleted","not_found")}
+        counts["failed"]=len(ids)-counts["deleted"]-counts["not_found"]
+        summary={"recorded_calls":len(ids),**counts}
+        with db() as con:
+            con.execute("INSERT OR REPLACE INTO settings(k,v) VALUES(?,?)",(key,json.dumps(summary)))
+        log.info("HAZWAY TELEGRAM CLEANUP %s",json.dumps(summary))
+        mark("notifier","ok" if not counts["failed"] else "failed",
+             f"development calls cleanup: {counts['deleted']} deleted, {counts['not_found']} absent, {counts['failed']} failed")
+    except Exception as e:
+        log.warning("HAZWAY TELEGRAM CLEANUP blocked: %s",type(e).__name__)
+
 @app.on_event("startup")
 async def _start():
     reset_paper_ledger_once()
+    asyncio.create_task(clear_retired_telegram_calls())
     asyncio.create_task(tick_probe())
     for name in ("run", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
