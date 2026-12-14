@@ -15,6 +15,8 @@ import agents
 from dotenv import load_dotenv
 
 load_dotenv()
+from spot_stream import STREAM, live_entry_check
+STREAM_ENABLED = os.getenv("HAZWAY_STREAM_ENABLED", "0") == "1"
 
 SECRET          = os.getenv("WEBHOOK_SECRET", "change-me")
 TG_TOKEN        = os.getenv("TELEGRAM_BOT_TOKEN", "")
@@ -331,6 +333,14 @@ async def process(sig: dict, raw: str, quant=None):
                     mark("notifier", "failed", "private skip alert failed")
             return
     mark("analyst", "ok", f"{ai['verdict']} · Quant score {ai['score']}/10")
+    if STREAM_ENABLED:
+        snapshot = STREAM.snapshot()
+        reason = live_entry_check(sig,snapshot,ZONE_PCT)
+        if reason:
+            mark("risk","failed","Live quote gate: "+reason)
+            return
+        sig["stream_entry_quote"]=snapshot["quote"]
+        raw=json.dumps(sig)
     with db() as con:
         # Global rolling one-minute call guard across scanner, copy and TradingView.
         # Lock before checking and inserting so simultaneous producers cannot race.
@@ -514,6 +524,8 @@ async def doctor_loop():
 
 @app.on_event("startup")
 async def _start():
+    if STREAM_ENABLED and TD_KEY:
+        asyncio.create_task(STREAM.run(TD_KEY, CHART_SYMBOL))
     for name in ("run", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
     asyncio.create_task(doctor_loop())
@@ -719,6 +731,11 @@ def _chart_price_meta(source, fetched_at, last_bar, interval):
     status = "MARKET CLOSED" if not market_open else "DELAYED FUTURES" if source.startswith("Yahoo") else "STALE" if age>180 or lag>180 else "POLLED SPOT"
     return {"feed":source,"feed_status":status,"price_fetched_at":dt.datetime.fromtimestamp(fetched_at,dt.timezone.utc).isoformat(),
             "price_bar_time":last_bar,"price_bar_interval":interval,"fetch_age_s":age,"bar_lag_s":lag,"streaming":False}
+
+@app.get("/api/live-quote")
+def live_quote():
+    # This endpoint is only enabled when the operator has appropriate data rights.
+    return {**STREAM.snapshot(),"enabled":STREAM_ENABLED,"market_open":agents.market_status()[0]}
 
 @app.get("/api/chart")
 async def chart(tf: int = 5):
