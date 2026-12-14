@@ -1,7 +1,7 @@
 import unittest
 from agent_market_data import validated_snapshot,select_snapshot
 
-NOW=60060
+NOW=60000
 def rows(px=2500):
     return [dict(time=t,open=px,high=px+.1,low=px-.1,close=px,complete=True)
             for t in range(NOW-1000*60,NOW,60)]
