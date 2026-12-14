@@ -56,11 +56,16 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
     sigs.sort(key=lambda s: s["time"])
     idx = {x["time"]: i for i, x in enumerate(c)}
     events.append({"t": c[i0]["time"], "agent": "listener", "note": f"replay start · {day} · armed: {', '.join(names[:4])}"})
-    open_ = []; stops = []; today = 0
+    open_ = []; today = 0
     for s in sigs:
         i = idx.get(s["time"])
         if i is None: continue
         t = s["time"]; ses = SG.session_of(t); name = s["strat"]
+        # Only outcomes known at this decision may affect the risk guard.
+        # Simulated exits use candle-open stamps; their OHLC is known at close.
+        known = sorted((o for o in calls if o["close_time"] is not None and o["close_time"] < t),
+                       key=lambda o:o["close_time"])
+        open_ = [o for o in calls if o["close_time"] is None or o["close_time"] >= t]
         armed = by_session.get(ses) or names
         if by_session and name not in armed:
             continue
@@ -80,7 +85,7 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
         elif h in (21, 22): why = "thin hour around the daily close"
         elif today >= 10: why = "daily cap reached"
         elif any(o["strat"] == name and o["side"] == s["side"] for o in open_): why = "this strategy is already in that trade"
-        elif len(stops) >= 3 and all(x == "SL" for x in stops[-3:]) and t - calls[-1]["close_time"] < 7200: why = "3 stops in a row: pausing"
+        elif len(known) >= 3 and all(o["result"] == "SL" for o in known[-3:]) and t - known[-1]["close_time"] < 7200: why = "3 stops in a row: pausing"
         if why:
             events.append({"t": t, "agent": "risk", "note": f"blocked {s['side']}: {why}", "status": "failed"})
             rejected.append({"time": t, "side": s["side"], "entry": s["entry"], "reason": f"Risk Guard: {why}", "strat": name}); continue
@@ -131,8 +136,7 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
         if close_t:
             events.append({"t": close_t, "agent": "archive", "note": f"{s['side']} @ {s['entry']} closed {result} {R_OF[result]:+.1f}R",
                            "status": "ok" if R_OF[result] > 0 else "failed"})
-            stops.append(result)
-        open_ = [o for o in open_ if not o["close_time"] or o["close_time"] > t]
+
     events.sort(key=lambda e: e["t"])
     closed = [x for x in calls if x["R"] is not None]
     summary = {"calls": len(calls), "closed": len(closed), "rejected": len(rejected),
