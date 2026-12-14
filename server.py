@@ -332,9 +332,20 @@ async def process(sig: dict, raw: str, quant=None):
             return
     mark("analyst", "ok", f"{ai['verdict']} · Quant score {ai['score']}/10")
     with db() as con:
+        # Global rolling one-minute call guard across scanner, copy and TradingView.
+        # Lock before checking and inserting so simultaneous producers cannot race.
+        # No delay for the first eligible call; no daily cap added here.
+        con.execute("BEGIN IMMEDIATE")
+        received = now()
+        cutoff = (dt.datetime.fromisoformat(received) - dt.timedelta(seconds=60)).isoformat(timespec="seconds")
+        previous = con.execute("SELECT id, side, setup FROM signals WHERE symbol=? AND julianday(received) > julianday(?) ORDER BY id DESC LIMIT 1",
+                               (sig["symbol"], cutoff)).fetchone()
+        if previous:
+            mark("listener", "ok", f"duplicate/overlap held: {sig['side']} {sig['symbol']} · call #{previous['id']} already logged within 60s", feed=False)
+            return
         cur = con.execute("""INSERT INTO signals(received,symbol,tf,side,entry,sl,tp1,tp2,risk_pips,setup,score,verdict,review,raw,status)
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'OPEN')""",
-                    (now(), sig["symbol"], sig["tf"], sig["side"], sig["entry"], sig["sl"], sig["tp1"],
+                    (received, sig["symbol"], sig["tf"], sig["side"], sig["entry"], sig["sl"], sig["tp1"],
                      sig["tp2"], sig["risk_pips"], sig.get("setup", ""), ai.get("score"),
                      ai.get("verdict"), ai.get("review"), raw))
         sid = cur.lastrowid
