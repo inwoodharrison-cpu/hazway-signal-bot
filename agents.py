@@ -61,7 +61,7 @@ def agg5(c1):
 LAST = {"at": 0, "c": None, "c1": None, "err": None, "provider": None}
 TD_DAILY = {"at": 0, "c": None}   # Twelve Data daily candles, cached an hour (was refetched every 5 min)   # latest Twelve Data candles, shared with the chart to save API credits
 
-TD_SCAN_ATTEMPT=0.0
+TD_SCAN_ATTEMPT=float('-inf')
 
 def remember_scanner(S):
     try:
@@ -1265,7 +1265,7 @@ def build_why(name, sig, parts, st):
     return out
 
 # ── the crew loop ───────────────────────────────────────────
-SCAN_TIMING = {"mode":"REST confirmed candles", "interval_s":110, "last":None}
+SCAN_TIMING = {"mode":"confirmed candles; free feed event wake", "interval_s":15, "rest_interval_s":110, "last":None}
 
 def scan_candidates(c, c1, bys, dropped, entry_mode, seen, scan_now):
     import strategies as SG
