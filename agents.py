@@ -1188,6 +1188,56 @@ def scan_candidates(c, c1, bys, dropped, entry_mode, seen, scan_now):
                 fresh.append(sig0)
     return sorted(fresh,key=lambda x:(-confirmed_at(x),x["strat"]))
 
+STREAM_SCAN={"mode":"shadow only","scans":0,"last":None,"confirmed_rest_matches":0,"rest_mismatches":0}
+STREAM_CANDIDATES={}
+def candidate_key(x):
+    return (x["strat"],int(x["time"]),x["side"])
+
+async def stream_scan_loop(S):
+    """Run strategy detection once per newly observed minute without additional REST calls.
+    No Telegram, trade ledger, council approval or live policy changes originate here.
+    """
+    from strong_policy import complete_fives, confirmed_at
+    last_minute=None
+    while True:
+        await asyncio.sleep(1)
+        if not market_status()[0] or not S.STREAM.snapshot()["fresh"]:
+            continue
+        try:
+            base=LAST.get("c1") or []
+            if LAST.get("source")!="spot" or not base or time.time()-LAST.get("at",0)>180:
+                continue
+            end=base[-1]["time"]
+            extra=sorted((x for x in S.STREAM.shadow_minutes if x["time"]>end),key=lambda x:x["time"])
+            if not extra or extra[-1]["time"]==last_minute:
+                continue
+            last_minute=extra[-1]["time"]
+            if not all(x["complete"] for x in extra) or [x["time"] for x in extra]!=list(range(end+60,last_minute+60,60)):
+                STREAM_SCAN["last"]={"at":time.time(),"state":"incomplete stream coverage; no shadow candidate","minute":last_minute}
+                continue
+            c1=(base+[{k:x[k] for k in ("time","open","high","low","close")} for x in extra])[-5000:]
+            c=complete_fives(c1)
+            if not c:
+                continue
+            st=get_settings(S)
+            started=time.monotonic()
+            fresh=await asyncio.to_thread(scan_candidates,c,c1,st.get("by_session") or {},st.get("dropped") or {},st.get("entry_mode") or {},set(),time.time())
+            observed=time.time()
+            fresh=[x for x in fresh if confirmed_at(x)>end+60]
+            for x in fresh:
+                k=candidate_key(x)
+                if k not in STREAM_CANDIDATES:
+                    STREAM_CANDIDATES[k]={"first_seen":observed,"signal":{k:x[k] for k in ("entry","sl","tp1","tp2")},"confirmed_at":confirmed_at(x)}
+            for k,v in list(STREAM_CANDIDATES.items()):
+                if observed-v["first_seen"]>900:
+                    STREAM_CANDIDATES.pop(k,None)
+            STREAM_SCAN["scans"]+=1
+            STREAM_SCAN["last"]={"at":observed,"state":"shadow scan complete","minute":last_minute,
+                "close_delay_s":round(observed-last_minute-60,3),"compute_ms":round((time.monotonic()-started)*1000,1),
+                "candidates":len(fresh),"setups":[{"strategy":x["strat"],"side":x["side"],"tf":x["tf"],"confirmation_age_s":round(observed-confirmed_at(x),2)} for x in fresh[:8]]}
+        except Exception as e:
+            STREAM_SCAN["last"]={"at":time.time(),"state":"shadow scan error","detail":str(e)[:120]}
+
 async def run(S):
     await asyncio.sleep(5)
     seen = set()   # (strategy, signal time) already handled
@@ -1237,6 +1287,17 @@ async def run(S):
             compute_start=time.monotonic()
             fresh=await asyncio.to_thread(scan_candidates,c,LAST.get("c1"),bys,dropped,st.get("entry_mode") or {},set(seen),scan_now)
             strategy_ms=round((time.monotonic()-compute_start)*1000,1)
+            # Compare only shadow candidates still inside the live detector's evaluation window.
+            by_key={candidate_key(x):x for x in fresh}
+            for key, prior in list(STREAM_CANDIDATES.items()):
+                if prior["confirmed_at"]>LAST["c1"][-1]["time"]+60 or time.time()-prior["confirmed_at"]>MAX_SIGNAL_AGE or (key[0],key[1]) in seen:
+                    continue
+                match=by_key.get(key)
+                same=bool(match and all(abs(float(match[k])-float(v))<=.01 for k,v in prior["signal"].items()))
+                STREAM_SCAN["confirmed_rest_matches" if same else "rest_mismatches"]+=1
+                STREAM_SCAN["last_comparison"]={"strategy":key[0],"side":key[2],"match":same,
+                    "shadow_lead_s":round(time.time()-prior["first_seen"],2)}
+                STREAM_CANDIDATES.pop(key,None)
             SCAN_TIMING["last"]={"at":time.time(),"fetch_ms":fetch_ms,"strategy_ms":strategy_ms,
                 "newest_confirmed_minute_age_s":round(time.time()-(LAST["c1"][-1]["time"]+60),2),
                 "fresh_candidates":len(fresh),"candidate_ages_s":[round(time.time()-confirmed_at(x),2) for x in fresh]}
