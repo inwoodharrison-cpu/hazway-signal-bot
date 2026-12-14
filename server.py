@@ -1867,6 +1867,14 @@ _BMW_SIZE=19962404
 _BMW_SHA="582316b26fcc14bddebd4b23b278726b106546dd7401f40705fa45f7910dae17"
 _BMW_FILE=Path("/data/hazway_city_assets/bmw-m340i-582316b2.glb")
 
+@app.api_route("/city-v9/radio/{station}.wav", methods=["GET","HEAD"])
+def city_radio(station: str):
+    from city_radio import radio_file, PROFILES
+    if station not in PROFILES:
+        raise HTTPException(status_code=404, detail="Unknown radio station")
+    return FileResponse(radio_file(station), media_type="audio/wav",
+                        headers={"Cache-Control": "public, max-age=604800"})
+
 @app.get("/city-v9/bmw.glb")
 def city_bmw():
     if not _BMW_FILE.is_file() or _BMW_FILE.stat().st_size!=_BMW_SIZE:
