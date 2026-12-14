@@ -132,6 +132,7 @@ class SpotStream:
                     self.status="waiting for quotes"
                     connected_at=time.monotonic()
                     valid_at=connected_at
+                    next_heartbeat=connected_at+10
                     while True:
                         if market_open is not None and not market_open():
                             self.status="market closed"
@@ -143,9 +144,11 @@ class SpotStream:
                             self.last_disconnect_reason="no valid quote for 90 seconds"
                             self.status="stale stream reconnecting"
                             break
-                        try: message=await asyncio.wait_for(ws.recv(),timeout=10)
-                        except asyncio.TimeoutError:
+                        if time.monotonic()>=next_heartbeat:
                             await ws.send(json.dumps({"action":"heartbeat"}))
+                            next_heartbeat=time.monotonic()+10
+                        try: message=await asyncio.wait_for(ws.recv(),timeout=max(.1,min(10,next_heartbeat-time.monotonic())))
+                        except asyncio.TimeoutError:
                             continue
                         self.last_event_at=time.time()
                         event=json.loads(message)
