@@ -897,40 +897,63 @@ async def telegram_delivery_test():
                               (key,json.dumps({"state":"claimed","at":now()}))).rowcount
     if not claimed:
         return
-    result = {"state":"unavailable","at":now()}
+    result = {"state":"unavailable","at":now(),"steps":[]}
     chat = TG_GROUP or TG_CHAT
     if TG_TOKEN and chat:
-        mark("notifier","running","Operator-requested paper test: sending labelled example")
-        message = (
-                "🧪 <b>HAZWAY • PAPER TEST ONLY</b>\n"
-                "<b>NOT A LIVE SIGNAL — DO NOT TRADE</b>\n\n"
-                "Instrument: XAUUSD\n"
-                "Example direction: BUY (fictional)\n"
-                "Entry / SL / TP1 / TP2: test placeholders only\n\n"
-                "This is a Telegram delivery test requested by the operator. "
-                "No order, paper position, market recommendation or performance record has been created."
-        )
-        for attempt in range(1,5):
-            result["attempts"] = attempt
-            try:
-                mid = await tg_send(chat,message,urgent=True)
-                result.update(state="telegram accepted",message_id=mid,at=now())
+        mark("notifier","running","Operator-requested paper trade lifecycle test")
+        prefix = "🧪 <b>HAZWAY • SIMULATION ONLY</b>\n<b>NOT A LIVE SIGNAL — DO NOT TRADE</b>\n\n"
+        messages = [
+            ("ENTRY", "📈 <b>XAUUSD BUY — SIMULATED ENTRY</b>\n"
+             "Example entry: 2500.00\nStop-loss: 2499.00\n"
+             "TP1: 2501.00\nTP2: 2502.00\nTP3: 2503.00\n"
+             "Fictional prices, not current market levels. Simulated position opened."),
+            ("TP1", "✅ <b>TP1 HIT — SIMULATED</b>\n"
+             "Example price: 2501.00 (+1R)\n"
+             "40% closed; remaining stop moved to simulated entry (2500.00)."),
+            ("TP2", "✅ <b>TP2 HIT — SIMULATED</b>\n"
+             "Example price: 2502.00 (+2R)\n"
+             "Further 30% closed; 30% remaining."),
+            ("TP3", "🏁 <b>TP3 HIT — SIMULATED</b>\n"
+             "Example price: 2503.00 (+3R)\n"
+             "Remaining 30% closed. Simulated trade complete.\n"
+             "Weighted result: +1.9R before costs (illustrative only).\n"
+             "No actual order, paper ledger entry or performance record was created.")
+        ]
+        root_mid = None
+        for index,(stage,body) in enumerate(messages):
+            if index:
+                await asyncio.sleep(3)
+            step = {"stage":stage,"state":"not sent"}
+            result["steps"].append(step)
+            for attempt in range(1,5):
+                step["attempts"] = attempt
+                try:
+                    mid = await tg_send(chat,prefix+body,reply_to=root_mid,urgent=True)
+                    if root_mid is None:
+                        root_mid = mid
+                    step.update(state="telegram accepted",message_id=mid,at=now())
+                    step.pop("error_type",None)
+                    break
+                except (httpx.ConnectError,httpx.ConnectTimeout,httpx.PoolTimeout) as exc:
+                    step.update(state="connection failed before send",error_type=type(exc).__name__)
+                    if attempt<4:
+                        await asyncio.sleep(2**attempt)
+                except Exception as exc:
+                    step.update(state="failed or delivery uncertain",error_type=type(exc).__name__)
+                    break
+            # Persist each result, but never replay a stage after an uncertain send.
+            with db() as con:
+                con.execute("UPDATE settings SET v=? WHERE k=?",(json.dumps(result),key))
+            print("HAZWAY_TELEGRAM_LIFECYCLE_STEP",json.dumps(step),flush=True)
+            if step["state"]!="telegram accepted":
+                result["state"]="lifecycle incomplete"
                 break
-            except (httpx.ConnectError,httpx.ConnectTimeout,httpx.PoolTimeout) as exc:
-                # These errors occur before a request is sent. Retry only these.
-                result.update(state="connection failed before send",error_type=type(exc).__name__,at=now())
-                print("HAZWAY_TELEGRAM_TEST_RETRY",json.dumps({"attempt":attempt,"error_type":type(exc).__name__}),flush=True)
-                if attempt<4:
-                    await asyncio.sleep(2**attempt)
-            except Exception as exc:
-                # Read/write failures may occur after acceptance; do not replay.
-                result.update(state="failed or delivery uncertain",error_type=type(exc).__name__,at=now())
-                break
-        if result["state"]=="telegram accepted":
-            result.pop("error_type",None)
+        else:
+            result["state"]="telegram accepted all four stages"
+        result["at"]=now()
     with db() as con:
         con.execute("UPDATE settings SET v=? WHERE k=?",(json.dumps(result),key))
-    mark("notifier","ok" if result["state"]=="telegram accepted" else "failed",
+    mark("notifier","ok" if result["state"]=="telegram accepted all four stages" else "failed",
          "Paper-test delivery: "+result["state"])
     print("HAZWAY_TELEGRAM_DELIVERY_TEST",json.dumps(result),flush=True)
 
