@@ -1,0 +1,33 @@
+name: Library performance
+on: [pull_request]
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pandas
+      - run: |
+          python - <<'PY'
+          import random, time, warnings
+          import strategies as sg
+          from library_research import detect
+          warnings.filterwarnings("ignore")
+          rng = random.Random(42)
+          start = 1797206400
+          bars = []
+          price = 3650
+          for i in range(5000):
+              close = price + rng.gauss(0, 0.8)
+              bars.append(dict(time=start+i*60, open=price, close=close, high=max(price,close)+rng.random(), low=min(price,close)-rng.random()))
+              price = close
+          five = [dict(time=g[0]['time'],open=g[0]['open'],close=g[-1]['close'],high=max(x['high'] for x in g),low=min(x['low'] for x in g)) for i in range(0,len(bars),5) for g in [bars[i:i+5]]]
+          t = time.perf_counter()
+          rows, errors = detect(five,bars,start+5000*60,{},set(),{})
+          elapsed = time.perf_counter()-t
+          print(dict(strategies=len(sg.LINEUP),elapsed_seconds=elapsed,candidates=len(rows),errors=errors))
+          assert not errors, errors
+          assert elapsed < 60, elapsed
+          PY
