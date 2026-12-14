@@ -361,7 +361,7 @@ async def alpha_loop(S):
         if not is_open and catch and c is not None and i >= len(names): catch = False
         if not is_open and not catch:   # gold closed: no new prices, so nothing new to test
             S.mark("researcher", "idle", why + " · results kept, resumes at the open", feed=False)
-            await asyncio.sleep(300); continue
+            await market_aware_sleep(300); continue
         try:
             if c is None or time.time() - data_at > 3600:
                 S.mark("researcher", "running", "refreshing 60 days of 5-minute spot gold (Dukascopy)")
@@ -518,7 +518,7 @@ async def vault_loop(S):
                 S.mark("vault", "failed", f"1-year rebuild failed, keeping the last one: {str(e)[:100]}")
                 await asyncio.sleep(3600)
         if not market_status()[0]:
-            S.mark("vault", "idle", market_status()[1], feed=False); await asyncio.sleep(300); continue
+            S.mark("vault", "idle", market_status()[1], feed=False); await market_aware_sleep(300); continue
         try:
             st = get_settings(S)
             rows = ((st.get("leaderboard") or {}).get("rows") or [])
@@ -676,7 +676,7 @@ async def intel_loop(S):
         if not open_ and INTEL.get("macro") :   # closed: one reading is enough until the open
             for k in ("macro", "etf", "tide"):
                 S.mark(k, "idle", why + " · last reading kept", feed=False)
-            await asyncio.sleep(300); continue
+            await market_aware_sleep(300); continue
         for key, fn, agent, gap in (("macro", intel.macro_scan, "macro", every), ("tide", intel.tide_scan, "tide", 6 * 3600),
                                     ("etf", intel.etf_scan, "etf", 3600)):
             if time.time() - last[key] < gap: continue
@@ -700,7 +700,7 @@ async def technical_loop(S):
         if not open_:
             for k in ("atlas", "structure", "liquidity", "smc"):
                 S.mark(k, "idle", why + " · last reading kept", feed=False)
-            await asyncio.sleep(60); continue
+            await market_aware_sleep(60); continue
         current = LAST.get("c") or []
         candle_key = (LAST.get("provider"), current[-1]["time"] if current else None)
         if candle_key != last.get("pa_key") or time.time() - last.get("pa", 0) >= 300:
@@ -815,7 +815,7 @@ async def herald_loop(S):
             last_bias = n["bias"]
         except Exception as e:
             S.mark("news", "failed", f"news scan error: {str(e)[:120]}")
-        await asyncio.sleep(300 if market_status()[0] else 1800)   # every 5 min open, 30 min when closed
+        await market_aware_sleep(300 if market_status()[0] else 1800)   # every 5 min open, 30 min when closed
 
 # ── market hours (gold: Sunday 18:00 to Friday 17:00 New York time, daily break 17:00-18:00) ──
 def trading_bar(ts):
@@ -839,6 +839,18 @@ def market_status():
     uk = nxt.astimezone(ZoneInfo("Europe/London"))
     return False, f"market closed · reopens {uk:%a %H:%M} UK (in {hrs}h {mins}m)"
 
+async def market_aware_sleep(seconds):
+    """Preserve normal cadence, but wake within five seconds of reopening."""
+    was_open = market_status()[0]
+    deadline = time.monotonic() + seconds
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        await asyncio.sleep(min(5, remaining) if not was_open else remaining)
+        if not was_open and market_status()[0]:
+            return
+
 # ── TRADE MANAGER: looks after every open call ─────────────
 async def manager_loop(S):
     """Every minute while gold trades, for each open call:
@@ -853,7 +865,7 @@ async def manager_loop(S):
     while True:
         try:
             if not market_status()[0]:
-                S.mark("manager", "idle", market_status()[1], feed=False); await asyncio.sleep(300); continue
+                S.mark("manager", "idle", market_status()[1], feed=False); await market_aware_sleep(300); continue
             c = LAST.get("c")
             with S.db() as con:
                 con.row_factory = sqlite3.Row
@@ -975,7 +987,7 @@ async def copy_loop(S):
                    + (", ".join(list(proven)[:3]) or "none yet (need 10 verified calls, PF ≥ 1.1)") + (f" · {new} new" if new else ""), feed=bool(new))
         except Exception as e:
             S.mark("copy", "failed", f"copy scout error: {str(e)[:100]}")
-        await asyncio.sleep(180 if market_status()[0] else 1800)
+        await market_aware_sleep(180 if market_status()[0] else 1800)
 
 # ── HEALTH: alerts you if anything stops, and backs up the database nightly ──
 async def health_loop(S):
@@ -1399,7 +1411,7 @@ async def run(S):
         if not is_open:   # nothing to trade: stand down, check again in 5 minutes
             for k in ("listener", "analyst", "risk"):
                 S.mark(k, "idle", why, feed=False)
-            await asyncio.sleep(15); continue
+            await market_aware_sleep(15); continue
         cycle_start=time.monotonic()
         SCAN_TIMING["started_at"]=time.time()
         try:

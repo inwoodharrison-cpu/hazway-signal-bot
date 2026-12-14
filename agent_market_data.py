@@ -1,11 +1,18 @@
 """Private shared market observations. Never publishes trade calls or mutates the ledger."""
 import time
 import math
+import datetime as dt
+from zoneinfo import ZoneInfo
 from strong_policy import closed_minutes,complete_fives
 
 STATE={"mode":"paper observation only","state":"initializing","source":None}
 # Private in-process snapshot, not returned by public endpoints.
 CURRENT=None
+
+def scheduled_closed(ts):
+    ny=dt.datetime.fromtimestamp(ts,ZoneInfo("America/New_York"))
+    wd,h=ny.weekday(),ny.hour
+    return wd==5 or (wd==6 and h<18) or (wd==4 and h>=17) or (wd<4 and h==17)
 
 def validated_snapshot(source,quote,minutes,daily,now):
     if not quote or not quote.get("streaming") or quote.get("status")!="STREAMING":
@@ -20,7 +27,11 @@ def validated_snapshot(source,quote,minutes,daily,now):
     if len(c1)<1000 or not 0<=now-(c1[-1]["time"]+60)<=75:
         return None
     end=c1[-1]["time"]
-    if [b["time"] for b in c1[-60:]]!=list(range(end-59*60,end+60,60)):
+    recent=[b["time"] for b in c1[-60:]]
+    # Only scheduled closure minutes may be absent; all trading minutes must exist.
+    observed=set(recent)
+    if end-recent[0]>4*86400 or any(t not in observed and not scheduled_closed(t)
+            for t in range(recent[0],end+60,60)):
         return None
     c5=complete_fives(c1)
     if len(c5)<200:
