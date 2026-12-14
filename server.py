@@ -332,6 +332,25 @@ def admin_msg(sig, ai, posted):
             f"🤖 <b>{ai.get('verdict')}</b> · score {ai.get('score') if ai.get('score') is not None else 'unavailable'}/10\n{ai.get('review')}\n\n"
             f"Group: {posted}\n<i>Hazway SDP Bot</i>")
 
+async def timed_signal_send(sig, sid, channel, chat, message):
+    from strong_policy import confirmed_at
+    from desk_forward import delivery
+    q=shared_quote()
+    age=max(0,_time.time()-confirmed_at(sig))
+    quote_age=q.get("age_s") if q.get("streaming") else None
+    began=_time.monotonic()
+    state="failed or unacknowledged"
+    try:
+        result=await tg_send(chat,message,urgent=True)
+        state="Telegram acknowledged"
+        return result
+    finally:
+        try:
+            with db() as con:
+                delivery(con,sid,channel,state,age,quote_age,round((_time.monotonic()-began)*1000,1))
+        except Exception as e:
+            mark("archive","failed","delivery metrics: "+str(e)[:90],feed=False)
+
 async def notify(sig: dict, ai: dict, sid: int):
     if not TG_TOKEN:
         mark("notifier", "idle", f"would post {sig['side']} @ {sig['entry']} (add TELEGRAM_BOT_TOKEN to go live)")
@@ -348,7 +367,7 @@ async def notify(sig: dict, ai: dict, sid: int):
             mark("notifier", "ok", f"held back from group: Quant {ai.get('verdict')}")
         else:
             try:
-                mid = await tg_send(TG_GROUP, group_msg(sig, ai, sid), urgent=True)
+                mid = await timed_signal_send(sig,sid,"group",TG_GROUP,group_msg(sig,ai,sid))
                 with db() as con:
                     con.execute("UPDATE signals SET tg_msg_id=? WHERE id=?", (mid, sid))
                 posted = "posted ✅"
@@ -358,7 +377,7 @@ async def notify(sig: dict, ai: dict, sid: int):
                 mark("notifier", "failed", f"group post failed: {e}")
     if TG_CHAT and str(TG_CHAT) != str(TG_GROUP):
         try:
-            await tg_send(TG_CHAT, group_msg(sig, ai, sid) + "\nGroup: " + ("posted" if posted.startswith("posted") else "not posted"), urgent=True)
+            await timed_signal_send(sig,sid,"private",TG_CHAT,group_msg(sig,ai,sid)+"\nGroup: "+("posted" if posted.startswith("posted") else "not posted"))
             if not TG_GROUP: mark("notifier", "ok", f"sent {sig['side']} {sig['symbol']} to you")
         except Exception as e:
             mark("notifier", "failed", f"private alert failed: {e}")
@@ -952,6 +971,15 @@ def desk_roster():
     age=age_of(TG_HEALTH.get("last_ok"),stamp)
     return roster(AGENTS,agents.EVIDENCE_STAMPS,workers,agents.NEWS,shared_quote(),
                   agents.market_status()[0],stamp,telegram_ok=age is not None and age<=420 and not TG_HEALTH.get("down_since"))
+
+@app.get("/api/desk/forward")
+def desk_forward_api():
+    from desk_forward import report
+    with db() as con:
+        result=report(con)
+    result["quote"]=shared_quote()
+    result["head_comparison"]=agents.INTEL.get("head_comparison")
+    return JSONResponse(result,headers={"Cache-Control":"no-store"})
 
 @app.get("/api/desk/roles")
 def desk_roles_api():
