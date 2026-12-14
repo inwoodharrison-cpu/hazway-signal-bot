@@ -157,6 +157,12 @@ def readiness_api():
     import training_center as TC
     return JSONResponse(TC.readiness(sys.modules[__name__]),headers={"Cache-Control":"no-store"})
 
+@app.get("/api/desk/tracking")
+def tracking_api():
+    from signal_tracking import summary
+    with db() as con:
+        return JSONResponse(summary(con),headers={"Cache-Control":"no-store"})
+
 @app.get("/api/desk/latency")
 def desk_latency():
     return {"server_time": now(), "scanner": agents.SCAN_TIMING,
@@ -209,6 +215,8 @@ with db() as con:
     if "status" not in cols: con.execute("ALTER TABLE signals ADD COLUMN status TEXT DEFAULT 'OPEN'")
     if "tg_msg_id" not in cols: con.execute("ALTER TABLE signals ADD COLUMN tg_msg_id INTEGER")
     if "upd_bar" not in cols: con.execute("ALTER TABLE signals ADD COLUMN upd_bar INTEGER")
+    if "tracking_version" not in cols: con.execute("ALTER TABLE signals ADD COLUMN tracking_version TEXT")
+    if "tracking_state" not in cols: con.execute("ALTER TABLE signals ADD COLUMN tracking_state TEXT")
 
 def recent(n=20):
     with db() as con:
@@ -520,42 +528,39 @@ async def process(sig: dict, raw: str, quant=None):
 
 # ── trade tracker: replies in the group when TP1 / TP2 / SL is hit ──
 async def check_trades(candles):
+    # Only authoritative, closed spot minutes. Ignore the legacy five-minute argument.
+    from signal_tracking import evaluate, VERSION
+    spot=_spot_snapshot()
+    if not spot or spot.get("source")!="spot": return
+    minutes=spot["c1"]; stamp=_time.time()
     with db() as con:
-        rows = [dict(r) for r in con.execute("SELECT * FROM signals WHERE status IN ('OPEN','TP1') ORDER BY id")]
-    for s in rows:
-        t0 = dt.datetime.fromisoformat(s["received"]).timestamp()
-        after = [c for c in candles if c["time"] + 300 > t0 and c["time"] > (s["upd_bar"] or 0)]  # only bars since the last update
-        buy = s["side"] == "BUY"
-        stop = s["entry"] if s["status"] == "TP1" else s["sl"]   # SL moves to entry after TP1
-        new, note, bar = None, None, None
-        for c in after:
-            bar = c["time"]
-            hit_sl = c["low"] <= stop if buy else c["high"] >= stop
-            hit_tp1 = c["high"] >= s["tp1"] if buy else c["low"] <= s["tp1"]
-            hit_tp2 = c["high"] >= s["tp2"] if buy else c["low"] <= s["tp2"]
-            if hit_sl:   # checked first: same-bar ties count as the stop (conservative)
-                if s["status"] == "TP1":
-                    new, note = "BE", "BREAKEVEN — price returned to entry after TP1."
-                else:
-                    new, note = "SL", f"STOP LOSS HIT · −{s['risk_pips']:.0f} pips from entry."
-                break
-            if hit_tp2:
-                new, note = "TP2", f"🎯 TP2 HIT · +{abs(s['tp2'] - s['entry']) / PIP:.0f} pips from entry."
-                break
-            if hit_tp1 and s["status"] == "OPEN":
-                new, note = "TP1", f"✅ TP1 HIT · +{abs(s['tp1'] - s['entry']) / PIP:.0f} pips from entry.\nStop to entry: {fmt(s['entry'])}."
-                break
-        if not new:
-            continue
+        rows=[dict(r) for r in con.execute("SELECT * FROM signals WHERE status IN ('OPEN','TP1') ORDER BY id")]
+    for row in rows:
+        outcome=evaluate(row,minutes,stamp)
+        new=outcome.get("status")
         with db() as con:
-            con.execute("UPDATE signals SET status=?, upd_bar=? WHERE id=?", (new, bar, s["id"]))
-        mark("archive", "ok", f"signal #{s['id']} {s['side']} → {new}")
-        if TG_TOKEN and TG_GROUP and s.get("tg_msg_id"):
+            if new:
+                changed=con.execute("UPDATE signals SET status=?, upd_bar=?, tracking_version=?, tracking_state=? WHERE id=? AND status=? AND upd_bar IS ?",
+                    (new,outcome["bar"],VERSION,outcome["state"],row["id"],row["status"],row["upd_bar"])).rowcount
+            else:
+                con.execute("UPDATE signals SET tracking_state=? WHERE id=? AND status=? AND upd_bar IS ?",
+                    (outcome["state"],row["id"],row["status"],row["upd_bar"]))
+                changed=0
+        if not changed:
+            if outcome["state"] not in ("monitoring","waiting_for_closed_minute") and outcome["state"]!=row.get("tracking_state"):
+                mark("archive","ok",f"Paper call #{row['id']} outcome unverified: {outcome['state']}",feed=False)
+            continue
+        if new=="BE": note="BREAKEVEN after TP1 · paper price-level model."
+        elif new=="SL": note=f"STOP LEVEL HIT · −{row['risk_pips']:.0f} pips from planned entry."
+        elif new=="TP2": note=f"TP2 LEVEL HIT · +{abs(row['tp2']-row['entry'])/PIP:.0f} pips from planned entry."
+        else: note=f"TP1 LEVEL HIT · +{abs(row['tp1']-row['entry'])/PIP:.0f} pips. Model stop to entry: {fmt(row['entry'])}."
+        mark("archive","ok",f"Paper call #{row['id']} {row['side']} → {new} · closed spot minute")
+        if TG_TOKEN and TG_GROUP and row.get("tg_msg_id"):
             try:
-                await tg_send(TG_GROUP, f"<b>#{s['id']} · {s['side']} XAUUSD</b>\n{note}", reply_to=s["tg_msg_id"])
-                mark("notifier", "ok", f"group update: #{s['id']} {new}")
+                await tg_send(TG_GROUP,f"<b>#{row['id']} · {row['side']} XAUUSD</b>\n{note}\nConfirmed spot-minute paper model; not broker execution.",reply_to=row["tg_msg_id"],urgent=True)
+                mark("notifier","ok",f"group update: #{row['id']} {new}")
             except Exception as e:
-                mark("notifier", "failed", f"group update failed: {e}")
+                mark("notifier","failed",f"group update failed: {type(e).__name__}")
 
 async def tracker_loop():
     while True:
@@ -1113,7 +1118,7 @@ def _bars_from_minutes(c, tf):
 
 def _spot_snapshot():
     cache = agents.LAST
-    if not TD_KEY or cache.get("err") or not cache.get("c") or not cache.get("c1"):
+    if not TD_KEY or cache.get("source")!="spot" or cache.get("err") or not cache.get("c") or not cache.get("c1"):
         return None
     if _time.time() - cache.get("at",0) > 180:
         return None
