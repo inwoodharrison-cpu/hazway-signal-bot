@@ -901,19 +901,33 @@ async def telegram_delivery_test():
     chat = TG_GROUP or TG_CHAT
     if TG_TOKEN and chat:
         mark("notifier","running","Operator-requested paper test: sending labelled example")
-        try:
-            mid = await tg_send(chat,
+        message = (
                 "🧪 <b>HAZWAY • PAPER TEST ONLY</b>\n"
                 "<b>NOT A LIVE SIGNAL — DO NOT TRADE</b>\n\n"
                 "Instrument: XAUUSD\n"
                 "Example direction: BUY (fictional)\n"
                 "Entry / SL / TP1 / TP2: test placeholders only\n\n"
                 "This is a Telegram delivery test requested by the operator. "
-                "No order, paper position, market recommendation or performance record has been created.",
-                urgent=True)
-            result.update(state="telegram accepted",message_id=mid,at=now())
-        except Exception as exc:
-            result.update(state="failed or delivery uncertain",error_type=type(exc).__name__,at=now())
+                "No order, paper position, market recommendation or performance record has been created."
+        )
+        for attempt in range(1,5):
+            result["attempts"] = attempt
+            try:
+                mid = await tg_send(chat,message,urgent=True)
+                result.update(state="telegram accepted",message_id=mid,at=now())
+                break
+            except (httpx.ConnectError,httpx.ConnectTimeout,httpx.PoolTimeout) as exc:
+                # These errors occur before a request is sent. Retry only these.
+                result.update(state="connection failed before send",error_type=type(exc).__name__,at=now())
+                print("HAZWAY_TELEGRAM_TEST_RETRY",json.dumps({"attempt":attempt,"error_type":type(exc).__name__}),flush=True)
+                if attempt<4:
+                    await asyncio.sleep(2**attempt)
+            except Exception as exc:
+                # Read/write failures may occur after acceptance; do not replay.
+                result.update(state="failed or delivery uncertain",error_type=type(exc).__name__,at=now())
+                break
+        if result["state"]=="telegram accepted":
+            result.pop("error_type",None)
     with db() as con:
         con.execute("UPDATE settings SET v=? WHERE k=?",(json.dumps(result),key))
     mark("notifier","ok" if result["state"]=="telegram accepted" else "failed",
