@@ -891,9 +891,17 @@ document.addEventListener('pointermove',e=>{if(joyKind==='pointer'&&mobileJoy.id
 for(const name of ['pointerup','pointercancel'])document.addEventListener(name,e=>{if(joyKind==='pointer'&&mobileJoy.id===e.pointerId)resetJoystick()},{capture:true});
 const mobileActions=document.createElement('div');mobileActions.id='mobile-actions';mobileActions.hidden=true;document.body.append(mobileActions);
 const heldMobile=new Map();
-function releaseMobileButton(b){const info=heldMobile.get(b);if(!info)return;heldMobile.delete(b);walkKeys.delete(info.key);b.classList.remove('held');if(b.hasPointerCapture?.(info.id))b.releasePointerCapture(info.id)}
+function releaseMobileButton(b){const info=heldMobile.get(b);if(!info)return;heldMobile.delete(b);walkKeys.delete(info.key);b.classList.remove('held');if(info.kind==='pointer'){try{if(b.hasPointerCapture?.(info.id))b.releasePointerCapture(info.id)}catch(e){}}}
 mobileInputReset=()=>{resetJoystick();for(const b of [...heldMobile.keys()])releaseMobileButton(b)};
-function holdMobile(key,label,cls=''){const b=document.createElement('button');b.textContent=label;b.className=cls;b.onpointerdown=e=>{if(busy||move||heldMobile.has(b)||b.hidden)return;e.preventDefault();heldMobile.set(b,{key,id:e.pointerId});b.setPointerCapture?.(e.pointerId);b.classList.add('held');walkKeys.add(key);if(following)setFollowing(false)};b.onpointerup=b.onpointercancel=b.onlostpointercapture=e=>{if(heldMobile.get(b)?.id===e.pointerId)releaseMobileButton(b)};mobileActions.append(b);return b}
+function holdMobile(key,label,cls=''){
+ const b=document.createElement('button');b.textContent=label;b.className=cls;
+ function press(id,kind){if(busy||move||heldMobile.has(b)||b.hidden)return false;heldMobile.set(b,{key,id,kind});b.classList.add('held');walkKeys.add(key);if(following)setFollowing(false);return true}
+ b.addEventListener('touchstart',e=>{e.preventDefault();e.stopPropagation();const t=e.changedTouches[0];if(t)press(t.identifier,'touch')},{passive:false});
+ b.addEventListener('pointerdown',e=>{if(e.pointerType==='touch')return;e.preventDefault();if(press(e.pointerId,'pointer')){try{b.setPointerCapture?.(e.pointerId)}catch(err){}}});
+ for(const name of ['touchend','touchcancel'])document.addEventListener(name,e=>{const info=heldMobile.get(b);if(info?.kind==='touch'&&Array.from(e.changedTouches||[]).some(t=>t.identifier===info.id))releaseMobileButton(b)},{capture:true});
+ for(const name of ['pointerup','pointercancel'])document.addEventListener(name,e=>{const info=heldMobile.get(b);if(info?.kind==='pointer'&&info.id===e.pointerId)releaseMobileButton(b)},{capture:true});
+ mobileActions.append(b);return b
+}
 function tapMobile(label,fn){const b=document.createElement('button');b.textContent=label;b.onclick=fn;mobileActions.append(b);return b}
 const mobileRun=holdMobile('shift','Run'),mobileLift=holdMobile('lift','Fly ↑');
 const mobileCamera=tapMobile('Camera',()=>{if(driving){vehicleCamera=1-vehicleCamera;dirty=true}});
@@ -910,7 +918,7 @@ function refreshMobileControls(){
  if(lastMobileMode!==mode||!enabled)mobileInputReset();
  lastMobileMode=mode;
  const active=enabled&&mode!=='overview';
- joy.hidden=!active;mobileActions.hidden=!active;joyLabel.textContent=driving?'STEER':'MOVE';
+ joy.hidden=!active;mobileActions.hidden=!active;joyLabel.textContent=driving?'STEER':'MOVE';joy.setAttribute('aria-label',driving?'Drag left or right to steer while holding accelerate':'Drag in any direction to walk');
  mobileRun.hidden=mode!=='walk';mobileLift.hidden=mode!=='walk'||inside;
  for(const b of [mobileCamera,mobileLights,mobileReverse,mobileGas])b.hidden=mode!=='drive';
  mobileDestinations.disabled=!!driving||!enabled;
