@@ -990,12 +990,17 @@ async def health_loop(S):
                     if sent["stream_stale_checks"] >= 2:
                         problems.append(("stream", f"Spot WebSocket stale across consecutive health checks; quote source {S.shared_quote().get('status', 'unknown')}; reconnects {stream.get('reconnects', 0)}"))
                 if a is not None and a > 10: problems.append(("scanner", f"the Scanner hasn't checked gold for {a:.0f} min"))
-                if S.TD_KEY and LAST.get("at") and time.time() - LAST["at"] > 20 * 60: problems.append(("prices", "no fresh prices for 20+ min"))
-                if LAST.get("err") and LAST.get("source") != "spot": problems.append(("td", f"live spot prices unavailable: {LAST['err'][:80]}"))
+                quote = S.shared_quote()
+                fresh = quote.get("status") in ("STREAMING", "POLLED SPOT") and quote.get("price") is not None and quote.get("age_s") is not None and quote["age_s"] <= 120
+                sent["quote_fault_checks"] = 0 if fresh else sent.get("quote_fault_checks", 0) + 1
+                if sent["quote_fault_checks"] >= 2:
+                    problems.append(("prices", f"Active spot quote unavailable or stale: {quote.get('status', 'unknown')}"))
             for k, a in S.AGENTS.items():
                 if a.get("status") == "failed" and "error" in (a.get("note") or ""): problems.append((k, f"{k}: {a['note'][:100]}"))
             if not S.TG_TOKEN: problems.append(("tg", "Telegram isn't connected, so calls can't be posted"))
-            if not open_: sent["stream_stale_checks"] = 0
+            if not open_:
+                sent["stream_stale_checks"] = 0
+                sent["quote_fault_checks"] = 0
             for k, txt in problems: await alert(k, txt)
             if problems: S.mark("health", "failed", f"{len(problems)} problem(s): " + problems[0][1][:110], feed=False)
             if not problems: S.mark("health", "ok", "all systems normal" + ("" if S.TG_CHAT else " · add TELEGRAM_CHAT_ID to get alerts on your phone"), feed=False)
@@ -1006,7 +1011,8 @@ async def health_loop(S):
                 os.makedirs(bdir, exist_ok=True)
                 src = sqlite3.connect(S.DB_PATH); dst = sqlite3.connect(fn); src.backup(dst); dst.close(); src.close()
                 for old in sorted(f for f in os.listdir(bdir) if f.startswith("hazway-"))[:-7]: os.remove(os.path.join(bdir, old))
-                S.mark("health", "ok", f"database backed up ({uk:%d %b})")
+                if not problems:
+                    S.mark("health", "ok", f"database backed up ({uk:%d %b}); health checks clear")
         except Exception as e:
             S.mark("health", "failed", f"health check error: {str(e)[:100]}")
         await asyncio.sleep(120)
