@@ -1,5 +1,6 @@
 """Shared read-only spot quote stream; no provider key is exposed to browsers."""
 import asyncio, json, math, time
+from collections import deque
 from urllib.parse import urlencode
 
 class SpotStream:
@@ -9,6 +10,10 @@ class SpotStream:
         self.status="disabled"
         self.seq=0
         self.bars={}
+        self.shadow_minutes=deque(maxlen=240)
+        self.shadow_current=None
+        self.shadow_seen=set()
+        self.shadow_checks=deque(maxlen=240)
 
     def ingest(self, event, symbol, now=None):
         now=time.time() if now is None else now
@@ -19,6 +24,7 @@ class SpotStream:
         if not (math.isfinite(ts) and math.isfinite(price) and price>0 and now-15<=ts<=now+3): return False
         if self.quote and ts<self.quote["timestamp"]: return False
         self.seq+=1
+        self._shadow_tick(ts, price, now)
         for tf in (1,5,15,60,240):
             t=int(ts)//(60*tf)*(60*tf)
             b=self.bars.get(str(tf))
@@ -28,6 +34,50 @@ class SpotStream:
                 b.update(high=max(b["high"],price),low=min(b["low"],price),close=price)
         self.quote={"symbol":symbol,"price":price,"timestamp":ts,"received_at":now,"seq":self.seq}
         return True
+
+    def _shadow_tick(self, ts, price, now):
+        """Observe tick-derived OHLC in shadow mode only, never as a live signal input."""
+        minute=int(ts)//60*60
+        b=self.shadow_current
+        if b is not None and minute<b["time"]:
+            return
+        if b is None or minute>b["time"]:
+            if b is not None:
+                complete=(minute==b["time"]+60 and b["first"]-b["time"]<=5
+                          and b["time"]+60-b["last"]<=5 and b["max_gap"]<=15
+                          and b["ticks"]>=4 and not b["partial"])
+                self.shadow_minutes.append({**b,"complete":complete,"closed_observed_at":now})
+            self.shadow_current={"time":minute,"open":price,"high":price,"low":price,"close":price,
+                                 "first":ts,"last":ts,"max_gap":0,"ticks":1,
+                                 "partial":b is None}
+        else:
+            b.update(high=max(b["high"],price),low=min(b["low"],price),close=price,
+                     max_gap=max(b["max_gap"],ts-b["last"]),last=ts,ticks=b["ticks"]+1)
+
+    def compare_rest(self, candles):
+        """Compare each stream minute once against a provider-confirmed REST candle."""
+        by_time={x["time"]:x for x in candles}
+        for b in self.shadow_minutes:
+            t=b["time"]
+            if t in self.shadow_seen or t not in by_time:
+                continue
+            self.shadow_seen.add(t)
+            rest=by_time[t]
+            delta=max(abs(float(b[k])-float(rest[k])) for k in ("open","high","low","close"))
+            self.shadow_checks.append({"time":t,"complete":b["complete"],"max_ohlc_error":round(delta,5),
+                                       "match":b["complete"] and delta<=.01,
+                                       "close_delay_s":round(b["closed_observed_at"]-t-60,3)})
+        self.shadow_seen.intersection_update({x["time"] for x in self.shadow_minutes})
+
+    def shadow_report(self):
+        rows=list(self.shadow_checks)
+        eligible=[x for x in rows if x["complete"]]
+        return {"mode":"shadow only; REST candles remain authoritative",
+                "observed_closed_minutes":len(self.shadow_minutes),"compared":len(rows),
+                "coverage_eligible":len(eligible),"matching":sum(x["match"] for x in eligible),
+                "max_error":max((x["max_ohlc_error"] for x in eligible),default=None),
+                "latest":rows[-1] if rows else None,
+                "stream_status":self.snapshot()["status"]}
 
     def snapshot(self, now=None):
         now=time.time() if now is None else now
@@ -47,6 +97,7 @@ class SpotStream:
                 async with websockets.connect(url,open_timeout=10,ping_interval=20,close_timeout=5) as ws:
                     self.quote=None
                     self.bars={}
+                    self.shadow_current=None
                     await ws.send(json.dumps({"action":"subscribe","params":{"symbols":symbol}}))
                     self.connected=True
                     self.status="waiting for quotes"
