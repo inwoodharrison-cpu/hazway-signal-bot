@@ -50,3 +50,33 @@ def official_report(con):
                     ON c.case_id=f.case_id AND f.version=? AND f.variant='original'""",(FORWARD,)):
             d=json.loads(raw); rows.append(((d.get("signal") or {}).get("threshold_study") or {},json.loads(outcome) if outcome else {"status":"pending"}))
     return report(rows)
+
+def assess_research(S,hits,minutes,observed):
+    """Read-only broader scanner assessment; missing daily trend explicitly unverified."""
+    if not hits: return
+    import council, smc, time
+    from strong_policy import complete_fives,timing_block
+    from desk_accountability import usable_intel,calendar_block
+    from execution_plan import review
+    A=S.agents
+    c=complete_fives(minutes)
+    if not c: return
+    st=A.get_settings(S)
+    intel=usable_intel(A.INTEL,A.EVIDENCE_STAMPS,observed)
+    intel.update(structure=smc.structure(c),liquidity=smc.liquidity(c),smc=smc.smc(c))
+    cal=calendar_block(A.NEWS,observed)
+    news={} if cal else dict(A.NEWS)
+    reg=intel.get("regime") or {}
+    quote=S.shared_quote()
+    for x in hits:
+        try:
+            sig={**x,"symbol":"XAUUSD","setup":"SNIPER · "+x["strat"]}
+            rb=A.hedge(S,sig,st) or cal or timing_block(sig,minutes,time.time(),quote,S.ZONE_PCT)
+            score,parts=A.quant_score(sig,c,None,intel,news)
+            row=next((r for r in ((st.get("leaderboard") or {}).get("rows") or []) if r["strategy"]==x["strat"]),None)
+            votes=council.collect(sig,{"intel":intel,"news":news,"row":row,"vault_ok":A.vault_ok(x["strat"]),"copy_same":None,"risk_block":rb,"score":score,"parts":parts,"reg":reg})
+            plan=review(sig,minutes,quote,None,S.MAX_SL_PIPS*(2.5 if str(x["tf"])=="60" else 1),S.PIP)
+            x["threshold_study"]=compare(sig,votes,reg,st.get("agent_accuracy") or {},score,plan,st["min_score"])
+            x["threshold_study"]["daily_trend"]="unavailable in research snapshot; zero points"
+        except Exception as e:
+            x["threshold_study"]={"state":"unavailable","reason":type(e).__name__}
