@@ -32,3 +32,20 @@ jobs:
 
       - name: Check BMW engine audio control
         run: node test_city_engine.mjs
+
+  historical-research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy pandas httpx dukascopy-python
+      - name: Replay completed XAUUSD market window
+        run: python run_opportunity_replay.py --start 2026-12-14T07:00:00+00:00 --end 2026-12-14T08:00:00+00:00 --budget 240
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hazway-paper-research
+          path: hazway-research-result.json
