@@ -890,13 +890,13 @@ async def _start():
     TASKS["doctor_loop"] = asyncio.create_task(doctor_loop())
     import training_center as TC
     app.state.training_task=asyncio.create_task(TC.loop(sys.modules[__name__]))
-    # Isolated regression checks use an in-memory database only.
+    # Isolated regression checks never send alerts or touch the production trade ledger.
     try:
-        from opportunity_review import self_test
-        checks=await asyncio.to_thread(self_test)
-        print("OPPORTUNITY_REVIEW_TESTS_PASS",checks,flush=True)
+        from completion_checks import run as completion_test
+        checks=await asyncio.to_thread(completion_test)
+        print("V18_COMPLETION_TESTS_PASS",json.dumps(checks),flush=True)
     except Exception as e:
-        print("OPPORTUNITY_REVIEW_TESTS_FAIL",type(e).__name__,str(e)[:100],flush=True)
+        print("V18_COMPLETION_TESTS_FAIL",type(e).__name__,str(e)[:100],flush=True)
     import trading_intelligence as TI
     app.state.intelligence_task=asyncio.create_task(TI.loop(sys.modules[__name__]))
 
