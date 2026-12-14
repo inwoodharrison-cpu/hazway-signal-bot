@@ -16,6 +16,10 @@ class BrokerFeed:
         self.delays = deque(maxlen=1000)
         self.comparisons = deque(maxlen=1000)
         self.last_reject = None
+        self.bars = {}
+        self.history = {}
+        self.history_at = {}
+        self.history_state = "not loaded"
 
     def ingest(self, event, now=None):
         now = time.time() if now is None else now
@@ -41,7 +45,67 @@ class BrokerFeed:
         self.delays.append(max(0,now-ts))
         self.quote = {"bid":bid,"ask":ask,"price":(bid+ask)/2,
                       "timestamp":ts,"received_at":now}
+        for tf in (1,5,15,60,240):
+            bucket=int(ts)//(60*tf)*(60*tf)
+            b=self.bars.get(str(tf))
+            px=self.quote["price"]
+            if not b or b["time"]<bucket:
+                self.bars[str(tf)]={"time":bucket,"open":px,"high":px,"low":px,"close":px}
+            elif b["time"]==bucket:
+                b.update(high=max(b["high"],px),low=min(b["low"],px),close=px)
         return True
+
+    def chart_snapshot(self,tf,now=None):
+        now=time.time() if now is None else now
+        q=self.snapshot(now)
+        rows=self.history.get(tf,[])
+        # History and moving bars must be from the same broker, not spliced
+        # onto another venue's candles or used as confirmed strategy evidence.
+        if not rows:
+            return None
+        return {"ok":True,"feed":q["source"],"feed_id":"oanda_practice",
+                "display_only":True,"candles":[dict(x) for x in rows],
+                "feed_status":q["state"],"history_age_s":max(0,now-self.history_at.get(tf,0)),
+                "streaming":q["fresh"]}
+
+    def ingest_history(self,tf,payload,now=None):
+        now=time.time() if now is None else now
+        rows={}
+        for x in payload.get("candles",[]):
+            try:
+                t=int(dt.datetime.fromisoformat(x["time"].replace("Z","+00:00")).timestamp())
+                o,h,l,c=(float(x["mid"][k]) for k in ("o","h","l","c"))
+                if not all(math.isfinite(v) and v>0 for v in (o,h,l,c)) or not l<=min(o,c)<=max(o,c)<=h:
+                    continue
+                if t%(tf*60) or t>now+3:
+                    continue
+                rows[t]=dict(time=t,open=o,high=h,low=l,close=c,complete=x.get("complete") is True)
+            except (KeyError,TypeError,ValueError,OverflowError):
+                continue
+        if not rows:
+            return False
+        self.history[tf]=[rows[t] for t in sorted(rows)]
+        self.history_at[tf]=now
+        return True
+
+    async def history_loop(self,token,market_open):
+        import httpx
+        endpoint="https://api-fxpractice.oanda.com/v3/instruments/XAU_USD/candles"
+        intervals={1:"M1",5:"M5",15:"M15",60:"H1",240:"H4"}
+        async with httpx.AsyncClient(timeout=15,headers={"Authorization":"Bearer "+token}) as client:
+            while True:
+                for tf,granularity in intervals.items():
+                    if time.time()-self.history_at.get(tf,0)<(30 if tf<=5 else 90):
+                        continue
+                    try:
+                        r=await client.get(endpoint,params={"price":"M","granularity":granularity,"count":300,"alignmentTimezone":"UTC","dailyAlignment":0})
+                        r.raise_for_status()
+                        self.history_state="loaded" if self.ingest_history(tf,r.json()) else "no valid candles"
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        self.history_state="history request failed"
+                await asyncio.sleep(15 if market_open() else 60)
 
     def snapshot(self, now=None):
         now=time.time() if now is None else now
@@ -55,6 +119,8 @@ class BrokerFeed:
                 "fresh":fresh,"quote":dict(q) if q else None,"age_s":round(age,3) if age is not None else None,
                 "valid":self.received,"rejected":self.rejected,"reconnects":self.reconnects,
                 "p95_latency_s":round(delays[int(.95*(len(delays)-1))],3) if delays else None,
+                "bars":{k:dict(v) for k,v in self.bars.items()} if fresh else {},
+                "history_state":self.history_state,"history_timeframes":sorted(self.history),
                 "comparison_samples":len(diffs),"p95_price_difference":round(diffs[int(.95*(len(diffs)-1))],5) if diffs else None}
 
     def compare(self, reference, now=None):
@@ -80,6 +146,7 @@ class BrokerFeed:
                 continue
             self.state="connecting"
             self.quote=None
+            self.bars={}
             try:
                 async with httpx.AsyncClient(timeout=httpx.Timeout(15,connect=10)) as client:
                     async with client.stream("GET",url,params={"instruments":"XAU_USD"},
