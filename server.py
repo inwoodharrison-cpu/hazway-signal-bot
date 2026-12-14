@@ -680,10 +680,89 @@ async def clear_retired_telegram_calls():
     except Exception as e:
         log.warning("HAZWAY TELEGRAM CLEANUP blocked: %s",type(e).__name__)
 
+# One-time owner-requested group-history cleanup. Only the configured Hazway group,
+# never members, permissions, other chats, or messages posted after the cutoff.
+async def clear_hazway_group_history_once():
+    import logging
+    log=logging.getLogger("uvicorn.error")
+    key="telegram_full_group_cleanup_20261214_v1"
+    with db() as con:
+        old=con.execute("SELECT v FROM settings WHERE k=?", (key,)).fetchone()
+    if old:
+        log.info("HAZWAY GROUP HISTORY CLEANUP already attempted: %s",old[0])
+        return
+    if not TG_TOKEN or not TG_GROUP:
+        log.warning("HAZWAY GROUP HISTORY CLEANUP blocked: missing configuration")
+        return
+    chat=TG_GROUP
+    result={"scope":"configured Hazway group","confirmed_batches":0,"failed_batches":0,"requested_ids":0,"complete_id_range":False}
+    try:
+        async with httpx.AsyncClient(timeout=8) as client:
+            async def call(method,body):
+                resp=await client.post(f"{TG_API}/bot{TG_TOKEN}/{method}",json=body)
+                return resp.json()
+            info=await call("getChat",{"chat_id":chat})
+            ch=info.get("result") or {}
+            if not info.get("ok") or ch.get("type") not in ("supergroup","channel") or str(ch.get("title","")).strip().casefold()!=GROUP_NAME.strip().casefold():
+                log.warning("HAZWAY GROUP HISTORY CLEANUP blocked: group title/type not verified")
+                return
+            me=await call("getMe",{})
+            uid=(me.get("result") or {}).get("id")
+            if not me.get("ok") or not uid:
+                log.warning("HAZWAY GROUP HISTORY CLEANUP blocked: bot identity unavailable")
+                return
+            member=await call("getChatMember",{"chat_id":chat,"user_id":uid})
+            m=member.get("result") or {}
+            if not member.get("ok") or not (m.get("status")=="creator" or (m.get("status")=="administrator" and m.get("can_delete_messages") is True)):
+                log.warning("HAZWAY GROUP HISTORY CLEANUP blocked: bot lacks delete-messages permission")
+                return
+            # A silent temporary marker establishes a real message-ID cutoff in this
+            # supergroup's own ID sequence. It is included in the deletion.
+            marker=await call("sendMessage",{"chat_id":chat,"text":"Hazway development history cleanup","disable_notification":True})
+            mid=(marker.get("result") or {}).get("message_id")
+            if not marker.get("ok") or not isinstance(mid,int) or mid<1:
+                log.warning("HAZWAY GROUP HISTORY CLEANUP blocked: cutoff unavailable")
+                return
+            low=max(1,mid-4999)
+            result.update(cutoff=mid,first_id=low,complete_id_range=low==1,state="attempting")
+            with db() as con:
+                con.execute("INSERT INTO settings(k,v) VALUES(?,?)",(key,json.dumps(result)))
+            # Bot API only deletes eligible messages (normally under 48 hours).
+            # A successful batch may skip nonexistent IDs; it is not a deletion count.
+            for upper in range(mid,low-1,-100):
+                ids=list(range(max(low,upper-99),upper+1))
+                try:
+                    data=await call("deleteMessages",{"chat_id":chat,"message_ids":ids})
+                    if data.get("ok") and data.get("result") is True:
+                        result["confirmed_batches"]+=1
+                    else:
+                        result["failed_batches"]+=1
+                except Exception:
+                    result["failed_batches"]+=1
+                result["requested_ids"]+=len(ids)
+                await asyncio.sleep(.15)
+            # Ensure the temporary marker itself is gone even if its batch failed.
+            try:
+                marker_deleted=await call("deleteMessage",{"chat_id":chat,"message_id":mid})
+                result["marker_absent"]=bool(marker_deleted.get("ok") or "message to delete not found" in str(marker_deleted.get("description","")).lower())
+            except Exception:
+                result["marker_absent"]=False
+            result["state"]="finished"
+    except Exception as e:
+        result["state"]="interrupted"
+        result["error_type"]=type(e).__name__
+    if "cutoff" in result:
+        with db() as con:
+            con.execute("INSERT OR REPLACE INTO settings(k,v) VALUES(?,?)",(key,json.dumps(result)))
+    log.info("HAZWAY GROUP HISTORY CLEANUP %s",json.dumps(result))
+    mark("notifier","ok" if result.get("state")=="finished" and not result["failed_batches"] else "failed",
+         f"Group history cleanup: {result['confirmed_batches']} accepted batches; {result['failed_batches']} failed; complete history not independently verified")
+
 @app.on_event("startup")
 async def _start():
     reset_paper_ledger_once()
     asyncio.create_task(clear_retired_telegram_calls())
+    asyncio.create_task(clear_hazway_group_history_once())
     asyncio.create_task(tick_probe())
     for name in ("run", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
