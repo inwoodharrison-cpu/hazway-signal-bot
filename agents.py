@@ -1377,9 +1377,21 @@ async def stream_scan_loop(S):
         except Exception as e:
             STREAM_SCAN["last"]={"at":time.time(),"state":"shadow scan error","detail":str(e)[:120]}
 
+async def library_research_cycle(S, c, c1, bys, dropped, entry_mode, regime):
+    from library_research import detect, record, advance
+    observed = time.time()
+    rows, errors = await asyncio.to_thread(detect, c, c1, observed, bys, dropped, entry_mode)
+    def persist():
+        with S.db() as con:
+            record(con, rows, observed, regime)
+            advance(con, c1, time.time())
+    await asyncio.to_thread(persist)
+    print("HAZWAY_LIBRARY_RESEARCH", {"detected":len(rows),"errors":errors}, flush=True)
+
 async def run(S):
     seen = set()   # (strategy, signal time) already handled
     daily_above, daily_at, daily_task = None, 0, None
+    library_task, library_minute = None, None
     S.mark("listener", "running", "STRONG ONLY · no call quota · wait for confirmed price action")
     while True:
         is_open, why = market_status()
@@ -1544,6 +1556,17 @@ async def run(S):
                     "shadow":S.STREAM.shadow_report(),"shadow_scan":STREAM_SCAN},default=str),flush=True)
             except Exception as e:
                 print("TRAINING_AUDIT_ERROR",str(e)[:100],flush=True)
+            # Research uses the same snapshot, never publishes, and does not queue overlapping scans.
+            if library_task is not None and library_task.done():
+                try: library_task.result()
+                except Exception as e: print("LIBRARY_RESEARCH_ERROR", str(e)[:200], flush=True)
+                library_task = None
+            research_c1 = LAST.get("c1") or []
+            if research_c1 and library_task is None and research_c1[-1]["time"] != library_minute:
+                library_minute = research_c1[-1]["time"]
+                library_task = asyncio.create_task(library_research_cycle(
+                    S, list(c), list(research_c1), dict(bys), dict(dropped),
+                    dict(st.get("entry_mode") or {}), INTEL["regime"]["regime"]))
             # Research never blocks an otherwise valid live alert.
             try:
                 from desk_forward import advance
