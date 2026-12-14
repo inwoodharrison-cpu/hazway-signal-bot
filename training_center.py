@@ -112,7 +112,8 @@ def stored(S):
         reports=[json.loads(r[0]) for r in con.execute("SELECT report FROM training_days ORDER BY day DESC LIMIT 14")]
         briefings=[json.loads(r[0]) for r in con.execute("SELECT briefing FROM training_briefings ORDER BY day DESC LIMIT 7")]
         attempts=[dict(r) for r in con.execute("SELECT * FROM training_attempts ORDER BY day DESC LIMIT 7")]
-    return {"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day())}
+    from trading_intelligence import study
+    return {"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day()),"intelligence_study":study(S)}
 
 # Actual paper-workflow milestones. Never mark a live agent as training independently.
 CITY_PHASE={"day":None,"phase":"idle","at":None}
@@ -176,10 +177,19 @@ async def run_day(S,day):
         missing=len(expected-actual)
         set_phase(day,"testing sweep strategies")
         result=await asyncio.to_thread(report,data,start,end) if len(actual)>0 else None
-        record={"day":day,"created_at":time.time(),"version":VERSION,"state":"complete" if not missing and result else "partial",
+        intelligence=None
+        intelligence_error=None
+        if actual:
+            try:
+                from trading_intelligence import historical
+                intelligence=await asyncio.to_thread(historical,data,start,end)
+            except Exception as e:
+                intelligence_error=type(e).__name__+": "+str(e)[:100]
+        record={"day":day,"created_at":time.time(),"version":VERSION,"state":"complete" if not missing and result and intelligence else "partial",
+                "intelligence_benchmark":intelligence,"intelligence_error":intelligence_error,
                 "source":"Dukascopy XAU/USD historical candles","coverage":{"expected_minutes":len(expected),"received_minutes":len(actual),"missing_minutes":missing},
                 "research":result,"cohort":cohort(S,day),
-                "limitations":["Research detector only, not a full live strategy replay.","Fixed illustrative execution cost; no broker fills.","Historical news, macro and point-in-time strategy selection not reconstructed.","Unresolved positions and missing data excluded from resolved outcomes."],
+                "limitations":["Sweep and radar research benchmarks only, not a full 24-agent live-policy replay.","Fixed illustrative execution cost; no broker fills.","Historical news, macro and point-in-time strategy selection not reconstructed.","Unresolved positions and missing data excluded from resolved outcomes."],
                 "debrief":["Compare early rejection vs displacement only on independent samples.","Investigate rejected candidates with actual fill evidence.","Do not promote strategy changes based on a single session."]}
     except Exception as e:
         record={"day":day,"created_at":time.time(),"version":VERSION,"state":"blocked","error":str(e)[:180],"cohort":cohort(S,day)}
