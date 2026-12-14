@@ -623,12 +623,12 @@ function drawMarketChart(c,data,signals,market,replay){
  const brokerDisplay=!data?.scanner&&(/^oanda_/.test(data?.feed_id||'')||data?.feed_id==='dukascopy_display'),sameFeed=(cityQuote?.feed_id||'twelve_data')===(data?.feed_id||'twelve_data');
  const sdp=!data?.scanner&&!replay&&!futures&&!brokerDisplay?(cityQuote?.sdp_v4||live?.sdp_v4)?.['5']:null;
  const freshSDP=sdp&&sdp.fresh&&Date.now()/1000-sdp.bar_close<=390?sdp:null;
- const tick=!replay&&!futures&&sameFeed?(data?.scanner?data.quote:(cityQuote?.quote||(!brokerDisplay?live?.quote:null))):null;
+ const tick=!replay&&!futures&&(data?.scanner||sameFeed)?(data?.scanner?data.quote:(cityQuote?.quote||(!brokerDisplay?live?.quote:null))):null;
  // A live quote is only used when fresh and explicitly reported by the backend.
  if(latest&&tick?.streaming===true&&tick?.status==='STREAMING'&&Number.isFinite(tick.price)&&Number.isFinite(tick.timestamp)&&Math.abs(Date.now()/1000-tick.timestamp)<=15){
-  const bucket=Math.floor(tick.timestamp/300)*300,streamBar=cityQuote?.bars?.['5'];
+  const bucket=Math.floor(tick.timestamp/300)*300,streamBar=data?.scanner?data?.bars?.['5']:cityQuote?.bars?.['5'];
   const b=streamBar?.time===bucket?streamBar:null;
-  if(!data?.scanner&&b&&bucket===latest.time){bars[bars.length-1]={...latest,close:tick.price,high:Math.max(latest.high,b.high,tick.price),low:Math.min(latest.low,b.low,tick.price)}}
+  if(b&&bucket===latest.time){bars[bars.length-1]={...latest,close:tick.price,high:Math.max(latest.high,b.high,tick.price),low:Math.min(latest.low,b.low,tick.price)}}
   else if(b&&bucket===latest.time+300){bars.push({...b,close:tick.price,high:Math.max(b.high,tick.price),low:Math.min(b.low,tick.price)});if(bars.length>65)bars.shift()}
   x.fillStyle='#61e8b1';x.font='600 22px system-ui';x.fillText((brokerDisplay?'OANDA DEMO · DISPLAY ONLY':'LIVE SPOT')+' · '+Math.max(0,Date.now()/1000-tick.timestamp).toFixed(1)+'s age',36,115,1100);
  }
@@ -675,7 +675,7 @@ function renderLargeScanner(){
  const clock=v=>v?new Date(v*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'}):'—';
  largeFoot.textContent='Confirmed 5m candle '+clock(d?.closed_at)+' UK · Last scanner cycle '+clock(d?.scan_at)+' UK'+(fresh?' · Quote '+d.quote.price.toFixed(2):' · No fresh quote');
  const rows=(d?.candles||[]).slice(-Math.max(24,Math.min(80,Math.floor(w/8))));if(!rows.length){x.fillStyle='#b7c0ca';x.fillText(d?.state||'Waiting for real scanner data',16,h/2);return}
- const forming=d?.bars?.['5'];if(fresh&&forming&&forming.time===rows.at(-1).time+300)rows.push({...forming,close:d.quote.price,high:Math.max(forming.high,d.quote.price),low:Math.min(forming.low,d.quote.price)});
+ const forming=d?.bars?.['5'];if(fresh&&forming&&forming.time===rows.at(-1).time){const last=rows.at(-1);rows[rows.length-1]={...last,close:d.quote.price,high:Math.max(last.high,forming.high,d.quote.price),low:Math.min(last.low,forming.low,d.quote.price)}}else if(fresh&&forming&&forming.time===rows.at(-1).time+300)rows.push({...forming,close:d.quote.price,high:Math.max(forming.high,d.quote.price),low:Math.min(forming.low,d.quote.price)});
  const left=12,right=w-70,top=16,bottom=h-26,prices=rows.flatMap(b=>[b.low,b.high]);if(fresh)prices.push(d.quote.price);let lo=Math.min(...prices),hi=Math.max(...prices),pad=Math.max(.1,(hi-lo)*.07);lo-=pad;hi+=pad;const y=p=>bottom-(p-lo)/(hi-lo)*(bottom-top),step=(right-left)/rows.length;
  for(let i=0;i<=5;i++){const p=lo+(hi-lo)*i/5,Y=y(p);x.strokeStyle='#293742';x.beginPath();x.moveTo(left,Y);x.lineTo(right,Y);x.stroke();x.fillStyle='#a7b5c1';x.fillText(p.toFixed(2),right+5,Y+4)}
  if(d?.scanner)paintNativeChart(x,nativeChartLevels(d),rows,left,right,top,bottom,y,lo,hi,step,10);
@@ -686,7 +686,7 @@ new ResizeObserver(renderLargeScanner).observe(largeCanvas);
 async function refreshCityQuote(){
  if(replayMode||document.hidden||cityQuoteBusy)return;
  cityQuoteBusy=true;const epoch=chartEpoch;
- try{const r=await fetch('/api/desk/scanner-chart',{cache:'no-store',signal:AbortSignal.timeout(3000)});if(!r.ok)throw Error('unavailable');const d=await r.json();if(replayMode||epoch!==chartEpoch)return;marketChart=d;cityQuote={feed_id:d.feed_id,quote:d.quote,bars:d.bars};chartFetchedAt=Date.now()}
+ try{const r=await fetch('/api/desk/scanner-chart',{cache:'no-store',signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(10000):undefined});if(!r.ok)throw Error('unavailable');const d=await r.json();if(replayMode||epoch!==chartEpoch)return;marketChart=d;cityQuote={feed_id:d.feed_id,quote:d.quote,bars:d.bars};chartFetchedAt=Date.now()}
  catch{if(marketChart)marketChart={...marketChart,quote:null,bars:{},state:'CONNECTION LOST — LAST VERIFIED CANDLES',historical:true};cityQuote=null}
  finally{cityQuoteBusy=false;if(!replayMode&&inside&&!busy&&!(selected===0&&councilStage)){const screen=selected===TRAINING?trainingScreens[trainingFloor]:displays[selected];if(screen){drawMarketChart(screen.c,marketChart,live?.signals,live?.market,false);screen.tex.needsUpdate=true;dirty=true}}renderLargeScanner()}
 }
