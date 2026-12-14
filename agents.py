@@ -17,6 +17,7 @@ from pathlib import Path
 import asyncio, datetime as dt, json, time, os
 import numpy as np, pandas as pd
 import sdp
+from entry_timing import closed_minutes, confirmation_time, entry_gate, MAX_SIGNAL_AGE
 
 LDN = dt.timezone.utc
 PIP = 0.10
@@ -58,18 +59,24 @@ def agg5(c1):
     if out and out[-1]["n"] < 5: out.pop()
     return [{k: v for k, v in x.items() if k != "n"} for x in out]
 
-LAST = {"at": 0, "c": None, "c1": None, "err": None}   # latest Twelve Data candles, shared with the chart to save API credits
+LAST = {"at": 0, "c": None, "c1": None, "err": None, "source": None}   # latest Twelve Data candles, shared with the chart to save API credits
 
 async def live_candles(S):
     if S.TD_KEY:
         try:   # one Twelve Data call: 5,000 one-minute candles (~3.5 days); 5-min candles are built from them
-            c1 = await S.fetch_candles("1min", 5000)
-            c = agg5(c1)
-            LAST.update(at=time.time(), c=c, c1=c1, err=None)
+            c1 = closed_minutes(await S.fetch_candles("1min", 5000), time.time())
+            # Count all five unique, completed minutes; do not use incomplete 5m buckets.
+            buckets = {}
+            for x in c1:
+                buckets.setdefault(x["time"] // 300, []).append(x)
+            c = agg5([x for rows in buckets.values() if len(rows) == 5 for x in rows])
+            if not c or not c1: raise RuntimeError("no complete spot candles")
+            LAST.update(at=time.time(), c=c, c1=c1, err=None, source="spot")
             return c
         except Exception as e:                    # bad key / out of credits: fall back to Yahoo, keep working
             LAST["err"] = str(e)[:160]
             S.mark("listener", "failed", f"Twelve Data refused ({str(e)[:70]}) · using Yahoo instead")
+    LAST.update(c1=None, source="futures_fallback")
     d = await asyncio.to_thread(_yf, "5d", "5m")
     try:
         d1 = await asyncio.to_thread(_yf, "2d", "1m")
@@ -1009,6 +1016,12 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True):
     S.mark("head", "ok" if d["verdict"] == "TAKE" else "running" if d["verdict"] == "WAIT" else "failed",
            f"{sig['side']} @ {sig['entry']} · {d['headline']}")
     if d["verdict"] != "TAKE": return d["verdict"]
+    # Recheck at publication time, not just when the setup first appeared.
+    reason, timing = entry_gate(sig, LAST.get("c1") if LAST.get("source") == "spot" else [], time.time(), S.ZONE_PCT)
+    if reason:
+        S.mark("head", "ok", f"entry timing: {reason} · {sig['side']} @ {sig['entry']}")
+        return "WAIT" if reason == "price outside original entry zone" else "SKIP"
+    sig["entry_timing"] = timing
     sig["risk_pct"] = d["risk_pct"]
     sig["council"] = {"votes": votes, "support": d["support"], "verdict": d["verdict"], "risk_pct": d["risk_pct"], "regime": reg.get("regime"),
                       "for": [f"{v['agent']}: {v['reason']}" for v in d["for"]], "against": [f"{v['agent']}: {v['reason']}" for v in d["against"]]}
@@ -1126,7 +1139,8 @@ async def run(S):
             fresh = []
             for n in {m for lst in bys.values() for m in lst if m in SG.LINEUP}:
                 fresh += [{**x, "strat": n} for x in SG.signals(n, c, (st.get("entry_mode") or {}).get(n, "market"), LAST.get("c1")) if (n, x["time"]) not in seen
-                          and time.time() - x["time"] < 35 * 60 and n in (bys.get(SG.session_of(x["time"])) or [])]
+                          and 0 <= time.time() - confirmation_time({**x, "tf": str(SG.LINEUP[n][2])}) <= MAX_SIGNAL_AGE
+                          and n in (bys.get(SG.session_of(x["time"])) or [])]
             fresh.sort(key=lambda x: x["time"])
             if fresh:
                 rs_ = (st.get("recent_setups") or []) + [{"side": x["side"], "time": x["time"], "strat": x["strat"]} for x in fresh]
@@ -1137,23 +1151,30 @@ async def run(S):
             S.mark("risk", "failed" if gate else "ok", f"right now: {'blocked: ' + gate if gate else 'clear to trade'}", feed=False)
             sb, _ = quant_score(probe, c, daily_above); ss, _ = quant_score({**probe, "side": "SELL"}, c, daily_above)
             S.mark("analyst", "ok", f"market read: a BUY now would score {sb}/10, a SELL {ss}/10 (minimum {st['min_score']})", feed=False)
+            # Historical Fib fill reconstruction can backdate stopped fills; leave those
+            # candidates out of this live-entry trial until causal limit-entry handling is tested.
             for s in fresh:
+                if (st.get("entry_mode") or {}).get(s["strat"], "market") != "market":
+                    seen.add((s["strat"], s["time"]))
+                    S.mark("listener", "ok", "timing trial: historical Fib fill not eligible for a live call", feed=False)
+                    continue
                 seen.add((s["strat"], s["time"]))
                 sig = {"symbol": "XAUUSD", "tf": str(SG.LINEUP[s["strat"]][2]), "side": s["side"], "entry": s["entry"], "sl": s["sl"],
                        "tp1": s["tp1"], "tp2": s["tp2"], "risk_pips": s["risk_pips"], "setup": f"SNIPER · {s['strat']}" + ("" if (st.get("entry_mode") or {}).get(s["strat"], "market") == "market" else " · " + SG.ENTRY_LABEL[(st.get("entry_mode") or {})[s["strat"]]]),
                        "time": s["time"]}
                 S.mark("listener", "running", f"setup found: {s['side']} @ {s['entry']}")
-                px = c[-1]["close"]; buy = s["side"] == "BUY"
-                if (px >= s["tp1"] or px <= s["sl"]) if buy else (px <= s["tp1"] or px >= s["sl"]):
-                    S.mark("listener", "ok", f"{s['side']} @ {s['entry']} skipped: price {px:.2f} already hit TP1 or the stop"); continue
-                WAITING[(s["strat"], s["time"])] = {"sig": sig, "strat": s["strat"], "until": time.time() + 30 * 60, "first": True}
+                WAITING[(s["strat"], s["time"])] = {"sig": sig, "strat": s["strat"], "until": confirmation_time(sig) + MAX_SIGNAL_AGE, "first": True}
             # every setup (new, or waiting from earlier) goes to the council
             for k, w in list(WAITING.items()):
                 if time.time() > w["until"]:
-                    S.mark("head", "ok", f"dropped waiting {w['sig']['side']} @ {w['sig']['entry']}: no green light within 30 min"); WAITING.pop(k); continue
-                sig = w["sig"]; px = c[-1]["close"]; buy = sig["side"] == "BUY"
-                if (px >= sig["tp1"] or px <= sig["sl"]) if buy else (px <= sig["tp1"] or px >= sig["sl"]):
-                    WAITING.pop(k); continue
+                    S.mark("head", "ok", f"dropped waiting {w['sig']['side']} @ {w['sig']['entry']}: confirmation expired"); WAITING.pop(k); continue
+                sig = w["sig"]
+                reason, timing = entry_gate(sig, LAST.get("c1") if LAST.get("source") == "spot" else [], time.time(), S.ZONE_PCT)
+                if reason:
+                    S.mark("listener", "ok", f"entry timing: {reason} · {sig['side']} @ {sig['entry']}", feed=False)
+                    if reason != "price outside original entry zone": WAITING.pop(k)
+                    continue
+                sig["entry_timing"] = timing
                 verdict = await council_round(S, sig, w["strat"], c, daily_above, st, announce=w["first"]); w["first"] = False
                 if verdict != "WAIT": WAITING.pop(k)
         except Exception as e:
