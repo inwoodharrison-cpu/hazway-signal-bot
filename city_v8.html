@@ -603,6 +603,9 @@ function nativeChartLevels(data){
  const prior=a.slice(Math.max(0,i-10),i);if(prior.length===10){const h=Math.max(...prior.map(k=>k.high)),l=Math.min(...prior.map(k=>k.low));if(b.high>h&&b.close<h)marks.push({time:b.time,price:b.high,label:'SWEEP',color:'#d6a6ff'});if(b.low<l&&b.close>l)marks.push({time:b.time,price:b.low,label:'SWEEP',color:'#d6a6ff'})}
  }
  if(sh!==null)levels.push(['RESISTANCE',sh,'#ed8297']);if(sl!==null)levels.push(['SUPPORT',sl,'#58b7a0']);if(a.length>=20){const w=a.slice(-20);levels.push(['RANGE HIGH',Math.max(...w.map(b=>b.high)),'#a8a4c9'],['RANGE LOW',Math.min(...w.map(b=>b.low)),'#a8a4c9'])}
+ const recent=a.slice(-40);if(recent.length>=20){const h=Math.max(...recent.map(b=>b.high)),l=Math.min(...recent.map(b=>b.low)),up=dir===1;if(dir&&h>l)for(const f of [.5,.618,.705,.786])levels.push(['FIB '+(f*100).toFixed(1)+'%',up?h-(h-l)*f:l+(h-l)*f,'#b3a0df']);}
+ const day=a.filter(b=>Math.floor(b.time/86400)===Math.floor((a.at(-1)?.time||0)/86400));let pv=0,v=0;for(const b of day){if(Number.isFinite(b.volume)&&b.volume>0){pv+=(b.high+b.low+b.close)/3*b.volume;v+=b.volume}}if(v>0)levels.push(['VWAP (available session bars)',pv/v,'#e7c96c']);
+ for(let i=Math.max(20,a.length-40);i<a.length;i++){const b=a[i],prev=a.slice(i-20,i),avg=prev.reduce((n,k)=>n+k.high-k.low,0)/20;if(avg>0&&b.high-b.low>4*avg){const d=b.close>b.open?1:-1;if(!a.slice(i+1).some(k=>d>0?k.close<b.low:k.close>b.high))zones.push({top:b.high,bottom:b.low,time:b.time,kind:'IMPULSE',d,color:d>0?'#58b7a0':'#ed8297'})}}
  return {zones:zones.filter(z=>!z.dead).slice(-8),levels,marks:marks.slice(-5)};
 }
 function paintNativeChart(x,o,bars,left,right,top,bottom,y,lo,hi,step,fs){
