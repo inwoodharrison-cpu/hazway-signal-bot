@@ -371,6 +371,11 @@ async def process(sig: dict, raw: str, quant=None):
         mark("head","ok","NO TRADE · independent strong council approval required",feed=False)
         return False
     from strong_policy import timing_block
+    from desk_accountability import calendar_block
+    calendar_reason=calendar_block(agents.NEWS,_time.time())
+    if calendar_reason:
+        mark("risk","ok","NO TRADE · "+calendar_reason,feed=False)
+        return False
     if agents.LAST.get("source")!="spot" or not agents.market_status()[0]:
         mark("risk","ok","NO TRADE · live spot market unavailable",feed=False)
         return False
@@ -517,6 +522,7 @@ async def doctor_loop():
             open_, _ = agents.market_status(); t_now = dt.datetime.now(dt.timezone.utc); hour = int(_t.time() // 3600)
             # 1. any agent loop that crashed -> restart it
             for name, task in list(TASKS.items()):
+                if name == "doctor_loop": continue
                 if task.done():
                     err = task.exception() if not task.cancelled() else None
                     _spawn(name); fixed(f"{name.replace('_loop','')} agent had stopped ({str(err)[:60] if err else 'crashed'}), restarted it")
@@ -562,20 +568,14 @@ async def doctor_loop():
                         mark("notifier", "failed", f"Telegram DOWN for {int(mins)} min · {len(OUTBOX)} message(s) waiting · the Doctor keeps retrying", feed=False)
             # 3. live prices failing -> drop the stale cache so the next check refetches (Yahoo backup kicks in if needed)
             if open_ and agents.LAST.get("err"):
-                agents.LAST.update(c=None, at=0, err=None); fixed("price feed errored, cleared it and fetched fresh prices")
-            # 4. database damaged -> restore last night's backup
+                agents.LAST.update(c=None, c1=None, at=0, source="unavailable"); fixed("price cache invalidated; awaiting next successful spot fetch")
+            # Detect corruption but do not overwrite a live ledger with an old backup.
             try:
-                con = sqlite3.connect(DB_PATH); ok = con.execute("PRAGMA quick_check").fetchone()[0] == "ok"; con.close()
+                con=sqlite3.connect(DB_PATH); ok=con.execute("PRAGMA quick_check").fetchone()[0]=="ok"; con.close()
             except Exception:
-                ok = False
+                ok=False
             if not ok:
-                bdir = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "backups")
-                bk = sorted(f for f in os.listdir(bdir) if f.startswith("hazway-"))[-1:] if os.path.isdir(bdir) else []
-                if bk:
-                    import shutil; shutil.copy(DB_PATH, DB_PATH + ".damaged"); shutil.copy(os.path.join(bdir, bk[0]), DB_PATH)
-                    fixed(f"database was damaged, restored the backup {bk[0][7:15]}")
-                else:
-                    mark("doctor", "failed", "database damaged and no backup yet. Needs you")
+                mark("doctor","failed","Database integrity check failed · needs you; automatic rollback disabled")
             # 5. a failed agent with an error -> give it a fresh start (once an hour each)
             for k, a in AGENTS.items():
                 if a.get("status") == "failed" and "error" in (a.get("note") or "") and k not in ("doctor", "health", "notifier"):
@@ -782,7 +782,7 @@ async def _start():
         asyncio.create_task(STREAM.run(TD_KEY, CHART_SYMBOL))
     for name in ("run", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
-    asyncio.create_task(doctor_loop())
+    TASKS["doctor_loop"] = asyncio.create_task(doctor_loop())
 
 def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")
@@ -945,6 +945,18 @@ async def live_quote():
     return JSONResponse({"quote":q,"bars":STREAM.snapshot()["bars"] if q.get("streaming") else {},
                          "sdp_v4":sdp_snapshots()},headers={"Cache-Control":"no-store"})
 
+def desk_roster():
+    from desk_accountability import roster, age_of
+    stamp=_time.time()
+    workers={k:("stopped" if t.done() else "running") for k,t in TASKS.items()}
+    age=age_of(TG_HEALTH.get("last_ok"),stamp)
+    return roster(AGENTS,agents.EVIDENCE_STAMPS,workers,agents.NEWS,shared_quote(),
+                  agents.market_status()[0],stamp,telegram_ok=age is not None and age<=420 and not TG_HEALTH.get("down_since"))
+
+@app.get("/api/desk/roles")
+def desk_roles_api():
+    return JSONResponse(desk_roster(),headers={"Cache-Control":"no-store"})
+
 @app.get("/api/state")
 def state():
     sigs = recent(30)
@@ -952,7 +964,7 @@ def state():
         try: x["raw_council"] = {k: v for k, v in (json.loads(x.get("raw") or "{}").get("council") or {}).items() if k != "votes"} or None
         except Exception: x["raw_council"] = None
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "quote": shared_quote(), "sdp_v4": sdp_snapshots(), "tick_probe":dict(TICK_PROBE), "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "telegram": {**TG_HEALTH, "queued": len(OUTBOX)}, "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
+    return {"agents": AGENTS, "desk_roles":desk_roster(), "quote": shared_quote(), "sdp_v4": sdp_snapshots(), "tick_probe":dict(TICK_PROBE), "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "telegram": {**TG_HEALTH, "queued": len(OUTBOX)}, "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
         "waiting": [{"side": w["sig"]["side"], "entry": w["sig"]["entry"], "strat": w["strat"], "until": w["until"]} for w in agents.WAITING.values()], "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()}, "market": dict(zip(("open", "note"), agents.market_status())), "server_time": now(), "copy_board": _settings_get("copy_board"),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
