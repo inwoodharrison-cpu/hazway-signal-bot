@@ -783,8 +783,9 @@ async function rpPeriod(days){const end=rpDay.value;if(!end)return;const e=new D
     psum.querySelectorAll("tr[data-d]").forEach(tr=>tr.onclick=()=>{psum.classList.remove("on");rpDay.value=tr.dataset.d;rpStart(tr.dataset.d)})}
   catch(e){psum.innerHTML="Couldn't run that period: "+e}}
 rpWeek.onclick=()=>rpPeriod(7);rpMonth.onclick=()=>rpPeriod(30);
-let chartFeed=null;
-function showChartFeed(){if(RP||!chartFeed)return;const d=chartFeed,age=Math.max(0,Math.floor((Date.now()-Date.parse(d.price_fetched_at))/1000));const status=age>180&&d.feed_status==="POLLED SPOT"?"STALE":(d.feed_status||"UNKNOWN FEED");tapeSub.textContent=`${status} · ${d.feed||"source unknown"} · ${Number.isFinite(age)?age+"s since fetch":"age unknown"}`;tapeSub.style.color=status==="POLLED SPOT"?"#a5c5df":"#f6c343"}
+let chartFeed=null, streamBusy=false, streamFresh=false;
+async function streamUpdate(){if(streamBusy||RP)return;streamBusy=true;try{const r=await fetch("/api/live-quote",{cache:"no-store"}),d=await r.json();if(!d.enabled||!d.fresh||!d.market_open){streamFresh=false;return}if(!chartFeed||chartFeed.feed!=="Twelve Data spot"){streamFresh=false;return}const q=d.quote,b=d.bars?.[String(liveTF)];if(!q||!b||!lastLive?.length)return;const prev=lastLive.at(-1);if(b.time<prev.time)return;const bar=b.time===prev.time?{...prev,high:Math.max(prev.high,b.high),low:Math.min(prev.low,b.low),close:b.close}:b;if(b.time===prev.time)lastLive[lastLive.length-1]=bar;else lastLive.push(bar);tcs.update(bar);BAR_T=merged(liveTF,lastLive).map(x=>x.time);for(const el of [tPx,hPx,cPx])el.textContent=Number(q.price).toFixed(2);streamFresh=true;tapeSub.textContent="STREAMING SPOT · "+new Date(q.timestamp*1000).toLocaleTimeString("en-GB",{timeZone:"Europe/London"});tapeSub.style.color="#22e39b"}catch(e){streamFresh=false}finally{streamBusy=false}}
+function showChartFeed(){if(RP||!chartFeed||streamFresh)return;const d=chartFeed,age=Math.max(0,Math.floor((Date.now()-Date.parse(d.price_fetched_at))/1000));const status=age>180&&d.feed_status==="POLLED SPOT"?"STALE":(d.feed_status||"UNKNOWN FEED");tapeSub.textContent=`${status} · ${d.feed||"source unknown"} · ${Number.isFinite(age)?age+"s since fetch":"age unknown"}`;tapeSub.style.color=status==="POLLED SPOT"?"#a5c5df":"#f6c343"}
 function tapeLoad(d){chartFeed=d;showChartFeed();lastLive=d.candles;ZONES=d.zones||[];const md=merged(liveTF,d.candles);BAR_T=md.map(x=>x.time);tcs.setData(md);tcs.setMarkers((d.markers||[]).map(m=>/ · /.test(m.text||"")?{...m,text:""}:m));tl.forEach(l=>tcs.removePriceLine(l));tl=[];
   const lc=d.last_call;if(lc)[[lc.entry,"ENTRY","#f6c343"],[lc.sl,"SL","#ff4d6d"],[lc.tp1,"TP1","#22e39b"]].forEach(([p,t,c])=>tl.push(tcs.createPriceLine({price:p,color:c,lineWidth:1,title:t})));
   const px=d.candles.at(-1).close;tPx.textContent=px.toFixed(2);hPx.textContent=px.toFixed(2);cPx.textContent=px.toFixed(2);
@@ -1062,7 +1063,7 @@ setInterval(renderNow,1000);
 setInterval(()=>clk.textContent=new Date().toLocaleTimeString("en-GB",{timeZone:"Europe/London"}),1000);
 setMode(autoMode(),false);
 addEventListener("resize",()=>{if(MANUAL)return;const want=autoMode();if(!document.body.classList.contains(want))setMode(want,false)});
-loadSeries();poll();setInterval(poll,2000);setInterval(loadSeries,30000);setInterval(tapeFetch,10000);setInterval(showChartFeed,1000);
+loadSeries();poll();setInterval(poll,2000);setInterval(loadSeries,30000);setInterval(tapeFetch,10000);setInterval(showChartFeed,1000);setInterval(streamUpdate,1000);
 </script>
 <script src="/static/hz.js"></script>
 <script>
