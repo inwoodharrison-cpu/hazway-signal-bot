@@ -730,7 +730,20 @@ async def doctor_loop():
             for key in [k for k in DOCTOR["restarts"] if k[1] < hour - 2]: DOCTOR["restarts"].pop(key, None)
             recent = DOCTOR["fixes"] and (t_now - dt.datetime.fromisoformat(DOCTOR["fixes"][0]["t"])).total_seconds() < 600
             if not recent and "needs you" not in (AGENTS["doctor"]["note"] or "").lower():
-                mark("doctor", "ok", f"checked everything, nothing to fix · {len(DOCTOR['fixes'])} fixes so far", feed=False)
+                if TG_HEALTH.get("down_since"):
+                    mark("doctor","running","Telegram unreachable; recovery checks active",feed=False)
+                elif TG_HEALTH.get("delivery_state") in ("connection failed before send","delivery failed or uncertain","retrying connection"):
+                    mark("doctor","running","Telegram delivery fault; awaiting confirmed send",feed=False)
+                else:
+                    mark("doctor","ok",f"health checks completed · {len(DOCTOR['fixes'])} fixes so far",feed=False)
+            # Read-only audit independent of the trading scanner. No message contents,
+            # credentials, account identifiers or raw exception strings in the log.
+            audit=desk_roster()
+            fields=("worker","worker_state","heartbeat","heartbeat_age_s","reported_status","evidence")
+            print("DESK_AGENT_AUDIT",json.dumps({"total":audit["total"],"roles":{
+                k:{f:v.get(f) for f in fields} for k,v in audit["roles"].items()},
+                "telegram_delivery_state":TG_HEALTH.get("delivery_state"),
+                "telegram_recoveries":TG_HEALTH.get("recoveries",0)},default=str),flush=True)
         except Exception as e:
             mark("doctor", "failed", f"doctor error: {str(e)[:100]}")
         await wait_or_fault(int(os.getenv('DOCTOR_EVERY','60')))
