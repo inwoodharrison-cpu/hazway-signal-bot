@@ -276,22 +276,30 @@ def gbpusd():
             pass
     return FX["v"]
 
-def group_msg(sig, ai):
-    """The call: short enough to act on in seconds."""
+def group_msg(sig, ai, sid=None):
+    """One compact alert; full analysis stays on the dashboard."""
+    from html import escape
     buy = sig["side"] == "BUY"
-    tf = {"1": "1m", "5": "5m", "15": "15m", "60": "1h", "240": "4h"}.get(str(sig["tf"]), f"{sig['tf']}m")
+    tf = {"1":"1m","5":"5m","15":"15m","60":"1h","240":"4h"}.get(str(sig["tf"]),str(sig["tf"])+"m")
+    lo, hi = entry_zone(sig)
     w = sig.get("why") or {}
-    lines = [f"{'🟢 <b>Buying gold</b>' if buy else '🔴 <b>Selling gold</b>'} ({tf})",
-             f"Entry <code>{fmt(entry_zone(sig)[0])}–{fmt(entry_zone(sig)[1])}</code>",
-             f"SL <code>{fmt(sig['sl'])}</code> · TP1 <code>{fmt(sig['tp1'])}</code> · TP2 <code>{fmt(sig['tp2'])}</code>"]
-    dist = abs(float(sig["entry"]) - float(sig["sl"]))
-    if dist > 0 and _time.time()-FX["at"] < 3600:   # cached FX only; no network lookup on alert path
-        rp = float(sig.get("risk_pct") or 1); fx = FX["v"]; lot = lambda bal: max(0.01, round(bal * rp / 100 * fx / (dist * 100), 2))
-        lines.append(f"{rp:g}% risk: £1k {lot(1000)} · £10k {lot(10000)} lots")
+    ref = f" · #{sid}" if sid is not None else ""
+    lines = [f"{'🟢 BUY' if buy else '🔴 SELL'} <b>{escape(str(sig['symbol']))}</b> · {escape(tf)}{ref}",
+             "", f"<b>Entry:</b> <code>{fmt(lo)}–{fmt(hi)}</code>",
+             f"<b>SL:</b> <code>{fmt(sig['sl'])}</code>",
+             f"<b>TP1:</b> <code>{fmt(sig['tp1'])}</code>",
+             f"<b>TP2:</b> <code>{fmt(sig['tp2'])}</code>"]
+    risk = sig.get("risk_pct")
+    if risk is not None:
+        lines.append(f"Risk: {float(risk):g}%")
     top = (w.get("for") or [])[:1]
-    if top: lines.append(f"✅ {top[0][:70]}")
-    if w.get("against"): lines.append(f"⚠️ {w['against'][0][:70]}")
-    lines.append("Stop to entry once TP1 hits. Why I'm taking it is below 👇")
+    if top:
+        lines.extend(["", "Reason: "+escape(str(top[0])[:100])])
+    elif w.get("strategy"):
+        lines.extend(["", "Setup: "+escape(str(w["strategy"])[:100])])
+    if w.get("against"):
+        lines.append("Caution: "+escape(str(w["against"][0])[:100]))
+    lines.append("After TP1: stop to entry.")
     return "\n".join(lines)
 
 def details_msg(sig, ai):
@@ -339,14 +347,9 @@ async def notify(sig: dict, ai: dict, sid: int):
             mark("notifier", "ok", f"held back from group: Quant {ai.get('verdict')}")
         else:
             try:
-                mid = await tg_send(TG_GROUP, group_msg(sig, ai), urgent=True)
+                mid = await tg_send(TG_GROUP, group_msg(sig, ai, sid), urgent=True)
                 with db() as con:
                     con.execute("UPDATE signals SET tg_msg_id=? WHERE id=?", (mid, sid))
-                # Explanatory replies must not delay the scanner or queue a second call.
-                async def followup():
-                    try: await tg_send(TG_GROUP, details_msg(sig, ai), reply_to=mid, _queue=False)
-                    except Exception: pass
-                asyncio.create_task(followup())
                 posted = "posted ✅"
                 mark("notifier", "ok", f"posted {sig['side']} to {GROUP_NAME.title()}")
             except Exception as e:
@@ -354,7 +357,7 @@ async def notify(sig: dict, ai: dict, sid: int):
                 mark("notifier", "failed", f"group post failed: {e}")
     if TG_CHAT and str(TG_CHAT) != str(TG_GROUP):
         try:
-            await tg_send(TG_CHAT, admin_msg(sig, ai, posted), urgent=True)
+            await tg_send(TG_CHAT, group_msg(sig, ai, sid) + "\nGroup: " + ("posted" if posted.startswith("posted") else "not posted"), urgent=True)
             if not TG_GROUP: mark("notifier", "ok", f"sent {sig['side']} {sig['symbol']} to you")
         except Exception as e:
             mark("notifier", "failed", f"private alert failed: {e}")
@@ -422,15 +425,15 @@ async def check_trades(candles):
             hit_tp2 = c["high"] >= s["tp2"] if buy else c["low"] <= s["tp2"]
             if hit_sl:   # checked first: same-bar ties count as the stop (conservative)
                 if s["status"] == "TP1":
-                    new, note = "BE", "Price came back to entry. TP1's already banked, so the rest closes at breakeven. No harm done 👍"
+                    new, note = "BE", "BREAKEVEN — price returned to entry after TP1."
                 else:
-                    new, note = "SL", f"Stopped out on this one (−{s['risk_pips']:.0f} pips). It happens, we stick to the plan and go again 💪"
+                    new, note = "SL", f"STOP LOSS HIT · −{s['risk_pips']:.0f} pips from entry."
                 break
             if hit_tp2:
-                new, note = "TP2", f"TP2 hit 🎯 +{abs(s['tp2'] - s['entry']) / PIP:.0f} pips. Full target, great trade if you caught it 💰"
+                new, note = "TP2", f"🎯 TP2 HIT · +{abs(s['tp2'] - s['entry']) / PIP:.0f} pips from entry."
                 break
             if hit_tp1 and s["status"] == "OPEN":
-                new, note = "TP1", f"TP1 hit ✅ +{abs(s['tp1'] - s['entry']) / PIP:.0f} pips. Move your stop to entry, it's a free trade from here 🔒"
+                new, note = "TP1", f"✅ TP1 HIT · +{abs(s['tp1'] - s['entry']) / PIP:.0f} pips from entry.\nStop to entry: {fmt(s['entry'])}."
                 break
         if not new:
             continue
@@ -439,7 +442,7 @@ async def check_trades(candles):
         mark("archive", "ok", f"signal #{s['id']} {s['side']} → {new}")
         if TG_TOKEN and TG_GROUP and s.get("tg_msg_id"):
             try:
-                await tg_send(TG_GROUP, note, reply_to=s["tg_msg_id"])
+                await tg_send(TG_GROUP, f"<b>#{s['id']} · {s['side']} XAUUSD</b>\n{note}", reply_to=s["tg_msg_id"])
                 mark("notifier", "ok", f"group update: #{s['id']} {new}")
             except Exception as e:
                 mark("notifier", "failed", f"group update failed: {e}")
