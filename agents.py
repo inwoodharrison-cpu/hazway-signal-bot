@@ -302,7 +302,7 @@ def _by_session(rs):
     return {k: {"trades": v["trades"], "R": round(v["R"], 1)} for k, v in out.items()}
 
 async def alpha_loop(S):
-    """ALPHA never stops: one strategy variant every minute, data refreshed hourly, winner re-picked after every test."""
+    """ALPHA researches candidates; production lineup remains frozen pending independent validation."""
     import strategies as SG
     await asyncio.sleep(20)
     c, cut, data_at, i = None, None, 0, 0
@@ -325,8 +325,9 @@ async def alpha_loop(S):
                 import feeds
                 c = await asyncio.to_thread(feeds.spot_candles, 5, 60)
                 if not c:
-                    S.mark("researcher", "running", "Dukascopy unavailable, using Yahoo futures for now")
-                    c = to_candles(await asyncio.to_thread(_yf, "60d", "5m"))
+                    S.mark("researcher","failed","Spot research unavailable; no futures substitution or live strategy changes")
+                    await asyncio.sleep(300)
+                    continue
                 cut = c[int(len(c) * 2 / 3)]["time"]; data_at = time.time()
                 # OPTIMIZER: vectorbt scouts thousands of combos, best ones join the Backtester's line-up
                 try:
@@ -337,7 +338,10 @@ async def alpha_loop(S):
                                                       "kept": len(best), "points": sweep.LAST})
                     lab_bump(S, combos=tried, sweeps=1, last_sweep={"tried": tried, "sec": sec, "kept": len(best), "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")})
                     tuned = [(f, list(p), tf) for f, p, tf, *_ in best]
-                    set_setting(S, "tuned", tuned)
+                    # Retain every previously registered variant so existing armed strategies survive a restart.
+                    prior=get_settings(S).get("tuned") or []
+                    merged={json.dumps(x,separators=(",",":")):x for x in prior+tuned}
+                    set_setting(S,"tuned",list(merged.values()))
                     new_names = SG.register_tuned(tuned)
                     names = list(dict.fromkeys(new_names + [n for n in SG.LINEUP if "⚡" not in n]))
                     i = 0
@@ -346,19 +350,22 @@ async def alpha_loop(S):
                     S.mark("optimizer", "failed", f"optimizer error: {str(e)[:100]}")
                 try:
                     import feeds
-                    c1 = await asyncio.to_thread(feeds.spot_candles, 1, 21) or await asyncio.to_thread(yf_1m_month); cut1 = c1[int(len(c1) * 2 / 3)]["time"]
+                    c1 = await asyncio.to_thread(feeds.spot_candles, 1, 21)
+                    cut1 = c1[int(len(c1) * 2 / 3)]["time"] if c1 else None
                 except Exception:
                     c1, cut1 = None, None
-            done_ = {r["strategy"] for r in ((get_settings(S).get("leaderboard") or {}).get("rows") or []) if "be50" in r}   # untested, or not yet tried with the +50-pip exit, go first
+            done_ = {r["strategy"] for r in ((get_settings(S).get("research_leaderboard") or {}).get("rows") or []) if "be50" in r}   # untested, or not yet tried with the +50-pip exit, go first
             fresh_ = [n for n in names if n not in done_]          # never-tested strategies jump the queue
             if fresh_: name = fresh_[0]
             else: name = names[i % len(names)]; i += 1
             S.mark("researcher", "running", f"backtesting {name} ({i % len(names) or len(names)}/{len(names)})", feed=False)
             row = await asyncio.to_thread(test_variant, name, c, cut, c1, cut1)
+            row["source"]="Dukascopy spot"
+            row["validation_scope"]="exploratory selection; no independent holdout"
             curves = lab_read(S, "curves.json", {}) or {}; curves[name] = row.pop("rs", []); lab_write(S, "curves.json", curves)
             lab_bump(S, backtests=len(SG.ENTRIES), strategy_tests=1, last_test={"name": name, "at": row["tested"]})
             st = get_settings(S)
-            board = {r["strategy"]: r for r in ((st["leaderboard"] or {}).get("rows") or [])}
+            board = {r["strategy"]: r for r in ((st.get("research_leaderboard") or {}).get("rows") or [])}
             board[name] = row
             rows = sorted(board.values(), key=lambda b: (b.get("qualified", False), b.get("total_R") or -1e9), reverse=True)
             rows = [r for r in rows if r["strategy"] in SG.LINEUP]          # drop retired names
@@ -373,23 +380,18 @@ async def alpha_loop(S):
                 pick = sorted([b for b in rows if b.get("qualified") and ok(b) and sR(b) > 0 and not b["benched"] and
                                ((b.get("sessions") or {}).get(ses) or {}).get("trades", 0) >= 2], key=lambda b: -sR(b))
                 lst = [b["strategy"] for b in pick[:3]]
-                if not lst:   # never silent: VAULT's two best 10-year performers in this session
-                    proven = sorted((n for n in VAULT["strategies"] if n in SG.LINEUP and vault_ok(n, ses)),
-                                    key=lambda n: -VAULT["strategies"][n]["sessions"][ses]["R"])
-                    lst = proven[:2]
+                # No forced fallback. An empty research shortlist is a valid result.
                 by_session[ses] = lst
-            set_setting(S, "by_session", by_session)
-            set_setting(S, "entry_mode", {b["strategy"]: b.get("entry", "market") for b in rows})
             top = by_session[SG.session_of(time.time())]
-            winner = top[0] if top else None
-            prev = st["strategy"]; prev_top = st.get("active") or []
-            set_setting(S, "leaderboard", {"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "days": 60, "rows": rows})
-            set_setting(S, "strategy", winner); set_setting(S, "active", top)
+            prev_top = (st.get("research_leaderboard") or {}).get("by_session",{}).get(SG.session_of(time.time()),[])
+            set_setting(S,"research_leaderboard",{"at":dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),"days":60,"rows":rows,
+                "by_session":by_session,"entry_mode":{b["strategy"]:b.get("entry","market") for b in rows},
+                "scope":"exploratory spot research only; no automatic live promotion"})
             verdict = (f"{name} ({row['entry_label']}): {row['trades']} trades, {row['total_R']:+.1f}R" +
                        (f" · Fib beat market ({row['market_R']:+.1f}R)" if row["entry"] != "market" else "") +
                        (" ✓ qualifies" if row["qualified"] else " ✗ fails the 40/20-day test"))
             if top != prev_top:
-                S.mark("researcher", "ok", "SCANNER now calls: " + (", ".join(top) if top else "nothing (none qualifies)"))
+                S.mark("researcher","ok","Research shortlist only: "+(", ".join(top) if top else "none qualifies")+" · live lineup unchanged")
             S.mark("researcher", "ok", verdict, feed=row["qualified"])
         except Exception as e:
             S.mark("researcher", "failed", f"ALPHA error: {str(e)[:120]}")
@@ -1321,8 +1323,11 @@ async def run(S):
             # Do not choose a side just because it appeared first.
             viable=[]
             for x in fresh:
-                seen.add((x["strat"],x["time"]))
                 reason=timing_block(x,LAST.get("c1") or [],time.time(),S.shared_quote(),S.ZONE_PCT)
+                # Reassess only transient feed failures while the original candidate is still fresh.
+                # No retry of council vetoes, expiry, invalidation or chased entries.
+                transient=reason in ("live spot quote unavailable","live spot quote stale or predates confirmation","confirmed spot history unavailable","post-confirmation candle data incomplete")
+                if not transient: seen.add((x["strat"],x["time"]))
                 if not reason: viable.append(x)
                 else:
                     audit["rejected"].append({"strategy":x["strat"],"time":x["time"],"tf":x["tf"],"side":x["side"],"entry":x["entry"],"reason":reason})
