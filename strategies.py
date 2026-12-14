@@ -166,30 +166,32 @@ def london_breakout(c, tf=5, mode="close", range_end=7, cutoff=10, atr_mult=2.0)
     return sig
 
 
-def london_orb(c, mode="close", cutoff=11):
-    """Frozen 08:00–08:15 Europe/London ORB, confirmed 15m entries only.
-    Input times identify the last constituent 5m candle of each complete 15m bar.
+def london_orb(c, mode="close", cutoff=11, range_minutes=15, tf=15):
+    """Frozen 08:00 UK opening range, confirmed 15m or 60m entries.
+    Input times identify the last constituent 5m candle of each complete timeframe bar.
     First breakout only, no future bars used; missing range or intervening bar invalidates.
     """
-    if not c or mode not in ("close","retest"): return []
+    if not c or mode not in ("close","retest") or tf not in (15,60) or range_minutes not in (15,60) or range_minutes%tf: return []
     d=frame(c).sort_index()
     d=d[~d.index.duplicated(keep=False)]
-    d=d[d.time%900==600]
-    local=(d.index-pd.Timedelta(seconds=600)).tz_convert("Europe/London")
+    step=tf*60; offset=step-300
+    d=d[d.time%step==offset]
+    local=(d.index-pd.Timedelta(seconds=offset)).tz_convert("Europe/London")
     out=[]
     for day in sorted(set(local.date)):
         opening=pd.Timestamp(str(day)+" 08:00",tz="Europe/London")
         end=pd.Timestamp(str(day)+f" {cutoff:02d}:00",tz="Europe/London")
-        start=int(opening.timestamp())+600
-        row=d[d.time==start]
-        if len(row)!=1: continue
-        hi=float(row.high.iloc[0]); lo=float(row.low.iloc[0])
+        start=int(opening.timestamp())+offset
+        range_end=int(opening.timestamp())+range_minutes*60
+        row=d[(d.time>=start)&(d.time<range_end)]
+        if row.time.tolist()!=list(range(start,range_end,step)): continue
+        hi=float(row.high.max()); lo=float(row.low.min())
         if not np.isfinite(hi-lo) or hi<=lo: continue
-        expected=start+900
+        expected=range_end+offset
         broken=None
         for r in d[(d.time>=expected)&(d.time+300<=int(end.timestamp()))].itertuples():
             if int(r.time)!=expected: break
-            expected+=900
+            expected+=step
             if broken is None:
                 side="BUY" if r.close>hi else "SELL" if r.close<lo else None
                 if side is None: continue
@@ -201,7 +203,7 @@ def london_orb(c, mode="close", cutoff=11):
                 if x: out.append(x)
                 break
             side,break_time=broken
-            if int(r.time)-break_time>1800: break
+            if int(r.time)-break_time>max(1800,2*step): break
             edge=hi if side=="BUY" else lo
             if (r.close<=edge if side=="BUY" else r.close>=edge): break
             touched=r.low<=edge+PIP if side=="BUY" else r.high>=edge-PIP
@@ -397,6 +399,9 @@ LINEUP["London breakout 15m (close)"] = (london_breakout, {"tf":15,"atr_mult":1.
 LINEUP["London breakout 5m (08:00 range)"] = (london_breakout, {"range_end":8,"cutoff":11,"atr_mult":1.5}, 5)
 LINEUP["London ORB 15m (close)"] = (london_orb, {}, 15)
 LINEUP["London ORB 15m (retest)"] = (london_orb, {"mode":"retest"}, 15)
+LINEUP["London ORB 1h range (15m close)"] = (london_orb, {"range_minutes":60,"cutoff":12}, 15)
+LINEUP["London ORB 1h range (15m retest)"] = (london_orb, {"range_minutes":60,"mode":"retest","cutoff":12}, 15)
+LINEUP["London ORB 1h range (1h close)"] = (london_orb, {"range_minutes":60,"tf":60,"cutoff":12}, 60)
 for st_ in ("mid", "range"):
     LINEUP[f"Asia breakout 5m ({'tight' if st_ == 'mid' else 'wide'} stop)"] = (asia_breakout, {"stop": st_}, 5)
 for st_ in ("candle", "wide"):
@@ -477,7 +482,7 @@ DESC = {
     "Prev-day high/low sweep": "Price ran yesterday's high/low (stops taken) and closed back inside: liquidity grab reversal.",
     "MACD trend": "MACD turned back in the direction of the 200 EMA trend after a pullback: trend continuation.",
     "Asia breakout": "Break of the Asian session range at the London open.",
-    "London ORB": "Frozen 08:00–08:15 UK opening range; confirmed 15m breakout or later retest by 11:00 UK, 2R/3R targets.",
+    "London ORB": "Frozen opening range from 08:00 UK (15 or 60 minutes); confirmed breakout or retest within London, 2R/3R targets.",
     "London breakout": "First confirmed 5m close beyond the complete 00:00–07:00 UK Asian range, from 07:00–10:00 UK.",
     "NY opening range": "Direction set by the first New York candle (08:20 ET) and traded with it.",
     "S/D zone touch": "First return to a fresh supply/demand zone (where price left in a hurry): limit entry at the zone edge, stop beyond it.",
