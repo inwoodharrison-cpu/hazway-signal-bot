@@ -84,28 +84,31 @@ class BrokerFeed:
                 continue
         if not rows:
             return False
-        self.history[tf]=[rows[t] for t in sorted(rows)]
+        # Preserve the same-provider closed history across incremental refreshes.
+        merged={x["time"]:x for x in self.history.get(tf,[])}
+        merged.update(rows)
+        self.history[tf]=[merged[t] for t in sorted(merged)][-5000:]
         self.history_at[tf]=now
         return True
 
     async def history_loop(self,token,market_open):
         import httpx
         endpoint="https://api-fxpractice.oanda.com/v3/instruments/XAU_USD/candles"
-        intervals={1:"M1",5:"M5",15:"M15",60:"H1",240:"H4"}
+        intervals={1:"M1",5:"M5",15:"M15",60:"H1",240:"H4",1440:"D"}
         async with httpx.AsyncClient(timeout=15,headers={"Authorization":"Bearer "+token}) as client:
             while True:
                 for tf,granularity in intervals.items():
-                    if time.time()-self.history_at.get(tf,0)<(30 if tf<=5 else 90):
+                    if time.time()-self.history_at.get(tf,0)<(20 if tf==1 else 30 if tf==5 else 300 if tf==1440 else 90):
                         continue
                     try:
-                        r=await client.get(endpoint,params={"price":"M","granularity":granularity,"count":300,"alignmentTimezone":"UTC","dailyAlignment":0})
+                        r=await client.get(endpoint,params={"price":"M","granularity":granularity,"count":(5000 if tf==1 and not self.history.get(tf) else 400 if tf==1440 else 300),"alignmentTimezone":"UTC","dailyAlignment":0})
                         r.raise_for_status()
                         self.history_state="loaded" if self.ingest_history(tf,r.json()) else "no valid candles"
                     except asyncio.CancelledError:
                         raise
                     except Exception:
                         self.history_state="history request failed"
-                await asyncio.sleep(15 if market_open() else 60)
+                await asyncio.sleep(5 if market_open() else 60)
 
     def snapshot(self, now=None):
         now=time.time() if now is None else now
