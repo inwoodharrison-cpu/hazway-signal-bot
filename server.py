@@ -632,7 +632,7 @@ def state():
         try: x["raw_council"] = {k: v for k, v in (json.loads(x.get("raw") or "{}").get("council") or {}).items() if k != "votes"} or None
         except Exception: x["raw_council"] = None
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "telegram": {**TG_HEALTH, "queued": len(OUTBOX)}, "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
+    return {"agents": AGENTS, "quote": shared_quote(), "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "telegram": {**TG_HEALTH, "queued": len(OUTBOX)}, "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
         "waiting": [{"side": w["sig"]["side"], "entry": w["sig"]["entry"], "strat": w["strat"], "until": w["until"]} for w in agents.WAITING.values()], "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()}, "market": dict(zip(("open", "note"), agents.market_status())), "server_time": now(), "copy_board": _settings_get("copy_board"),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
@@ -696,6 +696,25 @@ def _spot_snapshot():
     if _time.time() - cache.get("at",0) > 180:
         return None
     return cache
+
+def shared_quote():
+    """Latest scanner spot sample; never silently substitute futures or an older timeframe."""
+    cache=agents.LAST
+    stamp=_time.time()
+    open_=agents.market_status()[0]
+    spot=_spot_snapshot()
+    if not spot:
+        return {"price":None,"status":"UNAVAILABLE" if open_ else "MARKET CLOSED","source":"Twelve Data spot","streaming":False}
+    row=spot["c1"][-1]
+    age=max(0,int(stamp-spot["at"]))
+    lag=max(0,int(stamp-(row["time"]+60)))
+    if not math.isfinite(float(row["close"])) or row["close"]<=0:
+        return {"price":None,"status":"INVALID PRICE","source":"Twelve Data spot","streaming":False}
+    status="MARKET CLOSED" if not open_ else "STALE" if lag>120 else "POLLED SPOT"
+    return {"price":row["close"],"status":status,"source":"Twelve Data spot","streaming":False,
+            "fetched_at":dt.datetime.fromtimestamp(spot["at"],dt.timezone.utc).isoformat(),
+            "bar_time":row["time"],"age_s":age,"bar_lag_s":lag,
+            "confirmed_5m_close":spot["c"][-1]["close"]}
 
 async def _base_candles():
     # Prefer the scanner snapshot immediately, rather than a second 5-minute cache.
