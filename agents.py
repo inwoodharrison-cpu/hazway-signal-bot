@@ -587,8 +587,10 @@ async def coach_loop(S):
 INTEL = {}
 EVIDENCE_STAMPS = {}
 
-def stamp_evidence(key, source):
-    EVIDENCE_STAMPS[key] = {"at":time.time(),"source":source}
+from spot_evidence import closed_five_snapshot, fresh_five_snapshot
+
+def stamp_evidence(key, source, bar_close=None):
+    EVIDENCE_STAMPS[key] = {"at":time.time(),"source":source,"bar_close":bar_close}
 
 def blend(key, r):
     """Fold the official data into the agents' own reads: real yields into Inverse Watch, GLD tonnes into ETF Flows."""
@@ -647,16 +649,23 @@ async def intel_loop(S):
         if time.time() - last.get("pa", 0) >= 300:
             try:
                 import smc as SM
-                c = LAST.get("c") or to_candles(await asyncio.to_thread(_yf, "1mo", "5m"))
+                c = LAST.get("c") or []
+                source = "spot" if LAST.get("source")=="spot" and not LAST.get("err") and fresh_five_snapshot(c,time.time()) else "unverified chart"
                 if S.TD_KEY and len(c) < 2000:
-                    try: c = await S.fetch_candles("5min", 5000)
+                    try:
+                        fetched = await S.fetch_candles("5min",5000)
+                        verified = closed_five_snapshot(fetched,time.time())
+                        if fresh_five_snapshot(verified,time.time()):
+                            c,source = verified,"spot"
                     except Exception: pass
+                if source!="spot":
+                    raise RuntimeError("no fresh completed spot candles for technical specialists")
                 stc = await asyncio.to_thread(SM.structure, c); INTEL["structure"] = stc
                 lq = await asyncio.to_thread(SM.liquidity, c); INTEL["liquidity"] = lq
                 sm = await asyncio.to_thread(SM.smc, c); INTEL["smc"] = sm
                 last["pa"] = time.time()
                 for key in ("structure","liquidity","smc"):
-                    stamp_evidence(key,"spot" if LAST.get("source")=="spot" and c is LAST.get("c") else "unverified chart")
+                    stamp_evidence(key,source,bar_close=c[-1]["time"]+300)
                 S.mark("structure", "ok", f"{stc['bias']} ({stc['aligned']}/4 aligned) · {stc['why']}", feed=False)
                 S.mark("liquidity", "ok", lq["why"], feed=bool(lq["sweeps"]))
                 S.mark("smc", "ok", sm["why"], feed=bool(sm["inside"]))
@@ -664,15 +673,21 @@ async def intel_loop(S):
                 S.mark("structure", "failed", f"structure error: {str(e)[:100]}")
         if time.time() - last["atlas"] >= every:
             try:
-                c = LAST.get("c") or to_candles(await asyncio.to_thread(_yf, "5d", "5m"))
+                c = LAST.get("c") or []
+                source = "spot" if LAST.get("source")=="spot" and not LAST.get("err") and fresh_five_snapshot(c,time.time()) else "unverified chart"
                 dc = None
                 if S.TD_KEY:
-                    try: dc = await S.fetch_candles("1day", 400)       # spot daily bars: levels match members' charts
+                    try: dc = await S.fetch_candles("1day",400)
                     except Exception: dc = None
-                    if not LAST.get("c"):
-                        try: c = await S.fetch_candles("5min", 500)
+                    if source!="spot":
+                        try:
+                            verified=closed_five_snapshot(await S.fetch_candles("5min",500),time.time())
+                            if fresh_five_snapshot(verified,time.time()):
+                                c,source=verified,"spot"
                         except Exception: pass
-                r = await asyncio.to_thread(intel.atlas_scan, c, dc); INTEL["atlas"] = r; stamp_evidence("atlas","spot" if dc and LAST.get("source")=="spot" and c is LAST.get("c") else "unverified chart"); last["atlas"] = time.time(); set_setting(S, "atlas", r)
+                if source!="spot" or not dc or len(dc)<3:
+                    raise RuntimeError("fresh spot intraday and daily levels unavailable")
+                r = await asyncio.to_thread(intel.atlas_scan, c, dc); INTEL["atlas"] = r; stamp_evidence("atlas",source,bar_close=c[-1]["time"]+300); last["atlas"] = time.time(); set_setting(S, "atlas", r)
                 sup, res = r.get("support"), r.get("resistance")
                 S.mark("atlas", "ok", f"gold {r['price']} · 4h {r['trend_4h']} · daily {r['trend_daily']} · support "
                        f"{sup['name'] + ' ' + str(sup['price']) if sup else '—'} · resistance {res['name'] + ' ' + str(res['price']) if res else '—'}", feed=False)
@@ -1308,7 +1323,7 @@ async def run(S):
             last_price = c[-1]["close"]
             import council as CO
             INTEL["regime"] = {**CO.regime(c), "gvz": (INTEL.get("gold_vol") or {}).get("state")}
-            stamp_evidence("regime","spot")
+            stamp_evidence("regime","spot",bar_close=c[-1]["time"]+300)
             S.record_transfer("listener", "regime", f"Spot candle snapshot consumed: {len(c)} five-minute bars", "market_data")
             S.mark("regime", "ok", f"{INTEL['regime']['regime']} · {INTEL['regime']['why']}", feed=False)
             try: review_trades(S)
@@ -1369,7 +1384,7 @@ async def run(S):
                 # Technical votes must use the same completed spot snapshot as the scanner.
                 import smc as SM
                 INTEL.update(structure=SM.structure(c),liquidity=SM.liquidity(c),smc=SM.smc(c))
-                for key in ("structure","liquidity","smc"): stamp_evidence(key,"spot")
+                for key in ("structure","liquidity","smc"): stamp_evidence(key,"spot",bar_close=c[-1]["time"]+300)
             if fresh:
                 rs_ = (st.get("recent_setups") or []) + [{"side": x["side"], "time": x["time"], "strat": x["strat"]} for x in fresh]
                 set_setting(S, "recent_setups", rs_[-30:])
@@ -1413,6 +1428,8 @@ async def run(S):
                 S.mark("head","ok",f"{'Ledger accepted' if published else 'NO TRADE · final gate held'} · {sig['side']} @ {sig['entry']}")
             elif approved:
                 S.mark("head","ok","NO TRADE · unresolved opposing approved setups")
+            elif not audit["conflict"]:
+                S.mark("head","idle",f"NO TRADE · {len(audit['detected'])} detected, {len(fresh)} timing-eligible, none approved",feed=False)
             # Publication has priority over trade-update messages.
             await S.check_trades(c)
             try:
