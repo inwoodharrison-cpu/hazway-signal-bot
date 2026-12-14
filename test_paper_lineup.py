@@ -67,3 +67,28 @@ class PaperLineupTest(unittest.TestCase):
         from paper_lineup import effective_armed
         settings={"by_session":{"ASIA":["ok","ok","fib","benched","unknown"],"LONDON":["other"]},"entry_mode":{"fib":"fib5"},"dropped":{"benched":"blocked"}}
         self.assertEqual(effective_armed(settings,{"ok":None,"fib":None,"benched":None,"other":None}),{"ASIA":["ok"],"LONDON":["other"]})
+
+    def test_true_london_orb_winter_summer_long_short_missing(self):
+        from datetime import datetime,timedelta
+        from zoneinfo import ZoneInfo
+        from strategies import signals
+        for month in (1,7):
+            start=datetime(2026,month,6,8,tzinfo=ZoneInfo("Europe/London"))
+            for buy in (True,False):
+                sign=1 if buy else -1
+                rows=[{"time":int((start+timedelta(minutes=5*i)).timestamp()),"open":2000,"high":2001,"low":1999,"close":2000} for i in range(3)]
+                breakout=[{"time":int((start+timedelta(minutes=5*i)).timestamp()),"open":2000+sign*.8,"high":2003 if buy else 2000.5,"low":1999.5 if buy else 1997,"close":2000+sign*2} for i in range(3,6)]
+                name="London ORB 15m (close)"
+                self.assertEqual(signals(name,rows+breakout[:2]),[])
+                hit=signals(name,rows+breakout)
+                self.assertEqual(len(hit),1)
+                self.assertEqual(hit[0]["side"],"BUY" if buy else "SELL")
+                self.assertEqual(hit[0]["time"],breakout[-1]["time"])
+                self.assertEqual(signals(name,rows[1:]+breakout),[])
+                wick=[{**r,"close":2000} for r in breakout]
+                self.assertEqual(signals(name,rows+wick),[])
+                self.assertEqual(signals("London ORB 15m (retest)",rows+breakout),[])
+                ret=[{"time":int((start+timedelta(minutes=5*i)).timestamp()),"open":2000+sign*1.2,"high":2003 if buy else 1999,"low":2001 if buy else 1997,"close":2000+sign*2.5} for i in range(6,9)]
+                self.assertEqual(len(signals("London ORB 15m (retest)",rows+breakout+ret)),1)
+                failed=[{**r,"close":2000} for r in ret]
+                self.assertEqual(signals("London ORB 15m (retest)",rows+breakout+failed),[])
