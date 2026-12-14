@@ -36,3 +36,14 @@ class AgentMarketDataTests(unittest.TestCase):
         b.history[1][-1]["complete"]=False
         b.history[1][-2]["complete"]=False
         self.assertIsNone(select_snapshot(b,None,NOW))
+
+    def test_scheduled_reopen_gap(self):
+        from datetime import datetime, timezone
+        now=int(datetime(2026,12,14,23,5,tzinfo=timezone.utc).timestamp())
+        from agent_market_data import scheduled_closed
+        candles=[dict(time=t,open=2500,high=2501,low=2499,close=2500)
+                 for t in range(now-1200*60,now,60) if not scheduled_closed(t)]
+        q=dict(quote(),timestamp=now)
+        self.assertIsNotNone(validated_snapshot("x",q,candles,[],now))
+        del candles[-2]
+        self.assertIsNone(validated_snapshot("x",q,candles,[],now))
