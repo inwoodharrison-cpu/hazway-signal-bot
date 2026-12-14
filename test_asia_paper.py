@@ -46,3 +46,24 @@ class AsiaPaperTest(unittest.TestCase):
         self.assertEqual(r["coverage"]["NEW YORK"]["strategy_checks"],{"a":1,"b":1})
         self.assertEqual(r["strategies"][0]["resolved"],1)
         self.assertEqual(r["strategies"][0]["tp2_rate"],1)
+
+    def test_paper_events_only_on_new_persisted_transitions(self):
+        import sqlite3
+        from unittest.mock import patch
+        from asia_paper import save
+        class Server:
+            con=sqlite3.connect(":memory:")
+            def db(self): return self.con
+        server=Server()
+        at=datetime(2026,12,14,20,0,tzinfo=timezone.utc).timestamp()
+        sig={"strat":"EMA pullback","side":"BUY","time":at-60,"tf":"1","entry":100,"sl":99,"tp1":102,"tp2":103}
+        with patch("asia_paper.paper_result",return_value=None):
+            count,_,events=save(server,[],[sig],at)
+            self.assertEqual(count,1)
+            self.assertEqual([e[3] for e in events],["paper_candidate_detected"])
+            count,_,events=save(server,[],[sig],at+60)
+            self.assertEqual((count,events),(0,[]))
+        with patch("asia_paper.paper_result",return_value={"status":"TP2","R":2.0,"tp1":True}):
+            count,_,events=save(server,[],[],at+120)
+            self.assertEqual([e[3] for e in events],["paper_candidate_outcome"])
+            self.assertEqual(save(server,[],[],at+180)[2],[])
