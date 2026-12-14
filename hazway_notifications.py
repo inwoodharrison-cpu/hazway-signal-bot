@@ -4,10 +4,10 @@ from fastapi import Request,HTTPException
 from fastapi.responses import HTMLResponse,JSONResponse,Response
 import hazway_push as P
 
-PAGE="""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#101923"><link rel="manifest" href="/notifications/manifest.json"><link rel="apple-touch-icon" href="/notifications/icon.png"><title>Hazway Alerts</title><style>body{background:#101923;color:#e8f0f7;font:17px system-ui;max-width:440px;margin:auto;padding:24px}button,a{color:#98caff}button{display:block;width:100%;padding:14px;margin:12px 0;background:#203248;border:1px solid #597892;border-radius:8px;font:inherit}pre{white-space:pre-wrap;font:14px system-ui}p{line-height:1.5}</style></head><body><h1>Hazway Alerts</h1><p>On iPhone: open this page in Safari, tap Share, then Add to Home Screen. Open the new app and allow notifications.</p><p><a href="/broker-access?next=notifications">Sign in with your Hazway chart password</a></p><button id="enable">Enable phone notifications</button><button id="test">Send test notification</button><button id="disable">Disable this device</button><pre id="status">Ready to configure.</pre><a href="/city">Open Hazway City</a><script>
+PAGE="""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#101923"><link rel="manifest" href="/notifications/manifest.json"><link rel="apple-touch-icon" href="/notifications/icon.png"><title>Hazway Alerts</title><style>body{background:#101923;color:#e8f0f7;font:17px system-ui;max-width:440px;margin:auto;padding:24px}button,a{color:#98caff}button{display:block;width:100%;padding:14px;margin:12px 0;background:#203248;border:1px solid #597892;border-radius:8px;font:inherit}pre{white-space:pre-wrap;font:14px system-ui}p{line-height:1.5}</style></head><body><h1>Hazway Alerts</h1><p>On iPhone: open this page in Safari, tap Share, then Add to Home Screen. Open the new app and allow notifications.</p><p><a href="/notifications/sign-in">Sign in with your Hazway chart password</a></p><button id="enable">Enable phone notifications</button><button id="test">Send test notification</button><button id="disable">Disable this device</button><pre id="status">Ready to configure.</pre><a href="/city">Open Hazway City</a><script>
 const out=document.querySelector('#status');
 const tell=s=>out.textContent=s;
-async function api(path,body){const r=await fetch('/notifications/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});if(!r.ok)throw new Error(r.status===401?'Sign in first using your Hazway chart password.':'Request failed ('+r.status+')');return r.json()}
+async function api(path,body){const r=await fetch('/notifications/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-Hazway-Request':'1'},body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});if(!r.ok)throw new Error(r.status===401?'Sign in first using your Hazway chart password.':'Request failed ('+r.status+')');return r.json()}
 function bytes(s){const raw=atob(s.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-s.length%4)%4));return Uint8Array.from(raw,c=>c.charCodeAt(0))}
 async function reg(){if(!('serviceWorker'in navigator)||!('PushManager'in window)||!('Notification'in window))throw new Error('Open the Home Screen web app on your iPhone, not an ordinary Safari tab.');await navigator.serviceWorker.register('/notifications/sw.js',{scope:'/notifications/'});return navigator.serviceWorker.ready}
 async function run(fn){try{await fn()}catch(e){tell(e.message)}}
@@ -35,7 +35,14 @@ def install(S):
     async def data(req,authorized=True):
         if authorized:
             auth(req)
-            if req.headers.get("origin")!="https://"+req.headers.get("host",""): raise HTTPException(403,"Invalid origin")
+            from broker_access import valid_origin
+            origin=req.headers.get("origin")
+            if origin and origin!="null" and not valid_origin(origin):
+                raise HTTPException(403,"Invalid origin")
+            # Required non-simple header + JSON + SameSite session cookie.
+            # Cross-origin browser requests cannot pass without a CORS preflight.
+            if req.headers.get("x-hazway-request")!="1" or req.headers.get("sec-fetch-site") in ("cross-site","same-site"):
+                raise HTTPException(403,"Open Hazway Alerts directly")
         if not req.headers.get("content-type","").startswith("application/json"): raise HTTPException(415,"JSON required")
         body=await req.body()
         if len(body)>4096: raise HTTPException(413,"Request too large")

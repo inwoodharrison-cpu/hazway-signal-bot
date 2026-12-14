@@ -1365,35 +1365,46 @@ def broker_authorized(request):
     return valid_session(os.getenv("OANDA_CHART_ACCESS_PASSWORD",""),
                          request.cookies.get("hazway_broker_session",""),_time.time())
 
+@app.get("/notifications/sign-in",response_class=HTMLResponse)
 @app.get("/broker-access",response_class=HTMLResponse)
 async def broker_access_page():
-    return HTMLResponse("""<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hazway private feed</title></head><body style="background:#101923;color:#f0f7ff;font:18px system-ui;padding:24px;max-width:420px;margin:auto"><h2>Hazway private price feed</h2><p>Sign in to view the private OANDA chart. Never enter your broker API key here.</p><form method="post"><label for="password">Hazway chart password</label><input type="password" id="password" name="password" required autocomplete="current-password" style="display:block;width:100%;box-sizing:border-box;padding:12px;margin:12px 0"><button style="padding:12px">Unlock chart</button></form><p><a style="color:#98caff" href="/city">Continue with existing feed</a></p></body></html>""",headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY"})
+    from broker_access import form_token
+    token=form_token(os.getenv("OANDA_CHART_ACCESS_PASSWORD",""),_time.time())
+    response=HTMLResponse("""<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hazway private feed</title></head><body style="background:#101923;color:#f0f7ff;font:18px system-ui;padding:24px;max-width:420px;margin:auto"><h2>Hazway private price feed</h2><p>Sign in to view the private OANDA chart. Never enter your broker API key here.</p><form method="post"><input type="hidden" name="form_token" value="FORM_TOKEN"><label for="password">Hazway chart password</label><input type="password" id="password" name="password" required autocomplete="current-password" style="display:block;width:100%;box-sizing:border-box;padding:12px;margin:12px 0"><button style="padding:12px">Unlock chart</button></form><p><a style="color:#98caff" href="/city">Continue with existing feed</a></p></body></html>""".replace("FORM_TOKEN",token),headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY"})
+    response.set_cookie("hazway_login_form",token,max_age=600,secure=True,httponly=True,samesite="strict")
+    return response
 
+@app.post("/notifications/sign-in")
 @app.post("/broker-access")
 async def broker_access_login(request: Request):
     import hmac
     from urllib.parse import parse_qs
-    from broker_access import issue_session
+    from broker_access import issue_session,valid_origin,valid_form_token
     from fastapi.responses import RedirectResponse
     expected=os.getenv("OANDA_CHART_ACCESS_PASSWORD","")
     if not broker_display_enabled() or len(expected)<16:
         raise HTTPException(503,"Private chart access is not configured")
     # Bound request size and require same-origin browser form.
     origin=request.headers.get("origin")
-    if origin and origin!="https://"+request.headers.get("host",""):
-        raise HTTPException(403,"Invalid origin")
+    if origin and origin!="null" and not valid_origin(origin):
+        raise HTTPException(403,"Invalid origin — open Hazway in Safari")
     if not request.headers.get("content-type","").startswith("application/x-www-form-urlencoded"):
         raise HTTPException(415,"Form required")
     body=await request.body()
     if len(body)>2048:
         raise HTTPException(413,"Form too large")
-    supplied=parse_qs(body.decode("utf-8","replace")).get("password",[""])[0]
+    fields=parse_qs(body.decode("utf-8","replace"))
+    form=fields.get("form_token",[""])[0]
+    if not valid_form_token(expected,form,_time.time()) or not hmac.compare_digest(form,request.cookies.get("hazway_login_form","")):
+        raise HTTPException(403,"Login form expired — reopen the sign-in page")
+    supplied=fields.get("password",[""])[0]
     if not hmac.compare_digest(expected.encode(),supplied.encode()):
         await asyncio.sleep(1)
         raise HTTPException(403,"Incorrect chart password")
-    response=RedirectResponse("/notifications/" if parse_qs(body.decode("utf-8","replace")).get("next",[""])[0]=="notifications" or request.query_params.get("next")=="notifications" else "/city",status_code=303,headers={"Cache-Control":"no-store"})
+    response=RedirectResponse("/notifications/" if request.url.path=="/notifications/sign-in" or parse_qs(body.decode("utf-8","replace")).get("next",[""])[0]=="notifications" or request.query_params.get("next")=="notifications" else "/city",status_code=303,headers={"Cache-Control":"no-store"})
     response.set_cookie("hazway_broker_session",issue_session(expected,_time.time()),
         max_age=43200,secure=True,httponly=True,samesite="strict")
+    response.delete_cookie("hazway_login_form",secure=True,httponly=True,samesite="strict")
     return response
 
 async def group_notification_test():
