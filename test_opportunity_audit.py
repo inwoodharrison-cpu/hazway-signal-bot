@@ -44,5 +44,20 @@ class OpportunityAuditTests(unittest.TestCase):
         self.assertEqual(result["groups"]["threshold:7/70"]["resolved"],1)
         self.assertEqual(result["groups"]["threshold:8/80"]["resolved"],0)
 
+    def test_shadow_grades_only_after_observation(self):
+        import sqlite3,json
+        from shadow_opportunities import schema,advance,report
+        con=sqlite3.connect(":memory:")
+        schema(con)
+        x={**SIG,"strategy":"inactive","score":7,"reasons":["not armed for session"],"grid":threshold_grid(SIG,VOTES,{"support":75},7,{"state":"reviewed"})}
+        con.execute("INSERT INTO broad_shadow_cases VALUES(?,?,?,NULL)",("id",301,json.dumps(x)))
+        rows=[dict(time=300,low=90,high=110),dict(time=360,low=99,high=101),dict(time=420,low=100,high=107)]
+        advance(con,rows,420)
+        self.assertEqual(report(con)["recent"][0]["result"]["status"],"pending")
+        advance(con,rows,480)
+        self.assertEqual(report(con)["recent"][0]["result"]["status"],"TP2")
+        self.assertEqual(report(con)["groups"]["threshold:7/70"]["resolved"],1)
+        con.close()
+
 if __name__=="__main__":
     unittest.main()
