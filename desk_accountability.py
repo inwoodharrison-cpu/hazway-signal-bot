@@ -49,10 +49,12 @@ def age_of(stamp, now):
 def evidence_state(key, stamps, now):
     row=stamps.get(key) or {}
     age=age_of(row.get("at"),now)
-    valid=age is not None and age<=TTL[key] and (key not in SPOT_ONLY or row.get("source")=="spot")
+    bar_age=age_of(row.get("bar_close"),now) if key in SPOT_ONLY else None
+    valid=age is not None and age<=TTL[key] and (key not in SPOT_ONLY or
+        (row.get("source")=="spot" and bar_age is not None and 0<=bar_age<=375))
     return {"state":"fresh" if valid else "unavailable" if age is None else "stale or non-spot",
             "age_s":round(max(0,age),1) if age is not None else None,
-            "source":row.get("source")}
+            "source":row.get("source"),"bar_age_s":round(bar_age,1) if bar_age is not None else None}
 
 def usable_intel(intel, stamps, now):
     return {k:v for k,v in intel.items() if k in TTL and evidence_state(k,stamps,now)["state"]=="fresh"}
