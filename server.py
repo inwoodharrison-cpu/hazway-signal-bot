@@ -533,7 +533,7 @@ async def _telegram_notify(sig: dict, ai: dict, sid: int):
         mark("notifier","ok",f"PAPER call #{sid} logged · group alerts "+("enabled" if paper_group else "disabled"))
         if paper_group and TG_GROUP:
             try:
-                mid=await timed_signal_send(sig,sid,"group",TG_GROUP,"🧪 <b>PAPER SIGNAL — NOT A LIVE TRADE</b>\n"+group_msg(sig,ai,sid))
+                mid=await timed_signal_send(sig,sid,"group",TG_GROUP,group_msg(sig,ai,sid)+"\n\n<i>Mode: paper</i>")
                 with db() as con:
                     con.execute("UPDATE signals SET tg_msg_id=? WHERE id=?",(mid,sid))
                 mark("notifier","ok",f"paper group alert #{sid} accepted")
@@ -541,7 +541,7 @@ async def _telegram_notify(sig: dict, ai: dict, sid: int):
                 mark("notifier","failed",f"paper group alert failed: {type(e).__name__}")
         if TG_CHAT and str(TG_CHAT)!=str(TG_GROUP):
             try:
-                pid=await timed_signal_send(sig,sid,"private",TG_CHAT,"🧪 <b>PAPER SIGNAL</b>\n"+group_msg(sig,ai,sid))
+                pid=await timed_signal_send(sig,sid,"private",TG_CHAT,group_msg(sig,ai,sid)+"\n\n<i>Mode: paper</i>")
                 with db() as con:
                     con.execute("UPDATE signals SET tg_private_id=? WHERE id=?",(pid,sid))
             except Exception as e:
