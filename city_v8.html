@@ -17,7 +17,7 @@ body.mobile-ui #city-tools,body.mobile-ui #city-diagnostics,body.mobile-ui #pane
 body.mobile-ui #city-tools canvas{width:145px;height:145px}body.mobile-ui #city-tools button{min-height:38px;font-size:12px}
 body.mobile-ui .mobile-walkpad{left:10px!important;bottom:max(12px,env(safe-area-inset-bottom))!important}
 body.mobile-ui .mobile-vehiclehud{bottom:65px!important;left:auto!important;right:12px!important;transform:none!important;max-width:45vw;padding:6px!important;font-size:11px!important}
-</style></head><body><header><h1>HAZWAY CITY / V14.0</h1><small>THE LIVING CITY · 24 AGENT MODELS</small></header><div id="status">Starting 3D viewer…</div><div id="help">Scroll or swipe to orbit · Select a bottom button to enter</div><button id="enter">Enter building</button><aside id="panel" hidden></aside><button id="strategyOpen" type="button" aria-haspopup="dialog">Strategy board</button>
+</style></head><body><header><h1>HAZWAY CITY / V14.1</h1><small>THE LIVING CITY · 24 AGENT MODELS</small></header><div id="status">Starting 3D viewer…</div><div id="help">Scroll or swipe to orbit · Select a bottom button to enter</div><button id="enter">Enter building</button><aside id="panel" hidden></aside><button id="strategyOpen" type="button" aria-haspopup="dialog">Strategy board</button>
 <dialog id="strategyBoard" aria-labelledby="strategyTitle"><div class="sbhead"><h2 id="strategyTitle">Hazway strategy control</h2><button id="strategyClose" type="button">Close</button></div><div class="sbbody">
 <div class="sbnotice" id="sbMode">Proposed stricter rules · not yet active in live trading</div>
 <h3>Latest recorded council decision</h3><p id="sbConnection" role="status">Waiting for backend data…</p><div id="sbDecision" class="sbitem">No recorded decision available.</div><div id="sbVotes"></div>
@@ -430,14 +430,16 @@ function drawMarketChart(c,data,signals,market,replay){
  x.fillStyle='#e4f2ff';x.font='700 43px system-ui';const futures=!replay&&/Yahoo/i.test(data?.feed||'');x.fillText(futures?'GC=F · GOLD FUTURES (FALLBACK)':'XAUUSD · GOLD / USD',34,49,1130);
  x.font='24px system-ui';x.fillStyle='#a7bfd5';const label=replay?'HISTORICAL REPLAY · 5m':(market?.open===false?'MARKET CLOSED · ':'')+'5m · '+(data?.feed||'FEED UNAVAILABLE');x.fillText(label,36,86,1050);
  const raw=(data?.candles||[]).filter(b=>[b.open,b.high,b.low,b.close,b.time].every(Number.isFinite)),bars=raw.slice(-65),latest=bars.at(-1);
- const sdp=!replay&&!futures?live?.sdp_v4?.['5']:null;
+ const sdp=!replay&&!futures?(cityQuote?.sdp_v4||live?.sdp_v4)?.['5']:null;
  const freshSDP=sdp&&sdp.fresh&&Date.now()/1000-sdp.bar_close<=390?sdp:null;
- const tick=!replay&&!futures?live?.quote:null;
+ const tick=!replay&&!futures?(cityQuote?.quote||live?.quote):null;
  // A live quote is only used when fresh and explicitly reported by the backend.
  if(latest&&tick?.streaming===true&&tick?.status==='STREAMING'&&Number.isFinite(tick.price)&&Number.isFinite(tick.timestamp)&&Math.abs(Date.now()/1000-tick.timestamp)<=15){
-  const bucket=Math.floor(tick.timestamp/300)*300;
-  if(bucket===latest.time){bars[bars.length-1]={...latest,close:tick.price,high:Math.max(latest.high,tick.price),low:Math.min(latest.low,tick.price)}}
-  else if(bucket===latest.time+300){bars.push({time:bucket,open:tick.price,high:tick.price,low:tick.price,close:tick.price});if(bars.length>65)bars.shift()}
+  const bucket=Math.floor(tick.timestamp/300)*300,streamBar=cityQuote?.bars?.['5'];
+  const b=streamBar?.time===bucket?streamBar:{time:bucket,open:tick.price,high:tick.price,low:tick.price,close:tick.price};
+  if(bucket===latest.time){bars[bars.length-1]={...latest,close:tick.price,high:Math.max(latest.high,b.high,tick.price),low:Math.min(latest.low,b.low,tick.price)}}
+  else if(bucket===latest.time+300){bars.push({...b,close:tick.price});if(bars.length>65)bars.shift()}
+  x.fillStyle='#61e8b1';x.font='600 22px system-ui';x.fillText('LIVE SPOT · '+Math.max(0,Date.now()/1000-tick.timestamp).toFixed(1)+'s age',36,115,1100);
  }
  if(!latest){x.fillStyle='#b7cfe0';x.font='32px system-ui';x.fillText(replay?'Waiting for first completed replay candle':'Waiting for real market feed',45,H/2);return}
  const shown=bars.at(-1);x.font='700 45px system-ui';x.fillStyle=shown.close>=shown.open?'#61e8b1':'#ff8297';x.textAlign='right';x.fillText(shown.close.toFixed(2),W-32,55);x.font='21px system-ui';x.fillStyle='#a7bfd5';x.fillText(new Date(shown.time*1000).toLocaleString('en-GB',{timeZone:'Europe/London',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})+' UK',W-32,86);x.textAlign='left';
@@ -465,6 +467,23 @@ function drawMarketChart(c,data,signals,market,replay){
  if(!futures&&!replay&&!freshSDP){const atlas=live?.intel?.atlas,liq=live?.intel?.liquidity;for(const [v,col] of [[atlas?.support,'#66bfff'],[atlas?.resistance,'#ff9b9b'],[liq?.nearest_above,'#b799f9'],[liq?.nearest_below,'#b799f9']])if(v&&Number.isFinite(v.price))levels.push([v.name||'LEVEL',v.price,col])}
  for(const [name,p,col] of levels){if(!Number.isFinite(p)||p<lo||p>hi)continue;const Y=y(p);x.strokeStyle=col;x.setLineDash([10,8]);x.beginPath();x.moveTo(left,Y);x.lineTo(right,Y);x.stroke();x.setLineDash([]);x.font='700 21px system-ui';x.fillStyle=col;x.fillText(name+' '+p.toFixed(2),left+7,Y-7)}
  x.fillStyle='#a7bfd5';x.font='20px system-ui';x.fillText(freshSDP?'SDP V4 · '+freshSDP.feed+' · confirmed '+new Date(freshSDP.bar_close*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'})+' UK · BUY '+freshSDP.long_score+'/7 · SELL '+freshSDP.short_score+'/7 · '+(freshSDP.signal==='NONE'?'no new signal':freshSDP.signal+' candidate (not approved)'):sdp?'SDP V4 · STALE · waiting for fresh confirmed snapshot':!replay&&!futures?'SDP V4 · waiting for TradingView alert connection':active&&!futures?'ACTIVE CALL · '+active.side+' · '+active.status+' · Entry '+active.entry+' / SL '+active.sl+' / TP1 '+active.tp1+' / TP2 '+active.tp2:futures?'Futures proxy · XAUUSD trade levels not overlaid':'No recorded open call · Price chart only',left,H-13,W-60);
+}
+let cityQuote=null,cityQuoteBusy=false;
+async function refreshCityQuote(){
+ if(replayMode||!inside||![0,1].includes(selected)||document.hidden||cityQuoteBusy){if(replayMode||!inside)cityQuote=null;return}
+ cityQuoteBusy=true;const epoch=chartEpoch;
+ try{
+  const response=await fetch('/api/live-quote',{cache:'no-store',signal:AbortSignal.timeout(3000)});
+  if(!response.ok)throw Error('quote unavailable');
+  const payload=await response.json();if(replayMode||epoch!==chartEpoch)return;
+  cityQuote=payload;
+ }catch{cityQuote=null}
+ finally{
+  cityQuoteBusy=false;
+  if(!replayMode&&inside&&[0,1].includes(selected)&&!(selected===0&&councilStage)&&!busy){
+   const screen=displays[selected];if(screen){drawMarketChart(screen.c,marketChart,live?.signals,live?.market,false);screen.tex.needsUpdate=true;dirty=true}
+  }
+ }
 }
 async function refreshMarketChart(){if(replayMode||chartFetchBusy||!inside||![0,1].includes(selected)||Date.now()-chartFetchedAt<25000)return;chartFetchBusy=true;chartFetchedAt=Date.now();const epoch=chartEpoch;try{const r=await fetch('/api/chart?tf=5',{cache:'no-store',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error();const data=await r.json();if(replayMode||epoch!==chartEpoch)return;if(data.ok&&Array.isArray(data.candles)){marketChart=data;chartFetchedAt=Date.now()}else marketChart=null}catch{if(!replayMode&&epoch===chartEpoch)marketChart=null}finally{chartFetchBusy=false;if(!replayMode&&inside&&[0,1].includes(selected)){if(!busy&&!motionActive){updateDisplays();dirty=true}else pendingSnapshot=true}}}
 
@@ -595,7 +614,7 @@ const replayBadge=document.createElement('div');replayBadge.style.cssText='posit
 function applySnapshot(snapshot){live=snapshot;window.dispatchEvent(new CustomEvent("hazway-city-snapshot",{detail:snapshot}));noteLiveSnapshot(snapshot);collectFlow(snapshot);if(!snapshot?.replay)refreshMarketChart();if(!busy&&!motionActive){if(inside)showPanel();updateDisplays();updateCore();dirty=true}else pendingSnapshot=true}
 const replay=makeReplay({getAgents:()=>Object.fromEntries(roles.flat().map(k=>[k,liveAgentNames[k]||{name:k==='news'?'HERALD':k.toUpperCase()}])),onMode:v=>{councilStage=null;councilRecordId='';replayMode=v;refreshToken++;chartEpoch++;chartFetchedAt=0;marketChart=null;replayBadge.style.display=v?'block':'none';coreFirst=true;coreSeen.clear();for(const l of dataLinks){l.until=0;l.dot.visible=false}clearFlow()},onSnapshot:applySnapshot,onExit:()=>{applySnapshot(null);refresh()}});
 async function refresh(){if(replayMode||stateInFlight===refreshToken)return;const token=++refreshToken;stateInFlight=token;try{const r=await fetch('/api/state',{cache:'no-store',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('HTTP '+r.status);const snapshot=await r.json();if(replayMode||token!==refreshToken)return;if(!snapshot||!snapshot.agents||!snapshot.market)throw Error('Incomplete state');liveAgentNames=snapshot.agents;applySnapshot(snapshot)}catch{if(!replayMode&&token===refreshToken)applySnapshot(null)}finally{if(stateInFlight===token)stateInFlight=null}}
-refresh();setInterval(refresh,15000);setInterval(refreshMarketChart,5000);if(new URLSearchParams(location.search).get('replay')==='1')replay.open();
+refresh();setInterval(refresh,15000);setInterval(refreshMarketChart,5000);setInterval(refreshCityQuote,1000);if(new URLSearchParams(location.search).get('replay')==='1')replay.open();
 renderer.domElement.addEventListener('wheel',e=>{if(busy||coreFocus||driving)return;e.preventDefault();if(firstPerson()||inside){fovGoal=Math.max(30,Math.min(68,fovGoal+e.deltaY*(e.deltaMode===1?1.4:.025)));dirty=true;return}pinned=null;goal+=Math.max(-.35,Math.min(.35,e.deltaY*(e.deltaMode===1?.04:.0025)));dirty=true},{passive:false});let touch=null;const pickRay=new T.Raycaster(),pickPoint=new T.Vector2();
 renderer.domElement.addEventListener('pointerdown',e=>{if(busy||e.button!==0)return;if(driving)return;if(firstPerson()&&e.pointerType==='mouse'&&!mouseLocked()&&renderer.domElement.requestPointerLock){touch=null;requestLook();return}if(mouseLocked()){touch={locked:true,x:innerWidth/2,y:innerHeight/2,dragged:false,id:e.pointerId};return}touch={x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,dragged:false,id:e.pointerId};renderer.domElement.setPointerCapture?.(e.pointerId)});
 renderer.domElement.addEventListener('pointermove',e=>{if(mouseLocked()||!touch||touch.id!==e.pointerId||(!inside&&!streetMode)||busy)return;const dx=e.clientX-touch.lastX,dy=e.clientY-touch.lastY;touch.lastX=e.clientX;touch.lastY=e.clientY;if(!touch.dragged&&Math.hypot(e.clientX-touch.x,e.clientY-touch.y)<5)return;touch.dragged=true;renderer.domElement.style.cursor='grabbing';const sensitivity=.0035*(camera.fov/48);yawGoal+=dx*sensitivity;pitchGoal=Math.max(-1.25,Math.min(1.25,pitchGoal+dy*sensitivity));dirty=true});
