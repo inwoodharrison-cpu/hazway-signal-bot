@@ -6,8 +6,9 @@ from strong_policy import closed_minutes, complete_fives
 from library_research import detect
 from desk_forward import paper_result, metrics, HORIZON
 
-def replay(minutes, start, end):
-    rows=closed_minutes(minutes,end)
+def replay(minutes, start, end, outcome_end=None):
+    outcome_end = end if outcome_end is None else outcome_end
+    rows=closed_minutes(minutes,outcome_end)
     fives=complete_fives(rows)
     groups=defaultdict(list)
     seen=set()
@@ -30,7 +31,7 @@ def replay(minutes, start, end):
                 continue
             seen.add(key)
             future=rows[i+1:i+1442]
-            result=paper_result(sig,sig,future,t,min(end,t+HORIZON+120))
+            result=paper_result(sig,sig,future,t,min(outcome_end,t+HORIZON+120))
             groups[sig["strat"]].append(result or {"status":"pending"})
     import strategies as sg
     return {"scope":"Independent overlapping paper candidates; not portfolio returns or live approvals",
