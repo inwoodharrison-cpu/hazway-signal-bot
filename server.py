@@ -185,8 +185,9 @@ def desk_latency():
 
 @app.get("/api/desk/broker-feed")
 def broker_feed_status():
+    from agent_market_data import public_status
     return JSONResponse({"server_time": now(), "broker": broker_public_status(),
-                         "primary": STREAM.shadow_report()},headers={"Cache-Control":"no-store"})
+                         "primary": STREAM.shadow_report(),"agent_observation":public_status()},headers={"Cache-Control":"no-store"})
 
 @app.get("/api/desk/transfers")
 def desk_transfers():
@@ -1009,6 +1010,8 @@ async def _start():
         if broker_display_enabled():
             app.state.broker_history_task=asyncio.create_task(BROKER.history_loop(broker_token,lambda: agents.market_status()[0]))
         app.state.broker_health_task=asyncio.create_task(broker_health_loop())
+        from agent_market_data import loop as shared_market_loop
+        app.state.shared_market_task=asyncio.create_task(shared_market_loop(sys.modules[__name__]))
     for name in ("run", "stream_scan_loop", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
     TASKS["doctor_loop"] = asyncio.create_task(doctor_loop())
