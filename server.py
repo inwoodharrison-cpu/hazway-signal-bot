@@ -128,6 +128,7 @@ def record_transfer(sender, recipient, note, kind="analysis_input"):
            "recipient": recipient, "kind": kind, "status": "ok", "note": str(note)[:200]}
     DESK_TRANSFERS.appendleft(row)
     print(f"DESK_TRANSFER {sender} -> {recipient} [{kind}] {row['note']}", flush=True)
+    return row
 
 @app.get("/api/desk/latency")
 def desk_latency():
@@ -137,7 +138,10 @@ def desk_latency():
 
 @app.get("/api/desk/transfers")
 def desk_transfers():
-    return {"server_time": now(), "transfers": list(DESK_TRANSFERS), "retention": "last 240 transfers in this process"}
+    # Same chat/events as the dashboard, without loading the heavier full state.
+    return {"server_time": now(), "transfers": list(DESK_TRANSFERS),
+            "chat": list(CHAT)[:80], "events": list(EVENTS),
+            "retention": "last 240 explicit transfers; same desk chat and event windows as /api/state"}
 
 def mark(agent, status, note, feed=True, chat=False, recipient=None):
     AGENTS[agent].update(status=status, note=note[:160], last=now())
@@ -148,12 +152,13 @@ def mark(agent, status, note, feed=True, chat=False, recipient=None):
         log.appendleft({"t": now(), "status": status, "note": note[:220], "n": 1})
     # Recipient is explicit only when a real downstream consumer is known.
     route = {"recipient": recipient, "kind": "council_evidence"} if recipient in AGENTS and recipient != agent else {}
-    if route:
-        record_transfer(agent, recipient, note, "council_evidence")
+    transfer = record_transfer(agent, recipient, note, "council_evidence") if route else None
+    event_id = transfer["id"] if transfer else f"activity-{_time.time_ns()}"
+    stamp = transfer["t"] if transfer else now()
     if feed:
-        EVENTS.appendleft({"t": now(), "agent": agent, "status": status, "note": note[:160], **route})
+        EVENTS.appendleft({"id": event_id, "t": stamp, "agent": agent, "status": status, "note": note[:160], **route})
     if feed or chat:
-        CHAT.appendleft({"t": now(), "agent": agent, "status": status, "note": note[:200], **route})
+        CHAT.appendleft({"id": event_id, "t": stamp, "agent": agent, "status": status, "note": note[:200], **route})
 
 def now():
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
