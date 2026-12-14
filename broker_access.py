@@ -24,3 +24,23 @@ def valid_session(password,token,now):
         return hmac.compare_digest(sig,expected)
     except (TypeError,ValueError):
         return False
+
+
+PUBLIC_ORIGIN="https://hazway-signal-bot-production.up.railway.app"
+
+def valid_origin(origin):
+    # Match the known external origin, not proxy-supplied host headers.
+    return origin==PUBLIC_ORIGIN
+
+def form_token(password,now):
+    return issue_session("hazway-login-form:"+password,now)
+
+def valid_form_token(password,token,now):
+    return len(password)>=16 and valid_session("hazway-login-form:"+password,token,now)
+
+def same_site_request(origin,fetch_site):
+    # Standalone Safari may omit Origin; authenticated JSON requests are
+    # separately protected by SameSite cookies and a non-simple content type.
+    if origin and origin!="null":
+        return valid_origin(origin)
+    return fetch_site=="same-origin"
