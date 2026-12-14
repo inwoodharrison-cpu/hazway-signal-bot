@@ -365,6 +365,19 @@ async def notify(sig: dict, ai: dict, sid: int):
 
 # ── pipeline ──────────────────────────────────────────────────
 async def process(sig: dict, raw: str, quant=None):
+    # Single publication route: external webhooks and copy signals are evidence,
+    # never direct trade calls. The scanner must produce its own approved case.
+    if quant is None or not (sig.get("strong_review") or {}).get("approved") or (sig.get("council") or {}).get("verdict")!="TAKE":
+        mark("head","ok","NO TRADE · independent strong council approval required",feed=False)
+        return False
+    from strong_policy import timing_block
+    if agents.LAST.get("source")!="spot" or not agents.market_status()[0]:
+        mark("risk","ok","NO TRADE · live spot market unavailable",feed=False)
+        return False
+    block=timing_block(sig,agents.LAST.get("c1") or [],_time.time(),shared_quote(),ZONE_PCT)
+    if block:
+        mark("risk","ok","NO TRADE · "+block,feed=False)
+        return False
     # Do not re-import a pre-reset signal after the clean-start cutover.
     if LEDGER_RESET_AT is not None and sig.get("time") is not None:
         try:
@@ -419,6 +432,7 @@ async def process(sig: dict, raw: str, quant=None):
         sid = cur.lastrowid
     mark("archive", "ok", f"logged {sig['side']} {sig['symbol']} @ {sig['entry']}")
     await notify(sig, ai, sid)
+    return True
 
 # ── trade tracker: replies in the group when TP1 / TP2 / SL is hit ──
 async def check_trades(candles):
@@ -848,9 +862,17 @@ async def webhook(req: Request):
     SEEN.append(key)
     TV.update(last_alert=now(), from_tradingview=ip in TV_IPS)
     mark("listener", "ok", f"got {sig['side']} {sig['symbol']} @ {sig['entry']}" + ("" if ip in TV_IPS else " (test)"))
-    sig["tv"] = True                                       # TradingView prices are your broker-style spot prices
-    asyncio.create_task(process(sig, json.dumps(sig)))   # answer TradingView fast (3s limit)
-    return {"ok": True}
+    # Evidence only. Do not turn a standalone indicator alert into a call.
+    stamp=_time.time()
+    try:
+        t=float(sig.get("time") or 0)
+        if t>1e12:t/=1000
+        if not -5<=stamp-t<=150: raise ValueError()
+    except (ValueError,TypeError,OverflowError):
+        return {"ok":True,"held":"stale or missing confirmation timestamp"}
+    agents.INTEL["tradingview_candidate"]={k:sig[k] for k in ("symbol","tf","side","entry","sl","tp1","tp2","risk_pips")}
+    agents.INTEL["tradingview_candidate"]["confirmed_at"]=t
+    return {"ok": True,"mode":"evidence only; independent scanner approval required"}
 
 @app.post("/api/research")
 async def research(req: Request):
