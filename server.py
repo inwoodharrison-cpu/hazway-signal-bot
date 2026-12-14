@@ -115,17 +115,19 @@ AGENT_LOG = {}   # per agent: its last 15 distinct actions, including routine on
 
 CHAT = deque(maxlen=150)   # what the agents "say" in the desk's chat room: every feed event plus every council vote
 
-def mark(agent, status, note, feed=True, chat=False):
+def mark(agent, status, note, feed=True, chat=False, recipient=None):
     AGENTS[agent].update(status=status, note=note[:160], last=now())
     log = AGENT_LOG.setdefault(agent, deque(maxlen=15))
     if log and log[0]["note"] == note[:220]:
         log[0].update(t=now(), status=status, n=log[0].get("n", 1) + 1)   # same action again: just bump the time
     else:
         log.appendleft({"t": now(), "status": status, "note": note[:220], "n": 1})
+    # Recipient is explicit only when a real downstream consumer is known.
+    route = {"recipient": recipient, "kind": "council_evidence"} if recipient in AGENTS and recipient != agent else {}
     if feed:
-        EVENTS.appendleft({"t": now(), "agent": agent, "status": status, "note": note[:160]})
+        EVENTS.appendleft({"t": now(), "agent": agent, "status": status, "note": note[:160], **route})
     if feed or chat:
-        CHAT.appendleft({"t": now(), "agent": agent, "status": status, "note": note[:200]})
+        CHAT.appendleft({"t": now(), "agent": agent, "status": status, "note": note[:200], **route})
 
 def now():
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
