@@ -7,7 +7,7 @@ function kitFor(T){if(kitCache)return kitCache;
  const cylinder=new T.CylinderGeometry(1,1,1,32),sphere=new T.SphereGeometry(1,18,12),ring=new T.TorusGeometry(1,.035,8,48);
  for(const g of [rounded,cylinder,sphere,ring])interiorStatic.add(g);
  const mat=(color,metalness,roughness)=>new T.MeshStandardMaterial({color,metalness,roughness});
- return kitCache={rounded,cylinder,sphere,ring,graphite:mat(0x253144,.55,.35),silver:mat(0x869bb3,.76,.26),leather:mat(0x202c3d,.05,.82),wall:mat(0x35475c,.25,.52),glass:mat(0x25485f,.7,.22),carpet:mat(0x17283c,0,.96),stone:mat(0x617184,.28,.45),wood:mat(0x4c3d32,.12,.5),white:new T.MeshBasicMaterial({color:0xd9edff,toneMapped:false}),black:new T.MeshStandardMaterial({color:0x090f1a,metalness:.3,roughness:.55})}
+ return kitCache={rounded,cylinder,sphere,ring,graphite:mat(0x253144,.55,.35),silver:mat(0x869bb3,.76,.26),leather:mat(0x202c3d,.05,.82),wall:mat(0x35475c,.25,.52),glass:mat(0x25485f,.7,.22),carpet:mat(0x17283c,0,.96),stone:mat(0x617184,.28,.45),wood:mat(0x4c3d32,.12,.5),white:new T.MeshBasicMaterial({color:0xe3edf4,toneMapped:false}),warm:new T.MeshBasicMaterial({color:0xffd7a2,toneMapped:false}),black:new T.MeshStandardMaterial({color:0x090f1a,metalness:.3,roughness:.55})}
 }
 export const layouts=[
  [[4.4,8,-1,-Math.PI/2],[7.6,8,-1,Math.PI/2]],
@@ -41,7 +41,7 @@ export function buildInterior(T,g,i,{box,group,materials,accents}){
   // Full boardroom in the right tower; the former narrow bridge becomes the connecting gallery.
   const r=group(g,6,8,0);
   round(r,8.65,.12,18.7,0,.06,0,k.stone);round(r,7.1,.07,11.8,0,.13,-.6,k.carpet);
-  round(r,8.4,.20,18.5,0,4.5,0,k.graphite);for(const z of [-7,-3.5,0,3.5,7]){round(r,7.7,.12,.30,0,4.32,z,k.silver);line(r,7.45,.045,.14,0,4.22,z,k.white)}
+  round(r,8.4,.20,18.5,0,4.5,0,k.graphite);for(const z of [-7,-3.5,0,3.5,7]){round(r,7.7,.12,.30,0,4.32,z,k.silver);line(r,7.45,.045,.14,0,4.22,z,k.white)}for(const x of [-3.8,3.8])line(r,.10,.055,16.8,x,4.30,0,k.warm)
   for(const z of [-7,-4,0,4,7]){round(r,.18,4.1,2.72,4.27,2.25,z,k.wall);line(r,.05,3.6,.045,4.15,2.25,z-1.4)}
   for(const z of [-8.7,8.7]){round(r,8.25,4.15,.17,0,2.22,z,k.wall);line(r,7.9,.045,.08,0,4.10,z===-8.7?z+.13:z-.13)}
   round(r,2.55,.22,5.25,0,.86,-1,k.wood);round(r,2.43,.075,5.06,0,1.005,-1,k.graphite);round(r,2.35,.065,.10,0,.91,1.57,ac);
@@ -62,11 +62,11 @@ export function buildInterior(T,g,i,{box,group,materials,accents}){
  }
  round(g,14.5,.22,18.1,0,5.08,0,k.graphite);
  for(const z of [-7.4,-3.7,0,3.7,7.4]){round(g,13.8,.15,.32,0,4.90,z,k.silver);line(g,13.35,.05,.15,0,4.80,z,k.white)}
- for(const x of [-5.9,5.9])line(g,.13,.045,17.6,x,4.77,0);
+ for(const x of [-5.9,5.9]){line(g,.13,.045,17.6,x,4.77,0,k.warm);line(g,.07,.04,17.6,x>0?6.85:-6.85,4.62,0,k.white)}
  // Full-width fitted video wall, flush screen and surrounding acoustic panels.
  round(g,14.35,4.6,.18,0,2.46,-9.24,k.wall);
  screenFrame(g,i===7?11.4:10.25,3.05,0,2.78,-9.10);
- line(g,13.7,.055,.09,0,.45,-9.04);
+ line(g,13.7,.055,.09,0,.45,-9.04);line(g,13.65,.07,.08,0,4.56,-9.02,k.warm);
  // Each room uses its own desk arrangement, not six empty duplicate workstations.
  layouts[i].forEach(([x,y,z,rot])=>{const p=group(g,x,y,z);p.rotation.y=rot;workstation(p)});
  const tower=(x,z,h=3.2)=>{round(g,.92,h,.65,x,h/2,z,k.graphite);for(let y=.4;y<h-.1;y+=.28){round(g,.75,.12,.055,x,y,z+.36,k.black);line(g,.09,.037,.06,x+.24,y,z+.40,ac)}};
