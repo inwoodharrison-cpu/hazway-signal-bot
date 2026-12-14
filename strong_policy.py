@@ -26,19 +26,44 @@ def complete_fives(minutes):
     return [dict(time=t,open=xs[0]['open'],high=max(b['high'] for b in xs),low=min(b['low'] for b in xs),close=xs[-1]['close']) for t,xs in sorted(groups.items()) if [b['time'] for b in xs]==list(range(t,t+300,60))]
 
 def timing_block(sig, minutes, now, quote, zone_pct):
-    t=confirmed_at(sig)
+    # Signal timestamps use the start of the final constituent bar (1m or 5m).
+    # Do not confuse a higher-timeframe bucket start with this timestamp.
+    try:
+        tf = int(str(sig['tf']))
+        if tf not in (1, 5, 15, 60) or sig['side'] not in ('BUY', 'SELL'):
+            return 'invalid candidate timeframe or direction'
+        raw_time = float(sig['time'])
+        t = confirmed_at(sig)
+        e, sl, tp, tp2 = (float(sig[k]) for k in ('entry','sl','tp1','tp2'))
+        now, zone_pct = float(now), float(zone_pct)
+        if not all(math.isfinite(x) for x in (raw_time, now, zone_pct, e, sl, tp, tp2)):
+            return 'invalid candidate or clock'
+        if raw_time != int(raw_time) or t % (tf*60):
+            return 'misaligned confirmation candle'
+        buy = sig['side'] == 'BUY'
+        if not (0 < sl < e < tp < tp2 if buy else 0 < tp2 < tp < e < sl):
+            return 'invalid stop or target geometry'
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return 'invalid candidate or clock'
     if not 0<=now-t<=MAX_SIGNAL_AGE: return 'confirmation unclosed or expired'
-    if quote.get('status')!='STREAMING' or not quote.get('streaming'): return 'live spot quote unavailable'
-    ts=float(quote.get('timestamp',0)); px=float(quote.get('price') or 0)
-    if not math.isfinite(px) or px<=0 or not -3<=now-ts<=15 or ts<t: return 'live spot quote stale or predates confirmation'
+    if not isinstance(quote, dict) or quote.get('status')!='STREAMING' or not quote.get('streaming'):
+        return 'live spot quote unavailable'
+    try:
+        ts=float(quote.get('timestamp',0)); px=float(quote.get('price') or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 'live spot quote malformed'
+    if not math.isfinite(px) or px<=0 or not math.isfinite(ts) or not -3<=now-ts<=15 or ts<t:
+        return 'live spot quote stale or predates confirmation'
     rows=closed_minutes(minutes,now)
     if not rows or rows[-1]['time']+60<t: return 'confirmed spot history unavailable'
+    confirmation=[b['time'] for b in rows if t-tf*60<=b['time']<t]
+    if confirmation!=list(range(t-tf*60,t,60)):
+        return 'confirmation candle data incomplete'
     end=rows[-1]['time']+60
     post=[b for b in rows if b['time']>=t]
     if [b['time'] for b in post]!=list(range(t,end,60)) or now-end>75: return 'post-confirmation candle data incomplete'
-    buy=sig['side']=='BUY'; e,sl,tp=(float(sig[k]) for k in ('entry','sl','tp1'))
     if any((b['low']<=sl or b['high']>=tp) if buy else (b['high']>=sl or b['low']<=tp) for b in post): return 'stop or TP1 already touched'
-    width=abs(e-sl)*min(.25,max(0,float(zone_pct)))
+    width=abs(e-sl)*min(.25,max(0,zone_pct))
     lo,hi=(e-width,e) if buy else (e,e+width)
     if not lo<=px<=hi: return 'price outside original entry zone'
     return None
