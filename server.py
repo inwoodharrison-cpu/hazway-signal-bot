@@ -202,6 +202,17 @@ def desk_transfers():
             "chat": list(CHAT)[:80], "events": list(EVENTS),
             "retention": "last 240 explicit transfers; same desk chat and event windows as /api/state"}
 
+@app.get("/api/desk/terminal")
+def desk_terminal():
+    # Light workstation snapshot: only existing worker evidence, no new market requests.
+    keys=("structure","liquidity","smc","atlas","macro","etf","tide","crowd","regime","strong_review","execution_review")
+    return JSONResponse({"server_time":now(),"build":BUILD,"agents":{k:dict(v) for k,v in AGENTS.items()},
+        "intel":{k:agents.INTEL[k] for k in keys if k in agents.INTEL},
+        "agent_log":{k:list(v)[:4] for k,v in AGENT_LOG.items()},
+        "scanner_status":dict(agents.SCAN_TIMING["last"]) if agents.SCAN_TIMING.get("last") else None,
+        "councils":list(agents.COUNCILS)[:1],"leaderboard":_leaderboard(),
+        "market":dict(zip(("open","note"),agents.market_status()))},headers={"Cache-Control":"no-store"})
+
 def mark(agent, status, note, feed=True, chat=False, recipient=None):
     AGENTS[agent].update(status=status, note=note[:160], last=now())
     log = AGENT_LOG.setdefault(agent, deque(maxlen=15))
@@ -2152,7 +2163,7 @@ def lwc():
 @app.get("/city/")
 def city_latest():
     from fastapi.responses import RedirectResponse
-    return RedirectResponse("/city-v9", status_code=307, headers={"Cache-Control":"no-store"})
+    return RedirectResponse("/city-v10", status_code=307, headers={"Cache-Control":"no-store"})
 
 @app.get("/city-desk", response_class=HTMLResponse)
 @app.get("/", response_class=HTMLResponse)
@@ -2312,6 +2323,8 @@ def city_v7_preview():
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 # Isolated V8 preview; it consumes the existing read-only state endpoint.
+@app.get("/city-v10")
+@app.get("/city-v10/")
 @app.get("/city-v9")
 @app.get("/city-v9/")
 @app.get("/city-v8")
@@ -2319,7 +2332,7 @@ def city_v7_preview():
 def city_v8_preview():
     from fastapi.responses import FileResponse
     return HTMLResponse(hazway_brand.page((HERE / "city_v8.html").read_text(),"city"),
-                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff","X-Hazway-City-Build":BUILD})
 
 @app.get("/city-v8/command.js")
 def city_v8_command():
