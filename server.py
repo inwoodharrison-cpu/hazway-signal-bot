@@ -13,6 +13,7 @@ import time as _time
 import sdp, sys
 import agents
 from spot_stream import STREAM
+from broker_feed import BROKER
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -179,7 +180,13 @@ def tracking_api():
 def desk_latency():
     return {"server_time": now(), "scanner": agents.SCAN_TIMING,
             "stream_validation": STREAM.shadow_report(), "stream_detector": agents.STREAM_SCAN,
+            "independent_broker": BROKER.snapshot(),
             "publication_policy": "confirmed REST candles; existing strong-only gates"}
+
+@app.get("/api/desk/broker-feed")
+def broker_feed_status():
+    return JSONResponse({"server_time": now(), "broker": BROKER.snapshot(),
+                         "primary": STREAM.shadow_report()},headers={"Cache-Control":"no-store"})
 
 @app.get("/api/desk/transfers")
 def desk_transfers():
@@ -885,6 +892,10 @@ async def _start():
     asyncio.create_task(clear_hazway_group_history_once())
     if TD_KEY:
         app.state.spot_stream_task=asyncio.create_task(STREAM.run(TD_KEY, CHART_SYMBOL, lambda: agents.market_status()[0]))
+    broker_token=os.getenv("OANDA_PRACTICE_TOKEN", "").strip()
+    broker_account=os.getenv("OANDA_PRACTICE_ACCOUNT_ID", "").strip()
+    if broker_token and broker_account:
+        app.state.broker_feed_task=asyncio.create_task(BROKER.run(broker_token,broker_account,lambda: agents.market_status()[0],STREAM.snapshot))
     for name in ("run", "stream_scan_loop", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
     TASKS["doctor_loop"] = asyncio.create_task(doctor_loop())
