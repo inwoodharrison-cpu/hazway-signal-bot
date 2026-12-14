@@ -114,6 +114,49 @@ def stored(S):
         attempts=[dict(r) for r in con.execute("SELECT * FROM training_attempts ORDER BY day DESC LIMIT 7")]
     return {"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day())}
 
+# Actual paper-workflow milestones. Never mark a live agent as training independently.
+CITY_PHASE={"day":None,"phase":"idle","at":None}
+def set_phase(day,phase):
+    CITY_PHASE.update(day=day,phase=phase,at=time.time())
+
+def city_view(S):
+    day=current_day()
+    with S.db() as con:
+        schema(con)
+        attempt=con.execute("SELECT day,state,started FROM training_attempts ORDER BY day DESC LIMIT 1").fetchone()
+        latest=con.execute("SELECT report FROM training_days ORDER BY day DESC LIMIT 1").fetchone()
+        brief=con.execute("SELECT briefing FROM training_briefings WHERE day=?",(day,)).fetchone()
+        last_scan=con.execute("SELECT at,evidence FROM training_scan_audit ORDER BY at DESC LIMIT 1").fetchone()
+    record=json.loads(latest[0]) if latest else {}
+    briefing=json.loads(brief[0]) if brief else {}
+    scan=json.loads(last_scan[1]) if last_scan else {}
+    phase=dict(CITY_PHASE)
+    research=record.get("research") or {}
+    groups=research.get("groups") or {}
+    cohort_record=record.get("cohort") or {}
+    checks=readiness(S)
+    def room(name,rows,keys,active=False,stamp=None):
+        return {"name":name,"rows":rows,"actors":{k:{"status":"running" if active else "ok" if stamp else "idle",
+                "note":rows[0] if rows else "Awaiting recorded paper evidence","last":dt.datetime.fromtimestamp(stamp,dt.timezone.utc).isoformat() if stamp else None} for k in keys}}
+    p=phase["phase"]
+    rooms=[
+        room("Briefing Room",["Session "+day,"Readiness: "+("all checks clear" if checks["ready"] else "checks require attention"),
+             *[x["name"]+": "+x["detail"] for x in checks["checks"]]],["head","health"],False,briefing.get("captured_at")),
+        room("Simulation Room",["Paper workflow: "+p, "Scheduled 23:30 UK","Latest run: "+str(record.get("state","not recorded")),
+             "Minute coverage: "+str((record.get("coverage") or {}).get("received_minutes","unavailable"))+" / "+str((record.get("coverage") or {}).get("expected_minutes","unavailable"))],["listener","liquidity","structure","smc"],p in ("loading candles","testing sweep strategies"),phase["at"] if p!="idle" else record.get("created_at")),
+        room("Performance Room",["Saved session "+str(record.get("day","pending")),*["Score "+str(n)+": "+str((cohort_record.get("groups",{}).get("score_"+str(n)) or {}).get("resolved",0))+" resolved" for n in (8,9,10)],
+             "Resolved outcomes only; not portfolio P&L"],["analyst","archive"],False,record.get("created_at")),
+        room("Review Room",["Latest recorded scan: "+(dt.datetime.fromtimestamp(last_scan[0],UK).strftime("%H:%M:%S UK") if last_scan else "pending"),
+             "Detected: "+str(len(scan.get("detected",[])))+" | timing rejects: "+str(len(scan.get("rejected",[]))),
+             *[str(r.get("strategy"))+": "+str(r.get("reason")) for r in scan.get("rejected",[])[:3]],
+             "No detection is not proof no valid setup existed"],["coach","risk"],p=="saving debrief",phase["at"] if p=="saving debrief" else last_scan[0] if last_scan else None),
+        room("Strategy Lab",["Sweep rejection vs displacement · paper only",
+             *[k+": "+str(v.get("resolved",0))+" resolved" for k,v in groups.items()],
+             "Independent validation required"],["researcher","optimizer","vault"],p=="testing sweep strategies",phase["at"] if p=="testing sweep strategies" else record.get("created_at"))
+    ]
+    return {"server_time":dt.datetime.now(dt.timezone.utc).isoformat(),"day":day,"phase":phase,
+            "latest":dict(attempt) if attempt else None,"rooms":rooms,"scope":"Training room avatars visualise recorded paper workflow, not additional independent live agents."}
+
 async def run_day(S,day):
     from sweep_displacement import report
     from strong_policy import closed_minutes
@@ -125,11 +168,13 @@ async def run_day(S,day):
         claim=con.execute("INSERT OR IGNORE INTO training_attempts VALUES(?,?,?)",(day,time.time(),"running"))
         if not claim.rowcount: return
     try:
+        set_phase(day,"loading candles")
         data=await S._history(dt.datetime.fromtimestamp(start-4*3600,dt.timezone.utc),dt.datetime.fromtimestamp(end,dt.timezone.utc),1)
         data=closed_minutes(data,end)
         actual={x["time"] for x in data if start<=x["time"]<end}
         expected=set(range(start,end,60))
         missing=len(expected-actual)
+        set_phase(day,"testing sweep strategies")
         result=await asyncio.to_thread(report,data,start,end) if len(actual)>0 else None
         record={"day":day,"created_at":time.time(),"version":VERSION,"state":"complete" if not missing and result else "partial",
                 "source":"Dukascopy XAU/USD historical candles","coverage":{"expected_minutes":len(expected),"received_minutes":len(actual),"missing_minutes":missing},
@@ -138,9 +183,11 @@ async def run_day(S,day):
                 "debrief":["Compare early rejection vs displacement only on independent samples.","Investigate rejected candidates with actual fill evidence.","Do not promote strategy changes based on a single session."]}
     except Exception as e:
         record={"day":day,"created_at":time.time(),"version":VERSION,"state":"blocked","error":str(e)[:180],"cohort":cohort(S,day)}
+    set_phase(day,"saving debrief")
     with S.db() as con:
         schema(con); con.execute("INSERT OR REPLACE INTO training_days VALUES(?,?)",(day,json.dumps(record,allow_nan=False,default=str)))
         con.execute("UPDATE training_attempts SET state=? WHERE day=?",(record["state"],day))
+    set_phase(day,"idle")
     print("TRAINING_DAY",day,record["state"],flush=True)
 
 async def loop(S):
