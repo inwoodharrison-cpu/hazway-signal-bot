@@ -1365,6 +1365,7 @@ def broker_authorized(request):
     return valid_session(os.getenv("OANDA_CHART_ACCESS_PASSWORD",""),
                          request.cookies.get("hazway_broker_session",""),_time.time())
 
+@app.get("/notifications/sign-in",response_class=HTMLResponse)
 @app.get("/broker-access",response_class=HTMLResponse)
 async def broker_access_page():
     from broker_access import form_token
@@ -1373,6 +1374,7 @@ async def broker_access_page():
     response.set_cookie("hazway_login_form",token,max_age=600,secure=True,httponly=True,samesite="strict")
     return response
 
+@app.post("/notifications/sign-in")
 @app.post("/broker-access")
 async def broker_access_login(request: Request):
     import hmac
@@ -1399,7 +1401,7 @@ async def broker_access_login(request: Request):
     if not hmac.compare_digest(expected.encode(),supplied.encode()):
         await asyncio.sleep(1)
         raise HTTPException(403,"Incorrect chart password")
-    response=RedirectResponse("/notifications/" if parse_qs(body.decode("utf-8","replace")).get("next",[""])[0]=="notifications" or request.query_params.get("next")=="notifications" else "/city",status_code=303,headers={"Cache-Control":"no-store"})
+    response=RedirectResponse("/notifications/" if request.url.path=="/notifications/sign-in" or parse_qs(body.decode("utf-8","replace")).get("next",[""])[0]=="notifications" or request.query_params.get("next")=="notifications" else "/city",status_code=303,headers={"Cache-Control":"no-store"})
     response.set_cookie("hazway_broker_session",issue_session(expected,_time.time()),
         max_age=43200,secure=True,httponly=True,samesite="strict")
     response.delete_cookie("hazway_login_form",secure=True,httponly=True,samesite="strict")
