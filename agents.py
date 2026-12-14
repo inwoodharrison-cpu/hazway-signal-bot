@@ -1046,7 +1046,7 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
                              "risk_block": rb, "score": sc, "parts": parts, "reg": reg})
     for v in votes:   # every agent says its piece on the floor
         if announce or v["veto"]:
-            S.mark(v["agent"], "failed" if v["veto"] else "ok", f"{sig['side']} @ {sig['entry']}: {'VETO · ' if v['veto'] else ''}{v['dir']} {v['conf']}% · {v['reason']}"[:160],feed=False, chat=True)
+            S.mark(v["agent"], "failed" if v["veto"] else "ok", f"{sig['side']} @ {sig['entry']}: {'VETO · ' if v['veto'] else ''}{v['dir']} {v['conf']}% · {v['reason']}"[:160],feed=False, chat=True, recipient="head")
     d = CO.decide(sig, votes, reg, st.get("agent_accuracy") or {})
     review = strong_review(sig, votes, d, sc, st["min_score"])
     sig["strong_review"] = review
@@ -1072,7 +1072,7 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
         d={**d,"verdict":"SKIP","risk_pct":0,"headline":"NO TRADE · execution evidence missing or invalid"}
     if plan.get("state")=="reviewed":
         note="Execution review · "+("; ".join(plan["flags"]) or "no immediate structural concern identified")
-        S.mark("risk","ok" if not plan["flags"] else "running",note,feed=False,chat=True)
+        S.mark("risk","ok" if not plan["flags"] else "running",note,feed=False,chat=True,recipient="head")
     COUNCILS.appendleft({"t": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "side": sig["side"], "entry": sig["entry"],
                          "strat": strat, "tf": str(sig.get("tf") or ""), "regime": reg.get("regime"),
                          "votes": [{k: v.get(k) for k in ("agent", "dir", "conf", "reason", "veto")} for v in votes],
