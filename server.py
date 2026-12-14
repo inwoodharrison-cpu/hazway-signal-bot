@@ -772,6 +772,52 @@ def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")
     return fwd.split(",")[0].strip() if fwd else (req.client.host if req.client else "")
 
+# Separate read-only TradingView indicator bridge; never routes to process().
+SDP_SNAPSHOTS = {}
+SDP_BRIDGE_TOKEN = os.getenv("SDP_BRIDGE_TOKEN", "")
+def sdp_snapshots():
+    stamp = _time.time()
+    return {k:{**v,"fresh":-5<=stamp-v["bar_close"]<=int(k)*60+90,
+               "age_s":max(0,round(stamp-v["bar_close"]))}
+            for k,v in SDP_SNAPSHOTS.items()}
+
+@app.post("/webhook/sdp-v4")
+async def sdp_v4_webhook(req: Request):
+    import hmac
+    from sdp_bridge import parse_snapshot
+    if not SDP_BRIDGE_TOKEN:
+        raise HTTPException(503,"SDP bridge not configured")
+    raw=bytearray()
+    async for chunk in req.stream():
+        if len(raw)+len(chunk)>16000:
+            raise HTTPException(413,"snapshot too large")
+        raw.extend(chunk)
+    try:
+        payload=json.loads(raw)
+        if not isinstance(payload,dict): raise ValueError("invalid snapshot")
+    except (ValueError,TypeError):
+        raise HTTPException(400,"invalid snapshot")
+    token=payload.pop("token",None)
+    if not isinstance(token,str) or not hmac.compare_digest(token.encode(),SDP_BRIDGE_TOKEN.encode()):
+        raise HTTPException(401,"invalid bridge token")
+    try:
+        row=parse_snapshot(payload)
+    except (ValueError,TypeError,KeyError,OverflowError):
+        raise HTTPException(400,"invalid or stale SDP snapshot")
+    key=str(row["tf"])
+    previous=SDP_SNAPSHOTS.get(key)
+    if previous and row["bar_close"]<=previous["bar_close"]:
+        return {"ok":True,"ignored":"duplicate or older snapshot"}
+    SDP_SNAPSHOTS[key]=row
+    agents.INTEL["sdp_v4"]=sdp_snapshots()
+    return {"ok":True,"mode":"evidence only","tf":row["tf"],"bar_close":row["bar_close"]}
+
+@app.get("/api/sdp-v4")
+def sdp_v4_api():
+    return JSONResponse({"configured":bool(SDP_BRIDGE_TOKEN),"snapshots":sdp_snapshots(),
+                         "mode":"read-only indicator evidence","server_time":now()},
+                        headers={"Cache-Control":"no-store"})
+
 @app.post("/webhook")
 async def webhook(req: Request):
     ip = client_ip(req)
@@ -875,7 +921,7 @@ def state():
         try: x["raw_council"] = {k: v for k, v in (json.loads(x.get("raw") or "{}").get("council") or {}).items() if k != "votes"} or None
         except Exception: x["raw_council"] = None
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "quote": shared_quote(), "tick_probe":dict(TICK_PROBE), "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "telegram": {**TG_HEALTH, "queued": len(OUTBOX)}, "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
+    return {"agents": AGENTS, "quote": shared_quote(), "sdp_v4": sdp_snapshots(), "tick_probe":dict(TICK_PROBE), "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "telegram": {**TG_HEALTH, "queued": len(OUTBOX)}, "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
         "waiting": [{"side": w["sig"]["side"], "entry": w["sig"]["entry"], "strat": w["strat"], "until": w["until"]} for w in agents.WAITING.values()], "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()}, "market": dict(zip(("open", "note"), agents.market_status())), "server_time": now(), "copy_board": _settings_get("copy_board"),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
