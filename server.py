@@ -1332,20 +1332,19 @@ def SG_session():
 
 def _leaderboard():
     try:
-        with db() as con:
-            r = con.execute("SELECT v FROM settings WHERE k='leaderboard'").fetchone()
-            w = con.execute("SELECT v FROM settings WHERE k='strategy'").fetchone()
-            a = con.execute("SELECT v FROM settings WHERE k='active'").fetchone()
-            bs = con.execute("SELECT v FROM settings WHERE k='by_session'").fetchone()
-        lb = json.loads(r[0]) if r else None
-        if lb:
-            lb["active"] = json.loads(w[0]) if w else None
-            lb["calling"] = json.loads(a[0]) if a else []
-            lb["by_session"] = json.loads(bs[0]) if bs else {}
-            lb["session"] = SG_session()
-            import strategies as SG; lb["total"] = len(SG.LINEUP)
+        import strategies as SG
+        from paper_lineup import effective_armed
+        st=agents.get_settings(sys.modules[__name__])
+        session=SG_session()
+        armed=effective_armed(st,SG.LINEUP)
+        lb=dict(st.get("leaderboard") or {})
+        calling=armed.get(session,[])
+        lb.update({"active":calling[0] if calling else None,"calling":calling,"by_session":armed,
+                   "session":session,"total":len(SG.LINEUP),"armed_count":len(calling),
+                   "signal_mode":SIGNAL_MODE,"paper_lineup":st.get("paper_lineup")})
         return lb
-    except Exception:
+    except Exception as exc:
+        print("HAZWAY_LINEUP_API_ERROR",type(exc).__name__,flush=True)
         return None
 
 def research_rows(n=30):
@@ -2169,10 +2168,12 @@ def lab_api():
     S_ = sys.modules[__name__]
     lb = st.get("leaderboard") or {}
     v = agents.VAULT.get("strategies", {})
+    from paper_lineup import effective_armed
+    armed=effective_armed(st,SG.LINEUP)
     return {"lab": agents.lab_read(S_, "lab.json", {}), "cloud": agents.lab_read(S_, "sweep_cloud.json"),
             "curves": agents.lab_read(S_, "curves.json", {}), "rows": lb.get("rows") or [], "tested_at": lb.get("at"), "days": lb.get("days", 60),
             "vault": {n: {k: x.get(k) for k in ("trades", "total_R", "avg_R", "years_up", "years_active", "pass", "years", "sessions")} for n, x in v.items()},
-            "vault_meta": agents.VAULT.get("meta"), "lineup": {n: SG.tf_of(n) for n in SG.LINEUP}, "by_session": st.get("by_session") or {},
+            "vault_meta": agents.VAULT.get("meta"), "lineup": {n: SG.tf_of(n) for n in SG.LINEUP}, "by_session": armed,"paper_lineup":st.get("paper_lineup"),"signal_mode":SIGNAL_MODE,
             "session": SG.session_of(time.time()), "sessions": list(SG.SESSIONS), "entry_mode": st.get("entry_mode") or {},
             "rules": {"risk_pct": [0.5, 1.0], "max_stop_pips": MAX_SL_PIPS, "max_stop_pips_1h": MAX_SL_PIPS * 2.5, "max_calls_day": st.get("max_per_day"),
                       "min_score": st.get("min_score"), "entry_zone_pct": ZONE_PCT, "pause_after_stops": 3, "pause_hours": 2, "news_before_min": 30, "news_after_min": 15,
