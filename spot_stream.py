@@ -8,6 +8,7 @@ class SpotStream:
         self.connected=False
         self.status="disabled"
         self.seq=0
+        self.bars={}
 
     def ingest(self, event, symbol, now=None):
         now=time.time() if now is None else now
@@ -18,6 +19,13 @@ class SpotStream:
         if not (math.isfinite(ts) and math.isfinite(price) and price>0 and now-15<=ts<=now+3): return False
         if self.quote and ts<self.quote["timestamp"]: return False
         self.seq+=1
+        for tf in (1,5,15,60,240):
+            t=int(ts)//(60*tf)*(60*tf)
+            b=self.bars.get(str(tf))
+            if not b or t>b["time"]:
+                self.bars[str(tf)]={"time":t,"open":price,"high":price,"low":price,"close":price}
+            elif t==b["time"]:
+                b.update(high=max(b["high"],price),low=min(b["low"],price),close=price)
         self.quote={"symbol":symbol,"price":price,"timestamp":ts,"received_at":now,"seq":self.seq}
         return True
 
@@ -26,7 +34,7 @@ class SpotStream:
         q=self.quote
         fresh=bool(self.connected and q and 0<=now-q["received_at"]<=15 and -3<=now-q["timestamp"]<=15)
         return {"source":"Twelve Data spot WebSocket","status":"STREAMING" if fresh else self.status if not self.connected else "STALE",
-                "fresh":fresh,"quote":dict(q) if q else None}
+                "fresh":fresh,"quote":dict(q) if q else None,"bars":{k:dict(v) for k,v in self.bars.items()} if fresh else {}}
 
     async def run(self,key,symbol):
         import websockets
@@ -38,6 +46,7 @@ class SpotStream:
                 url="wss://ws.twelvedata.com/v1/quotes/price?"+urlencode({"apikey":key})
                 async with websockets.connect(url,open_timeout=10,ping_interval=20,close_timeout=5) as ws:
                     self.quote=None
+                    self.bars={}
                     await ws.send(json.dumps({"action":"subscribe","params":{"symbols":symbol}}))
                     self.connected=True
                     self.status="waiting for quotes"
