@@ -37,6 +37,9 @@ def replay(minutes,start,end,brief,quant_score,budget_s=120):
         last_checkpoint=t
         fresh=[]
         for name,(_,_,tf) in lineup.items():
+            if time.monotonic()-started>=budget_s:
+                limited=True
+                break
             if t%(tf*60): continue
             # Require complete constituent candles, including the last closed bar.
             if [x["time"] for x in prefix[-tf:]]!=list(range(t-tf*60,t,60)): continue
@@ -73,7 +76,7 @@ def replay(minutes,start,end,brief,quant_score,budget_s=120):
                 decision=CO.decide(sig,votes,reg,brief.get("agent_accuracy") or {})
                 plan=execution_review(sig,prefix,max_stop_pips=risk_cap)
                 grid=threshold_grid(sig,votes,decision,score,plan)
-                baseline=grid["8/80"]
+                baseline=grid[f"{max(8,min(10,int(st.get('min_score',8))))}/80"]
                 reasons=why+baseline["reasons"]
                 r=paper_result(sig,sig,rows,t,end) or {"status":"pending"}
                 groups["all"].append(r)
