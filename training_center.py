@@ -124,7 +124,9 @@ def stored(S):
         head=forward.get("head_challenge")
         from opportunity_review import report as opportunity_report
         opportunity=opportunity_report(con)
-    return {"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day()),"intelligence_study":study(S),"head_challenge":head,"opportunity_review":opportunity,"decision_audit":forward.get("decision_audit"),"entry_comparison":forward.get("entry_comparison")}
+        from shadow_opportunities import report as shadow_report
+        broad_shadow=shadow_report(con)
+    return {"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day()),"intelligence_study":study(S),"head_challenge":head,"opportunity_review":opportunity,"broad_shadow":broad_shadow,"decision_audit":forward.get("decision_audit"),"entry_comparison":forward.get("entry_comparison")}
 
 # Actual paper-workflow milestones. Never mark a live agent as training independently.
 CITY_PHASE={"day":None,"phase":"idle","at":None}
