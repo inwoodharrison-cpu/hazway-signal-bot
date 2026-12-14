@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 import time as _time
 import sdp, sys
 import agents
+from spot_stream import STREAM
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -763,7 +764,8 @@ async def _start():
     reset_paper_ledger_once()
     asyncio.create_task(clear_retired_telegram_calls())
     asyncio.create_task(clear_hazway_group_history_once())
-    asyncio.create_task(tick_probe())
+    if TD_KEY:
+        asyncio.create_task(STREAM.run(TD_KEY, CHART_SYMBOL))
     for name in ("run", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
     asyncio.create_task(doctor_loop())
@@ -914,6 +916,13 @@ def market_bias():
     return {"bias": bias, "score": score, "parts": parts,
             "why": ", ".join(f"{p['name']} {p['bias'].lower()}" for p in parts if p["bias"] in ("BULLISH", "BEARISH")) or "no clear lean"}
 
+@app.get("/api/live-quote")
+async def live_quote():
+    # Lightweight endpoint: no database work or provider request per browser poll.
+    q=shared_quote()
+    return JSONResponse({"quote":q,"bars":STREAM.snapshot()["bars"] if q.get("streaming") else {},
+                         "sdp_v4":sdp_snapshots()},headers={"Cache-Control":"no-store"})
+
 @app.get("/api/state")
 def state():
     sigs = recent(30)
@@ -991,6 +1000,12 @@ def shared_quote():
     cache=agents.LAST
     stamp=_time.time()
     open_=agents.market_status()[0]
+    stream=STREAM.snapshot(stamp)
+    if open_ and stream["fresh"]:
+        q=stream["quote"]
+        return {"price":q["price"],"status":"STREAMING","source":stream["source"],"streaming":True,
+                "timestamp":q["timestamp"],"received_at":q["received_at"],"seq":q["seq"],
+                "age_s":max(0,round(stamp-q["timestamp"],2))}
     spot=_spot_snapshot()
     if not spot:
         return {"price":None,"status":"UNAVAILABLE" if open_ else "MARKET CLOSED","source":"Twelve Data spot","streaming":False}
