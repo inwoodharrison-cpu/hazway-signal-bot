@@ -669,8 +669,8 @@ async def intel_loop(S):
         open_, why = market_status(); every = 300
         try: await outside_feeds(S, last)          # official daily data + crowd, open or closed
         except Exception as e: S.mark("macro", "failed", f"outside data error: {str(e)[:100]}")
-        if not open_ and INTEL.get("macro") and INTEL.get("structure"):   # closed: one reading is enough until the open
-            for k in ("macro", "atlas", "etf", "tide", "structure", "liquidity", "smc"):
+        if not open_ and INTEL.get("macro") :   # closed: one reading is enough until the open
+            for k in ("macro", "etf", "tide"):
                 S.mark(k, "idle", why + " · last reading kept", feed=False)
             await asyncio.sleep(300); continue
         for key, fn, agent, gap in (("macro", intel.macro_scan, "macro", every), ("tide", intel.tide_scan, "tide", 6 * 3600),
@@ -685,6 +685,18 @@ async def intel_loop(S):
                     S.mark(agent, "ok", f"{r['crowd']} · {r['why']} (report {r['report_date']})", feed=False)
             except Exception as e:
                 S.mark(agent, "failed", f"{key} scan error: {str(e)[:100]}")
+        await asyncio.sleep(60)
+
+async def technical_loop(S):
+    import intel
+    await asyncio.sleep(15)
+    last = {"atlas": 0}
+    while True:
+        open_, why = market_status(); every = 300
+        if not open_:
+            for k in ("atlas", "structure", "liquidity", "smc"):
+                S.mark(k, "idle", why + " · last reading kept", feed=False)
+            await asyncio.sleep(60); continue
         current = LAST.get("c") or []
         candle_key = (LAST.get("provider"), current[-1]["time"] if current else None)
         if candle_key != last.get("pa_key") or time.time() - last.get("pa", 0) >= 300:
@@ -745,7 +757,7 @@ async def intel_loop(S):
                        f"{sup['name'] + ' ' + str(sup['price']) if sup else '—'} · resistance {res['name'] + ' ' + str(res['price']) if res else '—'}", feed=False)
             except Exception as e:
                 S.mark("atlas", "failed", f"levels error: {str(e)[:100]}")
-        await asyncio.sleep(60)
+        await asyncio.sleep(10)
 
 # ── HERALD: news desk, every 5 minutes ─────────────────────
 NEWS = {}
