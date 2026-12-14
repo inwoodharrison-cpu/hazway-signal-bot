@@ -33,6 +33,9 @@ def schema(con):
     con.execute("CREATE TABLE IF NOT EXISTS training_days(day TEXT PRIMARY KEY, report TEXT NOT NULL)")
     con.execute("CREATE TABLE IF NOT EXISTS training_briefings(day TEXT PRIMARY KEY, briefing TEXT NOT NULL)")
     con.execute("CREATE TABLE IF NOT EXISTS training_attempts(day TEXT PRIMARY KEY, started REAL NOT NULL, state TEXT NOT NULL)")
+    cols={r[1] for r in con.execute("PRAGMA table_info(training_attempts)")}
+    if "attempts" not in cols:
+        con.execute("ALTER TABLE training_attempts ADD COLUMN attempts INTEGER NOT NULL DEFAULT 1")
     con.execute("CREATE TABLE IF NOT EXISTS training_scan_audit(at REAL PRIMARY KEY, evidence TEXT NOT NULL)")
 
 def readiness(S):
@@ -117,10 +120,11 @@ def stored(S):
     from trading_intelligence import study
     from desk_forward import report as forward_report
     with S.db() as con:
-        head=forward_report(con).get("head_challenge")
+        forward=forward_report(con)
+        head=forward.get("head_challenge")
         from opportunity_review import report as opportunity_report
         opportunity=opportunity_report(con)
-    return {"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day()),"intelligence_study":study(S),"head_challenge":head,"opportunity_review":opportunity}
+    return {"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day()),"intelligence_study":study(S),"head_challenge":head,"opportunity_review":opportunity,"decision_audit":forward.get("decision_audit"),"entry_comparison":forward.get("entry_comparison")}
 
 # Actual paper-workflow milestones. Never mark a live agent as training independently.
 CITY_PHASE={"day":None,"phase":"idle","at":None}
@@ -172,8 +176,14 @@ async def run_day(S,day):
     if time.time()<end: return
     with S.db() as con:
         schema(con)
-        # Claim once, preventing multiple workers/restarts from starting the same expensive run.
-        claim=con.execute("INSERT OR IGNORE INTO training_attempts VALUES(?,?,?)",(day,time.time(),"running"))
+        # Atomic bounded retry for a failed or interrupted report, not a second live strategy run.
+        at=time.time()
+        claim=con.execute("""INSERT INTO training_attempts(day,started,state,attempts) VALUES(?,?,?,1)
+            ON CONFLICT(day) DO UPDATE SET started=excluded.started,state='running',attempts=training_attempts.attempts+1
+            WHERE training_attempts.attempts<3 AND
+            ((training_attempts.state IN ('blocked','partial') AND training_attempts.started<?)
+             OR (training_attempts.state='running' AND training_attempts.started<?))""",
+            (day,at,"running",at-1800,at-7200))
         if not claim.rowcount: return
     try:
         set_phase(day,"loading candles")
@@ -201,10 +211,12 @@ async def run_day(S,day):
     except Exception as e:
         record={"day":day,"created_at":time.time(),"version":VERSION,"state":"blocked","error":str(e)[:180],"cohort":cohort(S,day)}
     set_phase(day,"saving debrief")
-    with S.db() as con:
-        schema(con); con.execute("INSERT OR REPLACE INTO training_days VALUES(?,?)",(day,json.dumps(record,allow_nan=False,default=str)))
-        con.execute("UPDATE training_attempts SET state=? WHERE day=?",(record["state"],day))
-    set_phase(day,"idle")
+    try:
+        with S.db() as con:
+            schema(con); con.execute("INSERT OR REPLACE INTO training_days VALUES(?,?)",(day,json.dumps(record,allow_nan=False,default=str)))
+            con.execute("UPDATE training_attempts SET state=? WHERE day=?",(record["state"],day))
+    finally:
+        set_phase(day,"idle")
     print("TRAINING_DAY",day,record["state"],flush=True)
 
 async def loop(S):
@@ -216,8 +228,12 @@ async def loop(S):
             while day.weekday()>=5: day+=dt.timedelta(days=1)
             await asyncio.to_thread(freeze_briefing,S,day.isoformat())
             uk=dt.datetime.now(UK)
-            if uk.hour==23 and uk.minute>=30:
-                await run_day(S,latest_day())
+            completed_day=latest_day()
+            close_time=dt.datetime.fromtimestamp(bounds(completed_day)[1],UK)
+            due=dt.datetime.combine(close_time.date(),dt.time(23,30),UK)
+            # Recover after a restart or an interrupted scheduled attempt, within six hours.
+            if 0<=(uk-due).total_seconds()<21600:
+                await run_day(S,completed_day)
         except Exception as e:
             print("TRAINING_LOOP_ERROR",str(e)[:160],flush=True)
         await asyncio.sleep(60)
