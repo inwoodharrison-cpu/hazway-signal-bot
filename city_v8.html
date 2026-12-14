@@ -875,6 +875,48 @@ function cityEventText(parent,tag,content,cls){const el=document.createElement(t
 function cityEventHeader(parent,label){parent.replaceChildren();const h=cityEventText(parent,'div','','hz-event-head');cityEventText(h,'strong',label);const b=cityEventText(h,'button','Dismiss');b.type='button';b.onclick=()=>{parent.hidden=true};}
 function eventLevels(parent,e){const g=cityEventText(parent,'div','','hz-event-levels');for(const [k,label] of [['entry','ENTRY'],['sl','STOP LOSS'],['tp1','TP1'],['tp2','TP2']]){const c=cityEventText(g,'div','','hz-event-level');cityEventText(c,'small',label);cityEventText(c,'strong',Number.isFinite(e[k])?e[k].toFixed(2):'—')}}
 function noticeMotion(el){if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&el.animate)el.animate([{opacity:0,transform:'translateX(-50%) translateY(-8px) scale(.97)'},{opacity:1,transform:'translateX(-50%) translateY(0) scale(1)'}],{duration:350,easing:'ease-out'})}
+// World-space announcement: one reusable texture, two lightweight sculpted orbital rings.
+// Only actual lifecycle events activate this scene; no additional market requests or invented trades.
+let cityEventWorld=null,cityEventWorldUntil=0,cityEventWorldKind=null;
+function initCityEventWorld(){
+ if(cityEventWorld)return cityEventWorld;
+ const root=new T.Group();root.position.set(0,17.8,0);root.visible=false;core.add(root);
+ const ringMat=new T.MeshBasicMaterial({color:0xd8c18a,transparent:true,opacity:.72,depthWrite:false});
+ const rings=[new T.Mesh(new T.TorusGeometry(7.8,.075,6,80),ringMat),new T.Mesh(new T.TorusGeometry(8.2,.04,5,80),ringMat)];
+ rings.forEach((r,i)=>{r.rotation.x=Math.PI/2;r.position.y=-5.2-i*.38;root.add(r)});
+ const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=448;
+ const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;
+ const material=new T.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false,toneMapped:false});
+ const panel=new T.Mesh(new T.PlaneGeometry(15,6.56),material);root.add(panel);
+ cityEventWorld={root,rings,ringMat,canvas,texture,panel};return cityEventWorld
+}
+function showCityEventWorld(e){
+ const w=initCityEventWorld(),isCall=e.kind==='trade_called',approved=e.verdict==='TAKE';
+ const color=isCall?(e.side==='BUY'?'#79e4b7':'#ff96a5'):approved?'#79e4b7':'#b6adf1';
+ const c=w.canvas.getContext('2d');c.clearRect(0,0,1024,448);
+ // Smoked glass, fine champagne-metal trim and real signal values.
+ const bg=c.createLinearGradient(0,0,1024,448);bg.addColorStop(0,'#12243a');bg.addColorStop(.65,'#081321');bg.addColorStop(1,'#182330');
+ c.fillStyle=bg;c.fillRect(12,12,1000,424);c.strokeStyle='#b9a374';c.lineWidth=2;c.strokeRect(13,13,998,422);
+ c.fillStyle=color;c.fillRect(13,13,998,5);c.fillRect(13,431,998,5);
+ const text=(v,x,y,size,col='#f2f5fa',weight=600,max=950)=>{c.font=weight+' '+size+'px system-ui';c.fillStyle=col;c.fillText(String(v??'—'),x,y,max)};
+ text('H A Z W A Y     /     C I T Y   E V E N T',40,62,22,'#d5c4a2',700);
+ text(isCall?(e.mode==='paper'?'APPROVED PAPER CALL':'APPROVED SIGNAL'):e.kind==='council_started'?'COUNCIL REVIEW STARTED':e.kind==='council_error'?'REVIEW INTERRUPTED':approved?'COUNCIL APPROVED · FINAL GATE PENDING':'COUNCIL REVIEW · '+(e.verdict||'HELD'),40,112,30,color,800);
+ text((e.side||'')+'  '+(e.symbol||'XAUUSD'),40,190,68,color,800);
+ text((e.strategy||'Unknown setup')+'  ·  '+(e.tf||'—')+'m',42,231,25,'#c1ccdb',500);
+ if(isCall){for(const [i,k] of ['entry','sl','tp1','tp2'].entries()){const x=40+i*240;c.fillStyle='#203045';c.fillRect(x,254,224,96);text(['ENTRY','STOP LOSS','TP1','TP2'][i],x+12,282,19,'#adbcd0',700);text(Number.isFinite(e[k])?e[k].toFixed(2):'—',x+12,327,35,'#ffffff',700,200)}}
+ else{text(e.kind==='council_started'?'Awaiting actual recorded verdict':'Quant '+(e.score??'—')+'/10  ·  Council '+(e.support??'—')+'%',42,306,32,'#e3eaf4',600);text(e.kind==='council_started'?'Candidate only · no trade called':(e.votes?.length||0)+' recorded votes · '+(e.votes||[]).filter(v=>v.veto).length+' vetoes',42,350,24,'#9fb1c8',500)}
+ text(isCall?'SIGNAL LEDGER #'+(e.signal_id??'—')+'  ·  '+(e.mode==='paper'?'PAPER SIMULATION':'EXECUTION NOT CONFIRMED'):'RECORDED COUNCIL EVIDENCE · NOT A TRADE CALL',42,405,21,'#d5c4a2',600);
+ w.texture.needsUpdate=true;w.ringMat.color.set(color);w.root.visible=true;cityEventWorldKind=e.kind;cityEventWorldUntil=performance.now()+(isCall?22000:14000);dirty=true
+}
+function animateCityEventWorld(t){
+ const w=cityEventWorld;if(!w)return false;
+ if(replayMode||t>=cityEventWorldUntil){if(w.root.visible){w.root.visible=false;return true}return false}
+ if(!w.root.visible)return false;
+ // Face the viewer without moving the camera or introducing flashing effects.
+ w.panel.quaternion.copy(camera.quaternion);
+ if(!reduceMotion){w.rings[0].rotation.z=t*.00024;w.rings[1].rotation.z=-t*.00016;w.root.position.y=17.8+Math.sin(t*.0014)*.16}
+ return true
+}
 function showCouncilNotice(e){
  if(document.hidden||replayMode||live?.replay)return;
  const started=e.kind==='council_started',error=e.kind==='council_error',take=e.verdict==='TAKE';
@@ -886,7 +928,7 @@ function showCouncilNotice(e){
  else if(error)cityEventText(cityReviewNotice,'div','Review did not finish: '+(e.reason||'unavailable'),'hz-event-sub');
  else{cityEventText(cityReviewNotice,'div','Score '+(e.score??'—')+'/10 · support '+(e.support??'—')+'% · '+(e.verdict||'unknown'),'hz-event-sub');if(e.reasons?.length)cityEventText(cityReviewNotice,'div',e.reasons.join(' · '),'hz-event-sub');if(e.votes?.length)cityEventText(cityReviewNotice,'div',e.votes.length+' recorded votes · '+e.votes.filter(v=>v.veto).length+' vetoes','hz-event-sub')}
  const actions=cityEventText(cityReviewNotice,'div','','hz-event-actions');const b=cityEventText(actions,'button','Inspect council');b.onclick=()=>{cityReviewNotice.hidden=true;const c=(live?.councils||[]).find(x=>x.side===e.side&&x.entry===e.entry&&x.strat===(e.strategy||'').replace(/^SNIPER · /,''));if(c)visitCouncil(c);else opsOpen('Live activity')};
- cityReviewNotice.hidden=false;noticeMotion(cityReviewNotice);clearTimeout(cityReviewTimer);cityReviewTimer=setTimeout(()=>{cityReviewNotice.hidden=true},14000);
+ cityReviewNotice.hidden=false;noticeMotion(cityReviewNotice);showCityEventWorld(e);clearTimeout(cityReviewTimer);cityReviewTimer=setTimeout(()=>{cityReviewNotice.hidden=true},14000);
  const t=performance.now();buildingPulse[0]=Math.max(buildingPulse[0],t+6000);buildingReceive[0]=t+6000;dirty=true
 }
 function showTradeNotice(e){
@@ -900,7 +942,7 @@ function showTradeNotice(e){
  cityEventText(cityTradeNotice,'div','Recorded in signal ledger · '+(e.mode==='paper'?'paper simulation; no real-money fill':'signal only; broker execution not established')+' · notification delivery tracked separately.','hz-event-sub');
  const actions=cityEventText(cityTradeNotice,'div','','hz-event-actions'),b=cityEventText(actions,'button','Open trade desk');b.onclick=()=>{cityTradeNotice.hidden=true;opsOpen('Trades')};
  const c=cityEventText(actions,'button','View live gold chart');c.onclick=()=>{cityTradeNotice.hidden=true;bigButton.click()};
- cityTradeNotice.hidden=false;noticeMotion(cityTradeNotice);clearTimeout(cityTradeTimer);cityTradeTimer=setTimeout(()=>{cityTradeNotice.hidden=true},22000);
+ cityTradeNotice.hidden=false;noticeMotion(cityTradeNotice);showCityEventWorld(e);clearTimeout(cityTradeTimer);cityTradeTimer=setTimeout(()=>{cityTradeNotice.hidden=true},22000);
  const t=performance.now();for(const i of [0,1,4,6]){buildingPulse[i]=Math.max(buildingPulse[i],t+9000);buildingReceive[i]=t+9000}dirty=true;
  if(voiceEnabled)speakCity(mode+'. '+e.side+' gold. Entry '+e.entry+'. Stop '+e.sl+'. Targets '+e.tp1+' and '+e.tp2+'.')
 }
@@ -920,7 +962,7 @@ function collectCityEvents(rows){
  const latestReview=novel.find(e=>e.kind!=='trade_called'),latestCall=novel.find(e=>e.kind==='trade_called');
  if(latestReview)showCouncilNotice(latestReview);if(latestCall)showTradeNotice(latestCall);
 }
-function clearCityNotices(){cityTradeNotice.hidden=cityReviewNotice.hidden=true;clearTimeout(cityTradeTimer);clearTimeout(cityReviewTimer);cityEventSeeded=false;cityEventSeen.clear();cityEventHistory=[]}
+function clearCityNotices(){if(cityEventWorld)cityEventWorld.root.visible=false;cityEventWorldUntil=0;cityTradeNotice.hidden=cityReviewNotice.hidden=true;clearTimeout(cityTradeTimer);clearTimeout(cityReviewTimer);cityEventSeeded=false;cityEventSeen.clear();cityEventHistory=[]}
 function flowLabel(event,idx){showPaperEvent(event);const row=document.createElement('div');row.style.cssText='padding:8px 10px;background:#081727ed;border-left:3px solid #'+palette[idx].toString(16).padStart(6,'0')+';border-radius:5px;font-size:11px;color:#d9e9f8;box-shadow:0 3px 12px #0006';const h=document.createElement('strong');h.textContent=names[idx]+' · '+String(event.agent).toUpperCase()+(event.recipient?' → '+String(event.recipient).toUpperCase():' · activity')+' · '+(live?.replay?'REPLAY':'LIVE');h.style.cssText='display:block;color:#'+palette[idx].toString(16).padStart(6,'0')+';margin-bottom:3px';row.append(h);const note=document.createElement('span');note.textContent=event.note;row.append(note);signalFeed.prepend(row);signalRows.unshift({row,until:performance.now()+6500});while(signalRows.length>5)signalRows.pop().row.remove()}
 function collectFlow(snapshot){if(!snapshot)return;if(!snapshot.replay&&flowReplay===false&&Number.isFinite(flowClock)&&Date.parse(snapshot.server_time)<flowClock)return;const clock=Date.parse(snapshot.server_time),replay=!!snapshot.replay,rewound=replay&&flowClock!==null&&clock<flowClock;if(flowReplay!==null&&flowReplay!==replay||rewound)clearFlow();
  const verified=(Array.isArray(snapshot.transfers)?snapshot.transfers:[]).filter(e=>e&&e.agent&&e.recipient&&e.note&&Number.isFinite(Date.parse(e.t)));
@@ -941,7 +983,7 @@ function collectFlow(snapshot){if(!snapshot)return;if(!snapshot.replay&&flowRepl
  flowQueue.push(...novel.slice(-48));flowQueue.sort((a,b)=>Number(b.dest>=0)-Number(a.dest>=0));if(flowQueue.length>64)flowQueue.length=64;
  if(flowKeys.size>2500){const keep=[...flowKeys].slice(-1500);flowKeys.clear();keep.forEach(k=>flowKeys.add(k))}
 }
-function animateFlow(t,cameraMoving){let changed=false;
+function animateFlow(t,cameraMoving){let changed=animateCityEventWorld(t);
  for(let i=signalRows.length-1;i>=0;i--)if(t>=signalRows[i].until){signalRows[i].row.remove();signalRows.splice(i,1)}
  if(flowQueue.length&&t-flowLast>=120&&flowActive.length<flowMax){flowLast=t;const item=flowQueue.shift();flowLabel(item.event,item.idx);buildingPulse[item.idx]=t+(item.dest>=0?4200:1200);if(item.dest>=0){if(item.dest===item.idx)buildingReceive[item.dest]=t+1700;else{const route=getRouteLine(item.idx,item.dest);flowActive.push({...item,route,start:t+300,duration:4200})}}changed=true}
  flowRoot.visible=!inside&&!busy&&core.visible;
