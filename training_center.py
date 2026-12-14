@@ -64,7 +64,7 @@ def freeze_briefing(S,day):
         if con.execute("SELECT 1 FROM training_briefings WHERE day=?",(day,)).fetchone(): return
     st=S.agents.get_settings(S); at=time.time(); start,end=bounds(day)
     data={"day":day,"captured_at":at,"before_session":at<=start,"settings":{k:st.get(k) for k in ("by_session","entry_mode","dropped","min_score","max_per_day")},
-          "max_stop_pips":S.MAX_SL_PIPS,"readiness":readiness(S),"scope":"Configuration snapshot; live changes are not disabled by this record"}
+          "max_stop_pips":S.MAX_SL_PIPS,"agent_accuracy":st.get("agent_accuracy") or {},"readiness":readiness(S),"scope":"Configuration snapshot; live changes are not disabled by this record"}
     with S.db() as con:
         schema(con); con.execute("INSERT OR IGNORE INTO training_briefings VALUES(?,?)",(day,json.dumps(data,default=str)))
 
@@ -155,7 +155,7 @@ def city_view(S):
         room("Briefing Room",["Session "+day,"Readiness: "+("all checks clear" if checks["ready"] else "checks require attention"),
              *[x["name"]+": "+x["detail"] for x in checks["checks"]]],["head","health"],False,briefing.get("captured_at")),
         room("Simulation Room",["Paper workflow: "+p, "Scheduled 23:30 UK","Latest run: "+str(record.get("state","not recorded")),
-             "Minute coverage: "+str((record.get("coverage") or {}).get("received_minutes","unavailable"))+" / "+str((record.get("coverage") or {}).get("expected_minutes","unavailable"))],["listener","liquidity","structure","smc"],p in ("loading candles","testing sweep strategies"),phase["at"] if p!="idle" else record.get("created_at")),
+             "Minute coverage: "+str((record.get("coverage") or {}).get("received_minutes","unavailable"))+" / "+str((record.get("coverage") or {}).get("expected_minutes","unavailable"))],["listener","liquidity","structure","smc"],p in ("loading candles","testing sweep strategies","chronological technical replay"),phase["at"] if p!="idle" else record.get("created_at")),
         room("Performance Room",["Saved session "+str(record.get("day","pending")),*["Score "+str(n)+": "+str((cohort_record.get("groups",{}).get("score_"+str(n)) or {}).get("resolved",0))+" resolved" for n in (8,9,10)],
              "Resolved outcomes only; not portfolio P&L"],["analyst","archive"],False,record.get("created_at")),
         room("Review Room",["Latest recorded scan: "+(dt.datetime.fromtimestamp(last_scan[0],UK).strftime("%H:%M:%S UK") if last_scan else "pending"),
@@ -187,7 +187,7 @@ async def run_day(S,day):
         if not claim.rowcount: return
     try:
         set_phase(day,"loading candles")
-        data=await S._history(dt.datetime.fromtimestamp(start-4*3600,dt.timezone.utc),dt.datetime.fromtimestamp(end,dt.timezone.utc),1)
+        data=await S._history(dt.datetime.fromtimestamp(start-5*86400,dt.timezone.utc),dt.datetime.fromtimestamp(end,dt.timezone.utc),1)
         data=closed_minutes(data,end)
         actual={x["time"] for x in data if start<=x["time"]<end}
         expected=set(range(start,end,60))
@@ -202,11 +202,27 @@ async def run_day(S,day):
                 intelligence=await asyncio.to_thread(historical,data,start,end)
             except Exception as e:
                 intelligence_error=type(e).__name__+": "+str(e)[:100]
-        record={"day":day,"created_at":time.time(),"version":VERSION,"state":"complete" if not missing and result and intelligence else "partial",
+        technical=None
+        technical_error=None
+        if actual:
+            try:
+                with S.db() as con:
+                    row=con.execute("SELECT briefing FROM training_briefings WHERE day=?",(day,)).fetchone()
+                brief=json.loads(row[0]) if row else None
+                if brief:
+                    from chronological_training import simulate
+                    set_phase(day,"chronological technical replay")
+                    technical=await asyncio.to_thread(simulate,data,start,end,brief,S.agents.quant_score,S.agents.scan_candidates)
+                else:
+                    technical_error="No recorded session configuration; cannot reconstruct historical lineup"
+            except Exception as e:
+                technical_error=type(e).__name__+": "+str(e)[:100]
+        record={"day":day,"created_at":time.time(),"version":VERSION,"state":"complete" if not missing and result and intelligence and technical and technical.get("state")=="technical replay complete" else "partial",
+                "technical_replay":technical,"technical_error":technical_error,
                 "intelligence_benchmark":intelligence,"intelligence_error":intelligence_error,
                 "source":"Dukascopy XAU/USD historical candles","coverage":{"expected_minutes":len(expected),"received_minutes":len(actual),"missing_minutes":missing},
                 "research":result,"cohort":cohort(S,day),
-                "limitations":["Sweep and radar research benchmarks only, not a full 24-agent live-policy replay.","Fixed illustrative execution cost; no broker fills.","Historical news, macro and point-in-time strategy selection not reconstructed.","Unresolved positions and missing data excluded from resolved outcomes."],
+                "limitations":["Chronological technical council plus sweep/radar research; unavailable historical live inputs and operational roles are not reconstructed.","Fixed illustrative execution cost; no broker fills.","Historical news, macro and point-in-time strategy selection not reconstructed.","Unresolved positions and missing data excluded from resolved outcomes."],
                 "debrief":["Compare early rejection vs displacement only on independent samples.","Investigate rejected candidates with actual fill evidence.","Do not promote strategy changes based on a single session."]}
     except Exception as e:
         record={"day":day,"created_at":time.time(),"version":VERSION,"state":"blocked","error":str(e)[:180],"cohort":cohort(S,day)}
