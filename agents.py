@@ -1071,6 +1071,8 @@ async def telegram_loop(S):
                 r = response.json()
                 if r.get("ok") is not True or not isinstance(r.get("result"), list):
                     raise ValueError("Telegram getUpdates returned an invalid response")
+            # Successful authenticated polling proves API connectivity, not delivery.
+            S.TG_HEALTH.update(down_since=None, last_ok=S.now(), fails=0)
             S.mark("notifier", "ok", "Telegram polling healthy; delivery separately verified", feed=False)
             for u in r.get("result", []):
                 offset = u["update_id"] + 1; m = u.get("message") or {}; chat = m.get("chat", {}).get("id"); mid = m.get("message_id")
