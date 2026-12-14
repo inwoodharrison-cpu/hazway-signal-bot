@@ -94,7 +94,7 @@ def cohort(S,day):
                 import strategies as SG
                 groups["session:"+SG.session_of(d["confirmed_at"])].append(r)
                 if d.get("decision")=="TAKE":
-                    for n in (8,9,10):
+                    for n in (7,8,9,10):
                         if d.get("score",0)>=n: groups["score_"+str(n)].append(r)
                 else: rejected[str(d.get("decision"))]+=1
                 if "R" in r:
@@ -108,7 +108,7 @@ def cohort(S,day):
         a=votes[k]
         role_rows[k]={"department":dept,"job":job,"resolved_votes":len(a),"signed_R_per_vote":round(sum(x[0] for x in a)/len(a),4) if a else None,
                       "assessment":"directional vote diagnostic; not causal performance" if a else "No resolved directional vote evidence"}
-    for k in ("all_reviewed","score_8","score_9","score_10"): groups.setdefault(k,[])
+    for k in ("all_reviewed","score_7","score_8","score_9","score_10"): groups.setdefault(k,[])
     return {"cases":cases,"scan_audit":{"scans_recorded":len(audit),"timing_rejections":sum(len(x.get("rejected",[])) for x in audit),"recent":audit[-150:]},"groups":{k:metrics(v) for k,v in groups.items()},"roles":role_rows,"rejections":dict(rejected),"scope":"Actual recorded council cases; excludes undetected or pre-council timing-rejected setups. Candidate outcomes overlap and are not portfolio P&L."}
 
 def stored(S):
@@ -124,7 +124,9 @@ def stored(S):
         head=forward.get("head_challenge")
         from opportunity_review import report as opportunity_report
         opportunity=opportunity_report(con)
-    return {"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day()),"intelligence_study":study(S),"head_challenge":head,"opportunity_review":opportunity,"decision_audit":forward.get("decision_audit"),"entry_comparison":forward.get("entry_comparison")}
+        from shadow_opportunities import report as shadow_report
+        broad_shadow=shadow_report(con)
+    return {"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day()),"intelligence_study":study(S),"head_challenge":head,"opportunity_review":opportunity,"broad_shadow":broad_shadow,"decision_audit":forward.get("decision_audit"),"entry_comparison":forward.get("entry_comparison")}
 
 # Actual paper-workflow milestones. Never mark a live agent as training independently.
 CITY_PHASE={"day":None,"phase":"idle","at":None}
@@ -217,8 +219,21 @@ async def run_day(S,day):
                     technical_error="No recorded session configuration; cannot reconstruct historical lineup"
             except Exception as e:
                 technical_error=type(e).__name__+": "+str(e)[:100]
+        broad=None
+        broad_error=None
+        if actual:
+            try:
+                from broad_paper_replay import replay
+                with S.db() as con:
+                    row=con.execute("SELECT briefing FROM training_briefings WHERE day=?",(day,)).fetchone()
+                brief=json.loads(row[0]) if row else {}
+                set_phase(day,"broad strategy research")
+                broad=await asyncio.to_thread(replay,data,start,end,brief,S.agents.quant_score)
+            except Exception as e:
+                broad_error=type(e).__name__+": "+str(e)[:100]
         record={"day":day,"created_at":time.time(),"version":VERSION,"state":"complete" if not missing and result and intelligence and technical and technical.get("state")=="technical replay complete" else "partial",
                 "technical_replay":technical,"technical_error":technical_error,
+                "broad_paper_replay":broad,"broad_paper_error":broad_error,
                 "intelligence_benchmark":intelligence,"intelligence_error":intelligence_error,
                 "source":"Dukascopy XAU/USD historical candles","coverage":{"expected_minutes":len(expected),"received_minutes":len(actual),"missing_minutes":missing},
                 "research":result,"cohort":cohort(S,day),
