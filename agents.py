@@ -118,9 +118,9 @@ def set_setting(S, k, v):
         con.execute("INSERT OR REPLACE INTO settings(k, v) VALUES(?, ?)", (k, json.dumps(v)))
 
 # ── QUANT: rule score 0-10 ─────────────────────────────────
-def quant_score(sig, c, daily_above_200, intel_override=None):
+def quant_score(sig, c, daily_above_200, intel_override=None, news_override=None):
     SRC = INTEL if intel_override is None else intel_override   # replays pass their own point-in-time intel
-    NEWS_ = NEWS if intel_override is None else {}
+    NEWS_ = news_override if news_override is not None else NEWS if intel_override is None else {}
     closes = pd.Series([x["close"] for x in c], index=pd.to_datetime([x["time"] for x in c], unit="s", utc=True))
     up = sig["side"] == "BUY"
     parts = {}
@@ -577,6 +577,10 @@ async def coach_loop(S):
 
 # ── MACRO / ATLAS / TIDE: market intelligence ──────────────
 INTEL = {}
+EVIDENCE_STAMPS = {}
+
+def stamp_evidence(key, source):
+    EVIDENCE_STAMPS[key] = {"at":time.time(),"source":source}
 
 def blend(key, r):
     """Fold the official data into the agents' own reads: real yields into Inverse Watch, GLD tonnes into ETF Flows."""
@@ -598,13 +602,13 @@ async def outside_feeds(S, last):
         last["feeds"] = time.time()
         for key, fn in (("real_yields", feeds.real_yields), ("gold_vol", feeds.gold_vol), ("gld", feeds.gld_holdings)):
             r = await asyncio.to_thread(fn)
-            if r: INTEL[key] = r; set_setting(S, key, r)
+            if r: INTEL[key] = r; stamp_evidence(key,"official source refreshed"); set_setting(S, key, r)
         gv = INTEL.get("gold_vol")
         if gv: S.mark("regime", S.AGENTS["regime"]["status"] if S.AGENTS["regime"]["status"] != "failed" else "ok", f"gold volatility: {gv['why']}", feed=gv["state"] == "SPIKE")
     if time.time() - last.get("crowd", 0) >= 1800:
         last["crowd"] = time.time()
         r = await asyncio.to_thread(feeds.crowd)
-        if r: INTEL["crowd"] = r; set_setting(S, "crowd", r); S.mark("crowd", "ok", r["why"], feed=r["crowd"] != "BALANCED")
+        if r: INTEL["crowd"] = r; stamp_evidence("crowd","Myfxbook"); set_setting(S, "crowd", r); S.mark("crowd", "ok", r["why"], feed=r["crowd"] != "BALANCED")
         else: S.mark("crowd", "idle", feeds.STATUS.get("crowd", {}).get("note", "no data"), feed=False)
     INTEL["feeds"] = dict(feeds.STATUS)
 
@@ -625,7 +629,7 @@ async def intel_loop(S):
             if time.time() - last[key] < gap: continue
             try:
                 S.mark(agent, "running", "scanning…", feed=False)
-                r = await asyncio.to_thread(fn); r = blend(key, r); INTEL[key] = r; last[key] = time.time(); set_setting(S, key, r)
+                r = await asyncio.to_thread(fn); r = blend(key, r); INTEL[key] = r; stamp_evidence(key,"external context"); last[key] = time.time(); set_setting(S, key, r)
                 if key in ("macro", "etf"):
                     S.mark(agent, "ok", f"{r['bias']} for gold · {r['why']}", feed=r["bias"] != "NEUTRAL")
                 else:
@@ -643,6 +647,8 @@ async def intel_loop(S):
                 lq = await asyncio.to_thread(SM.liquidity, c); INTEL["liquidity"] = lq
                 sm = await asyncio.to_thread(SM.smc, c); INTEL["smc"] = sm
                 last["pa"] = time.time()
+                for key in ("structure","liquidity","smc"):
+                    stamp_evidence(key,"spot" if LAST.get("source")=="spot" and c is LAST.get("c") else "unverified chart")
                 S.mark("structure", "ok", f"{stc['bias']} ({stc['aligned']}/4 aligned) · {stc['why']}", feed=False)
                 S.mark("liquidity", "ok", lq["why"], feed=bool(lq["sweeps"]))
                 S.mark("smc", "ok", sm["why"], feed=bool(sm["inside"]))
@@ -658,7 +664,7 @@ async def intel_loop(S):
                     if not LAST.get("c"):
                         try: c = await S.fetch_candles("5min", 500)
                         except Exception: pass
-                r = await asyncio.to_thread(intel.atlas_scan, c, dc); INTEL["atlas"] = r; last["atlas"] = time.time(); set_setting(S, "atlas", r)
+                r = await asyncio.to_thread(intel.atlas_scan, c, dc); INTEL["atlas"] = r; stamp_evidence("atlas","spot" if dc and LAST.get("source")=="spot" and c is LAST.get("c") else "unverified chart"); last["atlas"] = time.time(); set_setting(S, "atlas", r)
                 sup, res = r.get("support"), r.get("resistance")
                 S.mark("atlas", "ok", f"gold {r['price']} · 4h {r['trend_4h']} · daily {r['trend_daily']} · support "
                        f"{sup['name'] + ' ' + str(sup['price']) if sup else '—'} · resistance {res['name'] + ' ' + str(res['price']) if res else '—'}", feed=False)
@@ -764,14 +770,17 @@ async def manager_loop(S):
             if not open_ or not c:
                 S.mark("manager", "idle", "no open calls to manage" if not open_ else "waiting for prices", feed=False)
                 await asyncio.sleep(60); continue
-            st = get_settings(S); sent = set(st.get("mgr_sent") or []); px = c[-1]["close"]; now = dt.datetime.now(dt.timezone.utc)
+            q=S.shared_quote()
+            if q.get("status")!="STREAMING" or not q.get("streaming"):
+                S.mark("manager","idle","waiting for fresh live spot quote",feed=False)
+                await asyncio.sleep(60); continue
+            st = get_settings(S); sent = set(st.get("mgr_sent") or []); px = q["price"]; now = dt.datetime.now(dt.timezone.utc)
             notes = []
             for t in open_:
                 buy = t["side"] == "BUY"; risk = abs(t["entry"] - t["sl"]) or 1
                 r_now = ((px - t["entry"]) if buy else (t["entry"] - px)) / risk
                 msgs = []
-                if t["status"] == "OPEN" and r_now >= 1.5:
-                    msgs.append(("be", f"We're +{r_now:.1f}R and nearly at TP1. I'd move the stop to breakeven ({t['entry']:.2f}) now 🔒"))
+                # Original management rule: stop to entry only after TP1 is recorded.
                 nh = NEWS.get("next_high"); m2 = NEWS.get("mins_to_next")
                 if nh and m2 is not None and 0 <= m2 <= 30:
                     msgs.append(("news" + nh["time"], f"⚠️ {nh['title']} is out in {m2} min and it could spike. Worth taking some profit or moving the stop to entry."))
@@ -788,9 +797,7 @@ async def manager_loop(S):
                     k = f"{t['id']}:{key}"
                     if k in sent: continue
                     sent.add(k); notes.append(f"#{t['id']} {text.split('</b>')[0].split('<b>')[-1]}")
-                    if S.TG_TOKEN and S.TG_GROUP and t.get("tg_msg_id"):
-                        try: await S.tg_send(S.TG_GROUP, text, reply_to=t["tg_msg_id"])
-                        except Exception: pass
+                    # Context warnings stay on the dashboard; no untested stop/exit changes in Telegram.
             set_setting(S, "mgr_sent", sorted(sent)[-400:])
             for n in notes: S.mark("manager", "ok", n)
             if not notes:
@@ -1025,13 +1032,16 @@ def choose_desk_case(cases):
 async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess_only=False):
     import council as CO
     from strong_policy import timing_block, strong_review
-    reg = INTEL.get("regime") or {}
-    rb = hedge(S, sig, st)
+    from desk_accountability import usable_intel, calendar_block
+    reviewed_at=time.time()
+    current=usable_intel(INTEL,EVIDENCE_STAMPS,reviewed_at)
+    reg=current.get("regime") or {}
+    rb = hedge(S, sig, st) or calendar_block(NEWS,reviewed_at)
     if not rb:
         rb = timing_block(sig, LAST.get("c1") or [], time.time(), S.shared_quote(), S.ZONE_PCT)
-    sc, parts = quant_score(sig, c, daily_above)
+    sc, parts = quant_score(sig, c, daily_above,current,NEWS if not calendar_block(NEWS,reviewed_at) else {})
     row = next((r for r in ((st.get("leaderboard") or {}).get("rows") or []) if r["strategy"] == strat), None)
-    votes = CO.collect(sig, {"intel": INTEL, "news": NEWS, "row": row, "vault_ok": vault_ok(strat), "copy_same": copy_same_side(st, sig["side"], sig["time"]),
+    votes = CO.collect(sig, {"intel": current, "news": NEWS if not calendar_block(NEWS,reviewed_at) else {}, "row": row, "vault_ok": vault_ok(strat), "copy_same": None,
                              "risk_block": rb, "score": sc, "parts": parts, "reg": reg})
     for v in votes:   # every agent says its piece on the floor
         if announce or v["veto"]:
@@ -1039,6 +1049,7 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
     d = CO.decide(sig, votes, reg, st.get("agent_accuracy") or {})
     review = strong_review(sig, votes, d, sc, st["min_score"])
     sig["strong_review"] = review
+    sig["evidence_sources"]={k:dict(EVIDENCE_STAMPS[k]) for k in current}
     INTEL["strong_review"] = review
     if not review["approved"]:
         d = {**d, "verdict":"SKIP","risk_pct":0,"headline":"NO TRADE · "+"; ".join(review["reasons"])}
@@ -1185,6 +1196,7 @@ async def run(S):
             last_price = c[-1]["close"]
             import council as CO
             INTEL["regime"] = {**CO.regime(c), "gvz": (INTEL.get("gold_vol") or {}).get("state")}
+            stamp_evidence("regime","spot")
             S.mark("regime", "ok", f"{INTEL['regime']['regime']} · {INTEL['regime']['why']}", feed=False)
             try: review_trades(S)
             except Exception as e: S.mark("archive", "failed", f"review error: {str(e)[:80]}")
@@ -1220,6 +1232,7 @@ async def run(S):
                 # Technical votes must use the same completed spot snapshot as the scanner.
                 import smc as SM
                 INTEL.update(structure=SM.structure(c),liquidity=SM.liquidity(c),smc=SM.smc(c))
+                for key in ("structure","liquidity","smc"): stamp_evidence(key,"spot")
             if fresh:
                 rs_ = (st.get("recent_setups") or []) + [{"side": x["side"], "time": x["time"], "strat": x["strat"]} for x in fresh]
                 set_setting(S, "recent_setups", rs_[-30:])
