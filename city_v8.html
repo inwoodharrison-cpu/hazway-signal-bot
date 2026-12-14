@@ -619,9 +619,9 @@ function drawMarketChart(c,data,signals,market,replay){
  if(!data?.scanner&&!futures&&!replay&&!freshSDP&&!brokerDisplay){const zones=(live?.intel?.smc?.zones||[]).filter(z=>Number.isFinite(z.top)&&Number.isFinite(z.bot)&&z.top>=lo&&z.bot<=hi).slice(0,4);x.save();x.beginPath();x.rect(left,top,right-left,bottom-top);x.clip();for(const z of zones){const a=y(Math.min(hi,z.top)),b=y(Math.max(lo,z.bot)),col=z.dir==='BULL'?'#58a5df':'#ef8297';x.globalAlpha=.13;x.fillStyle=col;x.fillRect(left,a,right-left,Math.max(2,b-a));x.globalAlpha=.8;x.strokeStyle=col;x.strokeRect(left,a,right-left,Math.max(2,b-a));x.font='600 18px system-ui';x.fillStyle=col;x.fillText(String(z.type||'ZONE')+' '+z.bot+'–'+z.top,right-310,Math.max(top+19,a+18),300)}x.restore()}
  if(freshSDP){
   x.save();x.beginPath();x.rect(left,top,right-left,bottom-top);x.clip();
-  for(const z of [...freshSDP.zones,...freshSDP.fvgs,...(freshSDP.ifvgs||[])]){
+  for(const z of [...freshSDP.zones,...freshSDP.fvgs,...(freshSDP.ifvgs||[]),...(freshSDP.impulse_zones||[])]){
    if(z.top<lo||z.bottom>hi)continue;
-   const a=y(Math.min(hi,z.top)),b=y(Math.max(lo,z.bottom)),col=z.kind==='DEMAND'?'#f2a34a':z.kind==='SUPPLY'?'#ff6177':z.kind.includes('IFVG')?'#b799f9':'#5398ff';
+   const a=y(Math.min(hi,z.top)),b=y(Math.max(lo,z.bottom)),col=z.kind==='DEMAND'?'#f2a34a':z.kind==='SUPPLY'?'#ff6177':z.kind.includes('IFVG')?'#b799f9':z.kind==='BULL IZ'?'#089981':z.kind==='BEAR IZ'?'#f23646':'#5398ff';
    const start=Math.max(left,right-(z.bars_ago+1)*step);x.globalAlpha=.15;x.fillStyle=col;x.fillRect(start,a,right-start,Math.max(2,b-a));x.globalAlpha=.85;x.strokeStyle=col;x.strokeRect(start,a,right-start,Math.max(2,b-a));x.font='600 18px system-ui';x.fillText(z.kind,start+6,Math.max(top+19,a+18));
   }x.restore();
  }
