@@ -397,9 +397,10 @@ async def tracker_loop():
         if not TD_KEY:
             continue
         try:
-            d = await chart()
-            if d.get("ok"):
-                await check_trades(d["candles"])
+            # Never feed display candles (including forming bars or futures) to the trade tracker.
+            spot = _spot_snapshot()
+            if spot:
+                await check_trades([x for x in spot["c"] if x["time"]+300 <= _time.time()])
         except Exception as e:
             mark("archive", "failed", f"tracker: {e}")
 
@@ -632,9 +633,9 @@ def state():
                       "avg_score": round(sum(s["score"] for s in scored) / len(scored), 1) if scored else None}}
 
 CHART_CACHE = {}
-BASE_CACHE = {"at": 0, "c": None}
+BASE_CACHE = {"at": 0, "c": None, "source": None, "quote_at": None}
 ONE_MIN = {"at": 0, "c": None}
-FOUR_H = {"at": 0, "c": None}
+FOUR_H = {"at": 0, "c": None, "source": None}
 
 async def fetch_candles(interval="5min", size=500):
     async with httpx.AsyncClient(timeout=20) as c:
@@ -671,54 +672,107 @@ def _bars(c, tf):
             cur = {"time": b, "open": x["open"], "high": x["high"], "low": x["low"], "close": x["close"]}; out.append(cur)
     return out
 
+def _bars_from_minutes(c, tf):
+    out, cur = [], None
+    for x in c:
+        b = x["time"] - x["time"] % (tf * 60)
+        if cur and cur["time"] == b:
+            cur["high"] = max(cur["high"], x["high"]); cur["low"] = min(cur["low"], x["low"]); cur["close"] = x["close"]
+        else:
+            cur = {**x,"time":b}; out.append(cur)
+    return out
+
+def _spot_snapshot():
+    cache = agents.LAST
+    if not TD_KEY or cache.get("err") or not cache.get("c") or not cache.get("c1"):
+        return None
+    if _time.time() - cache.get("at",0) > 180:
+        return None
+    return cache
+
 async def _base_candles():
-    if BASE_CACHE["c"] and _time.time() - BASE_CACHE["at"] < (CHART_REFRESH if TD_KEY else 20):
-        return BASE_CACHE["c"]
-    if TD_KEY and agents.LAST["c"] and _time.time() - agents.LAST["at"] < 400:
-        c = agents.LAST["c"]                      # reuse the crew's real-time candles (saves API credits)
-    else:
-        c = None
-        if TD_KEY:
-            try: c = await fetch_candles()
-            except Exception as e: agents.LAST["err"] = str(e)[:160]
-        if c is None:                             # free Yahoo feed, including the candle still forming
-            c = agents.to_candles(await asyncio.to_thread(agents._yf, "1mo", "5m"))
-    BASE_CACHE.update(at=_time.time(), c=c)
-    return c
+    # Prefer the scanner snapshot immediately, rather than a second 5-minute cache.
+    spot = _spot_snapshot()
+    if spot:
+        return spot["c"], "Twelve Data spot", spot["at"], spot["c1"]
+    if BASE_CACHE["c"] and _time.time() - BASE_CACHE["at"] < 60:
+        return BASE_CACHE["c"], BASE_CACHE["source"], BASE_CACHE["at"], None
+    c = None
+    source = "Yahoo gold futures (delayed)"
+    if TD_KEY:
+        try:
+            c = await fetch_candles()
+            if c: source = "Twelve Data spot"
+        except Exception:
+            pass
+    if not c:
+        c = agents.to_candles(await asyncio.to_thread(agents._yf, "1mo", "5m"))
+    BASE_CACHE.update(at=_time.time(), c=c, source=source)
+    return c, source, BASE_CACHE["at"], None
+
+def _chart_price_meta(source, fetched_at, last_bar, interval):
+    # Bar time is not a tick timestamp; report both distinctly.
+    now_s = _time.time()
+    age = max(0, round(now_s-fetched_at))
+    lag = max(0, round(now_s-(last_bar+interval*60)))
+    market_open = agents.market_status()[0]
+    status = "MARKET CLOSED" if not market_open else "DELAYED FUTURES" if source.startswith("Yahoo") else "STALE" if age>180 or lag>180 else "POLLED SPOT"
+    return {"feed":source,"feed_status":status,"price_fetched_at":dt.datetime.fromtimestamp(fetched_at,dt.timezone.utc).isoformat(),
+            "price_bar_time":last_bar,"price_bar_interval":interval,"fetch_age_s":age,"bar_lag_s":lag,"streaming":False}
 
 @app.get("/api/chart")
 async def chart(tf: int = 5):
     tf = tf if tf in (1, 5, 15, 60, 240) else 5
     hit = CHART_CACHE.get(tf)
-    if hit and _time.time() - hit["at"] < 20:
+    if hit and _time.time() - hit["at"] < 10 and hit.get("scanner_at")==agents.LAST.get("at") and hit.get("scanner_error")==agents.LAST.get("err"):
         return hit["data"]
     try:
         import strategies as SG
-        base = await _base_candles()
+        base, source, fetched_at, minutes = await _base_candles()
+        display_base = base
+        if minutes:
+            # Forming display bar is separate from the strategy history.
+            display_base = _bars_from_minutes(minutes, 5)
+        price_bar, price_interval = (minutes[-1]["time"], 1) if minutes else (base[-1]["time"], 5)
         lb = _leaderboard() or {}
         calling = [n for n in (lb.get("by_session") or {}).get(lb.get("session"), []) if n in SG.LINEUP] or \
                   [n for n in (lb.get("calling") or []) if n in SG.LINEUP]
         if tf == 240:   # 4-hour view: its own longer history (one request, cached 5 min)
             if not FOUR_H["c"] or _time.time() - FOUR_H["at"] > 300:
                 c4 = None
+                source4 = "Yahoo gold futures (delayed)"
                 if TD_KEY:
-                    try: c4 = await fetch_candles("4h", 300)
+                    try:
+                        c4 = await fetch_candles("4h", 300)
+                        if c4: source4 = "Twelve Data spot"
                     except Exception: c4 = None
                 if c4 is None:
                     c4 = _bars(agents.to_candles(await asyncio.to_thread(agents._yf, "6mo", "1h")), 240)
-                FOUR_H.update(at=_time.time(), c=c4)
+                FOUR_H.update(at=_time.time(), c=c4, source=source4)
             bars = FOUR_H["c"]
+            if source==FOUR_H["source"] and minutes:
+                # Replace only the current 4H bar with newer same-source minutes.
+                recent = _bars_from_minutes(minutes, 240)
+                if recent and recent[-1]["time"] >= bars[-1]["time"]:
+                    bars = [x for x in bars if x["time"] < recent[-1]["time"]] + [recent[-1]]
+            else:
+                source, fetched_at, price_bar, price_interval = FOUR_H["source"], FOUR_H["at"], bars[-1]["time"], 240
         elif tf == 1:   # 1-minute view needs its own feed
-            bars = None
-            if TD_KEY:
-                try:
-                    bars = agents.LAST.get("c1") or None      # the crew's real-time 1-min candles
-                except Exception:
-                    bars = None
-            if bars is None:
-                bars = agents.to_candles(await asyncio.to_thread(agents._yf, "2d", "1m"))
+            bars = minutes
+            if not bars:
+                if not ONE_MIN["c"] or _time.time()-ONE_MIN["at"]>60:
+                    c1, src = None, "Yahoo gold futures (delayed)"
+                    if TD_KEY:
+                        try:
+                            c1=await fetch_candles("1min", 5000)
+                            if c1: src="Twelve Data spot"
+                        except Exception: pass
+                    if not c1: c1=agents.to_candles(await asyncio.to_thread(agents._yf,"2d","1m"))
+                    ONE_MIN.update(c=c1,at=_time.time(),source=src)
+                bars,source,fetched_at=ONE_MIN["c"],ONE_MIN["source"],ONE_MIN["at"]
+                price_bar,price_interval=bars[-1]["time"],1
         else:
-            bars = _bars(base, tf)
+            bars = _bars(display_base, tf)
         keep = {1: 900, 5: 1400, 15: 700, 60: 400, 240: 300}[tf]
         bars = bars[-keep:]; t0 = bars[0]["time"]
         floor_t = lambda t: t - t % (tf * 60)
@@ -766,13 +820,12 @@ async def chart(tf: int = 5):
         data = {"ok": True, "symbol": "XAUUSD", "tf": tf, "candles": bars, **res,
                 "strategy": ", ".join(calling) if calling else "nothing calling this session",
                 "called": called, "last_call": live, "updated": now(),
-                "feed": "Twelve Data (real time)" if TD_KEY and not agents.LAST.get("err") else
-                        ("Yahoo (Twelve Data key rejected)" if TD_KEY else "Yahoo (about 10 min behind)")}
-        CHART_CACHE[tf] = {"at": _time.time(), "data": data}
+                **_chart_price_meta(source, fetched_at, price_bar, price_interval)}
+        CHART_CACHE[tf] = {"at": _time.time(), "data": data, "scanner_at":agents.LAST.get("at"),"scanner_error":agents.LAST.get("err")}
         return data
     except Exception as e:
         if hit:
-            return hit["data"]
+            return {**hit["data"],"feed_status":"STALE · chart refresh failed","error":"chart refresh failed"}
         return {"ok": False, "error": f"chart data: {e}"}
 
 MKT_CACHE = {}
