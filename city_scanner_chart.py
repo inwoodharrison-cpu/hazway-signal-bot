@@ -33,7 +33,7 @@ def snapshot(cache,quote,forming,scan,now,private_ok=False,market_open=True):
 
 def install(S):
     @S.app.get("/api/desk/scanner-chart")
-    def chart(request:Request):
+    async def chart(request:Request):
         # No network/provider calls per viewer. Read the in-process scanner state.
         cache=dict(S.agents.LAST)
         provider=cache.get("provider")
