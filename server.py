@@ -115,6 +115,24 @@ AGENT_LOG = {}   # per agent: its last 15 distinct actions, including routine on
 
 CHAT = deque(maxlen=150)   # what the agents "say" in the desk's chat room: every feed event plus every council vote
 
+# Dedicated, bounded telemetry of actual evidence consumers, not synthetic animation.
+DESK_TRANSFERS = deque(maxlen=240)
+_DESK_TRANSFER_SEQ = 0
+
+def record_transfer(sender, recipient, note, kind="analysis_input"):
+    global _DESK_TRANSFER_SEQ
+    if sender not in AGENTS or recipient not in AGENTS or sender == recipient:
+        return
+    _DESK_TRANSFER_SEQ += 1
+    row = {"id": f"{_time.time_ns()}-{_DESK_TRANSFER_SEQ}", "t": now(), "agent": sender,
+           "recipient": recipient, "kind": kind, "status": "ok", "note": str(note)[:200]}
+    DESK_TRANSFERS.appendleft(row)
+    print(f"DESK_TRANSFER {sender} -> {recipient} [{kind}] {row['note']}", flush=True)
+
+@app.get("/api/desk/transfers")
+def desk_transfers():
+    return {"server_time": now(), "transfers": list(DESK_TRANSFERS), "retention": "last 240 transfers in this process"}
+
 def mark(agent, status, note, feed=True, chat=False, recipient=None):
     AGENTS[agent].update(status=status, note=note[:160], last=now())
     log = AGENT_LOG.setdefault(agent, deque(maxlen=15))
@@ -124,6 +142,8 @@ def mark(agent, status, note, feed=True, chat=False, recipient=None):
         log.appendleft({"t": now(), "status": status, "note": note[:220], "n": 1})
     # Recipient is explicit only when a real downstream consumer is known.
     route = {"recipient": recipient, "kind": "council_evidence"} if recipient in AGENTS and recipient != agent else {}
+    if route:
+        record_transfer(agent, recipient, note, "council_evidence")
     if feed:
         EVENTS.appendleft({"t": now(), "agent": agent, "status": status, "note": note[:160], **route})
     if feed or chat:
@@ -994,7 +1014,7 @@ def state():
         try: x["raw_council"] = {k: v for k, v in (json.loads(x.get("raw") or "{}").get("council") or {}).items() if k != "votes"} or None
         except Exception: x["raw_council"] = None
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "desk_roles":desk_roster(), "quote": shared_quote(), "sdp_v4": sdp_snapshots(), "tick_probe":dict(TICK_PROBE), "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "telegram": {**TG_HEALTH, "queued": len(OUTBOX)}, "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
+    return {"agents": AGENTS, "desk_roles":desk_roster(), "quote": shared_quote(), "sdp_v4": sdp_snapshots(), "tick_probe":dict(TICK_PROBE), "signals": sigs, "events": list(EVENTS), "transfers": list(DESK_TRANSFERS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "telegram": {**TG_HEALTH, "queued": len(OUTBOX)}, "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
         "waiting": [{"side": w["sig"]["side"], "entry": w["sig"]["entry"], "strat": w["strat"], "until": w["until"]} for w in agents.WAITING.values()], "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()}, "market": dict(zip(("open", "note"), agents.market_status())), "server_time": now(), "copy_board": _settings_get("copy_board"),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
