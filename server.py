@@ -157,6 +157,16 @@ def readiness_api():
     import training_center as TC
     return JSONResponse(TC.readiness(sys.modules[__name__]),headers={"Cache-Control":"no-store"})
 
+@app.get("/api/desk/intelligence")
+def intelligence_api():
+    import trading_intelligence as TI
+    return JSONResponse(TI.status(sys.modules[__name__]),headers={"Cache-Control":"no-store"})
+
+@app.get("/api/desk/intelligence/study")
+def intelligence_study_api():
+    import trading_intelligence as TI
+    return JSONResponse(TI.study(sys.modules[__name__]),headers={"Cache-Control":"no-store"})
+
 @app.get("/api/desk/tracking")
 def tracking_api():
     from signal_tracking import summary
@@ -880,6 +890,8 @@ async def _start():
     TASKS["doctor_loop"] = asyncio.create_task(doctor_loop())
     import training_center as TC
     app.state.training_task=asyncio.create_task(TC.loop(sys.modules[__name__]))
+    import trading_intelligence as TI
+    app.state.intelligence_task=asyncio.create_task(TI.loop(sys.modules[__name__]))
 
 def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")
