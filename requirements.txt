@@ -8,3 +8,4 @@ numpy>=1.26
 vectorbt
 openpyxl
 dukascopy-python
+pywebpush>=2.0,<3

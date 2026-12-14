@@ -475,7 +475,28 @@ async def timed_signal_send(sig, sid, channel, chat, message):
         except Exception as e:
             mark("archive","failed","delivery metrics: "+str(e)[:90],feed=False)
 
+async def push_signal(sig,ai,sid):
+    import hazway_push as P
+    from strong_policy import timing_block
+    from desk_accountability import calendar_block
+    def preflight():
+        stamp=_time.time()
+        block=calendar_block(agents.NEWS,stamp) or timing_block(sig,agents.LAST.get("c1") or [],stamp,shared_quote(),ZONE_PCT)
+        if agents.LAST.get("source")!="spot" or not agents.market_status()[0] or block:
+            raise RuntimeError("entry no longer valid")
+    lo,hi=entry_zone(sig)
+    title=("PAPER · " if SIGNAL_MODE!="live" else "")+f"XAUUSD {sig['side']} #{sid}"
+    body=f"Entry {fmt(lo)}–{fmt(hi)} | SL {fmt(sig['sl'])} | TP1 {fmt(sig['tp1'])} | TP2 {fmt(sig['tp2'])} | {ai.get('score')}/10"
+    return await P.publish(db,f"signal:{sid}:entry",title,body,preflight=preflight,ttl=30)
+
 async def notify(sig: dict, ai: dict, sid: int):
+    # Independent attempts: a Telegram outage must not block phone push.
+    results=await asyncio.gather(_telegram_notify(sig,ai,sid),push_signal(sig,ai,sid),return_exceptions=True)
+    for channel,result in zip(("Telegram","Web Push"),results):
+        if isinstance(result,Exception):
+            print("HAZWAY_NOTIFICATION_ERROR",json.dumps({"channel":channel,"signal":sid,"error":type(result).__name__}),flush=True)
+
+async def _telegram_notify(sig: dict, ai: dict, sid: int):
     if not TG_TOKEN:
         mark("notifier", "idle", f"would post {sig['side']} @ {sig['entry']} (add TELEGRAM_BOT_TOKEN to go live)")
         return
@@ -484,10 +505,19 @@ async def notify(sig: dict, ai: dict, sid: int):
     if SIGNAL_MODE != "live":
         # Paper mode: the call is logged and tracked in the paper ledger and sent to you
         # privately; nothing goes to the group until HAZWAY_SIGNAL_MODE=live is set.
-        mark("notifier","ok",f"PAPER call #{sid} {sig['side']} @ {sig['entry']} logged · group posting off until live approval")
+        paper_group=os.getenv("HAZWAY_PAPER_GROUP_ALERTS","0")=="1"
+        mark("notifier","ok",f"PAPER call #{sid} logged · group alerts "+("enabled" if paper_group else "disabled"))
+        if paper_group and TG_GROUP:
+            try:
+                mid=await timed_signal_send(sig,sid,"group",TG_GROUP,"🧪 <b>PAPER SIGNAL — NOT A LIVE TRADE</b>\n"+group_msg(sig,ai,sid))
+                with db() as con:
+                    con.execute("UPDATE signals SET tg_msg_id=? WHERE id=?",(mid,sid))
+                mark("notifier","ok",f"paper group alert #{sid} accepted")
+            except Exception as e:
+                mark("notifier","failed",f"paper group alert failed: {type(e).__name__}")
         if TG_CHAT and str(TG_CHAT)!=str(TG_GROUP):
             try:
-                pid=await timed_signal_send(sig,sid,"private",TG_CHAT,"🧪 <b>PAPER</b> (not posted to the group)\n"+group_msg(sig,ai,sid))
+                pid=await timed_signal_send(sig,sid,"private",TG_CHAT,"🧪 <b>PAPER SIGNAL</b>\n"+group_msg(sig,ai,sid))
                 with db() as con:
                     con.execute("UPDATE signals SET tg_private_id=? WHERE id=?",(pid,sid))
             except Exception as e:
@@ -623,7 +653,14 @@ async def check_trades(candles):
         elif new=="TP2": note=f"TP2 LEVEL HIT · +{abs(row['tp2']-row['entry'])/PIP:.0f} pips from planned entry."
         else: note=f"TP1 LEVEL HIT · +{abs(row['tp1']-row['entry'])/PIP:.0f} pips. Model stop to entry: {fmt(row['entry'])}."
         mark("archive","ok",f"Paper call #{row['id']} {row['side']} → {new} · closed spot minute")
-        if TG_TOKEN and TG_CHAT and not row.get("tg_msg_id") and str(TG_CHAT)!=str(TG_GROUP):
+        import hazway_push as P
+        async def push_update():
+            try:
+                await P.publish(db,f"signal:{row['id']}:{new}",f"PAPER #{row['id']} · {row['side']} XAUUSD · {new}",note,ttl=300)
+            except Exception as e:
+                print("HAZWAY_NOTIFICATION_ERROR",json.dumps({"channel":"Web Push","signal":row["id"],"error":type(e).__name__}),flush=True)
+        push_task=asyncio.create_task(push_update())
+        if TG_TOKEN and TG_CHAT and str(TG_CHAT)!=str(TG_GROUP) and row.get("tg_private_id"):
             try:
                 await tg_send(TG_CHAT,f"🧪 <b>PAPER #{row['id']} · {row['side']} XAUUSD</b>\n{note}",reply_to=row.get("tg_private_id"),urgent=True)
                 mark("notifier","ok",f"paper update: #{row['id']} {new}")
@@ -631,10 +668,11 @@ async def check_trades(candles):
                 mark("notifier","failed",f"paper update failed: {type(e).__name__}")
         if TG_TOKEN and TG_GROUP and row.get("tg_msg_id"):
             try:
-                await tg_send(TG_GROUP,f"<b>#{row['id']} · {row['side']} XAUUSD</b>\n{note}\nConfirmed spot-minute paper model; not broker execution.",reply_to=row["tg_msg_id"],urgent=True)
+                await tg_send(TG_GROUP,f"🧪 <b>PAPER UPDATE #{row['id']} · {row['side']} XAUUSD · {new}</b>\n{note}\nConfirmed spot-minute paper model; not broker execution.",reply_to=row["tg_msg_id"],urgent=True)
                 mark("notifier","ok",f"group update: #{row['id']} {new}")
             except Exception as e:
                 mark("notifier","failed",f"group update failed: {type(e).__name__}")
+        await push_task
 
 async def tracker_loop():
     while True:
@@ -1130,6 +1168,8 @@ async def deploy_verification():
 
 @app.on_event("startup")
 async def _start():
+    import hazway_push as P
+    P.init(db)
     reset_paper_ledger_once()
     asyncio.create_task(clear_retired_telegram_calls())
     asyncio.create_task(clear_hazway_group_history_once())
@@ -1155,6 +1195,7 @@ async def _start():
     app.state.intelligence_task=asyncio.create_task(TI.loop(sys.modules[__name__]))
     app.state.telegram_delivery_test_task=asyncio.create_task(telegram_delivery_test())
     app.state.verification_task=asyncio.create_task(deploy_verification())
+    app.state.notification_test_task=asyncio.create_task(group_notification_test())
 
 def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")
@@ -1350,10 +1391,27 @@ async def broker_access_login(request: Request):
     if not hmac.compare_digest(expected.encode(),supplied.encode()):
         await asyncio.sleep(1)
         raise HTTPException(403,"Incorrect chart password")
-    response=RedirectResponse("/city",status_code=303,headers={"Cache-Control":"no-store"})
+    response=RedirectResponse("/notifications/" if parse_qs(body.decode("utf-8","replace")).get("next",[""])[0]=="notifications" or request.query_params.get("next")=="notifications" else "/city",status_code=303,headers={"Cache-Control":"no-store"})
     response.set_cookie("hazway_broker_session",issue_session(expected,_time.time()),
         max_age=43200,secure=True,httponly=True,samesite="strict")
     return response
+
+async def group_notification_test():
+    request_id=os.getenv("HAZWAY_GROUP_NOTIFICATION_TEST","").strip()
+    if not request_id or not TG_TOKEN or not TG_GROUP: return
+    key="group_notification_test:"+request_id[:100]
+    with db() as con:
+        claimed=con.execute("INSERT OR IGNORE INTO settings(k,v) VALUES(?,?)",(key,"claimed")).rowcount
+    if not claimed: return
+    try:
+        mid=await tg_send(TG_GROUP,"🔔 <b>HAZWAY NOTIFICATION TEST</b>\nTest only — no trade. Approved paper signals and position updates will be posted here when valid setups occur.",urgent=True)
+        result={"state":"telegram accepted","message_id":mid,"at":now()}
+        mark("notifier","ok","Group notification test accepted by Telegram")
+    except Exception as exc:
+        result={"state":"failed or uncertain","error_type":type(exc).__name__,"at":now()}
+        mark("notifier","failed","Group notification test failed: "+type(exc).__name__)
+    with db() as con: con.execute("UPDATE settings SET v=? WHERE k=?",(json.dumps(result),key))
+    print("HAZWAY_GROUP_NOTIFICATION_TEST",json.dumps(result),flush=True)
 
 async def broker_health_loop():
     while True:
@@ -2384,3 +2442,7 @@ async def desk_verification():
         r=con.execute("SELECT v FROM settings WHERE k=?",("deploy_verification:"+BUILD,)).fetchone()
     return JSONResponse({"build":BUILD,"signal_mode":SIGNAL_MODE,"result":json.loads(r[0]) if r else None},
                         headers={"Cache-Control":"no-store"})
+
+
+import hazway_notifications
+hazway_notifications.install(sys.modules[__name__])
