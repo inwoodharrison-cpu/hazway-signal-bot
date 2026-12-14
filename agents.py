@@ -685,7 +685,9 @@ async def intel_loop(S):
                     S.mark(agent, "ok", f"{r['crowd']} · {r['why']} (report {r['report_date']})", feed=False)
             except Exception as e:
                 S.mark(agent, "failed", f"{key} scan error: {str(e)[:100]}")
-        if time.time() - last.get("pa", 0) >= 300:
+        current = LAST.get("c") or []
+        candle_key = (LAST.get("provider"), current[-1]["time"] if current else None)
+        if candle_key != last.get("pa_key") or time.time() - last.get("pa", 0) >= 300:
             try:
                 import smc as SM
                 c = LAST.get("c") or []
@@ -707,14 +709,16 @@ async def intel_loop(S):
                 lq = await asyncio.to_thread(SM.liquidity, c); INTEL["liquidity"] = lq
                 sm = await asyncio.to_thread(SM.smc, c); INTEL["smc"] = sm
                 last["pa"] = time.time()
+                last["pa_key"] = candle_key
                 for key in ("structure","liquidity","smc"):
                     stamp_evidence(key,source,bar_close=c[-1]["time"]+300)
                 S.mark("structure", "ok", f"{stc['bias']} ({stc['aligned']}/4 aligned) · {stc['why']}", feed=False)
                 S.mark("liquidity", "ok", lq["why"], feed=bool(lq["sweeps"]))
                 S.mark("smc", "ok", sm["why"], feed=bool(sm["inside"]))
             except Exception as e:
-                S.mark("structure", "failed", f"structure error: {str(e)[:100]}")
-        if time.time() - last["atlas"] >= every:
+                for key in ("structure", "liquidity", "smc"):
+                    S.mark(key, "failed", f"technical analysis error: {type(e).__name__}")
+        if candle_key != last.get("atlas_key") or time.time() - last["atlas"] >= every:
             try:
                 c = LAST.get("c") or []
                 source = "spot" if LAST.get("source")=="spot" and not LAST.get("err") and fresh_five_snapshot(c,time.time()) else "unverified chart"
@@ -735,7 +739,7 @@ async def intel_loop(S):
                         except Exception: pass
                 if source!="spot" or not dc or len(dc)<3:
                     raise RuntimeError("fresh spot intraday and daily levels unavailable")
-                r = await asyncio.to_thread(intel.atlas_scan, c, dc); INTEL["atlas"] = r; stamp_evidence("atlas",source,bar_close=c[-1]["time"]+300); last["atlas"] = time.time(); set_setting(S, "atlas", r)
+                r = await asyncio.to_thread(intel.atlas_scan, c, dc); INTEL["atlas"] = r; stamp_evidence("atlas",source,bar_close=c[-1]["time"]+300); last["atlas"] = time.time(); last["atlas_key"] = candle_key; set_setting(S, "atlas", r)
                 sup, res = r.get("support"), r.get("resistance")
                 S.mark("atlas", "ok", f"gold {r['price']} · 4h {r['trend_4h']} · daily {r['trend_daily']} · support "
                        f"{sup['name'] + ' ' + str(sup['price']) if sup else '—'} · resistance {res['name'] + ' ' + str(res['price']) if res else '—'}", feed=False)
