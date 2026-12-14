@@ -1,0 +1,30 @@
+name: Desk validation
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m py_compile agents.py spot_stream.py server.py
+      - run: python -m unittest test_spot_stream
+      - name: Check City module syntax
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          html = Path("city_v8.html").read_text()
+          modules = re.findall(r'<script\b[^>]*type=["\']module["\'][^>]*>(.*?)</script>', html, flags=re.S)
+          assert modules, "City module not found"
+          for i, module in enumerate(modules):
+              Path(f"/tmp/city-{i}.mjs").write_text(module)
+          PY
+          for f in /tmp/city-*.mjs; do node --check "$f"; done

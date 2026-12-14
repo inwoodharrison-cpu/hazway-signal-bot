@@ -12,6 +12,9 @@ class SpotStream:
         self.reconnects=0
         self.stale_reconnects=0
         self.rejected_prices=0
+        self.valid_prices=0
+        self.rejection_reasons={}
+        self.last_rejection=None
         self.last_valid_at=None
         self.last_event_at=None
         self.last_disconnect_reason=None
@@ -21,16 +24,24 @@ class SpotStream:
         self.shadow_seen=set()
         self.shadow_checks=deque(maxlen=240)
 
+    def reject(self, reason, now, age=None):
+        self.rejected_prices+=1
+        self.rejection_reasons[reason]=self.rejection_reasons.get(reason,0)+1
+        self.last_rejection={"reason":reason,"at":now,"provider_age_s":round(age,3) if age is not None and math.isfinite(age) else None}
+        return False
+
     def ingest(self, event, symbol, now=None):
         now=time.time() if now is None else now
         if event.get("event")!="price" or event.get("symbol")!=symbol: return False
         try:
             ts=float(event["timestamp"]); price=float(event["price"])
-        except (KeyError,TypeError,ValueError): return False
-        if not (math.isfinite(ts) and math.isfinite(price) and price>0 and now-15<=ts<=now+3):
-            self.rejected_prices+=1
-            return False
-        if self.quote and ts<self.quote["timestamp"]: return False
+        except (KeyError,TypeError,ValueError): return self.reject("malformed_price",now)
+        if not (math.isfinite(ts) and math.isfinite(price) and price>0):
+            return self.reject("invalid_price_or_timestamp",now)
+        if ts<now-15: return self.reject("provider_timestamp_stale",now,now-ts)
+        if ts>now+3: return self.reject("provider_timestamp_future",now,now-ts)
+        if self.quote and ts<self.quote["timestamp"]: return self.reject("out_of_order",now,now-ts)
+        self.valid_prices+=1
         self.seq+=1
         self.last_valid_at=now
         self._shadow_tick(ts, price, now)
@@ -88,6 +99,8 @@ class SpotStream:
                 "latest":rows[-1] if rows else None,
                 "stream_status":self.snapshot()["status"],"reconnects":self.reconnects,
                 "stale_reconnects":self.stale_reconnects,"rejected_prices":self.rejected_prices,
+                "valid_prices":self.valid_prices,"rejection_reasons":dict(self.rejection_reasons),
+                "last_rejection":self.last_rejection,
                 "last_valid_at":self.last_valid_at,"last_event_at":self.last_event_at,
                 "last_disconnect_reason":self.last_disconnect_reason}
 

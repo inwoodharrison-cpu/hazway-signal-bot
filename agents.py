@@ -333,6 +333,7 @@ async def alpha_loop(S):
                 try:
                     import sweep
                     S.mark("optimizer", "running", "vectorbt: sweeping thousands of parameter combos…")
+                    S.record_transfer("researcher", "optimizer", f"Spot research dataset supplied to parameter sweep: {len(c)} bars", "research_input")
                     best, tried, sec = await asyncio.to_thread(sweep.run, c)
                     lab_write(S, "sweep_cloud.json", {"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "tried": tried, "sec": sec,
                                                       "kept": len(best), "points": sweep.LAST})
@@ -344,6 +345,7 @@ async def alpha_loop(S):
                     set_setting(S,"tuned",list(merged.values()))
                     new_names = SG.register_tuned(tuned)
                     names = list(dict.fromkeys(new_names + [n for n in SG.LINEUP if "⚡" not in n]))
+                    S.record_transfer("optimizer", "researcher", f"{tried:,} parameter combinations tested; {len(new_names)} variants registered for research only", "research_result")
                     i = 0
                     S.mark("optimizer", "ok", f"tested {tried:,} combos in {sec}s · handed {len(new_names)} to the Backtester: " + ", ".join(new_names[:3]))
                 except Exception as e:
@@ -913,12 +915,24 @@ async def health_loop(S):
                 return (now - dt.datetime.fromisoformat(t)).total_seconds() / 60 if t else None
             if open_:
                 a = age("listener")
+                if a is not None:
+                    S.record_transfer("listener", "health", f"Scanner heartbeat inspected: {a:.1f} min old; quote {S.shared_quote().get('status', 'unknown')}", "health_probe")
+                if S.TD_KEY:
+                    stream = S.STREAM.shadow_report()
+                    valid = stream.get("last_valid_at")
+                    if stream.get("stream_status") != "STREAMING" and (valid is None or time.time()-valid > 90):
+                        sent["stream_stale_checks"] = sent.get("stream_stale_checks", 0) + 1
+                    else:
+                        sent["stream_stale_checks"] = 0
+                    if sent["stream_stale_checks"] >= 2:
+                        problems.append(("stream", f"Spot WebSocket stale across consecutive health checks; quote source {S.shared_quote().get('status', 'unknown')}; reconnects {stream.get('reconnects', 0)}"))
                 if a is not None and a > 10: problems.append(("scanner", f"the Scanner hasn't checked gold for {a:.0f} min"))
                 if S.TD_KEY and LAST.get("at") and time.time() - LAST["at"] > 20 * 60: problems.append(("prices", "no fresh prices for 20+ min"))
                 if LAST.get("err"): problems.append(("td", f"Twelve Data problem: {LAST['err'][:80]} (using backup prices)"))
             for k, a in S.AGENTS.items():
                 if a.get("status") == "failed" and "error" in (a.get("note") or ""): problems.append((k, f"{k}: {a['note'][:100]}"))
             if not S.TG_TOKEN: problems.append(("tg", "Telegram isn't connected, so calls can't be posted"))
+            if not open_: sent["stream_stale_checks"] = 0
             for k, txt in problems: await alert(k, txt)
             if not problems: S.mark("health", "ok", "all systems normal" + ("" if S.TG_CHAT else " · add TELEGRAM_CHAT_ID to get alerts on your phone"), feed=False)
             # nightly backup at 03:00 UK, keep the last 7
@@ -1288,6 +1302,7 @@ async def run(S):
             # LEDGER: follow open calls, then calibrate
             dropped = ledger_drop(S)
             S.mark("archive", "ok", ledger_calibrate(S, st) + (f" · benched: {len(dropped)}" if dropped else ""), feed=False)
+            S.record_transfer("archive", "listener", f"Live scanner received ledger exclusion list: {len(dropped)} benched strategies", "ledger_filter")
             # SNIPER trades only ALPHA's current winner
             import strategies as SG
             last_price = c[-1]["close"]
@@ -1403,6 +1418,7 @@ async def run(S):
             try:
                 from training_center import record_scan
                 await asyncio.to_thread(record_scan,S,scan_now,audit)
+                S.record_transfer("listener", "archive", f"Scan audit recorded: {len(audit['detected'])} detected, {len(audit['rejected'])} timing rejects, {len(active)} armed strategies; not a trade call", "scan_audit")
                 from desk_accountability import calendar_block
                 q=S.shared_quote()
                 roster=S.desk_roster()
