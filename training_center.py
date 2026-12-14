@@ -124,7 +124,10 @@ def stored(S):
         head=forward.get("head_challenge")
         from opportunity_review import report as opportunity_report
         opportunity=opportunity_report(con)
-    return {"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day()),"intelligence_study":study(S),"head_challenge":head,"opportunity_review":opportunity,"decision_audit":forward.get("decision_audit"),"entry_comparison":forward.get("entry_comparison")}
+    from asia_paper import research_report
+    start,end=bounds(current_day())
+    paper_research=research_report(S,start,end)
+    return {"session_paper_research":paper_research,"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day()),"intelligence_study":study(S),"head_challenge":head,"opportunity_review":opportunity,"decision_audit":forward.get("decision_audit"),"entry_comparison":forward.get("entry_comparison")}
 
 # Actual paper-workflow milestones. Never mark a live agent as training independently.
 CITY_PHASE={"day":None,"phase":"idle","at":None}
@@ -226,6 +229,8 @@ async def run_day(S,day):
                 "debrief":["Compare early rejection vs displacement only on independent samples.","Investigate rejected candidates with actual fill evidence.","Do not promote strategy changes based on a single session."]}
     except Exception as e:
         record={"day":day,"created_at":time.time(),"version":VERSION,"state":"blocked","error":str(e)[:180],"cohort":cohort(S,day)}
+    from asia_paper import research_report
+    record["session_paper_research"]=await asyncio.to_thread(research_report,S,start,end)
     set_phase(day,"saving debrief")
     try:
         with S.db() as con:
@@ -237,12 +242,26 @@ async def run_day(S,day):
 
 async def loop(S):
     await asyncio.sleep(30)
+    last_review=None
     while True:
         try:
             now=dt.datetime.now(NY)
             day=now.date()+dt.timedelta(days=1) if now.hour>=17 else now.date()
             while day.weekday()>=5: day+=dt.timedelta(days=1)
             await asyncio.to_thread(freeze_briefing,S,day.isoformat())
+            # Consume actual stored scan coverage and outcomes in the existing training worker.
+            bucket=int(time.time()//300)
+            if bucket!=last_review:
+                from asia_paper import research_report
+                start,end=bounds(day.isoformat())
+                paper=await asyncio.to_thread(research_report,S,start,end)
+                if paper["coverage"]:
+                    scans=sum(x["scans"] for x in paper["coverage"].values())
+                    resolved=sum(x["resolved"] for x in paper["strategies"])
+                    note=f"Paper research reviewed: {scans} recorded scans, {resolved} resolved candidates; no promotion"
+                    S.record_transfer("researcher","archive",note,"session_paper_review")
+                    print("HAZWAY_SESSION_TRAINING",json.dumps(paper,default=str),flush=True)
+                    last_review=bucket
             uk=dt.datetime.now(UK)
             completed_day=latest_day()
             close_time=dt.datetime.fromtimestamp(bounds(completed_day)[1],UK)
