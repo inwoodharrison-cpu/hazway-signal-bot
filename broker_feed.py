@@ -20,6 +20,11 @@ class BrokerFeed:
         self.history = {}
         self.history_at = {}
         self.history_state = "not loaded"
+        self.auth_status = None
+        self.stream_http_status = None
+        self.history_http_status = None
+        self.account_match = None
+        self.gold_entitled = None
 
     def ingest(self, event, now=None):
         now = time.time() if now is None else now
@@ -84,28 +89,32 @@ class BrokerFeed:
                 continue
         if not rows:
             return False
-        self.history[tf]=[rows[t] for t in sorted(rows)]
+        # Preserve the same-provider closed history across incremental refreshes.
+        merged={x["time"]:x for x in self.history.get(tf,[])}
+        merged.update(rows)
+        self.history[tf]=[merged[t] for t in sorted(merged)][-5000:]
         self.history_at[tf]=now
         return True
 
     async def history_loop(self,token,market_open):
         import httpx
         endpoint="https://api-fxpractice.oanda.com/v3/instruments/XAU_USD/candles"
-        intervals={1:"M1",5:"M5",15:"M15",60:"H1",240:"H4"}
+        intervals={1:"M1",5:"M5",15:"M15",60:"H1",240:"H4",1440:"D"}
         async with httpx.AsyncClient(timeout=15,headers={"Authorization":"Bearer "+token}) as client:
             while True:
                 for tf,granularity in intervals.items():
-                    if time.time()-self.history_at.get(tf,0)<(30 if tf<=5 else 90):
+                    if time.time()-self.history_at.get(tf,0)<(20 if tf==1 else 30 if tf==5 else 300 if tf==1440 else 90):
                         continue
                     try:
-                        r=await client.get(endpoint,params={"price":"M","granularity":granularity,"count":300,"alignmentTimezone":"UTC","dailyAlignment":0})
+                        r=await client.get(endpoint,params={"price":"M","granularity":granularity,"count":(5000 if tf==1 and not self.history.get(tf) else 400 if tf==1440 else 300),"alignmentTimezone":"UTC","dailyAlignment":0})
+                        self.history_http_status=r.status_code
                         r.raise_for_status()
                         self.history_state="loaded" if self.ingest_history(tf,r.json()) else "no valid candles"
                     except asyncio.CancelledError:
                         raise
                     except Exception:
                         self.history_state="history request failed"
-                await asyncio.sleep(15 if market_open() else 60)
+                await asyncio.sleep(5 if market_open() else 60)
 
     def snapshot(self, now=None):
         now=time.time() if now is None else now
@@ -121,6 +130,9 @@ class BrokerFeed:
                 "p95_latency_s":round(delays[int(.95*(len(delays)-1))],3) if delays else None,
                 "bars":{k:dict(v) for k,v in self.bars.items()} if fresh else {},
                 "history_state":self.history_state,"history_timeframes":sorted(self.history),
+                "auth_http_status":self.auth_status,"stream_http_status":self.stream_http_status,
+                "history_http_status":self.history_http_status,"account_match":self.account_match,
+                "gold_entitled":self.gold_entitled,
                 "comparison_samples":len(diffs),"p95_price_difference":round(diffs[int(.95*(len(diffs)-1))],5) if diffs else None}
 
     def compare(self, reference, now=None):
@@ -134,9 +146,31 @@ class BrokerFeed:
         except (KeyError,ValueError,TypeError):
             pass
 
+    async def account_check(self, token, account):
+        """Read-only entitlement check; never disclose IDs, credentials or response bodies."""
+        import httpx
+        root="https://api-fxpractice.oanda.com/v3"
+        try:
+            async with httpx.AsyncClient(timeout=15,headers={"Authorization":"Bearer "+token}) as client:
+                r=await client.get(root+"/accounts")
+                self.auth_status=r.status_code
+                if r.status_code!=200:
+                    return
+                self.account_match=any(str(a.get("id"))==account for a in r.json().get("accounts",[]))
+                if not self.account_match:
+                    return
+                r=await client.get(root+"/accounts/"+account+"/instruments",params={"instruments":"XAU_USD"})
+                self.gold_entitled=(any(x.get("name")=="XAU_USD" for x in r.json().get("instruments",[]))
+                                    if r.status_code==200 else None)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+
     async def run(self, token, account, market_open, reference):
         import httpx
         delay=2
+        await self.account_check(token,account)
         # Fixed practice host, GET only; no order API is used.
         url="https://stream-fxpractice.oanda.com/v3/accounts/"+account+"/pricing/stream"
         while True:
@@ -151,6 +185,7 @@ class BrokerFeed:
                 async with httpx.AsyncClient(timeout=httpx.Timeout(15,connect=10)) as client:
                     async with client.stream("GET",url,params={"instruments":"XAU_USD"},
                                              headers={"Authorization":"Bearer "+token}) as response:
+                        self.stream_http_status=response.status_code
                         if response.status_code in (401,403,404):
                             self.state="credentials or instrument unavailable"
                             return
