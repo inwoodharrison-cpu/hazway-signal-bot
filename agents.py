@@ -1088,6 +1088,11 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
         S.record_transfer("risk","head","Advisory quality challenge: "+sig["head_challenge"]["verdict"]+" · "+", ".join(sig["head_challenge"]["failed"]),"quality_challenge")
     except Exception as e:
         sig["head_challenge"]={"state":"unavailable","reason":type(e).__name__}
+    try:
+        from decision_audit import compare
+        sig["decision_audit"]=compare(sig,votes,reg,st.get("agent_accuracy") or {},CO.TH,sc,st["min_score"],plan,d["verdict"])
+    except Exception as e:
+        sig["decision_audit"]={"state":"unavailable","reason":type(e).__name__}
     COUNCILS.appendleft({"t": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "side": sig["side"], "entry": sig["entry"],
                          "strat": strat, "tf": str(sig.get("tf") or ""), "regime": reg.get("regime"),
                          "votes": [{k: v.get(k) for k in ("agent", "dir", "conf", "reason", "veto")} for v in votes],
@@ -1132,7 +1137,7 @@ def review_trades(S):
         for k, (w, wr, l, lr) in raw.items():
             if w >= 3 and l >= 3:
                 n = w + l; acc[k] = {"n": n, "right": round((wr / w + lr / l) / 2 * n)}
-        set_setting(S, "agent_votes_raw", raw); set_setting(S, "agent_accuracy", acc)
+        set_setting(S, "agent_votes_raw", raw); set_setting(S, "research_agent_accuracy", acc)
         S.mark("archive", "ok", f"reviewed {len(new)} closed call(s): every agent's vote graded")
     set_setting(S, "reviewed", sorted(done)[-2000:])
 
