@@ -1429,7 +1429,8 @@ async def run(S):
             except Exception as e: S.mark("archive", "failed", f"review error: {str(e)[:80]}")
             bys = st.get("by_session") or {}
             now_ses = SG.session_of(time.time())
-            active = [n for n in (bys.get(now_ses) or []) if n in SG.LINEUP and n not in dropped and (st.get("entry_mode") or {}).get(n,"market")=="market"]
+            from paper_lineup import effective_armed
+            active = effective_armed({**st,"dropped":dropped},SG.LINEUP).get(now_ses,[])
             from strong_policy import confirmed_at, MAX_SIGNAL_AGE, timing_block
             WAITING.clear()  # no deferred or stale approval queue
             scan_now = time.time()
