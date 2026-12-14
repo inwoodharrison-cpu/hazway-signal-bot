@@ -62,3 +62,8 @@ class PaperLineupTest(unittest.TestCase):
         self.assertEqual(len(hits15),1)
         self.assertEqual(hits15[0]["time"],third["time"])
         self.assertEqual(signals("London breakout 5m (08:00 range)",rows+[br,ret,third]),[])
+
+    def test_effective_armed_matches_scanner_exclusions(self):
+        from paper_lineup import effective_armed
+        settings={"by_session":{"ASIA":["ok","ok","fib","benched","unknown"],"LONDON":["other"]},"entry_mode":{"fib":"fib5"},"dropped":{"benched":"blocked"}}
+        self.assertEqual(effective_armed(settings,{"ok":None,"fib":None,"benched":None,"other":None}),{"ASIA":["ok"],"LONDON":["other"]})
