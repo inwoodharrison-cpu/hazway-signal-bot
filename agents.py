@@ -1301,14 +1301,21 @@ async def run(S):
             SCAN_TIMING["last"]={"at":time.time(),"fetch_ms":fetch_ms,"strategy_ms":strategy_ms,
                 "newest_confirmed_minute_age_s":round(time.time()-(LAST["c1"][-1]["time"]+60),2),
                 "fresh_candidates":len(fresh),"candidate_ages_s":[round(time.time()-confirmed_at(x),2) for x in fresh]}
+            # Collect actual candidate timings; persist only after live decisions.
+            audit={"session":now_ses,"armed":active,"scan":dict(SCAN_TIMING["last"]),
+                   "detected":[{k:x.get(k) for k in ("strat","tf","time","side","entry","sl","tp1","tp2")} for x in fresh],
+                   "rejected":[],"conflict":False}
             # Do not choose a side just because it appeared first.
             viable=[]
             for x in fresh:
                 seen.add((x["strat"],x["time"]))
                 reason=timing_block(x,LAST.get("c1") or [],time.time(),S.shared_quote(),S.ZONE_PCT)
                 if not reason: viable.append(x)
-                else: S.mark("listener","ok","NO TRADE · "+reason,feed=False)
+                else:
+                    audit["rejected"].append({"strategy":x["strat"],"time":x["time"],"tf":x["tf"],"side":x["side"],"entry":x["entry"],"reason":reason})
+                    S.mark("listener","ok","NO TRADE · "+reason,feed=False)
             if len({x["side"] for x in viable})>1:
+                audit["conflict"]=True
                 S.mark("head","ok","NO TRADE · conflicting fresh BUY and SELL setups")
                 viable=[]
             fresh=viable
@@ -1362,6 +1369,11 @@ async def run(S):
                 S.mark("head","ok","NO TRADE · unresolved opposing approved setups")
             # Publication has priority over trade-update messages.
             await S.check_trades(c)
+            try:
+                from training_center import record_scan
+                await asyncio.to_thread(record_scan,S,scan_now,audit)
+            except Exception as e:
+                print("TRAINING_AUDIT_ERROR",str(e)[:100],flush=True)
             # Research never blocks an otherwise valid live alert.
             try:
                 from desk_forward import advance
