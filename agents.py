@@ -1209,6 +1209,10 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
                          "strat": strat, "tf": str(sig.get("tf") or ""), "regime": reg.get("regime"),
                          "votes": [{k: v.get(k) for k in ("agent", "dir", "conf", "reason", "veto")} for v in votes],
                          "verdict": d["verdict"], "support": d["support"], "risk_pct": d["risk_pct"], "headline": d["headline"], "sdp_v4_review": sig["sdp_v4_review"], "strong_review": review, "execution_review": plan, "head_challenge":sig["head_challenge"]})
+    S.record_city_event("council_finished",sig,review_id=sig.get("city_review_id"),
+                        verdict=d["verdict"],score=sc,support=d["support"],
+                        reasons=list(review.get("reasons") or []),votes=[{k:v.get(k) for k in ("agent","dir","conf","reason","veto")} for v in votes],
+                        state="council assessment only; final publication gate separate")
     S.mark("head", "ok" if d["verdict"] == "TAKE" else "running" if d["verdict"] == "WAIT" else "failed",
            f"{sig['side']} @ {sig['entry']} · {d['headline']}")
     if d["verdict"] != "TAKE":
@@ -1507,7 +1511,12 @@ async def run(S):
                        "tp1":s["tp1"],"tp2":s["tp2"],"risk_pips":s["risk_pips"],"setup":f"SNIPER · {s['strat']}","time":s["time"]}
                 S.mark("listener","running",f"strong-call review: {sig['side']} @ {sig['entry']}")
                 S.record_transfer("listener", "head", f"Confirmed {sig['tf']}m {sig['side']} candidate submitted for review", "candidate")
-                case=await council_round(S,sig,s["strat"],c,daily_above,st,assess_only=True)
+                sig["city_review_id"]=S.record_city_event("council_started",sig)
+                try:
+                    case=await council_round(S,sig,s["strat"],c,daily_above,st,assess_only=True)
+                except Exception as exc:
+                    S.record_city_event("council_error",sig,review_id=sig.get("city_review_id"),state="review interrupted",reason=type(exc).__name__)
+                    raise
                 if case is not None: approved.append(case)
             selected=choose_desk_case(approved)
             if selected:
