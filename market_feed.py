@@ -15,7 +15,8 @@ import os
 import time
 from collections import deque
 
-from agent_market_data import validated_snapshot
+from agent_market_data import validated_snapshot, scheduled_closed
+from strong_policy import closed_minutes, complete_fives
 
 LABELS = {"oanda": "OANDA XAU_USD", "dukascopy": "Dukascopy spot XAU/USD",
           "twelve_data": "Twelve Data spot"}
@@ -66,6 +67,17 @@ class FeedManager:
                  "seq": q.get("seq", 0), "status": "STREAMING", "streaming": True}
         got = validated_snapshot(label, quote, _closed(hist.get(1)), _closed(hist.get(1440)), now)
         if not got:
+            rows=closed_minutes(_closed(hist.get(1)),now)
+            recent=[b["time"] for b in rows[-60:]]
+            missing=[t for t in range(recent[0],recent[-1]+60,60)
+                     if t not in set(recent) and not scheduled_closed(t)] if recent and recent[-1]-recent[0]<=4*86400 else []
+            detail={"provider":name,"closed_counts":{str(tf):len(_closed(v)) for tf,v in hist.items()},
+                    "valid_minutes":len(rows),"complete_fives":len(complete_fives(rows)),
+                    "last_close_age_s":round(now-rows[-1]["time"]-60,2) if rows else None,
+                    "missing_open_minutes":len(missing),"first_missing":missing[0] if missing else None}
+            if now-getattr(self,"_diagnostic_at_"+name,0)>=30:
+                setattr(self,"_diagnostic_at_"+name,now)
+                print("HAZWAY_FEED_HISTORY_REJECT",detail,flush=True)
             return None, "closed one-minute history incomplete or behind"
         got["provider"] = name
         got["fives_long"] = [{k: x[k] for k in ("time", "open", "high", "low", "close")}
