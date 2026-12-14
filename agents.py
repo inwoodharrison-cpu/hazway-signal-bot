@@ -1017,11 +1017,22 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True):
     # Original TradingView indicator is an additional read-only specialist input.
     # Keep it visible for audit; it does not change the approved vote weights.
     from sdp_bridge import assessment as sdp_assessment
-    sig["sdp_v4_review"] = sdp_assessment(S.sdp_snapshots(), sig["side"], sig["tf"])
+    snapshots=S.sdp_snapshots()
+    sig["sdp_v4_review"] = sdp_assessment(snapshots, sig["side"], sig["tf"])
+    # Execution specialist: original geometry is preserved; alternative levels are
+    # recorded as research evidence, not silently substituted into a tested setup.
+    from execution_plan import review as execution_review
+    plan=execution_review(sig,LAST.get("c1") or [],S.shared_quote(),snapshots.get(str(sig["tf"])),
+                          S.MAX_SL_PIPS*(2.5 if str(sig["tf"])=="60" else 1),S.PIP)
+    sig["execution_review"]=plan
+    INTEL["execution_review"]=plan
+    if plan.get("state")=="reviewed":
+        note="Execution review · "+("; ".join(plan["flags"]) or "no immediate structural concern identified")
+        S.mark("risk","ok" if not plan["flags"] else "running",note,feed=False,chat=True)
     COUNCILS.appendleft({"t": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "side": sig["side"], "entry": sig["entry"],
                          "strat": strat, "tf": str(sig.get("tf") or ""), "regime": reg.get("regime"),
                          "votes": [{k: v.get(k) for k in ("agent", "dir", "conf", "reason", "veto")} for v in votes],
-                         "verdict": d["verdict"], "support": d["support"], "risk_pct": d["risk_pct"], "headline": d["headline"], "sdp_v4_review": sig["sdp_v4_review"], "strong_review": review})
+                         "verdict": d["verdict"], "support": d["support"], "risk_pct": d["risk_pct"], "headline": d["headline"], "sdp_v4_review": sig["sdp_v4_review"], "strong_review": review, "execution_review": plan})
     S.mark("head", "ok" if d["verdict"] == "TAKE" else "running" if d["verdict"] == "WAIT" else "failed",
            f"{sig['side']} @ {sig['entry']} · {d['headline']}")
     if d["verdict"] != "TAKE": return d["verdict"]
@@ -1029,8 +1040,8 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True):
     sig["council"] = {"votes": votes, "support": d["support"], "verdict": d["verdict"], "risk_pct": d["risk_pct"], "regime": reg.get("regime"),
                       "for": [f"{v['agent']}: {v['reason']}" for v in d["for"]], "against": [f"{v['agent']}: {v['reason']}" for v in d["against"]]}
     sig["why"] = build_why(strat, sig, parts, st)
-    await S.process(sig, json.dumps(sig), quant=(sc, parts))
-    return "TAKE"
+    published=await S.process(sig, json.dumps(sig), quant=(sc, parts))
+    return "TAKE" if published else "SKIP"
 
 def review_trades(S):
     """After a call closes, grade every agent's vote fairly (backed the winners AND opposed the losers),
