@@ -10,7 +10,7 @@ COMMON=[
 ]
 PRIORITY={
     "ASIA":["Key zone bounce 5m","Liquidity sweep 5m","RSI(2) reversion 5m (10/90)"],
-    "LONDON":["London breakout 5m (Asia range)","Prev-day high/low sweep 5m","Liquidity sweep 5m"],
+    "LONDON":["London breakout 5m (Asia range)","London breakout 5m (retest)","Prev-day high/low sweep 5m","Liquidity sweep 5m"],
     "OVERLAP":["S/D zone rejection 5m (1h zones)","EMA pullback 15m (21/55)","Hazway SDP 5m (swing 5)"],
     "NEW YORK":["NY opening range 5m (candle stop)","Liquidity sweep 5m","Sweep into S/D zone 15m (1h zones)"],
 }
@@ -30,7 +30,7 @@ def expand(settings, lineup, mode, vault_allowed=None):
         count=sum(eligible(n) for n in dict.fromkeys(names))
         additions[session]=[]
         for n in dict.fromkeys(priority+COMMON):
-            if count>=TARGET and not (session=="LONDON" and n=="London breakout 5m (Asia range)"): break
+            if count>=TARGET and not (session=="LONDON" and n in ("London breakout 5m (Asia range)","London breakout 5m (retest)")): break
             if n in names or not eligible(n) or (vault_allowed is not None and not vault_allowed(n,session)): continue
             names.append(n)
             additions[session].append(n)
