@@ -172,7 +172,12 @@ async def scan(S):
         e["above_forecast"] = above
         e["below_forecast"] = ("BEARISH" if above == "BULLISH" else "BULLISH") if above else None
         city_calendar.append(e)
+    calendar_valid = bool("Forex Factory" in sources_ok and cal and any(
+        abs((dt.datetime.fromisoformat(e["time"])-now).total_seconds()) <= 7*86400 for e in cal))
     return {"at": now.isoformat(timespec="seconds"), "bias": bias, "score": round(raw, 1), "why": why,
+            "calendar_valid":calendar_valid,
+            "risk_calendar":[{"time":e["time"],"title":e["title"],"country":e["country"],"impact":e["impact"]}
+                             for e in cal if e["country"]=="USD" and e["impact"]=="High"],
             "city_calendar": city_calendar, "calendar_horizon": "Forex Factory current-week feed",
             "sources": sources_ok, "headlines": sorted(heads, key=lambda i: -abs(i["score"]))[:12],
             "released": released[:8], "upcoming": upcoming, "red_folder": red[:10],
