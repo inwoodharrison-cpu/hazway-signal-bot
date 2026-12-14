@@ -1009,6 +1009,14 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True):
     sc, parts = quant_score(sig, c, daily_above)
     from strategy_rulebook import review
     evidence = review(strat, sig, LAST.get("c1") or [] if str(sig.get("tf")) == "1" else c, time.time())
+    from consolidation_gate import evaluate as range_check
+    interval = 60 if str(sig.get("tf")) == "1" else 300
+    basis = (LAST.get("c1") or []) if interval == 60 else c
+    history = [x for x in basis if x["time"] <= sig["time"] and x["time"] + interval <= time.time()]
+    consolidation = range_check(history, sig["side"])
+    evidence["consolidation"] = consolidation
+    if not consolidation["allow"] and not evidence.get("reason"):
+        evidence["reason"] = consolidation["reason"]
     sig["strategy_rulebook"] = evidence
     INTEL["strategy_review"] = {"setup":strat,"side":sig["side"],"entry":sig["entry"],"time":time.time(),**evidence}
     if not rb and evidence.get("reason"):
