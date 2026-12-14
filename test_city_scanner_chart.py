@@ -42,3 +42,10 @@ class CityChartTests(unittest.TestCase):
         data=png("alerts",180)
         self.assertEqual(data[:8],b"\x89PNG\r\n\x1a\n")
         self.assertEqual(struct.unpack(">2I",data[16:24]),(180,180))
+
+    def test_retained_chart_never_claims_live(self):
+        from city_scanner_chart import snapshot
+        d=snapshot(self.cache,{}, {},{},self.now+600,False,True)
+        self.assertEqual(d["state"],"STALE SCANNER HISTORY")
+        self.assertIsNone(d["quote"])
+        self.assertTrue(d["ok"])

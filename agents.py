@@ -61,52 +61,68 @@ def agg5(c1):
 LAST = {"at": 0, "c": None, "c1": None, "err": None, "provider": None}
 TD_DAILY = {"at": 0, "c": None}   # Twelve Data daily candles, cached an hour (was refetched every 5 min)   # latest Twelve Data candles, shared with the chart to save API credits
 
+TD_SCAN_ATTEMPT=float('-inf')
+
+def remember_scanner(S):
+    try:
+        import city_scanner_chart
+        city_scanner_chart.remember(S,LAST)
+    except Exception as exc:
+        print("HAZWAY_CHART_CACHE_ERROR",type(exc).__name__,flush=True)
+
 async def live_candles(S):
-    # 1) OANDA / Dukascopy through the failover manager: one provider per cycle, never spliced.
-    feed = getattr(S, "FEED", None)
+    global TD_SCAN_ATTEMPT
+    # A live scan never waits for a research/futures download.
+    feed = getattr(S,"FEED",None)
     if feed is not None:
         try:
-            snap = feed.select(time.time())
-        except Exception as e:
-            snap = None
-            S.mark("listener", "failed", f"feed selection error: {type(e).__name__}", feed=False)
+            snap=feed.select(time.time())
+        except Exception as exc:
+            snap=None
+            S.mark("listener","failed",f"feed selection error: {type(exc).__name__}",feed=False)
         if snap:
-            LAST.update(at=time.time(), c=snap["fives"], c1=snap["minutes"], err=None, source="spot",
-                        provider=snap["provider"], provider_label=snap["source"],
-                        daily=snap["daily"], c5_long=snap["fives_long"])
+            LAST.update(at=time.time(),c=snap["fives"],c1=snap["minutes"],err=None,source="spot",
+                        provider=snap["provider"],provider_label=snap["source"],
+                        daily=snap["daily"],c5_long=snap["fives_long"])
+            remember_scanner(S)
             return snap["fives"]
-    # 2) Twelve Data REST, only while it still has credits (no more hammering after a refusal).
-    if S.TD_KEY and (feed is None or feed.td_allowed()):
-        try:   # one Twelve Data call: 5,000 one-minute candles (~3.5 days); 5-min candles are built from them
-            from strong_policy import closed_minutes, complete_fives
-            c1 = closed_minutes(await S.fetch_candles("1min", 5000), time.time())
-            c = complete_fives(c1)
-            if not c: raise RuntimeError("no complete spot candles")
-            LAST.update(at=time.time(), c=c, c1=c1, err=None, source="spot", provider="twelve_data",
-                        provider_label="Twelve Data spot", daily=None, c5_long=None)
+    if S.TD_KEY and (feed is None or feed.td_allowed()) and time.monotonic()-TD_SCAN_ATTEMPT>=110:
+        TD_SCAN_ATTEMPT=time.monotonic()
+        try:
+            from strong_policy import closed_minutes,complete_fives
+            c1=closed_minutes(await asyncio.wait_for(S.fetch_candles("1min",5000),timeout=12),time.time())
+            c=complete_fives(c1)
+            if not c or not c1 or not 0<=time.time()-(c1[-1]["time"]+60)<=75:
+                raise RuntimeError("confirmed spot history unavailable or stale")
+            LAST.update(at=time.time(),c=c,c1=c1,err=None,source="spot",provider="twelve_data",
+                        provider_label="Twelve Data spot",daily=None,c5_long=None)
             if feed is not None: feed.note_twelve_data(True)
-            try:
-                S.STREAM.compare_rest(c1)
-            except Exception:
-                pass
+            remember_scanner(S)
+            try: S.STREAM.compare_rest(c1)
+            except Exception: pass
             return c
-        except Exception as e:                    # bad key / out of credits: fall back to Yahoo, keep working
-            if feed is not None:
-                feed.td_refused(str(e)); feed.note_twelve_data(False, str(e)[:80])
-            LAST.update(err=str(e)[:160], source="futures_fallback", provider=None)
-            S.mark("listener", "failed", f"Twelve Data refused ({str(e)[:70]}) · using Yahoo instead")
-    elif feed is not None:
-        feed.note_twelve_data(False, feed.td_block_reason or "no key")
-        LAST.update(err="no live spot provider available", source="futures_fallback", provider=None)
-    LAST["source"] = "futures_fallback"
-    LAST["provider"] = None
-    d = await asyncio.to_thread(_yf, "5d", "5m")
-    try:
-        d1 = await asyncio.to_thread(_yf, "2d", "1m")
-        LAST.update(c1=to_candles(d1.iloc[:-1]))
-    except Exception:
-        pass
-    return to_candles(d.iloc[:-1])                 # drop the forming candle
+        except Exception as exc:
+            if feed is not None: feed.td_refused(str(exc));feed.note_twelve_data(False,type(exc).__name__)
+    if feed is not None: feed.note_twelve_data(False,feed.td_block_reason or "waiting for verified spot")
+    LAST.update(err="waiting for verified spot data",source="unavailable",provider=None)
+    return []
+
+async def wait_for_next_scan(S,cycle_start,provider,closed_minute):
+    # Wake on a newly completed free-provider minute; otherwise retry at a
+    # bounded cadence. Twelve Data REST remains rate-limited independently.
+    duration=110 if provider=="twelve_data" else 15
+    deadline=cycle_start+duration
+    while time.monotonic()<deadline:
+        if not market_status()[0]: return
+        for name,obj in (("oanda",getattr(S,"BROKER",None)),("dukascopy",getattr(S,"DUKAS",None))):
+            if obj is None or (name=="oanda" and not getattr(obj,"environment",None)): continue
+            q=getattr(obj,"quote",None)
+            if not q or not -3<=time.time()-q.get("timestamp",0)<=15: continue
+            recent=(getattr(obj,"history",{}).get(1) or [])[-3:]
+            newest=next((x["time"]+60 for x in reversed(recent) if x.get("complete") is True),0)
+            if newest>closed_minute and 0<=time.time()-newest<=75:
+                return
+        await asyncio.sleep(min(1,max(0,deadline-time.monotonic())))
 
 # ── settings (kept in the database so LEDGER / ALPHA changes survive restarts) ──
 # ── LAB files: the real numbers behind the HAZWAY_OS page (kept beside the database so they survive restarts) ──
@@ -1249,7 +1265,7 @@ def build_why(name, sig, parts, st):
     return out
 
 # ── the crew loop ───────────────────────────────────────────
-SCAN_TIMING = {"mode":"REST confirmed candles", "interval_s":110, "last":None}
+SCAN_TIMING = {"mode":"confirmed candles; free feed event wake", "interval_s":15, "rest_interval_s":110, "last":None}
 
 def scan_candidates(c, c1, bys, dropped, entry_mode, seen, scan_now):
     import strategies as SG
@@ -1322,16 +1338,15 @@ async def stream_scan_loop(S):
             STREAM_SCAN["last"]={"at":time.time(),"state":"shadow scan error","detail":str(e)[:120]}
 
 async def run(S):
-    await asyncio.sleep(5)
     seen = set()   # (strategy, signal time) already handled
-    daily_above, daily_at = None, 0
+    daily_above, daily_at, daily_task = None, 0, None
     S.mark("listener", "running", "STRONG ONLY · no call quota · wait for confirmed price action")
     while True:
         is_open, why = market_status()
         if not is_open:   # nothing to trade: stand down, check again in 5 minutes
             for k in ("listener", "analyst", "risk"):
                 S.mark(k, "idle", why, feed=False)
-            await asyncio.sleep(300); continue
+            await asyncio.sleep(15); continue
         cycle_start=time.monotonic()
         SCAN_TIMING["started_at"]=time.time()
         try:
@@ -1342,11 +1357,18 @@ async def run(S):
             if LAST.get("source") != "spot":
                 WAITING.clear()
                 S.mark("listener","failed","Strong-only mode: spot candles unavailable · no new calls")
-                await asyncio.sleep(30)   # free providers recover quickly; Twelve Data is credit-governed separately
+                await asyncio.sleep(3)   # quick recovery; REST is independently rate limited
                 continue
-            if time.time() - daily_at > 3600:
-                dd = await asyncio.to_thread(_yf, "2y", "1d")
-                daily_above = bool(dd.Close.iloc[-1] > dd.Close.rolling(200).mean().iloc[-1]); daily_at = time.time()
+            if daily_task is not None and daily_task.done():
+                try:
+                    dd=daily_task.result()
+                    daily_above=bool(dd.Close.iloc[-1]>dd.Close.rolling(200).mean().iloc[-1])
+                except Exception:
+                    daily_above=None
+                daily_task=None
+            if time.time()-daily_at>3600 and daily_task is None:
+                daily_at=time.time()
+                daily_task=asyncio.create_task(asyncio.to_thread(_yf,"2y","1d"))
             # LEDGER: follow open calls, then calibrate
             dropped = ledger_drop(S)
             S.mark("archive", "ok", ledger_calibrate(S, st) + (f" · benched: {len(dropped)}" if dropped else ""), feed=False)
@@ -1492,4 +1514,5 @@ async def run(S):
         SCAN_TIMING["cycle_ms"]=round((time.monotonic()-cycle_start)*1000,1)
         # Start-to-start cadence rather than adding compute time to every poll.
         # Keep the existing minimum REST interval; never burst requests after a slow cycle.
-        await asyncio.sleep(max(1,(110 if LAST.get("provider")=="twelve_data" else 45)-(time.monotonic()-cycle_start)))
+        await wait_for_next_scan(S,cycle_start,LAST.get("provider"),(LAST.get("c1") or [{"time":0}])[-1]["time"]+60)
+        await asyncio.sleep(.1)

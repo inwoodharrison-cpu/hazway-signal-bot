@@ -1,5 +1,5 @@
 """Read-only chart: exact scanner candles, separate fresh quote, no fallback provider."""
-import math,time
+import math,time,json
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
@@ -31,7 +31,26 @@ def snapshot(cache,quote,forming,scan,now,private_ok=False,market_open=True):
             result["bars"]["5"]={k:b[k] for k in ("time","open","high","low","close")}
     return result
 
+# Last verified chart history is display-only, never a trading input.
+CACHE_KEY="city_scanner_last_verified_v1"
+LAST_CHART=None
+def remember(S,cache):
+    global LAST_CHART
+    if not cache.get("c") or cache.get("source")!="spot" or cache.get("err"):return
+    current=cache["c"][-1]["time"]
+    if LAST_CHART and LAST_CHART.get("provider")==cache.get("provider") and LAST_CHART["c"][-1]["time"]==current:return
+    LAST_CHART={k:cache.get(k) for k in ("source","provider","provider_label","at")}
+    LAST_CHART["c"]=[{k:b[k] for k in ("time","open","high","low","close")} for b in cache["c"][-100:]]
+    with S.db() as con:
+        con.execute("INSERT OR REPLACE INTO settings(k,v) VALUES(?,?)",(CACHE_KEY,json.dumps(LAST_CHART)))
+
 def install(S):
+    global LAST_CHART
+    try:
+        with S.db() as con:
+            row=con.execute("SELECT v FROM settings WHERE k=?",(CACHE_KEY,)).fetchone()
+        if row:LAST_CHART=json.loads(row[0])
+    except Exception:LAST_CHART=None
     @S.app.get("/api/desk/scanner-chart")
     async def chart(request:Request):
         # No network/provider calls per viewer. Read the in-process scanner state.
@@ -41,4 +60,15 @@ def install(S):
         quote=S.shared_quote() if private_ok else {}
         forming=(S.STREAM.snapshot()["bars"] if provider=="twelve_data" else S.FEED.bars(provider)) if private_ok and quote.get("streaming") else {}
         data=snapshot(cache,quote,forming,S.agents.SCAN_TIMING.get("last") or {},time.time(),private_ok,S.agents.market_status()[0])
+        # Retain actual last scanner candles during reconnect/redeploy, explicitly
+        # marked historical. Do not substitute another provider's live price.
+        if not data["ok"] and LAST_CHART and data["state"]!="PRIVATE SCANNER FEED — SIGN IN":
+            prior=LAST_CHART
+            authorized=prior.get("provider")!="oanda" or (S.broker_display_enabled() and S.broker_authorized(request))
+            if authorized:
+                fallback=snapshot(prior,{}, {},{},time.time(),authorized,S.agents.market_status()[0])
+                if fallback["ok"]:
+                    fallback["state"]="RECONNECTING — LAST VERIFIED SCANNER CANDLES" if S.agents.market_status()[0] else "MARKET CLOSED — LAST SCANNER CANDLES"
+                    fallback["historical"]=True
+                    data=fallback
         return JSONResponse(data,headers={"Cache-Control":"private, no-store","Vary":"Cookie"})
