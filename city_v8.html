@@ -17,7 +17,7 @@ body.mobile-ui #city-tools,body.mobile-ui #city-diagnostics,body.mobile-ui #pane
 body.mobile-ui #city-tools canvas{width:145px;height:145px}body.mobile-ui #city-tools button{min-height:38px;font-size:12px}
 body.mobile-ui .mobile-walkpad{left:10px!important;bottom:max(12px,env(safe-area-inset-bottom))!important}
 body.mobile-ui .mobile-vehiclehud{bottom:65px!important;left:auto!important;right:12px!important;transform:none!important;max-width:45vw;padding:6px!important;font-size:11px!important}
-</style></head><body><header><h1>HAZWAY CITY / V14.2</h1><small>THE LIVING CITY · 24 AGENT MODELS</small></header><div id="status">Starting 3D viewer…</div><div id="help">Scroll or swipe to orbit · Select a bottom button to enter</div><button id="enter">Enter building</button><aside id="panel" hidden></aside><button id="strategyOpen" type="button" aria-haspopup="dialog">Strategy board</button>
+</style></head><body><header><h1>HAZWAY CITY / V14.3</h1><small>THE LIVING CITY · 24 AGENT MODELS</small></header><div id="status">Starting 3D viewer…</div><div id="help">Scroll or swipe to orbit · Select a bottom button to enter</div><button id="enter">Enter building</button><aside id="panel" hidden></aside><button id="strategyOpen" type="button" aria-haspopup="dialog">Strategy board</button>
 <dialog id="strategyBoard" aria-labelledby="strategyTitle"><div class="sbhead"><h2 id="strategyTitle">Hazway strategy control</h2><button id="strategyClose" type="button">Close</button></div><div class="sbbody">
 <div class="sbnotice" id="sbMode">Proposed stricter rules · not yet active in live trading</div>
 <h3>Latest recorded council decision</h3><p id="sbConnection" role="status">Waiting for backend data…</p><div id="sbDecision" class="sbitem">No recorded decision available.</div><div id="sbVotes"></div>
@@ -408,20 +408,20 @@ const detailScreens=departments.slice(1,7).flatMap((d,j)=>[-1,1].map(side=>({i:j
 // Workstation screens are a view of the real backend, never simulated activity.
 function drawAgentMonitor(c,key,snapshot){
  const ctx=c.getContext('2d'),q=c.width/1024;ctx.setTransform(q,0,0,q,0,0);const W=1024,H=c.height/q;
- const a=snapshot?.agents?.[key],behavior=agentBehavior(snapshot,key),status=behavior.task,color=behavior.health==='decision'?'#ffcf88':['attention','offline'].includes(behavior.health)?'#ff8894':behavior.status==='running'?'#57e7b0':behavior.status==='ok'?'#81cefa':'#b0bfcf';
+ const a=snapshot?.agents?.[key],audit=snapshot?.replay?null:snapshot?.desk_roles?.roles?.[key],behavior=agentBehavior(snapshot,key),status=behavior.task,color=behavior.health==='decision'?'#ffcf88':['attention','offline'].includes(behavior.health)?'#ff8894':behavior.status==='running'?'#57e7b0':behavior.status==='ok'?'#81cefa':'#b0bfcf';
  ctx.fillStyle='#061321';ctx.fillRect(0,0,W,H);ctx.fillStyle='#142b41';ctx.fillRect(0,0,W,90);ctx.fillStyle=color;ctx.fillRect(0,0,W,6);
  const text=(v,x,y,size,col='#e2effb',weight=500,max=960)=>{ctx.fillStyle=col;ctx.font=weight+' '+size+'px system-ui';ctx.fillText(String(v??'Unavailable'),x,y,max)};
  const wrap=(value,x,y,width,size,limit,col='#e2effb')=>{ctx.font='500 '+size+'px system-ui';let line='',lines=[];for(const word of String(value||'Unavailable').split(/\s+/)){const t=line?line+' '+word:word;if(ctx.measureText(t).width>width&&line){lines.push(line);line=word}else line=t}if(line)lines.push(line);lines.slice(0,limit).forEach((l,j)=>text(l+(j===limit-1&&lines.length>limit?'…':''),x,y+j*(size+8),size,col));return Math.min(limit,lines.length)};
  text(a?.name?.split(' · ')[0]||key.toUpperCase(),24,44,36,color,800);
  text(snapshot?.replay?'HISTORICAL REPLAY':snapshot?.market?.open===true?'MARKET OPEN':snapshot?.market?.open===false?'MARKET CLOSED':'MARKET UNKNOWN',24,76,23,'#a5c5df',600);
  text(status.toUpperCase()+' · '+behavior.mode,24,124,29,color,700);
- text(behavior.role.toUpperCase()+' / REPORTED TASK',24,166,22,'#a5c5df',700);
+ text((audit?.job||behavior.role).toUpperCase()+' / REPORTED TASK',24,166,22,'#a5c5df',700);
  wrap(a?.note||'No agent data received',24,204,972,29,3);
- text('Reported '+ukTime(a?.last||a?.at),24,322,22,'#9bb6cb');
+ text('Reported '+ukTime(a?.last||a?.at)+(audit?' · '+audit.heartbeat+' · worker '+audit.worker_state:''),24,322,22,'#9bb6cb');
  const log=(snapshot?.agent_log?.[key]||[]).filter(e=>e?.note),event=[...(snapshot?.chat||[]),...(snapshot?.events||[])].find(e=>e.agent===key&&e.note&&e.note!==a?.note);
  const earlier=log.find(e=>e.note!==a?.note)||event;
  ctx.fillStyle='#10263a';ctx.fillRect(12,345,W-24,H-357);
- const evidence=snapshot?agentEvidence(snapshot,key):[];
+ const evidence=snapshot?agentEvidence(snapshot,key):[];if(audit?.evidence){evidence.unshift('Feed: '+audit.evidence.state+(audit.evidence.age_s!=null?' · '+Math.round(audit.evidence.age_s)+'s since refresh':''));}
  text(evidence.length?'LATEST REPORTED MARKET EVIDENCE':'PREVIOUS RECORDED ACTIVITY',24,375,22,'#a5c5df',700);
  wrap(evidence.length?evidence.slice(0,2).join(' / '):earlier?.note||'No additional activity recorded',24,413,972,26,2);
  text(evidence.length?'Backend intelligence snapshot':earlier?ukTime(earlier.t||earlier.at):'No fabricated activity',24,H-19,21,'#9bb6cb');
