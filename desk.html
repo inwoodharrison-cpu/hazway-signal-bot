@@ -783,7 +783,9 @@ async function rpPeriod(days){const end=rpDay.value;if(!end)return;const e=new D
     psum.querySelectorAll("tr[data-d]").forEach(tr=>tr.onclick=()=>{psum.classList.remove("on");rpDay.value=tr.dataset.d;rpStart(tr.dataset.d)})}
   catch(e){psum.innerHTML="Couldn't run that period: "+e}}
 rpWeek.onclick=()=>rpPeriod(7);rpMonth.onclick=()=>rpPeriod(30);
-function tapeLoad(d){lastLive=d.candles;ZONES=d.zones||[];const md=merged(liveTF,d.candles);BAR_T=md.map(x=>x.time);tcs.setData(md);tcs.setMarkers((d.markers||[]).map(m=>/ · /.test(m.text||"")?{...m,text:""}:m));tl.forEach(l=>tcs.removePriceLine(l));tl=[];
+let chartFeed=null;
+function showChartFeed(){if(RP||!chartFeed)return;const d=chartFeed,age=Math.max(0,Math.floor((Date.now()-Date.parse(d.price_fetched_at))/1000));const status=age>180&&d.feed_status==="POLLED SPOT"?"STALE":(d.feed_status||"UNKNOWN FEED");tapeSub.textContent=`${status} · ${d.feed||"source unknown"} · ${Number.isFinite(age)?age+"s since fetch":"age unknown"}`;tapeSub.style.color=status==="POLLED SPOT"?"#a5c5df":"#f6c343"}
+function tapeLoad(d){chartFeed=d;showChartFeed();lastLive=d.candles;ZONES=d.zones||[];const md=merged(liveTF,d.candles);BAR_T=md.map(x=>x.time);tcs.setData(md);tcs.setMarkers((d.markers||[]).map(m=>/ · /.test(m.text||"")?{...m,text:""}:m));tl.forEach(l=>tcs.removePriceLine(l));tl=[];
   const lc=d.last_call;if(lc)[[lc.entry,"ENTRY","#f6c343"],[lc.sl,"SL","#ff4d6d"],[lc.tp1,"TP1","#22e39b"]].forEach(([p,t,c])=>tl.push(tcs.createPriceLine({price:p,color:c,lineWidth:1,title:t})));
   const px=d.candles.at(-1).close;tPx.textContent=px.toFixed(2);hPx.textContent=px.toFixed(2);cPx.textContent=px.toFixed(2);
   const lv=(d.levels||[]).slice().sort((a,b)=>b.price-a.price).slice(0,22);const mx=Math.max(...lv.map(l=>Math.abs(l.price-px)),1);
@@ -821,7 +823,8 @@ function renderDrawer(){if(!openK)return;drawer.classList.toggle("wide",openK===
 let liveTF=5,RP=null;
 document.querySelectorAll(".tfb button").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tfb button").forEach(x=>x.classList.toggle("on",x===b));liveTF=+b.dataset.tf;tapeFit=true;
   if(RP){if(liveTF===1){liveTF=5;document.querySelector('.tfb button[data-tf="5"]').click();return}rpDraw(true)}else tapeFetch()});
-async function tapeFetch(){try{const d=await (await fetch("/api/chart?tf="+liveTF)).json();if(d.ok&&!RP){tapeLoad(d);if(tapeFit){tapeFit=false;const n=merged(liveTF,d.candles).length;tch.timeScale().setVisibleLogicalRange({from:Math.max(0,n-220),to:n+3})}drawZones()}}catch(e){}}
+let tapeBusy=false;
+async function tapeFetch(){if(tapeBusy||RP)return;tapeBusy=true;const tf=liveTF;try{const d=await (await fetch("/api/chart?tf="+tf,{cache:"no-store"})).json();if(d.ok&&!RP&&tf===liveTF){tapeLoad(d);if(tapeFit){tapeFit=false;const n=merged(tf,d.candles).length;tch.timeScale().setVisibleLogicalRange({from:Math.max(0,n-220),to:n+3})}drawZones()}else if(!RP&&tf===liveTF&&!d.ok){chartFeed=null;tapeSub.textContent="FEED UNAVAILABLE · last displayed price";tapeSub.style.color="#f6c343"}}catch(e){if(!RP){chartFeed=null;tapeSub.textContent="CONNECTION LOST · last displayed price";tapeSub.style.color="#f6c343"}}finally{tapeBusy=false}}
 const agg=(c,tf)=>{if(tf<=5)return c;const o=[];let cur=null;for(const x of c){const b=x.time-x.time%(tf*60);if(cur&&cur.time===b){cur.high=Math.max(cur.high,x.high);cur.low=Math.min(cur.low,x.low);cur.close=x.close}else{cur={...x,time:b};o.push(cur)}}return o};
 rpBtn.onclick=async()=>{rpBtn.style.display="none";rpCtl.style.display="flex";const d=await (await fetch("/api/replay/days")).json();
   rpDay.max=d.days[0];rpDay.min=d.oldest||d.days.at(-1);rpDay.value=d.days[0];rpStart(rpDay.value)};
@@ -1059,7 +1062,7 @@ setInterval(renderNow,1000);
 setInterval(()=>clk.textContent=new Date().toLocaleTimeString("en-GB",{timeZone:"Europe/London"}),1000);
 setMode(autoMode(),false);
 addEventListener("resize",()=>{if(MANUAL)return;const want=autoMode();if(!document.body.classList.contains(want))setMode(want,false)});
-loadSeries();poll();setInterval(poll,2000);setInterval(loadSeries,30000);
+loadSeries();poll();setInterval(poll,2000);setInterval(loadSeries,30000);setInterval(tapeFetch,10000);setInterval(showChartFeed,1000);
 </script>
 <script src="/static/hz.js"></script>
 <script>
