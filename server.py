@@ -751,17 +751,29 @@ async def doctor_loop():
                 if task.done():
                     err = task.exception() if not task.cancelled() else None
                     _spawn(name); fixed(f"{name.replace('_loop','')} agent had stopped ({str(err)[:60] if err else 'crashed'}), restarted it")
+            pending = DOCTOR.setdefault("pending_recovery", {})
+            for name, attempt in list(pending.items()):
+                agent = AGENTS[attempt["agent"]]
+                heartbeat = agent.get("last")
+                if heartbeat and heartbeat != attempt["previous"] and agent.get("status") == "ok":
+                    pending.pop(name)
+                    fixed(f"{attempt['agent']} resumed reporting after restart")
+                elif _t.time() - attempt["at"] > WATCH[name][1] * 60:
+                    pending.pop(name)
+                    mark("doctor", "failed", f"{attempt['agent']} recovery not verified; watchdog will recheck", feed=False)
             # 2. a loop that's frozen (alive but silent too long while gold is open) -> restart it
             if open_:
                 for name, (ag, mins) in WATCH.items():
+                    if name in pending: continue
                     last = AGENTS[ag].get("last")
                     if last and (t_now - dt.datetime.fromisoformat(last)).total_seconds() > mins * 60:
                         key = (name, hour); DOCTOR["restarts"][key] = DOCTOR["restarts"].get(key, 0) + 1
                         if DOCTOR["restarts"][key] > 3:
                             fixed(f"{AGENTS[ag]['name'].split(' ·')[0].title()} kept freezing, restarting the whole bot")
                             await asyncio.sleep(5); os._exit(1)   # Railway brings the service straight back up
-                        _spawn(name); AGENTS[ag]["last"] = now()
-                        fixed(f"{AGENTS[ag]['name'].split(' ·')[0].title()} went quiet for {mins}+ min, restarted it")
+                        _spawn(name)
+                        pending[name] = {"at": _t.time(), "agent": ag, "previous": last}
+                        mark("doctor", "running", f"{ag} restarted; awaiting fresh worker heartbeat", feed=False)
             # 2b. Telegram: test the connection, restart the listener if it errored, send anything that was queued
             if TG_TOKEN:
                 try:
@@ -845,7 +857,9 @@ async def doctor_loop():
                         fixed(f"{a['name'].split(' ·')[0].title()} hit an error, restarted it")
             for key in [k for k in DOCTOR["restarts"] if k[1] < hour - 2]: DOCTOR["restarts"].pop(key, None)
             recent = DOCTOR["fixes"] and (t_now - dt.datetime.fromisoformat(DOCTOR["fixes"][0]["t"])).total_seconds() < 600
-            if not recent and "needs you" not in (AGENTS["doctor"]["note"] or "").lower():
+            if pending:
+                mark("doctor", "running", f"Awaiting verified recovery of {len(pending)} worker(s)", feed=False)
+            if not pending and not recent and "needs you" not in (AGENTS["doctor"]["note"] or "").lower():
                 if TG_HEALTH.get("down_since"):
                     mark("doctor","running","Telegram unreachable; recovery checks active",feed=False)
                 elif TG_HEALTH.get("delivery_state") in ("connection failed before send","delivery failed or uncertain","retrying connection"):

@@ -1025,8 +1025,13 @@ async def telegram_loop(S):
             await asyncio.sleep(60); continue
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(45, connect=15)) as cl:
-                r = (await cl.get(f"{S.TG_API}/bot{S.TG_TOKEN}/getUpdates", params={"timeout": 25, **({"offset": offset} if offset else {}),
-                     "allowed_updates": json.dumps(["message"])})).json()
+                response = await cl.get(f"{S.TG_API}/bot{S.TG_TOKEN}/getUpdates", params={"timeout": 25, **({"offset": offset} if offset else {}),
+                     "allowed_updates": json.dumps(["message"])})
+                response.raise_for_status()
+                r = response.json()
+                if r.get("ok") is not True or not isinstance(r.get("result"), list):
+                    raise ValueError("Telegram getUpdates returned an invalid response")
+            S.mark("notifier", "ok", "Telegram polling healthy; delivery separately verified", feed=False)
             for u in r.get("result", []):
                 offset = u["update_id"] + 1; m = u.get("message") or {}; chat = m.get("chat", {}).get("id"); mid = m.get("message_id")
                 if not chat: continue
@@ -1067,9 +1072,10 @@ async def telegram_loop(S):
                 elif cmd in ("/start", "/help"):
                     await S.tg_send(chat, "Send /lot and your account size in £ (like /lot 5000) for your lot size on the current trade, or /stats to see how we're doing.", reply_to=mid)
         except httpx.TimeoutException:
-            continue                                   # normal for long-polling: just ask again
+            S.mark("notifier", "failed", "telegram updates error: polling timeout", feed=False)
+            await asyncio.sleep(5)
         except Exception as e:
-            S.mark("notifier", "failed", f"telegram updates error: {type(e).__name__} {str(e)[:80]}", feed=False)
+            S.mark("notifier", "failed", f"telegram updates error: {type(e).__name__}", feed=False)
             await asyncio.sleep(10)
 
 # ── THE COUNCIL: votes, Head Trader, Regime Detector, trade reviews ──
