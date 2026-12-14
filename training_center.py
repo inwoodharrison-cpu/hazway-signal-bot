@@ -154,12 +154,21 @@ def city_view(S):
         return {"name":name,"rows":rows,"actors":{k:{"status":"running" if active else "ok" if stamp else "idle",
                 "note":rows[0] if rows else "Awaiting recorded paper evidence","last":dt.datetime.fromtimestamp(stamp,dt.timezone.utc).isoformat() if stamp else None} for k in keys}}
     from asia_paper import research_report, schema as paper_schema
+    from strong_policy import confirmed_at
     from strategies import LINEUP, session_of
     start,end=bounds(day)
     paper=research_report(S,start,end)
     with S.db() as con:
         paper_schema(con)
         row=con.execute("SELECT checkpoint,evidence FROM all_session_scan_audit WHERE checkpoint>? AND checkpoint<=? ORDER BY checkpoint DESC LIMIT 1",(start,end)).fetchone()
+        recent_paper_scans=[json.loads(x[0]) for x in con.execute("SELECT evidence FROM all_session_scan_audit ORDER BY checkpoint DESC LIMIT 12")]
+        recent_cases=[]
+        for cid,observed,raw,result in con.execute("SELECT id,observed,signal,result FROM asia_paper_cases WHERE observed>=? ORDER BY observed DESC LIMIT 40",(time.time()-3*86400,)):
+            sig=json.loads(raw)
+            recent_cases.append({"id":cid,"observed":observed,"session":session_of(confirmed_at(sig)-1),
+                "strategy":sig["strat"],"side":sig["side"],"tf":sig["tf"],
+                "plan":{k:sig.get(k) for k in ("entry","sl","tp1","tp2")},"result":json.loads(result) if result else {"status":"pending"}})
+        official_scans=[{"at":x[0],**json.loads(x[1])} for x in con.execute("SELECT at,evidence FROM training_scan_audit ORDER BY at DESC LIMIT 12")]
     latest_paper={**json.loads(row[1]),"checkpoint":row[0]} if row else None
     coverage=paper["coverage"]
     reviews=[x for x in S.DESK_TRANSFERS if x.get("kind")=="session_paper_review"]
@@ -168,7 +177,7 @@ def city_view(S):
     due=sum(x["due"] for x in coverage.values())
     resolved=sum(x["resolved"] for x in paper["strategies"])
     candidates=sum(x["candidates"] for x in paper["strategies"])
-    paper.update({"day":day,"registered":[{"name":n,"tf":v[2]} for n,v in sorted(dict(LINEUP).items())],
+    paper.update({"recent_scans":recent_paper_scans,"recent_cases":recent_cases,"official_scans":official_scans,"day":day,"registered":[{"name":n,"tf":v[2]} for n,v in sorted(dict(LINEUP).items())],
                   "latest_scan":latest_paper,"latest_review":reviews[0] if reviews else None,
                   "current_session":session_of(time.time()),"market_open":S.agents.market_status()[0]})
     scan_rows=[f"{scans} recorded scans · {checked}/{due} due checks",f"{candidates} candidates · {resolved} resolved",
