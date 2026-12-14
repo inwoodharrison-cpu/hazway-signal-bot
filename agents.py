@@ -68,6 +68,10 @@ async def live_candles(S):
             c = complete_fives(c1)
             if not c: raise RuntimeError("no complete spot candles")
             LAST.update(at=time.time(), c=c, c1=c1, err=None, source="spot")
+            try:
+                S.STREAM.compare_rest(c1)
+            except Exception:
+                pass
             return c
         except Exception as e:                    # bad key / out of credits: fall back to Yahoo, keep working
             LAST.update(err=str(e)[:160], source="futures_fallback")
@@ -1168,6 +1172,22 @@ def build_why(name, sig, parts, st):
     return out
 
 # ── the crew loop ───────────────────────────────────────────
+SCAN_TIMING = {"mode":"REST confirmed candles", "interval_s":110, "last":None}
+
+def scan_candidates(c, c1, bys, dropped, entry_mode, seen, scan_now):
+    import strategies as SG
+    from strong_policy import confirmed_at, MAX_SIGNAL_AGE
+    fresh=[]
+    for n in sorted({m for lst in bys.values() for m in lst if m in SG.LINEUP}):
+        if n in dropped or entry_mode.get(n,"market")!="market":
+            continue
+        tf=str(SG.LINEUP[n][2])
+        for x in SG.signals(n,c,"market",c1):
+            sig0={**x,"strat":n,"tf":tf}
+            if (n,x["time"]) not in seen and 0<=scan_now-confirmed_at(sig0)<=MAX_SIGNAL_AGE and n in (bys.get(SG.session_of(x["time"])) or []):
+                fresh.append(sig0)
+    return sorted(fresh,key=lambda x:(-confirmed_at(x),x["strat"]))
+
 async def run(S):
     await asyncio.sleep(5)
     seen = set()   # (strategy, signal time) already handled
@@ -1179,9 +1199,13 @@ async def run(S):
             for k in ("listener", "analyst", "risk"):
                 S.mark(k, "idle", why, feed=False)
             await asyncio.sleep(300); continue
+        cycle_start=time.monotonic()
+        SCAN_TIMING["started_at"]=time.time()
         try:
             st = get_settings(S)
+            fetch_start=time.monotonic()
             c = await live_candles(S)
+            fetch_ms=round((time.monotonic()-fetch_start)*1000,1)
             if LAST.get("source") != "spot":
                 WAITING.clear()
                 S.mark("listener","failed","Strong-only mode: spot candles unavailable · no new calls")
@@ -1208,18 +1232,14 @@ async def run(S):
             active = [n for n in (bys.get(now_ses) or []) if n in SG.LINEUP]
             from strong_policy import confirmed_at, MAX_SIGNAL_AGE, timing_block
             WAITING.clear()  # no deferred or stale approval queue
-            fresh = []
             scan_now = time.time()
             seen = {(n,t) for n,t in seen if scan_now-t<3600}
-            for n in sorted({m for lst in bys.values() for m in lst if m in SG.LINEUP}):
-                if n in dropped or (st.get("entry_mode") or {}).get(n, "market") != "market":
-                    continue
-                tf = str(SG.LINEUP[n][2])
-                for x in SG.signals(n, c, "market", LAST.get("c1")):
-                    sig0 = {**x,"strat":n,"tf":tf}
-                    if (n,x["time"]) not in seen and 0 <= scan_now-confirmed_at(sig0) <= MAX_SIGNAL_AGE and n in (bys.get(SG.session_of(x["time"])) or []):
-                        fresh.append(sig0)
-            fresh.sort(key=lambda x: (-confirmed_at(x),x["strat"]))
+            compute_start=time.monotonic()
+            fresh=await asyncio.to_thread(scan_candidates,c,LAST.get("c1"),bys,dropped,st.get("entry_mode") or {},set(seen),scan_now)
+            strategy_ms=round((time.monotonic()-compute_start)*1000,1)
+            SCAN_TIMING["last"]={"at":time.time(),"fetch_ms":fetch_ms,"strategy_ms":strategy_ms,
+                "newest_confirmed_minute_age_s":round(time.time()-(LAST["c1"][-1]["time"]+60),2),
+                "fresh_candidates":len(fresh),"candidate_ages_s":[round(time.time()-confirmed_at(x),2) for x in fresh]}
             # Do not choose a side just because it appeared first.
             viable=[]
             for x in fresh:
@@ -1290,4 +1310,7 @@ async def run(S):
                 S.mark("researcher","failed","forward study: "+str(e)[:100],feed=False)
         except Exception as e:
             S.mark("listener", "failed", f"crew loop error: {str(e)[:120]}")
-        await asyncio.sleep(110 if S.TD_KEY else 60)   # 1 Twelve Data call per check: ~785/day, inside the free 800
+        SCAN_TIMING["cycle_ms"]=round((time.monotonic()-cycle_start)*1000,1)
+        # Start-to-start cadence rather than adding compute time to every poll.
+        # Keep the existing minimum REST interval; never burst requests after a slow cycle.
+        await asyncio.sleep(max(1,(110 if S.TD_KEY else 60)-(time.monotonic()-cycle_start)))
