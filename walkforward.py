@@ -33,6 +33,7 @@ def picks_from(c_train, min_win=None, top_n=SESSION_PICKS, check_days=None, zone
     return rows, by_session, {b["strategy"]: b.get("entry", "market") for b in rows}
 
 VARIANTS = {
+    "zones_consolidation": {"label": "Strict council + consolidation guard", "desc": "Same strict council and zone pool, with closed-candle consolidation filter", "zones": True, "th": {"full": 80, "half": 75}, "consolidation_filter": True},
     "baseline":   {"label": "Old council (58%+)", "desc": "TP1 2R / TP2 3R, council 58%+ (before 13 Dec)", "th": {"full": 70, "half": 58}},
     "zones":      {"label": "Strict council + zone strategies", "desc": "adds supply/demand, liquidity-sweep and key-zone strategies to the pool (60-day picks)", "zones": True, "th": {"full": 80, "half": 75}},
     "zones_year": {"label": "Year memory + zone strategies", "desc": "zone strategies added, picks from the 12 months before each month", "zones": True, "train": 365, "repick": "month"},
@@ -76,7 +77,7 @@ def run(c, weeks, quant_score, min_score=3, max_sl=80, progress=None, variant="b
             cc = [x for x in c if w0 - 30 * 86400 <= x["time"] < d_end]
             try:
                 r = RP.run(cc, day.isoformat(), by_session, entry_mode, quant_score, min_score, max_sl, None, rowmap,
-                           lambda n: False, {}, zones=False, tp=V.get("tp"), th=V.get("th"), trend_lock=V.get("trend_lock", False))
+                           lambda n: False, {}, zones=False, tp=V.get("tp"), th=V.get("th"), trend_lock=V.get("trend_lock", False), consolidation_filter=V.get("consolidation_filter", False))
             except Exception as e:
                 r = {"ok": False, "error": str(e)}
             if not r.get("ok"): continue
