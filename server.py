@@ -683,6 +683,8 @@ async def doctor_loop():
                 if ok:
                     was_down = TG_HEALTH["down_since"]
                     TG_HEALTH.update(down_since=None, last_ok=now(), fails=0)
+                    if AGENTS["notifier"].get("status") in ("idle","ok"):
+                        mark("notifier","ok","Telegram API connection verified; actual delivery checked separately",feed=False)
                     note = (AGENTS["notifier"].get("note") or "").lower()
                     if AGENTS["notifier"]["status"] == "failed" and "telegram updates error" in note:
                         _spawn("telegram_loop")
@@ -1289,7 +1291,7 @@ def shared_quote():
     if not spot:
         return {"price":None,"status":"UNAVAILABLE" if open_ else "MARKET CLOSED","source":"Twelve Data spot","streaming":False}
     row=spot["c1"][-1]
-    age=max(0,int(stamp-spot["at"]))
+    age=max(0,int(stamp-(row["time"]+60)))
     lag=max(0,int(stamp-(row["time"]+60)))
     if not math.isfinite(float(row["close"])) or row["close"]<=0:
         return {"price":None,"status":"INVALID PRICE","source":"Twelve Data spot","streaming":False}
