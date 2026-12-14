@@ -1006,6 +1006,8 @@ async def _start():
     broker_account=os.getenv("OANDA_PRACTICE_ACCOUNT_ID", "").strip()
     if broker_token and broker_account:
         app.state.broker_feed_task=asyncio.create_task(BROKER.run(broker_token,broker_account,lambda: agents.market_status()[0],STREAM.snapshot))
+        if broker_display_enabled():
+            app.state.broker_history_task=asyncio.create_task(BROKER.history_loop(broker_token,lambda: agents.market_status()[0]))
     for name in ("run", "stream_scan_loop", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
     TASKS["doctor_loop"] = asyncio.create_task(doctor_loop())
@@ -1176,12 +1178,28 @@ def market_bias():
     return {"bias": bias, "score": score, "parts": parts,
             "why": ", ".join(f"{p['name']} {p['bias'].lower()}" for p in parts if p["bias"] in ("BULLISH", "BEARISH")) or "no clear lean"}
 
+def broker_display_enabled():
+    # Explicit opt-in only after provider display/redistribution rights are verified.
+    return os.getenv("OANDA_CHART_DISPLAY","0")=="1"
+
 @app.get("/api/live-quote")
-async def live_quote():
+async def live_quote(display: bool = False, tf: int = 5):
     # Lightweight endpoint: no database work or provider request per browser poll.
     q=shared_quote()
-    return JSONResponse({"quote":q,"bars":STREAM.snapshot()["bars"] if q.get("streaming") else {},
-                         "sdp_v4":sdp_snapshots()},headers={"Cache-Control":"no-store"})
+    bars=STREAM.snapshot()["bars"] if q.get("streaming") else {}
+    feed_id="twelve_data"
+    if display and broker_display_enabled() and agents.market_status()[0]:
+        b=BROKER.snapshot()
+        if b["fresh"] and BROKER.chart_snapshot(tf):
+            row=b["quote"]
+            q={**row,"source":b["source"],"status":"STREAMING","streaming":True,
+               "age_s":b["age_s"],"display_only":True,"seq":b["valid"]}
+            bars=b["bars"]
+            feed_id="oanda_practice"
+    return JSONResponse({"quote":q,"bars":bars,"feed_id":feed_id,
+                         "display_only":feed_id=="oanda_practice",
+                         "sdp_v4":sdp_snapshots() if feed_id=="twelve_data" else {}},
+                         headers={"Cache-Control":"no-store"})
 
 def desk_roster():
     from desk_accountability import roster, age_of
@@ -1332,8 +1350,12 @@ def _chart_price_meta(source, fetched_at, last_bar, interval):
             "price_bar_time":last_bar,"price_bar_interval":interval,"fetch_age_s":age,"bar_lag_s":lag,"streaming":False}
 
 @app.get("/api/chart")
-async def chart(tf: int = 5):
+async def chart(tf: int = 5, display: bool = False):
     tf = tf if tf in (1, 5, 15, 60, 240) else 5
+    if display and broker_display_enabled() and agents.market_status()[0] and BROKER.snapshot()["fresh"]:
+        broker_chart=BROKER.chart_snapshot(tf)
+        if broker_chart:
+            return broker_chart
     hit = CHART_CACHE.get(tf)
     if hit and _time.time() - hit["at"] < 10 and hit.get("scanner_at")==agents.LAST.get("at") and hit.get("scanner_error")==agents.LAST.get("err"):
         return hit["data"]
