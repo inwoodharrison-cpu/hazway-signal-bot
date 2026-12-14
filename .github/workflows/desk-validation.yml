@@ -32,3 +32,6 @@ jobs:
 
       - name: Check BMW engine audio control
         run: node test_city_engine.mjs
+
+      - name: Check City live workstation rendering
+        run: node test_city_terminal.mjs
