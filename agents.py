@@ -1002,10 +1002,14 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True):
         if announce or v["veto"]:
             S.mark(v["agent"], "failed" if v["veto"] else "ok", f"{sig['side']} @ {sig['entry']}: {'VETO · ' if v['veto'] else ''}{v['dir']} {v['conf']}% · {v['reason']}"[:160],feed=False, chat=True)
     d = CO.decide(sig, votes, reg, st.get("agent_accuracy") or {})
+    # Original TradingView indicator is an additional read-only specialist input.
+    # Keep it visible for audit; it does not change the approved vote weights.
+    from sdp_bridge import assessment as sdp_assessment
+    sig["sdp_v4_review"] = sdp_assessment(S.sdp_snapshots(), sig["side"], sig["tf"])
     COUNCILS.appendleft({"t": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "side": sig["side"], "entry": sig["entry"],
                          "strat": strat, "tf": str(sig.get("tf") or ""), "regime": reg.get("regime"),
                          "votes": [{k: v.get(k) for k in ("agent", "dir", "conf", "reason", "veto")} for v in votes],
-                         "verdict": d["verdict"], "support": d["support"], "risk_pct": d["risk_pct"], "headline": d["headline"]})
+                         "verdict": d["verdict"], "support": d["support"], "risk_pct": d["risk_pct"], "headline": d["headline"], "sdp_v4_review": sig["sdp_v4_review"]})
     S.mark("head", "ok" if d["verdict"] == "TAKE" else "running" if d["verdict"] == "WAIT" else "failed",
            f"{sig['side']} @ {sig['entry']} · {d['headline']}")
     if d["verdict"] != "TAKE": return d["verdict"]
