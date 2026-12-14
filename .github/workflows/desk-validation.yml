@@ -35,7 +35,17 @@ jobs:
 
   historical-research:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - day: "2026-12-10"
+            grade_end: "2026-12-11T16:00:00+00:00"
+          - day: "2026-12-11"
+            grade_end: "2026-12-11T21:00:00+00:00"
+          - day: "2026-12-14"
+            grade_end: "2026-12-14T17:00:00+00:00"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -43,9 +53,9 @@ jobs:
           python-version: "3.12"
       - run: pip install numpy pandas httpx dukascopy-python
       - name: Replay completed XAUUSD market window
-        run: python run_opportunity_replay.py --start 2026-12-14T07:00:00+00:00 --end 2026-12-14T08:00:00+00:00 --budget 240
+        run: python run_opportunity_replay.py --start ${{ matrix.day }}T07:00:00+00:00 --end ${{ matrix.day }}T16:00:00+00:00 --grade-end ${{ matrix.grade_end }} --budget 720
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: hazway-paper-research
+          name: hazway-paper-research-${{ matrix.day }}
           path: hazway-research-result.json
