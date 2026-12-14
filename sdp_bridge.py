@@ -69,6 +69,18 @@ def parse_snapshot(p, now=None):
         raise ValueError("inconsistent signal")
     if flux:
         out["ifvgs"]=boxes("ifvgs",{"BULL IFVG","BEAR IFVG"})
+        impulses=p.get("impulse_zones")
+        if not isinstance(impulses,list) or len(impulses)>30:
+            raise ValueError("invalid impulse zones")
+        out["impulse_zones"]=[]
+        for b in impulses:
+            if not isinstance(b,dict) or b.get("kind") not in ("BULL IZ","BEAR IZ"):
+                raise ValueError("invalid impulse zone")
+            top,bottom=price(b.get("top"),False),price(b.get("bottom"),False)
+            start=b.get("start_time")
+            if top<bottom or type(start) is not int or not 0<start<=t:
+                raise ValueError("invalid impulse geometry")
+            out["impulse_zones"].append(dict(kind=b["kind"],top=top,bottom=bottom,bars_ago=min(500,(t-start)//(tf*60000))))
         out["vwap"]=price(p.get("vwap"))
         out["bull_div"]=flag("bull_div")
         out["bear_div"]=flag("bear_div")
