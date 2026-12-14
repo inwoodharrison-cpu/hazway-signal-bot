@@ -53,9 +53,16 @@ jobs:
           python-version: "3.12"
       - run: pip install numpy pandas httpx dukascopy-python
       - name: Replay completed XAUUSD market window
-        run: python run_opportunity_replay.py --start ${{ matrix.day }}T07:00:00+00:00 --end ${{ matrix.day }}T16:00:00+00:00 --grade-end ${{ matrix.grade_end }} --budget 720
+        run: python run_opportunity_replay.py --start ${{ matrix.day }}T00:00:00+00:00 --end ${{ matrix.day }}T07:00:00+00:00 --grade-end ${{ matrix.grade_end }} --budget 720
+      - name: Print Asia strategy results
+        run: |
+          python - <<'PY'
+          import json
+          with open("hazway-research-result.json") as f: data=json.load(f)
+          print("ASIA_STRATEGY_RESULTS",json.dumps({k:v for k,v in data["groups"].items() if k.startswith("strategy:")},allow_nan=False))
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: hazway-paper-research-${{ matrix.day }}
+          name: hazway-asia-research-${{ matrix.day }}
           path: hazway-research-result.json
