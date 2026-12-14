@@ -195,11 +195,24 @@ def broker_feed_status():
     return JSONResponse({"server_time": now(), "broker": broker_public_status(),
                          "primary": STREAM.shadow_report(),"agent_observation":public_status()},headers={"Cache-Control":"no-store"})
 
+def record_city_event(kind,sig,**details):
+    # Visualization failures must never interrupt the decision or notification path.
+    try:
+        import city_trade_events
+        return city_trade_events.publish(kind,sig,SIGNAL_MODE,**details)
+    except Exception as exc:
+        print("HAZWAY_CITY_EVENT_ERROR",type(exc).__name__,flush=True)
+        return None
+
+def city_event_snapshot():
+    import city_trade_events
+    return city_trade_events.snapshot()
+
 @app.get("/api/desk/transfers")
 def desk_transfers():
     # Same chat/events as the dashboard, without loading the heavier full state.
     return {"server_time": now(), "transfers": list(DESK_TRANSFERS),
-            "chat": list(CHAT)[:80], "events": list(EVENTS),
+            "chat": list(CHAT)[:80], "events": list(EVENTS), "city_trade_events":city_event_snapshot(),
             "retention": "last 240 explicit transfers; same desk chat and event windows as /api/state"}
 
 @app.get("/api/desk/terminal")
@@ -632,6 +645,9 @@ async def process(sig: dict, raw: str, quant=None):
                      ai.get("verdict"), ai.get("review"), raw))
         sid = cur.lastrowid
     mark("archive", "ok", f"logged {sig['side']} {sig['symbol']} @ {sig['entry']}")
+    record_city_event("trade_called",sig,signal_id=sid,score=ai.get("score"),
+                      support=(sig.get("council") or {}).get("support"),review_id=sig.get("city_review_id"),
+                      state="ledger accepted; notification delivery separate")
     await notify(sig, ai, sid)
     return True
 
