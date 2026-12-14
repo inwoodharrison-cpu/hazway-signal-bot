@@ -847,6 +847,80 @@ function flowId(e){return e.id||[e.t,e.agent,e.recipient||'',e.note].join('|')}
 const paperEventBox=document.createElement('section');paperEventBox.setAttribute('role','status');paperEventBox.setAttribute('aria-live','polite');paperEventBox.hidden=true;paperEventBox.style.cssText='position:fixed;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));width:min(330px,calc(100vw - 24px));z-index:65;padding:12px 14px;border:1px solid #b0a0f7;border-left:4px solid #b0a0f7;border-radius:9px;background:#0b1426f5;color:#e9efff;box-shadow:0 4px 22px #0008;pointer-events:none;overflow-wrap:anywhere;font:600 13px system-ui';document.body.append(paperEventBox);
 let paperEventTimer=null;
 function showPaperEvent(event){if(live?.replay||replayMode||document.hidden||!['paper_candidate_detected','paper_candidate_outcome'].includes(event.kind))return;const isNew=event.kind==='paper_candidate_detected';paperEventBox.replaceChildren();const title=document.createElement('strong');title.textContent=isNew?'PAPER SETUP DETECTED · TESTING':'PAPER TEST OUTCOME';title.style.cssText='display:block;color:#c4b6ff;font-size:12px;letter-spacing:.04em;margin-bottom:6px';const detail=document.createElement('div');detail.textContent=event.note;const foot=document.createElement('small');foot.textContent='Research only · not an approved trade';foot.style.cssText='display:block;color:#9badc7;margin-top:6px';paperEventBox.append(title,detail,foot);paperEventBox.hidden=false;if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&paperEventBox.animate)paperEventBox.animate([{opacity:0,transform:'translateY(10px)'},{opacity:1,transform:'translateY(0)'}],{duration:260,easing:'ease-out'});clearTimeout(paperEventTimer);paperEventTimer=setTimeout(()=>{paperEventBox.hidden=true},8500)}
+// City-wide lifecycle notices are driven only by server-recorded events.
+const cityTradeNotice=document.createElement('section'),cityReviewNotice=document.createElement('section');
+for(const el of [cityTradeNotice,cityReviewNotice]){el.hidden=true;el.setAttribute('role','status');el.setAttribute('aria-live','polite');document.body.append(el)}
+cityTradeNotice.id='hzTradeAnnouncement';cityReviewNotice.id='hzCouncilAnnouncement';
+const noticeCss=document.createElement('style');noticeCss.textContent=`
+#hzTradeAnnouncement,#hzCouncilAnnouncement{position:fixed;box-sizing:border-box;z-index:86;left:50%;transform:translateX(-50%);background:#091322f7;color:#f4f7ff;box-shadow:0 10px 52px #0009;border-radius:16px;padding:16px 20px;overflow-wrap:anywhere;font:600 14px system-ui;max-height:65dvh;overflow:auto}
+#hzTradeAnnouncement[hidden],#hzCouncilAnnouncement[hidden]{display:none!important}
+#hzTradeAnnouncement{top:max(18px,env(safe-area-inset-top));width:min(620px,calc(100vw - 28px));border:2px solid var(--event-accent,#e6c784);box-shadow:0 0 48px color-mix(in srgb,var(--event-accent,#e6c784) 30%,transparent),0 15px 48px #000a}
+#hzCouncilAnnouncement{bottom:calc(92px + env(safe-area-inset-bottom));width:min(470px,calc(100vw - 28px));border:1px solid #a8a0eb;z-index:85}
+.hz-event-head{display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--event-accent,#c1b4ff);font-size:12px;letter-spacing:.09em}
+.hz-event-head button{font:600 13px system-ui;min-height:32px;padding:5px 10px}
+.hz-event-title{font-size:clamp(24px,5vw,39px);line-height:1.1;margin:10px 0;color:var(--event-accent,#e6c784);font-weight:800}
+#hzCouncilAnnouncement .hz-event-title{font-size:clamp(19px,4vw,26px)}
+.hz-event-sub{color:#bdc9df;font-size:13px;line-height:1.4;margin:5px 0}
+.hz-event-levels{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:13px 0}
+.hz-event-level{background:#15243a;padding:9px;border-radius:7px;font-variant-numeric:tabular-nums}
+.hz-event-level small{display:block;color:#9daec9;font-size:10px;letter-spacing:.08em}
+.hz-event-level strong{font-size:clamp(15px,3vw,22px);display:block;margin-top:4px}
+.hz-event-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.hz-event-actions button{min-height:36px}
+@media(max-width:520px){#hzTradeAnnouncement,#hzCouncilAnnouncement{padding:12px;max-height:52dvh}.hz-event-levels{grid-template-columns:repeat(2,minmax(0,1fr))}}
+`;document.head.append(noticeCss);
+let cityEventSeen=new Set(),cityEventHistory=[],cityEventSeeded=false,cityTradeTimer=null,cityReviewTimer=null;
+const cityEventTime=t=>Number.isFinite(t)?new Date(t*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'}):'Unknown time';
+function cityEventText(parent,tag,content,cls){const el=document.createElement(tag);el.textContent=String(content??'—');if(cls)el.className=cls;parent.append(el);return el}
+function cityEventHeader(parent,label){parent.replaceChildren();const h=cityEventText(parent,'div','','hz-event-head');cityEventText(h,'strong',label);const b=cityEventText(h,'button','Dismiss');b.type='button';b.onclick=()=>{parent.hidden=true};}
+function eventLevels(parent,e){const g=cityEventText(parent,'div','','hz-event-levels');for(const [k,label] of [['entry','ENTRY'],['sl','STOP LOSS'],['tp1','TP1'],['tp2','TP2']]){const c=cityEventText(g,'div','','hz-event-level');cityEventText(c,'small',label);cityEventText(c,'strong',Number.isFinite(e[k])?e[k].toFixed(2):'—')}}
+function noticeMotion(el){if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&el.animate)el.animate([{opacity:0,transform:'translateX(-50%) translateY(-8px) scale(.97)'},{opacity:1,transform:'translateX(-50%) translateY(0) scale(1)'}],{duration:350,easing:'ease-out'})}
+function showCouncilNotice(e){
+ if(document.hidden||replayMode||live?.replay)return;
+ const started=e.kind==='council_started',error=e.kind==='council_error',take=e.verdict==='TAKE';
+ const label=started?'SETUP SUBMITTED TO COUNCIL':error?'COUNCIL REVIEW INTERRUPTED':take?'COUNCIL APPROVED · FINAL GATE PENDING':'COUNCIL REVIEW COMPLETED · HELD';
+ cityReviewNotice.style.setProperty('--event-accent',started?'#c1b4ff':take?'#73e9b7':error?'#ffaaa4':'#e8c484');
+ cityEventHeader(cityReviewNotice,label);cityEventText(cityReviewNotice,'div',(e.side||'')+' '+(e.symbol||'XAUUSD'),'hz-event-title');
+ cityEventText(cityReviewNotice,'div',(e.strategy||'Unknown setup')+' · '+(e.tf||'—')+'m · '+cityEventTime(e.at)+' UK','hz-event-sub');
+ if(started)cityEventText(cityReviewNotice,'div','Review started · awaiting a recorded decision. No signal approved.','hz-event-sub');
+ else if(error)cityEventText(cityReviewNotice,'div','Review did not finish: '+(e.reason||'unavailable'),'hz-event-sub');
+ else{cityEventText(cityReviewNotice,'div','Score '+(e.score??'—')+'/10 · support '+(e.support??'—')+'% · '+(e.verdict||'unknown'),'hz-event-sub');if(e.reasons?.length)cityEventText(cityReviewNotice,'div',e.reasons.join(' · '),'hz-event-sub');if(e.votes?.length)cityEventText(cityReviewNotice,'div',e.votes.length+' recorded votes · '+e.votes.filter(v=>v.veto).length+' vetoes','hz-event-sub')}
+ const actions=cityEventText(cityReviewNotice,'div','','hz-event-actions');const b=cityEventText(actions,'button','Inspect council');b.onclick=()=>{cityReviewNotice.hidden=true;const c=(live?.councils||[]).find(x=>x.side===e.side&&x.entry===e.entry&&x.strat===(e.strategy||'').replace(/^SNIPER · /,''));if(c)visitCouncil(c);else opsOpen('Live activity')};
+ cityReviewNotice.hidden=false;noticeMotion(cityReviewNotice);clearTimeout(cityReviewTimer);cityReviewTimer=setTimeout(()=>{cityReviewNotice.hidden=true},14000);
+ const t=performance.now();buildingPulse[0]=Math.max(buildingPulse[0],t+6000);buildingReceive[0]=t+6000;dirty=true
+}
+function showTradeNotice(e){
+ if(document.hidden||replayMode||live?.replay)return;
+ const mode=e.mode==='paper'?'PAPER CALL':e.mode==='live'?'LIVE SIGNAL':'RECORDED CALL';
+ cityTradeNotice.style.setProperty('--event-accent',e.side==='BUY'?'#69e5b3':'#ff8c9e');
+ cityEventHeader(cityTradeNotice,'HAZWAY  /  '+mode+'  /  #'+(e.signal_id??'—'));
+ cityEventText(cityTradeNotice,'div',(e.side||'')+' '+(e.symbol||'XAUUSD'),'hz-event-title');
+ cityEventText(cityTradeNotice,'div',(e.strategy||'Unknown setup')+' · '+(e.tf||'—')+'m · '+cityEventTime(e.at)+' UK','hz-event-sub');
+ eventLevels(cityTradeNotice,e);cityEventText(cityTradeNotice,'div','Quant '+(e.score??'—')+'/10 · council '+(e.support??'—')+'% · final gate passed','hz-event-sub');
+ cityEventText(cityTradeNotice,'div','Recorded in signal ledger · '+(e.mode==='paper'?'paper simulation; no real-money fill':'signal only; broker execution not established')+' · notification delivery tracked separately.','hz-event-sub');
+ const actions=cityEventText(cityTradeNotice,'div','','hz-event-actions'),b=cityEventText(actions,'button','Open trade desk');b.onclick=()=>{cityTradeNotice.hidden=true;opsOpen('Trades')};
+ const c=cityEventText(actions,'button','View live gold chart');c.onclick=()=>{cityTradeNotice.hidden=true;bigButton.click()};
+ cityTradeNotice.hidden=false;noticeMotion(cityTradeNotice);clearTimeout(cityTradeTimer);cityTradeTimer=setTimeout(()=>{cityTradeNotice.hidden=true},22000);
+ const t=performance.now();for(const i of [0,1,4,6]){buildingPulse[i]=Math.max(buildingPulse[i],t+9000);buildingReceive[i]=t+9000}dirty=true;
+ if(voiceEnabled)speakCity(mode+'. '+e.side+' gold. Entry '+e.entry+'. Stop '+e.sl+'. Targets '+e.tp1+' and '+e.tp2+'.')
+}
+function selectCityEvents(rows,seen,now,initial){
+ const novel=[];for(const e of (Array.isArray(rows)?rows:[]).slice().reverse()){
+ if(!e?.id||!Number.isFinite(e.at)||seen.has(e.id))continue;seen.add(e.id);
+ if(e.at>now+3||now-e.at>(initial?10:120))continue;
+ if(['council_started','council_finished','council_error','trade_called'].includes(e.kind))novel.push(e)
+ }return novel
+}
+function collectCityEvents(rows){
+ if(replayMode||live?.replay)return;
+ const novel=selectCityEvents(rows,cityEventSeen,Date.now()/1000,!cityEventSeeded);cityEventSeeded=true;
+ if(cityEventSeen.size>1000)cityEventSeen=new Set([...cityEventSeen].slice(-500));
+ if(!novel.length)return;cityEventHistory=[...novel.reverse(),...cityEventHistory].slice(0,30);
+ // If a review completed between polls, show the true completed state, never invent a pending review.
+ const latestReview=novel.find(e=>e.kind!=='trade_called'),latestCall=novel.find(e=>e.kind==='trade_called');
+ if(latestReview)showCouncilNotice(latestReview);if(latestCall)showTradeNotice(latestCall);
+}
+function clearCityNotices(){cityTradeNotice.hidden=cityReviewNotice.hidden=true;clearTimeout(cityTradeTimer);clearTimeout(cityReviewTimer);cityEventSeeded=false;cityEventSeen.clear();cityEventHistory=[]}
 function flowLabel(event,idx){showPaperEvent(event);const row=document.createElement('div');row.style.cssText='padding:8px 10px;background:#081727ed;border-left:3px solid #'+palette[idx].toString(16).padStart(6,'0')+';border-radius:5px;font-size:11px;color:#d9e9f8;box-shadow:0 3px 12px #0006';const h=document.createElement('strong');h.textContent=names[idx]+' · '+String(event.agent).toUpperCase()+(event.recipient?' → '+String(event.recipient).toUpperCase():' · activity')+' · '+(live?.replay?'REPLAY':'LIVE');h.style.cssText='display:block;color:#'+palette[idx].toString(16).padStart(6,'0')+';margin-bottom:3px';row.append(h);const note=document.createElement('span');note.textContent=event.note;row.append(note);signalFeed.prepend(row);signalRows.unshift({row,until:performance.now()+6500});while(signalRows.length>5)signalRows.pop().row.remove()}
 function collectFlow(snapshot){if(!snapshot)return;if(!snapshot.replay&&flowReplay===false&&Number.isFinite(flowClock)&&Date.parse(snapshot.server_time)<flowClock)return;const clock=Date.parse(snapshot.server_time),replay=!!snapshot.replay,rewound=replay&&flowClock!==null&&clock<flowClock;if(flowReplay!==null&&flowReplay!==replay||rewound)clearFlow();
  const verified=(Array.isArray(snapshot.transfers)?snapshot.transfers:[]).filter(e=>e&&e.agent&&e.recipient&&e.note&&Number.isFinite(Date.parse(e.t)));
@@ -942,9 +1016,9 @@ panel.hidden=false;panel.scrollTop=scroll}
 let pendingSnapshot=false,replayMode=false,liveAgentNames={},refreshToken=0,stateInFlight=null;
 const replayBadge=document.createElement('div');replayBadge.style.cssText='position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:25;background:#372914;color:#ffdb8d;padding:7px 15px;border:1px solid #d3a24d;border-radius:6px;font-size:12px;font-weight:800;display:none;pointer-events:none';replayBadge.textContent='HISTORICAL REPLAY · NOT LIVE';document.body.append(replayBadge);
 function applySnapshot(snapshot){live=snapshot;window.dispatchEvent(new CustomEvent("hazway-city-snapshot",{detail:snapshot}));noteLiveSnapshot(snapshot);collectFlow(snapshot);if(!snapshot?.replay)refreshMarketChart();if(!busy&&!motionActive){if(inside)showPanel();updateDisplays();updateCore();dirty=true}else pendingSnapshot=true}
-const replay=makeReplay({getAgents:()=>Object.fromEntries(roles.flat().map(k=>[k,liveAgentNames[k]||{name:k==='news'?'HERALD':k.toUpperCase()}])),onMode:v=>{councilStage=null;councilRecordId='';replayMode=v;if(v&&bigChart.open)bigChart.close();bigButton.hidden=v;refreshToken++;chartEpoch++;chartFetchedAt=0;marketChart=null;replayBadge.style.display=v?'block':'none';coreFirst=true;coreSeen.clear();for(const l of dataLinks){l.until=0;l.dot.visible=false}clearFlow()},onSnapshot:applySnapshot,onExit:()=>{applySnapshot(null);refresh()}});
+const replay=makeReplay({getAgents:()=>Object.fromEntries(roles.flat().map(k=>[k,liveAgentNames[k]||{name:k==='news'?'HERALD':k.toUpperCase()}])),onMode:v=>{clearCityNotices();councilStage=null;councilRecordId='';replayMode=v;if(v&&bigChart.open)bigChart.close();bigButton.hidden=v;refreshToken++;chartEpoch++;chartFetchedAt=0;marketChart=null;replayBadge.style.display=v?'block':'none';coreFirst=true;coreSeen.clear();for(const l of dataLinks){l.until=0;l.dot.visible=false}clearFlow()},onSnapshot:applySnapshot,onExit:()=>{applySnapshot(null);refresh()}});
 async function refresh(){if(replayMode||stateInFlight===refreshToken)return;const token=++refreshToken;stateInFlight=token;try{const r=await fetch('/api/state',{cache:'no-store',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('HTTP '+r.status);const snapshot=await r.json();if(replayMode||token!==refreshToken)return;if(!snapshot||!snapshot.agents||!snapshot.market)throw Error('Incomplete state');liveAgentNames=snapshot.agents;applySnapshot(snapshot)}catch{if(!replayMode&&token===refreshToken)applySnapshot(null)}finally{if(stateInFlight===token)stateInFlight=null}}
-let transferPollBusy=false;async function refreshTransfers(){if(replayMode||transferPollBusy||document.hidden)return;transferPollBusy=true;try{const r=await fetch('/api/desk/transfers',{cache:'no-store',signal:AbortSignal.timeout(5000)});if(!r.ok)return;const data=await r.json();if(!replayMode&&Array.isArray(data.transfers))collectFlow(data)}catch(e){}finally{transferPollBusy=false}}
+let transferPollBusy=false;async function refreshTransfers(){if(replayMode||transferPollBusy||document.hidden)return;transferPollBusy=true;try{const r=await fetch('/api/desk/transfers',{cache:'no-store',signal:AbortSignal.timeout(5000)});if(!r.ok)return;const data=await r.json();if(!replayMode){if(Array.isArray(data.transfers))collectFlow(data);collectCityEvents(data.city_trade_events)}}catch(e){}finally{transferPollBusy=false}}
 refresh();refreshTransfers();setInterval(refreshTransfers,2000);setInterval(refresh,15000);setInterval(refreshCityQuote,1000);setInterval(refreshTerminal,2000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshCityQuote();refreshTerminal()}});if(new URLSearchParams(location.search).get('replay')==='1')replay.open();
 renderer.domElement.addEventListener('wheel',e=>{if(busy||coreFocus||driving)return;e.preventDefault();if(firstPerson()||inside){fovGoal=Math.max(30,Math.min(68,fovGoal+e.deltaY*(e.deltaMode===1?1.4:.025)));dirty=true;return}pinned=null;goal+=Math.max(-.35,Math.min(.35,e.deltaY*(e.deltaMode===1?.04:.0025)));dirty=true},{passive:false});let touch=null;const pickRay=new T.Raycaster(),pickPoint=new T.Vector2();
 renderer.domElement.addEventListener('pointerdown',e=>{if(busy||e.button!==0)return;if(driving||touch)return;if(firstPerson()&&e.pointerType==='mouse'&&!mouseLocked()&&renderer.domElement.requestPointerLock){touch=null;requestLook();return}if(mouseLocked()){touch={locked:true,x:innerWidth/2,y:innerHeight/2,dragged:false,id:e.pointerId};return}touch={x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,dragged:false,id:e.pointerId};renderer.domElement.setPointerCapture?.(e.pointerId)});
@@ -1254,6 +1328,7 @@ function opsData(k){const p=opsPayload[k];return p?.data&&Date.now()-p.at<30000?
 function renderOperations(){if(!operations.open)return;for(const [k,b] of Object.entries(opsButtons))b.classList.toggle('active',k===opsPage);opsBody.replaceChildren();
  if(replayMode&&opsPage!=='Trades'&&opsPage!=='Audio'){opsNode(opsBody,'p','Live operations are unavailable during historical replay. Return to the live city to inspect current workers.');return}
  if(opsPage==='Live activity'){
+ const cityLifecycle=opsSection('Recent council and trade lifecycle events');if(!cityEventHistory.length)opsNode(cityLifecycle,'p','No newly observed lifecycle events in this City session.');for(const e of cityEventHistory.slice(0,12))opsLine(cityLifecycle,cityEventTime(e.at)+' · '+e.kind.replace(/_/g,' '),(e.side||'')+' · '+(e.strategy||'')+' · '+(e.verdict||e.state||e.mode||''));
  const d=paperResearch(),stamp=t=>Number.isFinite(t)?new Date(t*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'}):'Unavailable';
  const desk=opsSection('LIVE DESK · actual recorded evidence');
  opsLine(desk,'Market',d?d.current_session+' · '+(d.market_open?'open':'closed'):'Research feed unavailable');opsLine(desk,'Price feed',live?.quote?.status);opsLine(desk,'Quote age',opsAge(live?.quote?.age_s));opsLine(desk,'Official scanner',live?.agents?.listener?.note);opsLine(desk,'Risk assessment',live?.agents?.risk?.note);opsLine(desk,'Head decision',live?.agents?.head?.note);opsLine(desk,'Research snapshot',d?ukTime(trainingData.server_time)+' UK':'Unavailable');opsNode(desk,'p','Research candidates are not official signals; pending means no terminal result has been recorded.');
