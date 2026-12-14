@@ -582,6 +582,8 @@ async def coach_loop(S):
 
 # ── MACRO / ATLAS / TIDE: market intelligence ──────────────
 INTEL = {}
+OB_HISTORY = {"c": [], "at": 0}
+OB_SEEN = set()
 
 def blend(key, r):
     """Fold the official data into the agents' own reads: real yields into Inverse Watch, GLD tonnes into ETF Flows."""
@@ -642,7 +644,10 @@ async def intel_loop(S):
                 import smc as SM
                 c = LAST.get("c") or to_candles(await asyncio.to_thread(_yf, "1mo", "5m"))
                 if S.TD_KEY and len(c) < 2000:
-                    try: c = await S.fetch_candles("5min", 5000)
+                    try:
+                        c = await S.fetch_candles("5min", 5000)
+                        # Keep only closed spot bars for the independent zone trial.
+                        OB_HISTORY.update(c=[x for x in c if x["time"] + 300 <= time.time()], at=time.time())
                     except Exception: pass
                 stc = await asyncio.to_thread(SM.structure, c); INTEL["structure"] = stc
                 lq = await asyncio.to_thread(SM.liquidity, c); INTEL["liquidity"] = lq
@@ -1103,6 +1108,54 @@ def build_why(name, sig, parts, st):
     if at.get("resistance") and not buy: out["level"] = f"resistance {at['resistance']['name']} {at['resistance']['price']}"
     return out
 
+# ── experimental, read-only order-block trial ─────────────────────
+def ob_shadow(S, c, daily_above, st):
+    import ob_reaction as OB, smc as SM, council as CO
+    now = time.time()
+    if LAST.get("source") != "spot" or now - OB_HISTORY["at"] > 900:
+        INTEL["ob_trial"] = {"mode":"shadow","status":"waiting for fresh spot history","zones":[]}
+        return
+    # Use current completed spot bars to refresh the longer history; no future bars.
+    merged = {x["time"]: x for x in OB_HISTORY["c"] + c if x["time"] + 300 <= now}
+    history = [merged[t] for t in sorted(merged)][-5000:]
+    if len(history) < 1800:
+        INTEL["ob_trial"] = {"mode":"shadow","status":"insufficient history","zones":[]}
+        return
+    zones = OB.scan(history)
+    structure = {"tfs": {k: SM.structure_tf(OB.aggregate(history, tf)) for k,tf in (("H4",240),("H1",60),("M15",15),("M5",5))}}
+    snapshot = {"mode":"shadow","asof":now,"zones":zones[:12],"structure":structure,"decisions":[]}
+    prior = (INTEL.get("ob_trial") or {}).get("decisions") or []
+    snapshot["decisions"] = prior[:20]
+    for z in zones:
+        if z["state"] != "CONFIRMED": continue
+        key = (z["id"], z["time"])
+        if key in OB_SEEN: continue
+        OB_SEEN.add(key)
+        sig = {**z,"symbol":"XAUUSD","tf":"5","setup":"OB reaction trial"}
+        reason = OB.technical_gate(z, structure, zones)
+        timing = None
+        if not reason:
+            reason,timing = entry_gate(sig,LAST.get("c1"),time.time(),S.ZONE_PCT)
+        if not reason: reason = hedge(S,sig,st)
+        sc,parts = quant_score(sig,c,daily_above)
+        if not reason and sc < st["min_score"]: reason = "Quant below minimum"
+        reg = {**CO.regime(c),"gvz":(INTEL.get("gold_vol") or {}).get("state")}
+        votes = CO.collect(sig,{"intel":{**INTEL,"structure":structure},"news":NEWS,"risk_block":reason,
+                               "score":sc,"parts":parts,"reg":reg})
+        d = CO.decide(sig,votes,reg,st.get("agent_accuracy") or {})
+        if not reason and len({v["agent"] for v in votes if v["dir"]==sig["side"] and v["conf"]>0}) < 3:
+            reason = "fewer than three supporting agents"
+        if not reason and d["verdict"] != "TAKE": reason = d["headline"]
+        record = {"zone_id":z["id"],"side":z["side"],"entry":z["entry"],"sl":z["sl"],"tp1":z["tp1"],"tp2":z["tp2"],
+                  "confirmed_at":z["time"]+300,"decided_at":time.time(),"timing":timing,
+                  "verdict":"SKIP" if reason else "SHADOW_PASS","reason":reason or "all trial gates passed",
+                  "support":d["support"],"quant":sc}
+        snapshot["decisions"] = [record] + snapshot["decisions"][:19]
+        S.mark("smc","ok",f"OB SHADOW {record['verdict']} {z['side']} @ {z['entry']} · {record['reason']}"[:160],feed=False)
+    INTEL["ob_trial"] = snapshot
+    if len(OB_SEEN)>4000:
+        keep=set(sorted(OB_SEEN,key=lambda x:x[1])[-2000:]); OB_SEEN.intersection_update(keep)
+
 # ── the crew loop ───────────────────────────────────────────
 async def run(S):
     await asyncio.sleep(5)
@@ -1118,6 +1171,9 @@ async def run(S):
         try:
             st = get_settings(S)
             c = await live_candles(S)
+            # Evaluate on this scan, before daily network fetches / ledger work.
+            try: ob_shadow(S,c,daily_above,st)
+            except Exception as e: S.mark("smc","failed",f"OB trial error: {str(e)[:100]}",feed=False)
             if time.time() - daily_at > 3600:
                 dd = await asyncio.to_thread(_yf, "2y", "1d")
                 daily_above = bool(dd.Close.iloc[-1] > dd.Close.rolling(200).mean().iloc[-1]); daily_at = time.time()
@@ -1163,20 +1219,13 @@ async def run(S):
                        "tp1": s["tp1"], "tp2": s["tp2"], "risk_pips": s["risk_pips"], "setup": f"SNIPER · {s['strat']}" + ("" if (st.get("entry_mode") or {}).get(s["strat"], "market") == "market" else " · " + SG.ENTRY_LABEL[(st.get("entry_mode") or {})[s["strat"]]]),
                        "time": s["time"]}
                 S.mark("listener", "running", f"setup found: {s['side']} @ {s['entry']}")
-                WAITING[(s["strat"], s["time"])] = {"sig": sig, "strat": s["strat"], "until": confirmation_time(sig) + MAX_SIGNAL_AGE, "first": True}
-            # every setup (new, or waiting from earlier) goes to the council
-            for k, w in list(WAITING.items()):
-                if time.time() > w["until"]:
-                    S.mark("head", "ok", f"dropped waiting {w['sig']['side']} @ {w['sig']['entry']}: confirmation expired"); WAITING.pop(k); continue
-                sig = w["sig"]
+                # One decision per confirmed setup. Never queue for later approval.
                 reason, timing = entry_gate(sig, LAST.get("c1") if LAST.get("source") == "spot" else [], time.time(), S.ZONE_PCT)
                 if reason:
                     S.mark("listener", "ok", f"entry timing: {reason} · {sig['side']} @ {sig['entry']}", feed=False)
-                    if reason != "price outside original entry zone": WAITING.pop(k)
                     continue
                 sig["entry_timing"] = timing
-                verdict = await council_round(S, sig, w["strat"], c, daily_above, st, announce=w["first"]); w["first"] = False
-                if verdict != "WAIT": WAITING.pop(k)
+                await council_round(S, sig, s["strat"], c, daily_above, st, announce=True)
         except Exception as e:
             S.mark("listener", "failed", f"crew loop error: {str(e)[:120]}")
         await asyncio.sleep(110 if S.TD_KEY else 60)   # 1 Twelve Data call per check: ~785/day, inside the free 800
