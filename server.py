@@ -1071,6 +1071,30 @@ async def telegram_delivery_test():
          "Paper-test delivery: "+result["state"])
     print("HAZWAY_TELEGRAM_DELIVERY_TEST",json.dumps(result),flush=True)
 
+OWNER_CHAT = {"source": "TELEGRAM_CHAT_ID" if TG_CHAT else None}
+
+async def discover_owner_chat():
+    """TELEGRAM_CHAT_ID unset: use the group's creator as the private owner chat, but only
+    if Telegram confirms the bot can message them (they have started the bot)."""
+    global TG_CHAT
+    if TG_CHAT or not TG_TOKEN or not TG_GROUP:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=15) as c:
+            r=(await c.post(f"{TG_API}/bot{TG_TOKEN}/getChatAdministrators",json={"chat_id":TG_GROUP})).json()
+            owner=next((a["user"] for a in r.get("result") or [] if a.get("status")=="creator" and not a["user"].get("is_bot")),None)
+            if not owner:
+                OWNER_CHAT["source"]="not found: group creator hidden"; return
+            ok=(await c.post(f"{TG_API}/bot{TG_TOKEN}/sendChatAction",json={"chat_id":owner["id"],"action":"typing"})).json().get("ok")
+        if ok:
+            TG_CHAT=str(owner["id"]); OWNER_CHAT["source"]="group creator"
+            mark("notifier","ok","private alerts go to the group owner's chat (TELEGRAM_CHAT_ID not set)",feed=False)
+        else:
+            OWNER_CHAT["source"]="not available: group owner has not started the bot"
+    except Exception as e:
+        OWNER_CHAT["source"]="lookup failed: "+type(e).__name__
+    print("HAZWAY_OWNER_CHAT",json.dumps({"source":OWNER_CHAT["source"]}),flush=True)
+
 async def deploy_verification():
     """Once per deploy: paper-mode pipeline checks, feed status, Telegram reachability.
     The Telegram delivery check goes to the owner's private chat only (never the group),
@@ -1107,10 +1131,15 @@ async def deploy_verification():
                         or (st=="member" and ((ch.get("result") or {}).get("permissions") or {}).get("can_send_messages",True)))
         except Exception as e:
             tg["error"]=type(e).__name__
-        day="telegram_delivery_check:"+dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
-        with db() as con:
-            claimed=con.execute("INSERT OR IGNORE INTO settings(k,v) VALUES(?,?)",(day,json.dumps({"build":BUILD}))).rowcount
-        if TG_CHAT and str(TG_CHAT)!=str(TG_GROUP) and claimed:
+        tg["owner_chat"]=OWNER_CHAT.get("source")
+        day="telegram_delivery_check_v2:"+dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+        claimed=0
+        if TG_CHAT and str(TG_CHAT)!=str(TG_GROUP):
+            with db() as con:
+                claimed=con.execute("INSERT OR IGNORE INTO settings(k,v) VALUES(?,?)",(day,json.dumps({"build":BUILD}))).rowcount
+        if not TG_CHAT or str(TG_CHAT)==str(TG_GROUP):
+            tg["private_delivery"]="no private owner chat"
+        elif claimed:
             try:
                 mid=await tg_send(TG_CHAT,"🧪 Delivery check after an update. Paper mode, not a trade. "
                                   "If you can read this, call alerts reach you.",urgent=True)
@@ -1121,7 +1150,7 @@ async def deploy_verification():
                 tg["private_update_reply_path"]="telegram accepted"
             except Exception as e:
                 tg["private_delivery"]="failed: "+type(e).__name__
-        elif not claimed:
+        else:
             tg["private_delivery"]="already checked today"
     result["telegram"]=tg
     with db() as con:
@@ -1154,6 +1183,7 @@ async def _start():
     import trading_intelligence as TI
     app.state.intelligence_task=asyncio.create_task(TI.loop(sys.modules[__name__]))
     app.state.telegram_delivery_test_task=asyncio.create_task(telegram_delivery_test())
+    await discover_owner_chat()
     app.state.verification_task=asyncio.create_task(deploy_verification())
 
 def client_ip(req: Request) -> str:
@@ -1594,6 +1624,9 @@ async def chart(request: Request, tf: int = 5, display: bool = False):
             # Same-provider 4H bars: long five-minute history plus newer closed minutes.
             recent5 = [x for x in _bars_from_minutes(minutes, 5) if x["time"] > long5[-1]["time"]]
             bars = _bars(list(long5) + recent5, 240)
+        elif tf in (15, 60) and long5 and minutes:
+            recent5 = [x for x in _bars_from_minutes(minutes, 5) if x["time"] > long5[-1]["time"]]
+            bars = _bars(list(long5) + recent5, tf)
         elif tf == 240:   # 4-hour view: its own longer history (one request, cached 5 min)
             if not FOUR_H["c"] or _time.time() - FOUR_H["at"] > 300:
                 c4 = None
