@@ -47,3 +47,15 @@ class AgentMarketDataTests(unittest.TestCase):
         self.assertIsNotNone(validated_snapshot("x",q,candles,[],now))
         del candles[-2]
         self.assertIsNone(validated_snapshot("x",q,candles,[],now))
+
+    def test_oanda_metal_reopen_window(self):
+        from datetime import datetime, timezone
+        from agent_market_data import scheduled_closed
+        now=int(datetime(2026,12,14,23,12,tzinfo=timezone.utc).timestamp())
+        candles=[dict(time=t,open=2500,high=2501,low=2499,close=2500)
+                 for t in range(now-1200*60,now,60) if not scheduled_closed(t,"OANDA practice")]
+        q=dict(quote(),timestamp=now)
+        self.assertIsNotNone(validated_snapshot("OANDA practice",q,candles,[],now))
+        self.assertIsNone(validated_snapshot("Dukascopy",q,candles,[],now))
+        del candles[-2]
+        self.assertIsNone(validated_snapshot("OANDA practice",q,candles,[],now))
