@@ -161,7 +161,9 @@ def readiness_api():
 def tracking_api():
     from signal_tracking import summary
     with db() as con:
-        return JSONResponse(summary(con),headers={"Cache-Control":"no-store"})
+        result=summary(con)
+    result["telegram_connection"]=dict(TG_HEALTH)
+    return JSONResponse(result,headers={"Cache-Control":"no-store"})
 
 @app.get("/api/desk/latency")
 def desk_latency():
@@ -401,14 +403,23 @@ def admin_msg(sig, ai, posted):
             f"Group: {posted}\n<i>Hazway SDP Bot</i>")
 
 async def timed_signal_send(sig, sid, channel, chat, message):
-    from strong_policy import confirmed_at
+    from strong_policy import confirmed_at, timing_block
+    from desk_accountability import calendar_block
     from desk_forward import delivery
-    q=shared_quote()
-    age=max(0,_time.time()-confirmed_at(sig))
-    quote_age=q.get("age_s") if q.get("streaming") else None
+    age=None; quote_age=None
     began=_time.monotonic()
     state="failed or unacknowledged"
     try:
+        q=shared_quote()
+        stamp=_time.time()
+        age=max(0,stamp-confirmed_at(sig))
+        quote_age=q.get("age_s") if q.get("streaming") else None
+        block=calendar_block(agents.NEWS,stamp) or timing_block(sig,agents.LAST.get("c1") or [],stamp,q,ZONE_PCT)
+        if agents.LAST.get("source")!="spot" or not agents.market_status()[0]:
+            block="live spot market unavailable"
+        if block:
+            state="held before delivery: "+block
+            raise RuntimeError(state)
         result=await tg_send(chat,message,urgent=True)
         state="Telegram acknowledged"
         return result
