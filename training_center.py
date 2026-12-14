@@ -113,7 +113,10 @@ def stored(S):
         briefings=[json.loads(r[0]) for r in con.execute("SELECT briefing FROM training_briefings ORDER BY day DESC LIMIT 7")]
         attempts=[dict(r) for r in con.execute("SELECT * FROM training_attempts ORDER BY day DESC LIMIT 7")]
     from trading_intelligence import study
-    return {"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day()),"intelligence_study":study(S)}
+    from desk_forward import report as forward_report
+    with S.db() as con:
+        head=forward_report(con).get("head_challenge")
+    return {"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day()),"intelligence_study":study(S),"head_challenge":head}
 
 # Actual paper-workflow milestones. Never mark a live agent as training independently.
 CITY_PHASE={"day":None,"phase":"idle","at":None}
