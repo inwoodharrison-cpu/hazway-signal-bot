@@ -154,6 +154,10 @@ def get_settings(S):
     # Provisional strong-only floor; promotion needs separate held-out research.
     try: out["min_score"] = max(8, min(10, int(out["min_score"])))
     except (ValueError, TypeError, OverflowError): out["min_score"] = 8
+    if getattr(S,"SIGNAL_MODE",None)=="paper":
+        import strategies as SG
+        from paper_lineup import expand
+        out=expand(out,SG.LINEUP,"paper",vault_ok if VAULT_MODE=="veto" else None)
     return out
 
 def set_setting(S, k, v):
@@ -1425,7 +1429,7 @@ async def run(S):
             except Exception as e: S.mark("archive", "failed", f"review error: {str(e)[:80]}")
             bys = st.get("by_session") or {}
             now_ses = SG.session_of(time.time())
-            active = [n for n in (bys.get(now_ses) or []) if n in SG.LINEUP]
+            active = [n for n in (bys.get(now_ses) or []) if n in SG.LINEUP and n not in dropped and (st.get("entry_mode") or {}).get(n,"market")=="market"]
             from strong_policy import confirmed_at, MAX_SIGNAL_AGE, timing_block
             WAITING.clear()  # no deferred or stale approval queue
             scan_now = time.time()
@@ -1455,7 +1459,7 @@ async def run(S):
                 "newest_confirmed_minute_age_s":round(time.time()-(LAST["c1"][-1]["time"]+60),2),
                 "fresh_candidates":len(fresh),"candidate_ages_s":[round(time.time()-confirmed_at(x),2) for x in fresh]}
             # Collect actual candidate timings; persist only after live decisions.
-            audit={"session":now_ses,"armed":active,"scan":dict(SCAN_TIMING["last"]),
+            audit={"session":now_ses,"armed":active,"paper_lineup":st.get("paper_lineup"),"scan":dict(SCAN_TIMING["last"]),
                    "detected":[{k:x.get(k) for k in ("strat","tf","time","side","entry","sl","tp1","tp2")} for x in fresh],
                    "rejected":[],"conflict":False}
             audit["shadow_detector"]=dict(STREAM_SCAN)

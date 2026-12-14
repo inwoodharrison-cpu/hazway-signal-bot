@@ -110,6 +110,61 @@ def asia_breakout(c, stop="mid"):
             sig.append(make(dn.time.iat[0], "SELL", dn.close.iat[0], dn.close.iat[0] + k * a5.loc[dn.index[0]]))
     return [s for s in sig if s]
 
+# London breakout: freeze the complete Asian range in UK local time.
+# Keep the legacy UTC strategy unchanged so its research record remains comparable.
+def london_breakout(c, tf=5, mode="close", range_end=7, cutoff=10, atr_mult=2.0):
+    """Chronological London range breakout; input contains only completed candles.
+    Higher TF timestamps identify the final constituent five-minute candle.
+    Retest mode waits for a later edge reaction, never backdates the entry.
+    """
+    if not c or tf not in (5,15,30) or mode not in ("close","retest"): return []
+    d=frame(c).sort_index()
+    d=d[~d.index.duplicated(keep=False)]
+    offset=tf*60-300
+    d=d[d["time"] % (tf*60) == offset]
+    local=(d.index-pd.Timedelta(seconds=offset)).tz_convert("Europe/London")
+    a5=atr(d); sig=[]
+    for day in sorted(set(local.date)):
+        g=d[local.date==day]
+        idx=(g.index-pd.Timedelta(seconds=offset)).tz_convert("Europe/London")
+        a=g[idx.hour<range_end]; t=g[(idx.hour>=range_end)&(idx.hour<cutoff)]
+        if a.empty or t.empty: continue
+        start=pd.Timestamp(day,tz="Europe/London")
+        finish=pd.Timestamp(str(day)+f" {range_end:02d}:00",tz="Europe/London")
+        first=int(finish.timestamp())+offset
+        expected=list(range(int(start.timestamp())+offset,int(finish.timestamp()),tf*60))
+        if a.time.tolist()!=expected: continue
+        hi,lo=a.high.max(),a.low.min()
+        broken=None
+        for bar,r in t.iterrows():
+            if int(r.time)!=first: break
+            first+=tf*60
+            vol=a5.loc[bar]
+            if not np.isfinite(vol) or vol<=0: break
+            if broken is None:
+                side="BUY" if r.close>hi else "SELL" if r.close<lo else None
+                if side is None: continue
+                if mode=="retest":
+                    broken=(side,int(r.time))
+                    continue
+                distance=atr_mult*vol
+                x=make(r.time,side,r.close,r.close-distance if side=="BUY" else r.close+distance)
+                if x: sig.append(x)
+                break
+            side,break_time=broken
+            if int(r.time)-break_time>30*60: break
+            # Invalidation on a close back inside the frozen range.
+            edge=hi if side=="BUY" else lo
+            if (r.close<=edge if side=="BUY" else r.close>=edge): break
+            touched=r.low<=edge+0.1*vol if side=="BUY" else r.high>=edge-0.1*vol
+            direction=r.close>r.open if side=="BUY" else r.close<r.open
+            if not (touched and direction): continue
+            sl=min(r.low-0.2*vol,r.close-atr_mult*vol) if side=="BUY" else max(r.high+0.2*vol,r.close+atr_mult*vol)
+            x=make(r.time,side,r.close,sl)
+            if x: sig.append(x)
+            break
+    return sig
+
 # 5) RSI(2) mean reversion with 200-EMA filter (15m)
 def rsi2(c, lo=10, hi=90):
     d = frame(c); a = atr(d); e200 = d.close.ewm(span=200, adjust=False).mean()
@@ -288,6 +343,10 @@ for tf, lab in TF.items():
     LINEUP[f"Bollinger squeeze {lab}"] = (bb_squeeze, {"n": 20}, tf)
     LINEUP[f"Prev-day high/low sweep {lab}"] = (pdh_sweep, {"buf": 0.3}, tf)
     LINEUP[f"MACD trend {lab}"] = (macd_trend, {}, tf)
+LINEUP["London breakout 5m (Asia range)"] = (london_breakout, {}, 5)
+LINEUP["London breakout 5m (retest)"] = (london_breakout, {"mode":"retest","atr_mult":1.5}, 5)
+LINEUP["London breakout 15m (close)"] = (london_breakout, {"tf":15,"atr_mult":1.5}, 15)
+LINEUP["London breakout 5m (08:00 range)"] = (london_breakout, {"range_end":8,"cutoff":11,"atr_mult":1.5}, 5)
 for st_ in ("mid", "range"):
     LINEUP[f"Asia breakout 5m ({'tight' if st_ == 'mid' else 'wide'} stop)"] = (asia_breakout, {"stop": st_}, 5)
 for st_ in ("candle", "wide"):
@@ -368,6 +427,7 @@ DESC = {
     "Prev-day high/low sweep": "Price ran yesterday's high/low (stops taken) and closed back inside: liquidity grab reversal.",
     "MACD trend": "MACD turned back in the direction of the 200 EMA trend after a pullback: trend continuation.",
     "Asia breakout": "Break of the Asian session range at the London open.",
+    "London breakout": "First confirmed 5m close beyond the complete 00:00–07:00 UK Asian range, from 07:00–10:00 UK.",
     "NY opening range": "Direction set by the first New York candle (08:20 ET) and traded with it.",
     "S/D zone touch": "First return to a fresh supply/demand zone (where price left in a hurry): limit entry at the zone edge, stop beyond it.",
     "S/D zone rejection": "Price came back into a fresh supply/demand zone and was rejected out of it: trading the reaction.",
