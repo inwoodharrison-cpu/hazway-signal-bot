@@ -22,11 +22,21 @@ export function agentBehavior(snapshot,key,preview=false){
 }
 // Only a newly received, recent recorded event may trigger a visual reporting walk.
 // A report pose is a visualization, not an assertion that a software agent physically moved.
+// Cache the most recent actual sender/recipient event once per snapshot, not per animated frame.
+let eventCacheSnapshot=null,eventCache=new Map();
 export function reportEvent(snapshot,key){
  const clock=Date.parse(snapshot?.server_time);if(!Number.isFinite(clock))return null;
- const records=[...(snapshot?.chat||[]),...(snapshot?.events||[])].filter(e=>e?.agent===key&&typeof e.note==='string'&&Number.isFinite(Date.parse(e.t))).sort((a,b)=>Date.parse(b.t)-Date.parse(a.t));
- const e=records[0];if(!e)return null;const age=(clock-Date.parse(e.t))/1000;if(age< -5||age>90)return null;
- return {id:[key,e.t,e.note].join('|'),note:e.note,t:e.t,report:/setup|confirmed|\bveto\b|\bsweep\b|\bbreak\b|\bTP[12]\b|closed call|stop|decision|council|entry|position/i.test(e.note)};
+ if(eventCacheSnapshot!==snapshot){
+  eventCacheSnapshot=snapshot;eventCache=new Map();
+  const records=[...(snapshot?.chat||[]),...(snapshot?.events||[]),...(snapshot?.transfers||[])].filter(e=>typeof e.note==='string'&&Number.isFinite(Date.parse(e.t))).sort((a,b)=>Date.parse(b.t)-Date.parse(a.t));
+  for(const e of records){const age=(clock-Date.parse(e.t))/1000;if(age< -5||age>90)continue;
+   for(const role of [e.agent,e.recipient]){if(!role||eventCache.has(role))continue;
+    const receiver=role!==e.agent,note=receiver?'Evidence received from '+e.agent+': '+e.note:e.note;
+    eventCache.set(role,{id:[role,e.id||e.t,e.note].join('|'),note,t:e.t,report:!receiver&&/setup|confirmed|\\bveto\\b|\\bsweep\\b|\\bbreak\\b|\\bTP[12]\\b|closed call|stop|decision|council|entry|position/i.test(e.note),receiver});
+   }
+  }
+ }
+ return eventCache.get(key)||null;
 }
 // Bounded local lanes: Trading Tower desks are 2.72 wide, 1.32 deep, 5 units apart.
 // Each actor's lane is at +/-2.10 from its own desk. No path crosses a desk, chair or adjacent row.
@@ -146,11 +156,11 @@ export function createAgentViewer({T,stations,getRoom,getLive,onDirty,label,coun
  }
  function tick(t){const room=getRoom();previewButton.hidden=room!==1||!data;deskButton.hidden=room<0||!data;liveButton.hidden=room<0||!data||(!deskTest&&!preview);if(!data)return false;
  if(room!==lastRoom){if(room>=0&&room!==1&&preview){preview=false;previewButton.textContent='Motion test'}if(lastRoom>=0)roomPhases.set(lastRoom,visibleSeconds);visibleSeconds=roomPhases.get(room)||0;lastRoom=room;lastTick=t;if(room>=0)prepareRoom(room).catch(e=>say(e.message))}
- if(room<0||t-lastTick<(getQuality()===2?30:15.5)){if(room<0){lastTick=t;syncCouncil(-1)}return false}
+ if(room<0||t-lastTick<(getQuality()===1?23:33)){if(room<0){lastTick=t;syncCouncil(-1)}return false}
  const dt=Math.max(0,Math.min(.15,(t-lastTick)/1000));lastTick=t;visibleSeconds+=dt;
  syncCouncil(room);const snapshot=getLive(),council=room===0?getCouncil():null,source=snapshot?!!snapshot.replay:null,clock=Date.parse(snapshot?.server_time);if(source!==behaviorSource||(source===true&&Number.isFinite(clock)&&clock<behaviorClock)){for(const r of active.values()){r.lastEvent=null;r.gestureUntil=0;r.activity=0;r.reportUntil=0;r.reportNote='';newAction(r,'Idle')}}behaviorSource=source;behaviorClock=clock;let changed=false,moving=0,loaded=0,seated=0,working=0;
  for(const r of active.values()){if(r.i!==room)continue;if(!r.remote)loaded++;try{const latest=reportEvent(snapshot,r.key),eventId=latest?.id||null;
- if(eventId&&eventId!==r.lastEvent){if(r.lastEvent!==null){r.gestureUntil=t+3500;r.activity=t+12000;if(latest.report&&room===1&&!r.remote&&snapshot?.market?.open===true){r.reportUntil=t+8500;r.reportNote=latest.note}newAction(r,'Decision_Gesture')}r.lastEvent=eventId}else if(r.lastEvent===null)r.lastEvent='initial';
+ if(eventId&&eventId!==r.lastEvent){if(r.lastEvent!==null){r.gestureUntil=t+(latest.receiver?1800:3500);r.activity=t+12000;if(latest.report&&room===1&&!r.remote&&snapshot?.market?.open===true){r.reportUntil=t+8500;r.reportNote=latest.note}newAction(r,'Decision_Gesture')}r.lastEvent=eventId}else if(r.lastEvent===null)r.lastEvent='initial';
  const speaking=!!council&&council.speaker===r.key,meeting=!!council&&(r.remote||r.key==='head'||r.key==='coach');const behavior=meeting?{desk:true,work:speaking,mode:'COUNCIL PLAYBACK'}:deskTest?{desk:true,work:true,mode:'VISUAL DESK TEST'}:agentBehavior(snapshot,r.key,preview&&room===1),reporting=!meeting&&!deskTest&&!preview&&room===1&&behavior.health==='reported'&&snapshot?.market?.open===true&&t<r.reportUntil,gesture=meeting?speaking:reporting||behavior.work&&(deskTest?Math.sin(r.clock*.72+r.phase)>.91:t<r.gestureUntil),work=behavior.work&&!reporting;r.visualMode=meeting?'Recorded council presentation':reporting?'Visual report walk · '+r.reportNote:behavior.mode;if(work&&!r.remote)working++;
  let walk=0;const chairZ=r.i===0?0:.90,chairYaw=Math.PI,desk=(behavior.desk||room!==1)&&!reporting;
  if(desk){
