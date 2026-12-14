@@ -72,7 +72,6 @@ def tags(app,include_manifest=True):
 def page(html,app):
     if "</head>" not in html: return html
     extra=tags(app)
-    if app=="city":extra+='<script defer src="/brand/city-chart.js?v=2"></script>'
     return html.replace("</head>",extra+"</head>",1)
 def install(S):
     @S.app.get("/brand/{app}/icon.svg")
