@@ -10,10 +10,11 @@ import time
 
 VERSION="broad-paper-v1"
 
-def replay(minutes,start,end,brief,quant_score,budget_s=120):
+def replay(minutes,start,end,brief,quant_score,budget_s=120,grade_end=None):
     import strategies as SG, smc as SM, council as CO
     from execution_plan import review as execution_review
-    rows=closed_minutes(minutes,end)
+    grade_end=end if grade_end is None else max(end,grade_end)
+    rows=closed_minutes(minutes,grade_end)
     fives=complete_fives(rows)
     st=brief.get("settings") or {}
     bys=st.get("by_session") or {}
@@ -62,9 +63,10 @@ def replay(minutes,start,end,brief,quant_score,budget_s=120):
         for sig in fresh:
             name=sig["strat"]
             why=[]
-            if name not in (bys.get(SG.session_of(sig["time"])) or []): why.append("not armed for session")
-            if name in dropped: why.append("benched")
-            if modes.get(name,"market")!="market": why.append("non-market entry configured")
+            if not brief.get("selection_unknown"):
+                if name not in (bys.get(SG.session_of(sig["time"])) or []): why.append("not armed for session")
+                if name in dropped: why.append("benched")
+                if modes.get(name,"market")!="market": why.append("non-market entry configured")
             try:
                 # Future minutes are used ONLY for grading after the decision is frozen.
                 risk_cap=float(brief.get("max_stop_pips",80))*(2.5 if sig["tf"]=="60" else 1)
@@ -78,10 +80,13 @@ def replay(minutes,start,end,brief,quant_score,budget_s=120):
                 grid=threshold_grid(sig,votes,decision,score,plan)
                 baseline=grid[f"{max(8,min(10,int(st.get('min_score',8))))}/80"]
                 reasons=why+baseline["reasons"]
-                r=paper_result(sig,sig,rows,t,end) or {"status":"pending"}
+                r=paper_result(sig,sig,rows,t,grade_end) or {"status":"pending"}
                 groups["all"].append(r)
                 groups["strategy:"+name].append(r)
                 groups["score:"+str(score)].append(r)
+                groups["session:"+SG.session_of(sig["time"])].append(r)
+                if not baseline["eligible"]: groups["technical_gate_held"].append(r)
+                else: groups["technical_gate_eligible"].append(r)
                 if why: groups["excluded_by_selection"].append(r)
                 for reason in reasons: groups["rejection:"+reason].append(r)
                 for key,gate in grid.items():
@@ -97,7 +102,7 @@ def replay(minutes,start,end,brief,quant_score,budget_s=120):
         for c in (60,70,80): groups.setdefault(f"threshold:{n}/{c}",[])
     return {"version":VERSION,"state":"partial" if limited or errors or not brief.get("before_session") else "completed available chronological replay",
             "scope":"All registered market-entry variants, independent overlapping candidate outcomes, not executable broker trades or portfolio P&L. Historical news, quotes, daily trend and external evidence unavailable. No Fibonacci replay or adaptive optimisation.",
-            "start":start,"end":end,"last_checkpoint":last_checkpoint,"budget_exhausted":limited,
+            "start":start,"end":end,"grade_end":grade_end,"selection_known":not brief.get("selection_unknown"),"last_checkpoint":last_checkpoint,"budget_exhausted":limited,
             "registered":len(lineup),"strategies_checked":dict(checks),"errors":dict(errors),
             "groups":{k:outcome_metrics(v) for k,v in groups.items()},
             "case_count":len(cases),"cases":cases}
