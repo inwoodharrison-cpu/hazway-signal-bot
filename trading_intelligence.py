@@ -31,13 +31,14 @@ def levels(b,tf):
 
 def session_ranges(rows,asof):
     date=dt.datetime.fromtimestamp(asof,UK).date()
-    def window(label,h1,m1,h2,m2):
-        a=int(dt.datetime.combine(date,dt.time(h1,m1),UK).timestamp()); z=int(dt.datetime.combine(date,dt.time(h2,m2),UK).timestamp())
+    def window(label,h1,m1,h2,m2,tz=UK):
+        local_date=dt.datetime.fromtimestamp(asof,tz).date()
+        a=int(dt.datetime.combine(local_date,dt.time(h1,m1),tz).timestamp()); z=int(dt.datetime.combine(local_date,dt.time(h2,m2),tz).timestamp())
         if asof<z: return None
         b=[x for x in rows if a<=x["time"]<z]
         if len(b)!=(z-a)//60 or any(x["time"]!=a+i*60 for i,x in enumerate(b)): return None
         return {"name":label,"high":max(x["high"] for x in b),"low":min(x["low"] for x in b)}
-    return {k:v for k,v in (("asia",window("Asia 00–07 UK",0,0,7,0)),("london",window("London 08:00–08:30 UK",8,0,8,30)),("ny",window("NY 08:20–08:50 local",13,20,13,50))) if v}
+    return {k:v for k,v in (("asia",window("Asia 00–07 UK",0,0,7,0)),("london",window("London 08:00–08:30 UK",8,0,8,30)),("ny",window("NY 08:20–08:50 local",8,20,8,50,ZoneInfo("America/New_York")))) if v}
 
 def observe(rows,asof,tfs=(1,5,15)):
     bars={tf:aggregate(rows,tf) for tf in (5,15,60,240)}; bars[1]=rows
@@ -53,7 +54,7 @@ def observe(rows,asof,tfs=(1,5,15)):
     opportunities=[]
     for tf in tfs:
         b=bars[tf]; step=tf*60
-        if len(b)<23 or b[-1]["time"]+step!=asof or any(y["time"]-x["time"]!=step for x,y in zip(b[-23:],b[-22:])): continue
+        if len(b)<23 or not 0<=asof-(b[-1]["time"]+step)<step or any(y["time"]-x["time"]!=step for x,y in zip(b[-23:],b[-22:])): continue
         last=b[-1]; prev=b[-2]; prior=b[-21:-1]; scale=median(x["high"]-x["low"] for x in prior)
         if scale<=0: continue
         hi=max(x["high"] for x in prior); lo=min(x["low"] for x in prior)
@@ -102,7 +103,7 @@ def observe(rows,asof,tfs=(1,5,15)):
                 entry=round(last["close"],2); stop=round(stop_extreme-sign*.15*scale,2); risk=sign*(entry-stop)
                 checks=checks+[("Stop within research cap",.1<=risk<=8),("At least 1R to nearest opposing proxy",not any(0<sign*(x["price"]-entry)<risk for x in lv if x["kind"]==("resistance" if buy else "support")))]
                 confirmed=all(bool(v) for _,v in checks)
-                r={"family":name,"side":side,"tf":tf,"confirmed_at":asof,"stage":"research confirmed" if confirmed else "watch",
+                r={"family":name,"side":side,"tf":tf,"confirmed_at":last["time"]+step,"stage":"research confirmed" if confirmed else "watch",
                     "checks":[{"name":k,"pass":bool(v)} for k,v in checks],"entry":entry,"sl":stop,
                     "tp1":round(entry+sign*2*risk,2),"tp2":round(entry+sign*3*risk,2),"risk":round(risk,2)}
                 opportunities.append(r)
@@ -153,7 +154,7 @@ def historical(minutes,start,end):
         if t<start or t>=end or t%300: continue
         view=observe(rows[:i+1],t,(5,15))
         for x in view["opportunities"]:
-            if x["stage"]!="research confirmed": continue
+            if x["stage"]!="research confirmed" or x["confirmed_at"]!=t: continue
             k=(x["family"],x["tf"],x["side"],t)
             if k in seen: continue
             seen.add(k)
