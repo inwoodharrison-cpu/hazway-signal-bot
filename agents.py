@@ -1007,6 +1007,14 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True):
     reg = INTEL.get("regime") or {}
     rb = hedge(S, sig, st)
     sc, parts = quant_score(sig, c, daily_above)
+    from strategy_rulebook import review
+    evidence = review(strat, sig, LAST.get("c1") or [] if str(sig.get("tf")) == "1" else c, time.time())
+    sig["strategy_rulebook"] = evidence
+    INTEL["strategy_review"] = {"setup":strat,"side":sig["side"],"entry":sig["entry"],"time":time.time(),**evidence}
+    if not rb and evidence.get("reason"):
+        rb = evidence["reason"]
+    if not rb and sc < st["min_score"]:
+        rb = "Quant below minimum"
     row = next((r for r in ((st.get("leaderboard") or {}).get("rows") or []) if r["strategy"] == strat), None)
     votes = CO.collect(sig, {"intel": INTEL, "news": NEWS, "row": row, "vault_ok": vault_ok(strat), "copy_same": copy_same_side(st, sig["side"], sig["time"]),
                              "risk_block": rb, "score": sc, "parts": parts, "reg": reg})
