@@ -890,6 +890,13 @@ async def _start():
     TASKS["doctor_loop"] = asyncio.create_task(doctor_loop())
     import training_center as TC
     app.state.training_task=asyncio.create_task(TC.loop(sys.modules[__name__]))
+    # Isolated regression checks use an in-memory database only.
+    try:
+        from opportunity_review import self_test
+        checks=await asyncio.to_thread(self_test)
+        print("OPPORTUNITY_REVIEW_TESTS_PASS",checks,flush=True)
+    except Exception as e:
+        print("OPPORTUNITY_REVIEW_TESTS_FAIL",type(e).__name__,str(e)[:100],flush=True)
     import trading_intelligence as TI
     app.state.intelligence_task=asyncio.create_task(TI.loop(sys.modules[__name__]))
 
