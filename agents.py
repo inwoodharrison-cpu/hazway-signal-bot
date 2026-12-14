@@ -1030,10 +1030,14 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True):
         if announce or v["veto"]:
             S.mark(v["agent"], "failed" if v["veto"] else "ok", f"{sig['side']} @ {sig['entry']}: {'VETO · ' if v['veto'] else ''}{v['dir']} {v['conf']}% · {v['reason']}"[:160],feed=False, chat=True)
     d = CO.decide(sig, votes, reg, st.get("agent_accuracy") or {})
+    # A one-agent vote cannot authorise a trade, including half-size trades.
+    supporting = {v["agent"] for v in votes if v["dir"] == sig["side"] and v["conf"] > 0 and not v["veto"]}
+    if d["verdict"] == "TAKE" and len(supporting) < 2:
+        d.update(verdict="WAIT",risk_pct=0,headline="WAIT · fewer than two supporting agents")
     COUNCILS.appendleft({"t": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "side": sig["side"], "entry": sig["entry"],
                          "strat": strat, "tf": str(sig.get("tf") or ""), "regime": reg.get("regime"),
                          "votes": [{k: v.get(k) for k in ("agent", "dir", "conf", "reason", "veto")} for v in votes],
-                         "verdict": d["verdict"], "support": d["support"], "risk_pct": d["risk_pct"], "headline": d["headline"]})
+                         "verdict": d["verdict"], "support": d["support"], "risk_pct": d["risk_pct"], "headline": d["headline"], "professional_review": sig.get("professional_review"), "strategy_review": evidence})
     S.mark("head", "ok" if d["verdict"] == "TAKE" else "running" if d["verdict"] == "WAIT" else "failed",
            f"{sig['side']} @ {sig['entry']} · {d['headline']}")
     if d["verdict"] != "TAKE": return d["verdict"]
@@ -1208,12 +1212,24 @@ async def run(S):
             bys = st.get("by_session") or {}
             now_ses = SG.session_of(time.time())
             active = [n for n in (bys.get(now_ses) or []) if n in SG.LINEUP]
-            fresh = []
-            for n in {m for lst in bys.values() for m in lst if m in SG.LINEUP}:
-                fresh += [{**x, "strat": n} for x in SG.signals(n, c, (st.get("entry_mode") or {}).get(n, "market"), LAST.get("c1")) if (n, x["time"]) not in seen
-                          and 0 <= time.time() - confirmation_time({**x, "tf": str(SG.LINEUP[n][2])}) <= MAX_SIGNAL_AGE
-                          and n in (bys.get(SG.session_of(x["time"])) or [])]
-            fresh.sort(key=lambda x: x["time"])
+            from professional_review import compare_cases, candidate_allowed
+            candidates = []
+            scan_now = time.time()
+            # Review both sides on the same closed snapshot, even if one was previously seen.
+            # Only live-eligible market entries; historical Fib fills are not causal live orders.
+            for n in sorted({m for lst in bys.values() for m in lst if m in SG.LINEUP}):
+                if (st.get("entry_mode") or {}).get(n, "market") != "market":
+                    continue
+                tf = str(SG.LINEUP[n][2])
+                candidates.extend({**x, "strat": n, "tf": tf} for x in SG.signals(n, c, "market", LAST.get("c1"))
+                    if 0 <= scan_now - confirmation_time({**x, "tf": tf}) <= MAX_SIGNAL_AGE
+                    and n in (bys.get(SG.session_of(x["time"])) or []))
+            case_review = compare_cases(candidates, LAST.get("c1") or [], c, scan_now, S.ZONE_PCT, LAST.get("source"))
+            INTEL["professional_review"] = case_review
+            S.mark("structure", "ok", f"two-sided review: {len(case_review['cases']['BUY']['qualified'])} BUY / {len(case_review['cases']['SELL']['qualified'])} SELL eligible", feed=False)
+            S.mark("head", "ok", f"{case_review['decision']} · {case_review['reason']}", feed=False)
+            fresh = [x for x in candidates if (x["strat"], x["time"]) not in seen]
+            fresh.sort(key=lambda x: (x["time"],x["strat"]))
             if fresh:
                 rs_ = (st.get("recent_setups") or []) + [{"side": x["side"], "time": x["time"], "strat": x["strat"]} for x in fresh]
                 set_setting(S, "recent_setups", rs_[-30:])
@@ -1234,6 +1250,10 @@ async def run(S):
                 sig = {"symbol": "XAUUSD", "tf": str(SG.LINEUP[s["strat"]][2]), "side": s["side"], "entry": s["entry"], "sl": s["sl"],
                        "tp1": s["tp1"], "tp2": s["tp2"], "risk_pips": s["risk_pips"], "setup": f"SNIPER · {s['strat']}" + ("" if (st.get("entry_mode") or {}).get(s["strat"], "market") == "market" else " · " + SG.ENTRY_LABEL[(st.get("entry_mode") or {})[s["strat"]]]),
                        "time": s["time"]}
+                if not candidate_allowed(case_review, sig, s["strat"]):
+                    S.mark("listener", "ok", f"held {s['side']} · {case_review['reason']}", feed=False)
+                    continue
+                sig["professional_review"] = case_review
                 S.mark("listener", "running", f"setup found: {s['side']} @ {s['entry']}")
                 # One decision per confirmed setup. Never queue for later approval.
                 reason, timing = entry_gate(sig, LAST.get("c1") if LAST.get("source") == "spot" else [], time.time(), S.ZONE_PCT)
