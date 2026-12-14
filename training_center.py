@@ -17,6 +17,12 @@ def bounds(day):
     return (int(dt.datetime.combine(d-dt.timedelta(days=1),dt.time(18),NY).timestamp()),
             int(dt.datetime.combine(d,dt.time(17),NY).timestamp()))
 
+def current_day():
+    now=dt.datetime.now(NY)
+    day=now.date()+dt.timedelta(days=1) if now.hour>=18 else now.date()
+    while day.weekday()>=5: day+=dt.timedelta(days=1)
+    return day.isoformat()
+
 def latest_day():
     d=dt.datetime.now(NY)
     day=d.date() if d.hour>=17 else d.date()-dt.timedelta(days=1)
@@ -27,6 +33,7 @@ def schema(con):
     con.execute("CREATE TABLE IF NOT EXISTS training_days(day TEXT PRIMARY KEY, report TEXT NOT NULL)")
     con.execute("CREATE TABLE IF NOT EXISTS training_briefings(day TEXT PRIMARY KEY, briefing TEXT NOT NULL)")
     con.execute("CREATE TABLE IF NOT EXISTS training_attempts(day TEXT PRIMARY KEY, started REAL NOT NULL, state TEXT NOT NULL)")
+    con.execute("CREATE TABLE IF NOT EXISTS training_scan_audit(at REAL PRIMARY KEY, evidence TEXT NOT NULL)")
 
 def readiness(S):
     from desk_accountability import age_of
@@ -49,11 +56,21 @@ def readiness(S):
 
 def freeze_briefing(S,day):
     # Record the real configuration at capture time, never claim a retroactive freeze.
+    with S.db() as con:
+        schema(con)
+        if con.execute("SELECT 1 FROM training_briefings WHERE day=?",(day,)).fetchone(): return
     st=S.agents.get_settings(S); at=time.time(); start,end=bounds(day)
     data={"day":day,"captured_at":at,"before_session":at<=start,"settings":{k:st.get(k) for k in ("by_session","entry_mode","dropped","min_score","max_per_day")},
           "max_stop_pips":S.MAX_SL_PIPS,"readiness":readiness(S),"scope":"Configuration snapshot; live changes are not disabled by this record"}
     with S.db() as con:
         schema(con); con.execute("INSERT OR IGNORE INTO training_briefings VALUES(?,?)",(day,json.dumps(data,default=str)))
+
+def record_scan(S,at,report):
+    """Called after the live decision pipeline. Missing rows mean missing evidence."""
+    with S.db() as con:
+        schema(con)
+        con.execute("INSERT OR IGNORE INTO training_scan_audit VALUES(?,?)",(at,json.dumps(report,default=str)))
+        con.execute("DELETE FROM training_scan_audit WHERE at<?",(time.time()-35*86400,))
 
 def cohort(S,day):
     start,end=bounds(day); groups=defaultdict(list); votes=defaultdict(list); rejected=Counter(); cases=[]
@@ -80,13 +97,14 @@ def cohort(S,day):
                         if v.get("dir") not in ("BUY","SELL") or v.get("veto"): continue
                         agree=v["dir"]==d["signal"]["side"]
                         votes[v["agent"]].append((r["R"] if agree else -r["R"],agree))
+        audit=[{"at":r[0],**json.loads(r[1])} for r in con.execute("SELECT at,evidence FROM training_scan_audit WHERE at>=? AND at<? ORDER BY at",(start,end))] if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='training_scan_audit'").fetchone() else []
     role_rows={}
     for k,(dept,job,loop,ttl) in ROLES.items():
         a=votes[k]
         role_rows[k]={"department":dept,"job":job,"resolved_votes":len(a),"signed_R_per_vote":round(sum(x[0] for x in a)/len(a),4) if a else None,
                       "assessment":"directional vote diagnostic; not causal performance" if a else "No resolved directional vote evidence"}
     for k in ("all_reviewed","score_8","score_9","score_10"): groups.setdefault(k,[])
-    return {"cases":cases,"groups":{k:metrics(v) for k,v in groups.items()},"roles":role_rows,"rejections":dict(rejected),"scope":"Actual recorded council cases; excludes undetected or pre-council timing-rejected setups. Candidate outcomes overlap and are not portfolio P&L."}
+    return {"cases":cases,"scan_audit":{"scans_recorded":len(audit),"timing_rejections":sum(len(x.get("rejected",[])) for x in audit),"recent":audit[-150:]},"groups":{k:metrics(v) for k,v in groups.items()},"roles":role_rows,"rejections":dict(rejected),"scope":"Actual recorded council cases; excludes undetected or pre-council timing-rejected setups. Candidate outcomes overlap and are not portfolio P&L."}
 
 def stored(S):
     with S.db() as con:
@@ -94,7 +112,7 @@ def stored(S):
         reports=[json.loads(r[0]) for r in con.execute("SELECT report FROM training_days ORDER BY day DESC LIMIT 14")]
         briefings=[json.loads(r[0]) for r in con.execute("SELECT briefing FROM training_briefings ORDER BY day DESC LIMIT 7")]
         attempts=[dict(r) for r in con.execute("SELECT * FROM training_attempts ORDER BY day DESC LIMIT 7")]
-    return {"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,dt.datetime.now(NY).date().isoformat())}
+    return {"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day())}
 
 async def run_day(S,day):
     from sweep_displacement import report
