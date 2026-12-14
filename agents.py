@@ -1080,10 +1080,18 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
     if plan.get("state")=="reviewed":
         note="Execution review · "+("; ".join(plan["flags"]) or "no immediate structural concern identified")
         S.mark("risk","ok" if not plan["flags"] else "running",note,feed=False,chat=True,recipient="head")
+    # Challenger evaluates the real candidate before its outcome; never changes the baseline verdict.
+    try:
+        from head_challenge import challenge
+        sig["head_challenge"]=challenge(sig,plan,d,votes,sc,st,reg,time.time(),S.shared_quote(),LAST.get("c1") or [],S.ZONE_PCT,row)
+        INTEL["head_challenge"]=sig["head_challenge"]
+        S.record_transfer("risk","head","Advisory quality challenge: "+sig["head_challenge"]["verdict"]+" · "+", ".join(sig["head_challenge"]["failed"]),"quality_challenge")
+    except Exception as e:
+        sig["head_challenge"]={"state":"unavailable","reason":type(e).__name__}
     COUNCILS.appendleft({"t": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "side": sig["side"], "entry": sig["entry"],
                          "strat": strat, "tf": str(sig.get("tf") or ""), "regime": reg.get("regime"),
                          "votes": [{k: v.get(k) for k in ("agent", "dir", "conf", "reason", "veto")} for v in votes],
-                         "verdict": d["verdict"], "support": d["support"], "risk_pct": d["risk_pct"], "headline": d["headline"], "sdp_v4_review": sig["sdp_v4_review"], "strong_review": review, "execution_review": plan})
+                         "verdict": d["verdict"], "support": d["support"], "risk_pct": d["risk_pct"], "headline": d["headline"], "sdp_v4_review": sig["sdp_v4_review"], "strong_review": review, "execution_review": plan, "head_challenge":sig["head_challenge"]})
     S.mark("head", "ok" if d["verdict"] == "TAKE" else "running" if d["verdict"] == "WAIT" else "failed",
            f"{sig['side']} @ {sig['entry']} · {d['headline']}")
     if d["verdict"] != "TAKE":
