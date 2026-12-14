@@ -22,8 +22,8 @@ export function makeReplay({onSnapshot,onMode,onExit,getAgents}){
  const feed=el(root,'p','');feed.style.cssText='font-size:12px;line-height:1.5;min-height:34px;color:#d5e4f3;margin:8px 0';
  const note=el(root,'p','Historical price replay uses current strategy picks and weights. News, macro, ETF and positioning history unavailable; not an unbiased backtest.');note.style.cssText='color:#a8bacb;font-size:11px;line-height:1.4';
  button(root,'Return to live market',()=>stop());document.body.append(root);
- const toggle=document.createElement('button');toggle.textContent='Simulate market open';toggle.style.cssText='position:fixed;z-index:23;left:20px;top:94px;border-color:#d3a24d;color:#ffcf75';document.body.append(toggle);
- toggle.onclick=()=>{root.style.display=root.style.display==='none'?'block':'none'};
+ // The City owns replay navigation. Do not append an independent floating button.
+ function togglePanel(){root.style.display=root.style.display==='none'?'block':'none'}
  function time(t){return new Date(t*1000).toISOString()}
  function disable(v){play.disabled=step.disabled=slider.disabled=jump.disabled=v}
  disable(true);
@@ -50,5 +50,5 @@ export function makeReplay({onSnapshot,onMode,onExit,getAgents}){
  }catch(e){if(token===generation){data=null;onMode(false);onExit();msg.textContent='Replay unavailable: '+e.message+'. Try a different historical date.';line.textContent='';progress.textContent='';feed.textContent='';drawPrice([])}}finally{if(token===generation){loading=false;load.disabled=false}}}
  function stop(){generation++;loading=false;load.disabled=false;playing=false;data=null;disable(true);play.textContent='Play';line.textContent='';progress.textContent='';feed.textContent='';drawPrice([]);root.style.display='none';onMode(false);onExit()}
  timer=setInterval(()=>{if(!playing||!data)return;const increment=Number(speed.value);clock=Math.min(until,clock+increment);publish();if(clock>=until){playing=false;play.textContent='Restart';msg.textContent='Replay complete. Return to live when ready.'}},1000);
- return {get active(){return !!data},stop,begin,open(){root.style.display='block';begin()}}
+ return {get active(){return !!data},stop,begin,togglePanel,open(){root.style.display='block';begin()}}
 }
