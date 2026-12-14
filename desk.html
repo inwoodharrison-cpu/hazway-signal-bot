@@ -314,7 +314,7 @@ body.city-immersive{overflow:hidden!important}
  <div class="react">
   <div class="bank slimhide" id="bank"></div>
   <div class="core"><div class="floor" id="floor"></div><canvas id="rx"></canvas>
-    <div class="ovl"><div><div class="px gd" id="cPx">—</div><small>XAUUSD · SPOT</small></div><div style="text-align:right"><div class="px" id="cScore">—</div><small>SCORER · BUY / SELL</small></div></div>
+    <div class="ovl"><div><div class="px gd" id="cPx">—</div><small id="coreQuoteStatus">XAUUSD · WAITING FOR PRICE</small></div><div style="text-align:right"><div class="px" id="cScore">—</div><small>SCORER · BUY / SELL</small></div></div>
     <div class="ticket" id="ticket"></div><div class="rlg"><b style="color:#e8ecf6;width:100%">INNER RING: HOW A CALL IS MADE, STEPS 1→7 · MIDDLE: MARKET READERS · OUTER: RESEARCH + SYSTEM</b><i style="border-color:#38d9ff;border-style:solid;border-right-color:transparent"></i>working <i style="border-color:#22e39b"></i>done (shrinks as it ages) <i style="border-color:#ffb020;border-style:dashed"></i>paused <i style="border-color:#ff4d6d"></i>problem</div></div>
   <div class="ctl slimhide" id="ctl"></div>
  </div>
@@ -784,10 +784,12 @@ async function rpPeriod(days){const end=rpDay.value;if(!end)return;const e=new D
   catch(e){psum.innerHTML="Couldn't run that period: "+e}}
 rpWeek.onclick=()=>rpPeriod(7);rpMonth.onclick=()=>rpPeriod(30);
 let chartFeed=null;
+let sharedQuote=null;
+function applySharedQuote(q){if(RP)return;if(q)sharedQuote=q;const x=sharedQuote;if(!x)return;const age=x.fetched_at?Math.max(0,Math.floor((Date.now()-Date.parse(x.fetched_at))/1000)):null;const status=x.status==="POLLED SPOT"&&age>180?"STALE":x.status;const label=document.getElementById("coreQuoteStatus");if(label){label.textContent="XAUUSD · "+status+(age===null?"":" · "+age+"s");label.style.color=status==="POLLED SPOT"?"#a5c5df":"#f6c343"}const v=x.price==null?"—":Number(x.price).toFixed(2);hPx.textContent=v;cPx.textContent=v;cPx.style.opacity=status==="STALE"||status==="UNAVAILABLE"?".55":"1";}
 function showChartFeed(){if(RP||!chartFeed)return;const d=chartFeed,age=Math.max(0,Math.floor((Date.now()-Date.parse(d.price_fetched_at))/1000));const status=age>180&&d.feed_status==="POLLED SPOT"?"STALE":(d.feed_status||"UNKNOWN FEED");tapeSub.textContent=`${status} · ${d.feed||"source unknown"} · ${Number.isFinite(age)?age+"s since fetch":"age unknown"}`;tapeSub.style.color=status==="POLLED SPOT"?"#a5c5df":"#f6c343"}
 function tapeLoad(d){chartFeed=d;showChartFeed();lastLive=d.candles;ZONES=d.zones||[];const md=merged(liveTF,d.candles);BAR_T=md.map(x=>x.time);tcs.setData(md);tcs.setMarkers((d.markers||[]).map(m=>/ · /.test(m.text||"")?{...m,text:""}:m));tl.forEach(l=>tcs.removePriceLine(l));tl=[];
   const lc=d.last_call;if(lc)[[lc.entry,"ENTRY","#f6c343"],[lc.sl,"SL","#ff4d6d"],[lc.tp1,"TP1","#22e39b"]].forEach(([p,t,c])=>tl.push(tcs.createPriceLine({price:p,color:c,lineWidth:1,title:t})));
-  const px=d.candles.at(-1).close;tPx.textContent=px.toFixed(2);hPx.textContent=px.toFixed(2);cPx.textContent=px.toFixed(2);
+  const px=d.candles.at(-1).close;tPx.textContent=px.toFixed(2);applySharedQuote(S.quote);
   const lv=(d.levels||[]).slice().sort((a,b)=>b.price-a.price).slice(0,22);const mx=Math.max(...lv.map(l=>Math.abs(l.price-px)),1);
   ladder.innerHTML=lv.map(l=>{const up=l.price>px;return `<div><span class="${up?"dn":"up"}">${l.price.toFixed(2)}</span><span class="dim nm" title="${esc(l.name)}">${esc(l.name.replace("Prev-",""))}</span><i style="width:${(1-Math.abs(l.price-px)/mx)*100}%;background:${up?"#ff4d6d":"#22e39b"}"></i></div>`}).join("")}
 /* pricer: distribution of 5m moves */
@@ -1012,7 +1014,7 @@ function simApply(s){if(!SIM)return s;const sc=simScript(SIM.p),step=Math.min(sc
   return s}
 async function poll(){try{const s=simApply(await (await fetch("/api/state")).json());if(s.bias&&window.HZ)HZ.setBias(s.bias);const now=performance.now();
   for(const [k,a] of Object.entries(s.agents)){if(prevNote[k]!==undefined&&prevNote[k]!==a.note)flare[k]=now+6000;prevNote[k]=a.note}
-  S=s;if(CITY_PAGE){cityReceive(s);renderCityControl()}const on=Object.values(s.agents).filter(a=>a.status!=="off").length;sOn.textContent=on;hOn.textContent=on+"/"+Object.keys(s.agents).length+" ONLINE";
+  S=s;applySharedQuote(s.quote);if(CITY_PAGE){cityReceive(s);renderCityControl()}const on=Object.values(s.agents).filter(a=>a.status!=="off").length;sOn.textContent=on;hOn.textContent=on+"/"+Object.keys(s.agents).length+" ONLINE";
   const lb=s.leaderboard||{},it=s.intel||{},nw=s.news||{},r=s.record||{};sSes.textContent=lb.session||"—";
   const bias=[nw.bias,(it.macro||{}).bias,(it.etf||{}).bias,(it.structure||{}).bias].reduce((x,y)=>x+(y==="BULLISH"?1:y==="BEARISH"?-1:0),0);
   sBias.innerHTML=`<span class="${bias>0?"up":bias<0?"dn":""}">${bias>0?"+":""}${bias}</span>`;sGate.textContent=(s.agents.risk||{}).status==="failed"?"BLOCKED":(s.agents.risk||{}).status==="idle"?"STANDBY":"CLEAR";
@@ -1062,7 +1064,7 @@ setInterval(renderNow,1000);
 setInterval(()=>clk.textContent=new Date().toLocaleTimeString("en-GB",{timeZone:"Europe/London"}),1000);
 setMode(autoMode(),false);
 addEventListener("resize",()=>{if(MANUAL)return;const want=autoMode();if(!document.body.classList.contains(want))setMode(want,false)});
-loadSeries();poll();setInterval(poll,2000);setInterval(loadSeries,30000);setInterval(tapeFetch,10000);setInterval(showChartFeed,1000);
+loadSeries();poll();setInterval(poll,2000);setInterval(loadSeries,30000);setInterval(tapeFetch,10000);setInterval(showChartFeed,1000);setInterval(()=>applySharedQuote(),1000);
 </script>
 <script src="/static/hz.js"></script>
 <script>
