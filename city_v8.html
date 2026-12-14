@@ -881,19 +881,43 @@ let cityEventWorld=null,cityEventWorldUntil=0,cityEventWorldKind=null;
 function initCityEventWorld(){
  if(cityEventWorld)return cityEventWorld;
  const root=new T.Group();root.position.set(0,17.8,0);root.visible=false;core.add(root);
- const ringMat=new T.MeshBasicMaterial({color:0xd8c18a,transparent:true,opacity:.72,depthWrite:false});
- const rings=[new T.Mesh(new T.TorusGeometry(7.8,.075,6,80),ringMat),new T.Mesh(new T.TorusGeometry(8.2,.04,5,80),ringMat)];
- rings.forEach((r,i)=>{r.rotation.x=Math.PI/2;r.position.y=-5.2-i*.38;root.add(r)});
- const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=448;
+ const metal=new T.MeshStandardMaterial({color:0xc6ac79,metalness:.85,roughness:.25});
+ const ringMat=new T.MeshBasicMaterial({color:0xd8c18a,transparent:true,opacity:.82,depthWrite:false,toneMapped:false});
+ const dimMat=new T.MeshBasicMaterial({color:0x98baff,transparent:true,opacity:.25,depthWrite:false,toneMapped:false});
+ const rings=[],sweeps=[];
+ for(let i=0;i<3;i++){
+  const pivot=new T.Group();pivot.position.y=-4.5-i*.7;root.add(pivot);rings.push(pivot);
+  const r=8.3+i*.68;
+  const full=new T.Mesh(new T.TorusGeometry(r,.085,6,72),metal);full.rotation.x=Math.PI/2;pivot.add(full);
+  for(let j=0;j<4;j++){const arc=new T.Mesh(new T.TorusGeometry(r,.19,6,20,Math.PI*.34),ringMat);arc.rotation.x=Math.PI/2;arc.rotation.z=j*Math.PI/2+i*.4;pivot.add(arc)}
+ }
+ for(let i=0;i<3;i++){const m=new T.MeshBasicMaterial({color:0x80cfff,transparent:true,opacity:0,depthWrite:false,toneMapped:false});const wave=new T.Mesh(new T.TorusGeometry(1,.035,5,72),m);wave.rotation.x=-Math.PI/2;wave.position.y=-17.45;root.add(wave);sweeps.push(wave)}
+ const sculpture=new T.Group();sculpture.position.y=7;root.add(sculpture);
+ const shell=new T.Mesh(new T.IcosahedronGeometry(2.8,1),new T.MeshBasicMaterial({color:0x101d2e,transparent:true,opacity:.52,depthWrite:false}));sculpture.add(shell);
+ const wire=new T.Mesh(new T.IcosahedronGeometry(2.95,1),new T.MeshBasicMaterial({color:0x91bfff,wireframe:true,transparent:true,opacity:.43,depthWrite:false}));sculpture.add(wire);
+ const arrowShape=new T.Shape();arrowShape.moveTo(-.57,-1.65);arrowShape.lineTo(.57,-1.65);arrowShape.lineTo(.57,.2);arrowShape.lineTo(1.5,.2);arrowShape.lineTo(0,1.9);arrowShape.lineTo(-1.5,.2);arrowShape.lineTo(-.57,.2);arrowShape.closePath();
+ const arrowGeo=new T.ExtrudeGeometry(arrowShape,{depth:.55,bevelEnabled:true,bevelSize:.12,bevelThickness:.12,bevelSegments:2,steps:1});arrowGeo.translate(0,0,-.275);
+ const solidMat=new T.MeshStandardMaterial({color:0x6ae4b1,emissive:0x32b983,emissiveIntensity:.7,metalness:.55,roughness:.22});
+ const arrow=new T.Mesh(arrowGeo,solidMat);sculpture.add(arrow);
+ const council=new T.Group();sculpture.add(council);
+ const nucleus=new T.Mesh(new T.OctahedronGeometry(1.2),solidMat);council.add(nucleus);
+ for(let i=0;i<6;i++){const a=i*Math.PI/3,n=new T.Mesh(new T.BoxGeometry(.58,.58,.58),metal);n.position.set(Math.cos(a)*1.95,Math.sin(a)*1.95,0);n.rotation.z=a;council.add(n)}
+ const canvas=document.createElement('canvas');canvas.width=1536;canvas.height=672;
  const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;
  const material=new T.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false,toneMapped:false});
- const panel=new T.Mesh(new T.PlaneGeometry(15,6.56),material);root.add(panel);
- cityEventWorld={root,rings,ringMat,canvas,texture,panel};return cityEventWorld
+ const billboard=new T.Group();root.add(billboard);
+ const back=new T.Mesh(new T.BoxGeometry(16.25,7.22,.2),new T.MeshStandardMaterial({color:0x0a1523,metalness:.65,roughness:.25}));back.position.z=-.16;billboard.add(back);
+ const panel=new T.Mesh(new T.PlaneGeometry(16,7),material);panel.position.z=.02;billboard.add(panel);
+ for(const x of [-8.14,8.14])for(const y of [-3.63,3.63]){const cap=new T.Mesh(new T.BoxGeometry(.62,.12,.28),metal);cap.position.set(x,y,0);billboard.add(cap)}
+ // Event waves are decorative illumination, never represented as agent data transfers.
+ const beacons=[];
+ for(const i of [0,1,2,4,6]){const d=departments[i];if(!d)continue;const pos=d.g.position;const beacon=new T.Group();beacon.position.set(pos.x, .18-17.8,pos.z);root.add(beacon);const m=new T.MeshBasicMaterial({color:0x80cfff,transparent:true,opacity:0,depthWrite:false,toneMapped:false});const r=new T.Mesh(new T.TorusGeometry(11,.15,6,56),m);r.rotation.x=-Math.PI/2;beacon.add(r);beacons.push({r,m,i})}
+ cityEventWorld={root,rings,sweeps,ringMat,dimMat,canvas,texture,panel,billboard,sculpture,arrow,council,wire,solidMat,beacons,start:0,duration:0,kind:null};return cityEventWorld
 }
 function showCityEventWorld(e){
  const w=initCityEventWorld(),isCall=e.kind==='trade_called',approved=e.verdict==='TAKE';
  const color=isCall?(e.side==='BUY'?'#79e4b7':'#ff96a5'):approved?'#79e4b7':'#b6adf1';
- const c=w.canvas.getContext('2d');c.clearRect(0,0,1024,448);
+ const c=w.canvas.getContext('2d');c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,w.canvas.width,w.canvas.height);c.scale(1.5,1.5);
  // Smoked glass, fine champagne-metal trim and real signal values.
  const bg=c.createLinearGradient(0,0,1024,448);bg.addColorStop(0,'#12243a');bg.addColorStop(.65,'#081321');bg.addColorStop(1,'#182330');
  c.fillStyle=bg;c.fillRect(12,12,1000,424);c.strokeStyle='#b9a374';c.lineWidth=2;c.strokeRect(13,13,998,422);
@@ -906,15 +930,22 @@ function showCityEventWorld(e){
  if(isCall){for(const [i,k] of ['entry','sl','tp1','tp2'].entries()){const x=40+i*240;c.fillStyle='#203045';c.fillRect(x,254,224,96);text(['ENTRY','STOP LOSS','TP1','TP2'][i],x+12,282,19,'#adbcd0',700);text(Number.isFinite(e[k])?e[k].toFixed(2):'—',x+12,327,35,'#ffffff',700,200)}}
  else{text(e.kind==='council_started'?'Awaiting actual recorded verdict':'Quant '+(e.score??'—')+'/10  ·  Council '+(e.support??'—')+'%',42,306,32,'#e3eaf4',600);text(e.kind==='council_started'?'Candidate only · no trade called':(e.votes?.length||0)+' recorded votes · '+(e.votes||[]).filter(v=>v.veto).length+' vetoes',42,350,24,'#9fb1c8',500)}
  text(e.preview?'DEMO ONLY · NO MARKET SIGNAL OR LEDGER ENTRY':isCall?'SIGNAL LEDGER #'+(e.signal_id??'—')+'  ·  '+(e.mode==='paper'?'PAPER SIMULATION':'EXECUTION NOT CONFIRMED'):'RECORDED COUNCIL EVIDENCE · NOT A TRADE CALL',42,405,21,'#d5c4a2',600);
- w.texture.needsUpdate=true;w.ringMat.color.set(color);w.root.visible=true;cityEventWorldKind=e.kind;cityEventWorldUntil=performance.now()+(isCall?22000:14000);dirty=true
+ w.texture.needsUpdate=true;w.ringMat.color.set(color);w.solidMat.color.set(color);w.solidMat.emissive.set(color);w.wire.material.color.set(color);w.arrow.visible=isCall;w.arrow.rotation.z=e.side==='SELL'?Math.PI:0;w.council.visible=!isCall;w.beacons.forEach(b=>{b.m.color.set(color);b.r.visible=isCall||b.i===0||b.i===2});w.sweeps.forEach(m=>m.material.color.set(color));w.root.visible=true;w.start=performance.now();w.duration=isCall?22000:14000;w.kind=e.kind;cityEventWorldKind=e.kind;cityEventWorldUntil=w.start+w.duration;dirty=true
 }
 function animateCityEventWorld(t){
  const w=cityEventWorld;if(!w)return false;
  if(replayMode||t>=cityEventWorldUntil){if(w.root.visible){w.root.visible=false;return true}return false}
  if(!w.root.visible)return false;
- // Face the viewer without moving the camera or introducing flashing effects.
- w.panel.quaternion.copy(camera.quaternion);
- if(!reduceMotion){w.rings[0].rotation.z=t*.00024;w.rings[1].rotation.z=-t*.00016;w.root.position.y=17.8+Math.sin(t*.0014)*.16}
+ const age=Math.max(0,(t-w.start)/1000),end=Math.max(0,(cityEventWorldUntil-t)/1000);
+ const enter=reduceMotion?1:1-Math.pow(1-Math.min(1,age/.85),3),fade=Math.min(1,end/.7);
+ w.billboard.quaternion.copy(camera.quaternion);
+ w.billboard.scale.setScalar(.8+.2*enter);w.billboard.position.y=-1.2+1.2*enter;
+ w.sculpture.quaternion.copy(camera.quaternion);w.sculpture.scale.setScalar(.65+.35*enter);w.sculpture.position.y=6.4+(reduceMotion?0:Math.sin(age*1.6)*.35);
+ w.ringMat.opacity=.82*fade;
+ for(let i=0;i<w.rings.length;i++)w.rings[i].rotation.y=reduceMotion?i*.4:age*(i%2?-1:1)*(.35+i*.08);
+ if(!reduceMotion)w.council.rotation.z=age*.6;
+ for(let i=0;i<w.sweeps.length;i++){const p=((age+i*.72)%2.8)/2.8;const ring=w.sweeps[i];ring.scale.setScalar(10+p*53);ring.material.opacity=reduceMotion?0:Math.sin(p*Math.PI)*.42*fade}
+ for(const [i,b] of w.beacons.entries()){const p=((age+i*.16)%2.5)/2.5;b.r.scale.setScalar(1+.23*p);b.m.opacity=(reduceMotion?.55:.22+.64*Math.sin(p*Math.PI))*fade}
  return true
 }
 function showCouncilNotice(e){
@@ -927,7 +958,7 @@ function showCouncilNotice(e){
  if(started)cityEventText(cityReviewNotice,'div','Review started · awaiting a recorded decision. No signal approved.','hz-event-sub');
  else if(error)cityEventText(cityReviewNotice,'div','Review did not finish: '+(e.reason||'unavailable'),'hz-event-sub');
  else{cityEventText(cityReviewNotice,'div','Score '+(e.score??'—')+'/10 · support '+(e.support??'—')+'% · '+(e.verdict||'unknown'),'hz-event-sub');if(e.reasons?.length)cityEventText(cityReviewNotice,'div',e.reasons.join(' · '),'hz-event-sub');if(e.votes?.length)cityEventText(cityReviewNotice,'div',e.votes.length+' recorded votes · '+e.votes.filter(v=>v.veto).length+' vetoes','hz-event-sub')}
- const actions=cityEventText(cityReviewNotice,'div','','hz-event-actions');const b=cityEventText(actions,'button','Inspect council');b.onclick=()=>{cityReviewNotice.hidden=true;const c=e.preview?null:(live?.councils||[]).find(x=>x.side===e.side&&x.entry===e.entry&&x.strat===(e.strategy||'').replace(/^SNIPER · /,''));if(c)visitCouncil(c);else opsOpen('Live activity')};
+ const actions=cityEventText(cityReviewNotice,'div','','hz-event-actions');const view=cityEventText(actions,'button','View 3D event');view.onclick=()=>{cityReviewNotice.hidden=true;focusCityEvent()};const b=cityEventText(actions,'button','Inspect council');b.onclick=()=>{cityReviewNotice.hidden=true;const c=e.preview?null:(live?.councils||[]).find(x=>x.side===e.side&&x.entry===e.entry&&x.strat===(e.strategy||'').replace(/^SNIPER · /,''));if(c)visitCouncil(c);else opsOpen('Live activity')};
  cityReviewNotice.hidden=false;noticeMotion(cityReviewNotice);showCityEventWorld(e);clearTimeout(cityReviewTimer);cityReviewTimer=setTimeout(()=>{cityReviewNotice.hidden=true},14000);
  const t=performance.now();buildingPulse[0]=Math.max(buildingPulse[0],t+6000);buildingReceive[0]=t+6000;dirty=true
 }
@@ -940,18 +971,20 @@ function showTradeNotice(e){
  cityEventText(cityTradeNotice,'div',(e.strategy||'Unknown setup')+' · '+(e.tf||'—')+'m · '+cityEventTime(e.at)+' UK','hz-event-sub');
  eventLevels(cityTradeNotice,e);cityEventText(cityTradeNotice,'div','Quant '+(e.score??'—')+'/10 · council '+(e.support??'—')+'% · final gate passed','hz-event-sub');
  cityEventText(cityTradeNotice,'div',e.preview?'Demo only · no trade, ledger entry or Telegram message.':'Recorded in signal ledger · '+(e.mode==='paper'?'paper simulation; no real-money fill':'signal only; broker execution not established')+' · notification delivery tracked separately.','hz-event-sub');
- const actions=cityEventText(cityTradeNotice,'div','','hz-event-actions'),b=cityEventText(actions,'button','Open trade desk');b.onclick=()=>{cityTradeNotice.hidden=true;opsOpen('Trades')};
+ const actions=cityEventText(cityTradeNotice,'div','','hz-event-actions');const view=cityEventText(actions,'button','View 3D event');view.onclick=()=>{cityTradeNotice.hidden=true;focusCityEvent()};const b=cityEventText(actions,'button','Open trade desk');b.onclick=()=>{cityTradeNotice.hidden=true;opsOpen('Trades')};
  const c=cityEventText(actions,'button','View live gold chart');c.onclick=()=>{cityTradeNotice.hidden=true;bigButton.click()};
- cityTradeNotice.hidden=false;noticeMotion(cityTradeNotice);showCityEventWorld(e);clearTimeout(cityTradeTimer);cityTradeTimer=setTimeout(()=>{cityTradeNotice.hidden=true},22000);
+ cityReviewNotice.hidden=true;clearTimeout(cityReviewTimer);cityTradeNotice.hidden=false;noticeMotion(cityTradeNotice);showCityEventWorld(e);clearTimeout(cityTradeTimer);cityTradeTimer=setTimeout(()=>{cityTradeNotice.hidden=true},22000);
  const t=performance.now();for(const i of [0,1,4,6]){buildingPulse[i]=Math.max(buildingPulse[i],t+9000);buildingReceive[i]=t+9000}dirty=true;
  if(voiceEnabled)speakCity(mode+'. '+e.side+' gold. Entry '+e.entry+'. Stop '+e.sl+'. Targets '+e.tp1+' and '+e.tp2+'.')
 }
 // Explicit browser-only visual test. No HTTP write, no backend event, no trade.
 let cityPreviewTimers=[];
 function cancelCityPreview(){for(const id of cityPreviewTimers)clearTimeout(id);cityPreviewTimers=[]}
-function runCityPreview(){
+async function focusCityEvent(){if(busy||inside||streetMode||driving)return;busy=true;entry.disabled=true;try{coreFocus=true;panel.hidden=true;await fly(new T.Vector3(Math.sin(angle)*47,30,Math.cos(angle)*47),new T.Vector3(0,19,0),reduceMotion?1:900);coreButton.textContent='Return to city'}finally{busy=false;entry.disabled=false;dirty=true}}
+async function runCityPreview(){
  if(replayMode||live?.replay||document.hidden)return;
  cancelCityPreview();
+ await focusCityEvent();
  const demo={preview:true,mode:'preview',symbol:'XAUUSD',strategy:'Visual demo — example levels',tf:15,signal_id:'DEMO',side:'BUY',entry:2500,sl:2495,tp1:2510,tp2:2515,score:9,support:90};
  const show=(kind,other={})=>{const e={...demo,...other,kind,at:Date.now()/1000};if(kind==='trade_called')showTradeNotice(e);else showCouncilNotice(e)};
  show('council_started');
