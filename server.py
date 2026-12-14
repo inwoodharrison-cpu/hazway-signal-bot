@@ -180,12 +180,12 @@ def tracking_api():
 def desk_latency():
     return {"server_time": now(), "scanner": agents.SCAN_TIMING,
             "stream_validation": STREAM.shadow_report(), "stream_detector": agents.STREAM_SCAN,
-            "independent_broker": BROKER.snapshot(),
+            "independent_broker": broker_public_status(),
             "publication_policy": "confirmed REST candles; existing strong-only gates"}
 
 @app.get("/api/desk/broker-feed")
 def broker_feed_status():
-    return JSONResponse({"server_time": now(), "broker": BROKER.snapshot(),
+    return JSONResponse({"server_time": now(), "broker": broker_public_status(),
                          "primary": STREAM.shadow_report()},headers={"Cache-Control":"no-store"})
 
 @app.get("/api/desk/transfers")
@@ -1008,6 +1008,7 @@ async def _start():
         app.state.broker_feed_task=asyncio.create_task(BROKER.run(broker_token,broker_account,lambda: agents.market_status()[0],STREAM.snapshot))
         if broker_display_enabled():
             app.state.broker_history_task=asyncio.create_task(BROKER.history_loop(broker_token,lambda: agents.market_status()[0]))
+        app.state.broker_health_task=asyncio.create_task(broker_health_loop())
     for name in ("run", "stream_scan_loop", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
     TASKS["doctor_loop"] = asyncio.create_task(doctor_loop())
@@ -1179,16 +1180,62 @@ def market_bias():
             "why": ", ".join(f"{p['name']} {p['bias'].lower()}" for p in parts if p["bias"] in ("BULLISH", "BEARISH")) or "no clear lean"}
 
 def broker_display_enabled():
-    # Explicit opt-in only after provider display/redistribution rights are verified.
     return os.getenv("OANDA_CHART_DISPLAY","0")=="1"
 
+def broker_public_status():
+    b=BROKER.snapshot()
+    # Connection diagnostics only; no price, tick bars or cross-provider price
+    # differences on publicly reachable endpoints.
+    return {k:v for k,v in b.items() if k not in ("quote","bars","p95_price_difference")}
+
+def broker_authorized(request):
+    from broker_access import valid_session
+    return valid_session(os.getenv("OANDA_CHART_ACCESS_PASSWORD",""),
+                         request.cookies.get("hazway_broker_session",""),_time.time())
+
+@app.get("/broker-access",response_class=HTMLResponse)
+async def broker_access_page():
+    return HTMLResponse("""<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hazway private feed</title></head><body style="background:#101923;color:#f0f7ff;font:18px system-ui;padding:24px;max-width:420px;margin:auto"><h2>Hazway private price feed</h2><p>Sign in to view the private OANDA chart. Never enter your broker API key here.</p><form method="post"><label for="password">Hazway chart password</label><input type="password" id="password" name="password" required autocomplete="current-password" style="display:block;width:100%;box-sizing:border-box;padding:12px;margin:12px 0"><button style="padding:12px">Unlock chart</button></form><p><a style="color:#98caff" href="/city">Continue with existing feed</a></p></body></html>""",headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY"})
+
+@app.post("/broker-access")
+async def broker_access_login(request: Request):
+    import hmac
+    from urllib.parse import parse_qs
+    from broker_access import issue_session
+    from fastapi.responses import RedirectResponse
+    expected=os.getenv("OANDA_CHART_ACCESS_PASSWORD","")
+    if not broker_display_enabled() or len(expected)<16:
+        raise HTTPException(503,"Private chart access is not configured")
+    # Bound request size and require same-origin browser form.
+    origin=request.headers.get("origin")
+    if origin and origin!="https://"+request.headers.get("host",""):
+        raise HTTPException(403,"Invalid origin")
+    if not request.headers.get("content-type","").startswith("application/x-www-form-urlencoded"):
+        raise HTTPException(415,"Form required")
+    body=await request.body()
+    if len(body)>2048:
+        raise HTTPException(413,"Form too large")
+    supplied=parse_qs(body.decode("utf-8","replace")).get("password",[""])[0]
+    if not hmac.compare_digest(expected.encode(),supplied.encode()):
+        await asyncio.sleep(1)
+        raise HTTPException(403,"Incorrect chart password")
+    response=RedirectResponse("/city",status_code=303,headers={"Cache-Control":"no-store"})
+    response.set_cookie("hazway_broker_session",issue_session(expected,_time.time()),
+        max_age=43200,secure=True,httponly=True,samesite="strict")
+    return response
+
+async def broker_health_loop():
+    while True:
+        print("HAZWAY_BROKER_HEALTH",json.dumps(broker_public_status()),flush=True)
+        await asyncio.sleep(30)
+
 @app.get("/api/live-quote")
-async def live_quote(display: bool = False, tf: int = 5):
+async def live_quote(request: Request, display: bool = False, tf: int = 5):
     # Lightweight endpoint: no database work or provider request per browser poll.
     q=shared_quote()
     bars=STREAM.snapshot()["bars"] if q.get("streaming") else {}
     feed_id="twelve_data"
-    if display and broker_display_enabled() and agents.market_status()[0]:
+    if display and broker_display_enabled() and broker_authorized(request) and agents.market_status()[0]:
         b=BROKER.snapshot()
         if b["fresh"] and BROKER.chart_snapshot(tf):
             row=b["quote"]
@@ -1350,12 +1397,12 @@ def _chart_price_meta(source, fetched_at, last_bar, interval):
             "price_bar_time":last_bar,"price_bar_interval":interval,"fetch_age_s":age,"bar_lag_s":lag,"streaming":False}
 
 @app.get("/api/chart")
-async def chart(tf: int = 5, display: bool = False):
+async def chart(request: Request, tf: int = 5, display: bool = False):
     tf = tf if tf in (1, 5, 15, 60, 240) else 5
-    if display and broker_display_enabled() and agents.market_status()[0] and BROKER.snapshot()["fresh"]:
+    if display and broker_display_enabled() and broker_authorized(request) and agents.market_status()[0] and BROKER.snapshot()["fresh"]:
         broker_chart=BROKER.chart_snapshot(tf)
         if broker_chart:
-            return broker_chart
+            return JSONResponse(broker_chart,headers={"Cache-Control":"private, no-store","Vary":"Cookie"})
     hit = CHART_CACHE.get(tf)
     if hit and _time.time() - hit["at"] < 10 and hit.get("scanner_at")==agents.LAST.get("at") and hit.get("scanner_error")==agents.LAST.get("err"):
         return hit["data"]
