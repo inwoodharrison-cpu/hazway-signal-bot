@@ -1,0 +1,14 @@
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const source=fs.readFileSync('city_v8.html','utf8');
+const start=source.indexOf('function selectCityEvents('),end=source.indexOf('function collectCityEvents(',start);
+assert.ok(start>=0&&end>start);
+const scope={};vm.createContext(scope);vm.runInContext(source.slice(start,end),scope);
+const seen=new Set(),now=1000,events=[{id:'c',kind:'trade_called',at:999},{id:'b',kind:'council_finished',at:998},{id:'a',kind:'council_started',at:997},{id:'old',kind:'trade_called',at:800}];
+const selected=scope.selectCityEvents(events,seen,now,true);
+assert.equal(Array.from(selected,x=>x.id).join(','),'a,b,c');
+assert.equal(scope.selectCityEvents(events,seen,now,false).length,0);
+assert.equal(scope.selectCityEvents([{id:'future',kind:'trade_called',at:1008}],seen,now,false).length,0);
+assert.equal(scope.selectCityEvents([{id:'reject',kind:'council_finished',verdict:'SKIP',at:999}],seen,now,false)[0].kind,'council_finished');
+console.log('City lifecycle event freshness, ordering and duplicate suppression passed');
