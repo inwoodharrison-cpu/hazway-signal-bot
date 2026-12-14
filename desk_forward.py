@@ -96,6 +96,7 @@ def metrics(results):
 def report(con):
     schema(con)
     groups=defaultdict(list); agents=defaultdict(list); pairs=defaultdict(dict); cases=0
+    challenged=defaultdict(list); misses=defaultdict(list)
     exists=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_cases'").fetchone()
     if exists:
         for case_id,variant,raw,result in con.execute("""SELECT c.case_id,f.variant,c.evidence,f.result
@@ -104,6 +105,17 @@ def report(con):
             if variant=="original":
                 cases+=1
                 groups["all_reviewed"].append(r)
+                h=(d.get("signal") or {}).get("head_challenge") or {}
+                if h.get("version")=="head-challenge-v1":
+                    baseline=d.get("decision")=="TAKE"
+                    if baseline:
+                        challenged["baseline_approved"].append(r)
+                        if h.get("verdict")=="would hold":
+                            challenged["challenger_would_hold"].append(r)
+                            for reason in h.get("failed",[]): misses[reason].append(r)
+                        else: challenged["challenger_retained"].append(r)
+                    else:
+                        challenged["baseline_rejected"].append(r)
                 if d.get("decision")=="TAKE":
                     for threshold in (6,7,8,9,10):
                         if d["score"]>=threshold: groups["approved_score_ge_"+str(threshold)].append(r)
@@ -121,7 +133,10 @@ def report(con):
     rows=[dict(r) for r in con.execute("""SELECT channel,state,confirmation_age_s,quote_age_s,request_ms,recorded_at
         FROM desk_delivery ORDER BY recorded_at DESC LIMIT 200""")]
     for threshold in (6,7,8,9,10): groups.setdefault("approved_score_ge_"+str(threshold),[])
-    return {"version":VERSION,"scope":"Forward paper candidates only; no broker fills. Overlapping thresholds and correlated setups, not independent samples.",
+    for key in ("baseline_approved","challenger_would_hold","challenger_retained","baseline_rejected"): challenged.setdefault(key,[])
+    return {"version":VERSION,"head_challenge":{"version":"head-challenge-v1","groups":{k:metrics(v) for k,v in challenged.items()},
+            "failed_checks":{k:metrics(v) for k,v in misses.items()},
+            "scope":"Prospective candidate outcomes. Held profitable candidates are potential missed opportunities; held losing candidates are potential avoided losses. Overlapping check cohorts, not portfolio returns. No production veto added."},"scope":"Forward paper candidates only; no broker fills. Overlapping thresholds and correlated setups, not independent samples.",
             "assumptions":{"entry_window_s":ENTRY_WINDOW,"horizon_s":HORIZON,"fixed_cost_price":COST_PRICE,"same_bar":"stop first; no target credit on entry bar"},
             "cohort_candidates":cohort,"pending_candidates":max(0,cohort-cases),"closed_or_classified_candidates":cases,"score_groups":{k:metrics(v) for k,v in groups.items()},
             "paired_execution":comparisons,"directional_vote_diagnostics":{k:{"resolved_votes":len(v),"agreement":sum(x["agrees"] for x in v),
