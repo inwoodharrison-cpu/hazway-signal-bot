@@ -37,3 +37,10 @@ def expand(settings, lineup, mode, vault_allowed=None):
             count+=1
     return {**settings,"by_session":out,"paper_lineup":{"version":VERSION,"target":TARGET,"additions":additions,
         "baseline":base,"scope":"Owner-approved paper-only experiment; no live-mode change or automatic promotion."}}
+
+def effective_armed(settings, lineup):
+    """The same eligibility filter as the official scanner, for all read-only displays."""
+    dropped=settings.get("dropped") or {}
+    modes=settings.get("entry_mode") or {}
+    return {session:list(dict.fromkeys(n for n in names if n in lineup and n not in dropped and modes.get(n,"market")=="market"))
+            for session,names in (settings.get("by_session") or {}).items()}
