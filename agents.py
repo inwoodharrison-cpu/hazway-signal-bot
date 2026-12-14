@@ -1188,7 +1188,8 @@ def scan_candidates(c, c1, bys, dropped, entry_mode, seen, scan_now):
                 fresh.append(sig0)
     return sorted(fresh,key=lambda x:(-confirmed_at(x),x["strat"]))
 
-STREAM_SCAN={"mode":"shadow only","scans":0,"last":None,"confirmed_rest_matches":0,"rest_mismatches":0}
+STREAM_SCAN={"mode":"shadow only","scans":0,"last":None,"confirmed_rest_matches":0,"rest_mismatches":0,"rest_only_candidates":0,"comparable_rest_candidates":0}
+STREAM_MINUTES={}
 STREAM_CANDIDATES={}
 def candidate_key(x):
     return (x["strat"],int(x["time"]),x["side"])
@@ -1224,6 +1225,11 @@ async def stream_scan_loop(S):
             fresh=await asyncio.to_thread(scan_candidates,c,c1,st.get("by_session") or {},st.get("dropped") or {},st.get("entry_mode") or {},set(),time.time())
             observed=time.time()
             fresh=[x for x in fresh if confirmed_at(x)>end+60]
+            # Only compare REST detections with minutes actually evaluated in shadow mode.
+            for minute in extra:
+                STREAM_MINUTES[minute["time"]+60]=observed
+            for t in list(STREAM_MINUTES):
+                if observed-t>900: STREAM_MINUTES.pop(t,None)
             for x in fresh:
                 k=candidate_key(x)
                 if k not in STREAM_CANDIDATES:
@@ -1289,6 +1295,11 @@ async def run(S):
             strategy_ms=round((time.monotonic()-compute_start)*1000,1)
             # Compare only shadow candidates still inside the live detector's evaluation window.
             by_key={candidate_key(x):x for x in fresh}
+            for x in fresh:
+                if confirmed_at(x) in STREAM_MINUTES and STREAM_MINUTES[confirmed_at(x)]<=scan_now:
+                    STREAM_SCAN["comparable_rest_candidates"]+=1
+                    if candidate_key(x) not in STREAM_CANDIDATES:
+                        STREAM_SCAN["rest_only_candidates"]+=1
             for key, prior in list(STREAM_CANDIDATES.items()):
                 if prior["confirmed_at"]>LAST["c1"][-1]["time"]+60 or time.time()-prior["confirmed_at"]>MAX_SIGNAL_AGE or (key[0],key[1]) in seen:
                     continue
@@ -1305,6 +1316,8 @@ async def run(S):
             audit={"session":now_ses,"armed":active,"scan":dict(SCAN_TIMING["last"]),
                    "detected":[{k:x.get(k) for k in ("strat","tf","time","side","entry","sl","tp1","tp2")} for x in fresh],
                    "rejected":[],"conflict":False}
+            audit["shadow_detector"]=dict(STREAM_SCAN)
+            audit["quote_at_detection"]={k:v for k,v in S.shared_quote().items() if k in ("status","timestamp","age_s","price")}
             # Do not choose a side just because it appeared first.
             viable=[]
             for x in fresh:
@@ -1372,6 +1385,15 @@ async def run(S):
             try:
                 from training_center import record_scan
                 await asyncio.to_thread(record_scan,S,scan_now,audit)
+                from desk_accountability import calendar_block
+                q=S.shared_quote()
+                roster=S.desk_roster()
+                cal=calendar_block(NEWS,time.time())
+                print("DESK_READINESS",json.dumps({"spot":q.get("status"),"quote_age_s":q.get("age_s"),
+                    "calendar":cal or "clear","telegram_connection":(roster["roles"]["notifier"].get("evidence") or {}).get("state"),
+                    "min_score":st["min_score"],"armed_count":len(active),"scanner_ms":strategy_ms,
+                    "detected":len(audit["detected"]),"timing_rejects":len(audit["rejected"]),
+                    "shadow":S.STREAM.shadow_report(),"shadow_scan":STREAM_SCAN},default=str),flush=True)
             except Exception as e:
                 print("TRAINING_AUDIT_ERROR",str(e)[:100],flush=True)
             # Research never blocks an otherwise valid live alert.
