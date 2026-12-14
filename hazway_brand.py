@@ -16,7 +16,7 @@ APPS={
  "strategy":("Hazway Strategy","Strategy","/os","green"),
  "training":("Hazway Training","Training","/training","silver"),
  "research":("Hazway Research","Research","/research/external","silver"),
- "station":("Hazway Trading","Trading","/trading","gold"),
+ "station":("Hazway Trading","Trading","/classic","gold"),
 }
 ACCENTS={"gold":"#D7BB80","blue":"#8EB4C6","green":"#91B9A5","silver":"#B7C0CA"}
 # Flat H drawn as a single architectural form. App variations share the mark,
@@ -65,7 +65,7 @@ def png(app,n):
 def manifest(app):
     name,short,url,_=spec(app)
     # Keep the existing Alerts installation ID/scope and push registration.
-    return {"name":name,"short_name":"Hazway "+short,"id":url,"start_url":url,"scope":"/notifications/" if app=="alerts" else "/","display":"standalone","background_color":BG,"theme_color":BG,"icons":[{"src":f"/brand/{app}/{n}.png?v={VERSION}","sizes":f"{n}x{n}","type":"image/png","purpose":"any"} for n in (192,512)]}
+    return {"name":name,"short_name":"Hazway" if app=="alerts" else "Hazway "+short,"id":url,"start_url":url,"scope":"/notifications/" if app=="alerts" else "/","display":"standalone","background_color":BG,"theme_color":BG,"icons":[{"src":f"/brand/{app}/{n}.png?v={VERSION}","sizes":f"{n}x{n}","type":"image/png","purpose":"any"} for n in (192,512)]}
 def tags(app,include_manifest=True):
     spec(app)
     return f'<link rel="icon" type="image/svg+xml" href="/brand/{app}/icon.svg?v={VERSION}"><link rel="apple-touch-icon" sizes="180x180" href="/brand/{app}/180.png?v={VERSION}">'+(f'<link rel="manifest" href="/brand/{app}/manifest.json?v={VERSION}">' if include_manifest else "")
