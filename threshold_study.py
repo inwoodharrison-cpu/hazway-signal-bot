@@ -5,7 +5,7 @@ from desk_forward import metrics
 from strong_policy import TECHNICAL,LOCATION
 
 VERSION="paper-threshold-v1"
-CONFIGS={"strict_8_80":(8,80),"balanced_7_75":(7,75),"score8_support70":(8,70),"score7_support70":(7,70)}
+CONFIGS={"strict_8_80":(8,80),"balanced_7_75":(7,75),"score8_support70":(8,70),"score7_support70":(7,70),"score6_support70":(6,70),"score6_support75":(6,75),"score9_support80":(9,80)}
 
 def compare(sig,votes,reg,accuracy,score,plan,baseline_min=8):
     import council
