@@ -1,0 +1,121 @@
+"""Prospective candidate research; never sends orders or changes live thresholds."""
+import json
+import math
+import time
+from collections import Counter, defaultdict
+
+VERSION="forward-v1"
+HORIZON=24*3600
+ENTRY_WINDOW=180
+COST_PRICE=.25 # fixed research assumption, not an observed broker spread
+
+def paper_result(sig, plan, minutes, reviewed_at, now):
+    """Use only full minutes after review. Exact entry touch; conservative same-bar ordering."""
+    start=(int(reviewed_at)//60+1)*60
+    expiry=start+HORIZON
+    if now<start+60: return None
+    try:
+        e,sl,t1,t2=(float(plan[k]) for k in ("entry","sl","tp1","tp2"))
+        sign=1 if sig["side"]=="BUY" else -1
+        risk=sign*(e-sl)
+        if not all(math.isfinite(x) and x>0 for x in (e,sl,t1,t2)) or not risk>0 or not 0<sign*(t1-e)<sign*(t2-e): return {"status":"invalid"}
+    except (KeyError,TypeError,ValueError,OverflowError): return {"status":"invalid"}
+    stop=sl; filled=False; partial=False
+    by_time={b["time"]:b for b in minutes if start<=b["time"]<expiry and b["time"]+60<=now}
+    for ts in range(start,min(expiry,int(now)//60*60),60):
+        b=by_time.get(ts)
+        if b is None: return {"status":"data_gap"}
+        if not filled:
+            if ts>=start+ENTRY_WINDOW: return {"status":"unfilled"}
+            if not b["low"]<=e<=b["high"]: continue
+            filled=True
+            # A stop on the entry bar is conservatively counted; no target credit.
+            if (b["low"]<=sl if sign==1 else b["high"]>=sl): return {"status":"SL","R":round(-1-COST_PRICE/risk,4),"tp1":False}
+            continue
+        hit_stop=b["low"]<=stop if sign==1 else b["high"]>=stop
+        hit_1=b["high"]>=t1 if sign==1 else b["low"]<=t1
+        hit_2=b["high"]>=t2 if sign==1 else b["low"]<=t2
+        r1=sign*(t1-e)/risk; r2=sign*(t2-e)/risk
+        if hit_stop: return {"status":"BE" if partial else "SL","R":round((.5*r1 if partial else -1)-COST_PRICE/risk,4),"tp1":partial}
+        if hit_2: return {"status":"TP2","R":round(.5*r1+.5*r2-COST_PRICE/risk,4),"tp1":True}
+        if hit_1 and not partial:
+            partial=True; stop=e
+    if now>=expiry: return {"status":"horizon_open" if filled else "unfilled"}
+    return None
+
+def schema(con):
+    con.execute("""CREATE TABLE IF NOT EXISTS desk_forward(
+       case_id TEXT NOT NULL, version TEXT NOT NULL, variant TEXT NOT NULL,
+       result TEXT NOT NULL, PRIMARY KEY(case_id,version,variant))""")
+    con.execute("""CREATE TABLE IF NOT EXISTS desk_delivery(
+       signal_id INTEGER NOT NULL, channel TEXT NOT NULL, state TEXT NOT NULL,
+       confirmation_age_s REAL, quote_age_s REAL, request_ms REAL,
+       recorded_at REAL NOT NULL, PRIMARY KEY(signal_id,channel))""")
+
+def advance(con, minutes, now):
+    schema(con)
+    if not minutes: return
+    # Existing candidates may have been evaluated before this policy was frozen:
+    # exclude them rather than retrospectively assigning them to the new cohort.
+    exists=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_cases'").fetchone()
+    if not exists: return
+    rows=con.execute("SELECT case_id,evidence FROM desk_cases WHERE confirmed_at>=?",(int(now)-3*86400,)).fetchall()
+    done={(r[0],r[1]) for r in con.execute("SELECT case_id,variant FROM desk_forward WHERE version=?",(VERSION,))}
+    for case_id,raw in rows:
+        d=json.loads(raw)
+        if d.get("forward_version")!=VERSION: continue
+        sig=d["signal"]; ep=sig.get("execution_review") or {}
+        plans={"original":sig}
+        a=ep.get("alternative") or {}; targets=a.get("targets") or []
+        if len(targets)>=2: plans["structural"]={**a,"tp1":targets[0]["price"],"tp2":targets[1]["price"]}
+        for variant,plan in plans.items():
+            if (case_id,variant) in done: continue
+            r=paper_result(sig,plan,minutes,d["reviewed_at"],now)
+            if r is not None:
+                con.execute("INSERT OR IGNORE INTO desk_forward VALUES(?,?,?,?)",(case_id,VERSION,variant,json.dumps(r)))
+
+def delivery(con, sid, channel, state, confirmation_age, quote_age, request_ms):
+    schema(con)
+    con.execute("INSERT OR REPLACE INTO desk_delivery VALUES(?,?,?,?,?,?,?)",
+                (sid,channel,state,confirmation_age,quote_age,request_ms,time.time()))
+
+def metrics(results):
+    states=Counter(x["status"] for x in results)
+    rs=[x["R"] for x in results if "R" in x]
+    n=len(rs)
+    return {"resolved":n,"statuses":dict(states),"avg_R":round(sum(rs)/n,4) if n else None,
+            "total_R":round(sum(rs),4) if n else None,
+            "tp1_rate":round(sum(bool(x.get("tp1")) for x in results if "R" in x)/n,4) if n else None,
+            "win_rate":round(sum(r>0 for r in rs)/n,4) if n else None}
+
+def report(con):
+    schema(con)
+    groups=defaultdict(list); agents=defaultdict(list); pairs=defaultdict(dict); cases=0
+    exists=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_cases'").fetchone()
+    if exists:
+        for case_id,variant,raw,result in con.execute("""SELECT c.case_id,f.variant,c.evidence,f.result
+              FROM desk_forward f JOIN desk_cases c ON c.case_id=f.case_id WHERE f.version=?""",(VERSION,)):
+            d=json.loads(raw); r=json.loads(result)
+            if variant=="original":
+                cases+=1
+                groups["all_reviewed"].append(r)
+                if d.get("decision")=="TAKE":
+                    for threshold in (6,7,8,9,10):
+                        if d["score"]>=threshold: groups["approved_score_ge_"+str(threshold)].append(r)
+                if "R" in r:
+                    for vote in d.get("votes",[]):
+                        if vote.get("dir") not in ("BUY","SELL") or vote.get("veto"): continue
+                        agrees=vote["dir"]==d["signal"]["side"]
+                        agents[vote["agent"]].append({"status":r["status"],"R":r["R"] if agrees else -r["R"],"tp1":r.get("tp1"),"agrees":agrees})
+            if "R" in r: pairs[case_id][variant]=r
+    paired=[p for p in pairs.values() if "original" in p and "structural" in p]
+    comparisons={"pairs":len(paired),"original":metrics([p["original"] for p in paired]),"structural":metrics([p["structural"] for p in paired])}
+    rows=[dict(r) for r in con.execute("""SELECT channel,state,confirmation_age_s,quote_age_s,request_ms,recorded_at
+        FROM desk_delivery ORDER BY recorded_at DESC LIMIT 200""")]
+    for threshold in (6,7,8,9,10): groups.setdefault("approved_score_ge_"+str(threshold),[])
+    return {"version":VERSION,"scope":"Forward paper candidates only; no broker fills. Overlapping thresholds and correlated setups, not independent samples.",
+            "assumptions":{"entry_window_s":ENTRY_WINDOW,"horizon_s":HORIZON,"fixed_cost_price":COST_PRICE,"same_bar":"stop first; no target credit on entry bar"},
+            "closed_or_classified_candidates":cases,"score_groups":{k:metrics(v) for k,v in groups.items()},
+            "paired_execution":comparisons,"directional_vote_diagnostics":{k:{"resolved_votes":len(v),"agreement":sum(x["agrees"] for x in v),
+              "signed_outcome_R":round(sum(x["R"] for x in v)/len(v),4)} for k,v in agents.items()},
+            "delivery_recent":rows,"minimum_sample_warning":"Do not promote rules on these descriptive statistics alone; require independent chronological validation and realistic execution costs."}
