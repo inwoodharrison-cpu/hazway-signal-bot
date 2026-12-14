@@ -3,8 +3,9 @@ import asyncio,json,time,secrets,base64,struct,zlib
 from fastapi import Request,HTTPException
 from fastapi.responses import HTMLResponse,JSONResponse,Response
 import hazway_push as P
+import hazway_brand as Brand
 
-PAGE="""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#101923"><link rel="manifest" href="/notifications/manifest.json"><link rel="apple-touch-icon" href="/notifications/icon.png"><title>Hazway Alerts</title><style>body{background:#101923;color:#e8f0f7;font:17px system-ui;max-width:440px;margin:auto;padding:24px}button,a{color:#98caff}button{display:block;width:100%;padding:14px;margin:12px 0;background:#203248;border:1px solid #597892;border-radius:8px;font:inherit}pre{white-space:pre-wrap;font:14px system-ui}p{line-height:1.5}</style></head><body><h1>Hazway Alerts</h1><p>On iPhone: open this page in Safari, tap Share, then Add to Home Screen. Open the new app and allow notifications.</p><p><a href="/notifications/sign-in">Sign in with your Hazway chart password</a></p><button id="enable">Enable phone notifications</button><button id="test">Send test notification</button><button id="disable">Disable this device</button><pre id="status">Ready to configure.</pre><a href="/city">Open Hazway City</a><script>
+PAGE="""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#101923"><link rel="manifest" href="/notifications/manifest.json"><link rel="apple-touch-icon" sizes="180x180" href="/brand/alerts/180.png?v=2"><link rel="icon" href="/brand/alerts/icon.svg?v=2" type="image/svg+xml"><title>Hazway Alerts</title><style>body{background:#101923;color:#e8f0f7;font:17px system-ui;max-width:440px;margin:auto;padding:24px}button,a{color:#98caff}button{display:block;width:100%;padding:14px;margin:12px 0;background:#203248;border:1px solid #597892;border-radius:8px;font:inherit}pre{white-space:pre-wrap;font:14px system-ui}p{line-height:1.5}</style></head><body><h1>Hazway Alerts</h1><p>On iPhone: open this page in Safari, tap Share, then Add to Home Screen. Open the new app and allow notifications.</p><p><a href="/notifications/sign-in">Sign in with your Hazway chart password</a></p><button id="enable">Enable phone notifications</button><button id="test">Send test notification</button><button id="disable">Disable this device</button><pre id="status">Ready to configure.</pre><a href="/city">Open Hazway City</a><script>
 const out=document.querySelector('#status');
 const tell=s=>out.textContent=s;
 async function api(path,body){const r=await fetch('/notifications/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-Hazway-Request':'1'},body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});if(!r.ok)throw new Error(r.status===401?'Sign in first using your Hazway chart password.':'Request failed ('+r.status+')');return r.json()}
@@ -54,9 +55,9 @@ def install(S):
     @app.get("/notifications/",response_class=HTMLResponse)
     async def page(): return HTMLResponse(PAGE,headers={"Cache-Control":"no-store","X-Frame-Options":"DENY"})
     @app.get("/notifications/manifest.json")
-    async def manifest(): return {"name":"Hazway Alerts","short_name":"Hazway","id":"/notifications/","start_url":"/notifications/","scope":"/notifications/","display":"standalone","background_color":"#101923","theme_color":"#101923","icons":[{"src":"/notifications/icon.png","sizes":"192x192","type":"image/png"}]}
+    async def manifest(): return Brand.manifest("alerts")
     @app.get("/notifications/icon.png")
-    async def png(): return Response(icon(),media_type="image/png")
+    async def png(): return Response(Brand.png("alerts",192),media_type="image/png",headers={"Cache-Control":"no-cache"})
     @app.get("/notifications/sw.js")
     async def sw(): return Response(SW,media_type="application/javascript",headers={"Cache-Control":"no-cache"})
     @app.get("/notifications/key")
