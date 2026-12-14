@@ -46,6 +46,23 @@ def paper_result(sig, plan, minutes, reviewed_at, now):
     if now>=expiry: return {"status":"horizon_open" if filled else "unfilled"}
     return None
 
+def entry_variants(sig):
+    """Frozen alternative entries; keep original stop and targets. Paper only."""
+    e=float(sig["entry"]); stop=float(sig["sl"]); sign=1 if sig["side"]=="BUY" else -1
+    risk=sign*(e-stop)
+    if not math.isfinite(risk) or risk<=0: return {}
+    return {"retracement_"+str(int(p*100)):{"entry":round(e-sign*p*risk,2),"sl":stop,
+            "tp1":sig["tp1"],"tp2":sig["tp2"]} for p in (.25,.5)}
+
+def comparison_metrics(results):
+    # Compare an eligible paired cohort, including missed entries as zero return.
+    # Gaps, pending and open horizon outcomes do not establish a realised return.
+    values=[r["R"] if "R" in r else 0.0 for r in results if "R" in r or r.get("status")=="unfilled"]
+    return {**metrics(results),"classifiable":len(values),"unfilled":sum(r.get("status")=="unfilled" for r in results),
+            "net_R_per_classifiable_candidate":round(sum(values)/len(values),4) if values else None,
+            "stress_2x_cost_R":round(sum((r["R"]-r["cost_R"]) if "R" in r else 0.0 for r in results if "R" in r or r.get("status")=="unfilled")/len(values),4)
+            if values and all("cost_R" in r for r in results if "R" in r) else None}
+
 def schema(con):
     con.execute("""CREATE TABLE IF NOT EXISTS desk_forward(
        case_id TEXT NOT NULL, version TEXT NOT NULL, variant TEXT NOT NULL,
@@ -73,10 +90,15 @@ def advance(con, minutes, now):
         plans={"original":sig}
         a=ep.get("alternative") or {}; targets=a.get("targets") or []
         if len(targets)>=2: plans["structural"]={**a,"tp1":targets[0]["price"],"tp2":targets[1]["price"]}
+        if (sig.get("decision_audit") or {}).get("version")=="council-ablation-v1":
+            plans.update(entry_variants(sig))
         for variant,plan in plans.items():
             if (case_id,variant) in done: continue
             r=paper_result(sig,plan,minutes,d["reviewed_at"],now)
             if r is not None:
+                if "R" in r:
+                    risk=abs(float(plan["entry"])-float(plan["sl"]))
+                    if risk>0: r["cost_R"]=round(COST_PRICE/risk,6)
                 con.execute("INSERT OR IGNORE INTO desk_forward VALUES(?,?,?,?)",(case_id,VERSION,variant,json.dumps(r)))
 
 def delivery(con, sid, channel, state, confirmation_age, quote_age, request_ms):
@@ -97,6 +119,7 @@ def report(con):
     schema(con)
     groups=defaultdict(list); agents=defaultdict(list); pairs=defaultdict(dict); cases=0
     challenged=defaultdict(list); misses=defaultdict(list)
+    entry_pairs=defaultdict(dict)
     exists=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_cases'").fetchone()
     if exists:
         for case_id,variant,raw,result in con.execute("""SELECT c.case_id,f.variant,c.evidence,f.result
@@ -125,6 +148,8 @@ def report(con):
                         agrees=vote["dir"]==d["signal"]["side"]
                         agents[vote["agent"]].append({"status":r["status"],"R":r["R"] if agrees else -r["R"],"tp1":r.get("tp1"),"agrees":agrees})
             if "R" in r: pairs[case_id][variant]=r
+            if (d.get("signal",{}).get("decision_audit") or {}).get("version")=="council-ablation-v1":
+                entry_pairs[case_id][variant]=r
     paired=[p for p in pairs.values() if "original" in p and "structural" in p]
     comparisons={"pairs":len(paired),"original":metrics([p["original"] for p in paired]),"structural":metrics([p["structural"] for p in paired])}
     cohort=0
@@ -134,8 +159,13 @@ def report(con):
         FROM desk_delivery ORDER BY recorded_at DESC LIMIT 200""")]
     for threshold in (6,7,8,9,10): groups.setdefault("approved_score_ge_"+str(threshold),[])
     for key in ("baseline_approved","challenger_would_hold","challenger_retained","baseline_rejected"): challenged.setdefault(key,[])
+    entry_comparison={}
+    for mode in ("retracement_25","retracement_50"):
+        both=[p for p in entry_pairs.values() if all(k in p and ("R" in p[k] or p[k].get("status")=="unfilled") for k in ("original",mode))]
+        entry_comparison[mode]={"pairs":len(both),"original":comparison_metrics([p["original"] for p in both]),
+                                "alternative":comparison_metrics([p[mode] for p in both])}
     from decision_audit import report as decision_report
-    return {"version":VERSION,"decision_audit":decision_report(con,VERSION),"head_challenge":{"version":"head-challenge-v1","groups":{k:metrics(v) for k,v in challenged.items()},
+    return {"version":VERSION,"decision_audit":decision_report(con,VERSION),"entry_comparison":entry_comparison,"head_challenge":{"version":"head-challenge-v1","groups":{k:metrics(v) for k,v in challenged.items()},
             "failed_checks":{k:metrics(v) for k,v in misses.items()},
             "scope":"Prospective candidate outcomes. Held profitable candidates are potential missed opportunities; held losing candidates are potential avoided losses. Overlapping check cohorts, not portfolio returns. No production veto added."},"scope":"Forward paper candidates only; no broker fills. Overlapping thresholds and correlated setups, not independent samples.",
             "assumptions":{"entry_window_s":ENTRY_WINDOW,"horizon_s":HORIZON,"fixed_cost_price":COST_PRICE,"same_bar":"stop first; no target credit on entry bar"},
