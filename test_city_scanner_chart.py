@@ -33,8 +33,10 @@ class CityChartTests(unittest.TestCase):
         for app in APPS:
             m=manifest(app)
             self.assertIn(app, m["icons"][0]["src"])
-            self.assertIn("<polygon",svg(app))
+            self.assertIn("<polyline",svg(app))
+            self.assertIn("#D7BB80",svg(app))
             self.assertIn("/brand/"+app,page("<head></head>",app))
+        self.assertEqual(len({svg(app) for app in APPS}),len(APPS))
         self.assertEqual(manifest("alerts")["id"],"/notifications/")
         self.assertEqual(manifest("alerts")["scope"],"/notifications/")
         data=png("alerts",180)
