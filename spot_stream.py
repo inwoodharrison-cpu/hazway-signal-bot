@@ -9,6 +9,12 @@ class SpotStream:
         self.connected=False
         self.status="disabled"
         self.seq=0
+        self.reconnects=0
+        self.stale_reconnects=0
+        self.rejected_prices=0
+        self.last_valid_at=None
+        self.last_event_at=None
+        self.last_disconnect_reason=None
         self.bars={}
         self.shadow_minutes=deque(maxlen=240)
         self.shadow_current=None
@@ -21,9 +27,12 @@ class SpotStream:
         try:
             ts=float(event["timestamp"]); price=float(event["price"])
         except (KeyError,TypeError,ValueError): return False
-        if not (math.isfinite(ts) and math.isfinite(price) and price>0 and now-15<=ts<=now+3): return False
+        if not (math.isfinite(ts) and math.isfinite(price) and price>0 and now-15<=ts<=now+3):
+            self.rejected_prices+=1
+            return False
         if self.quote and ts<self.quote["timestamp"]: return False
         self.seq+=1
+        self.last_valid_at=now
         self._shadow_tick(ts, price, now)
         for tf in (1,5,15,60,240):
             t=int(ts)//(60*tf)*(60*tf)
@@ -77,7 +86,10 @@ class SpotStream:
                 "coverage_eligible":len(eligible),"matching":sum(x["match"] for x in eligible),
                 "max_error":max((x["max_ohlc_error"] for x in eligible),default=None),
                 "latest":rows[-1] if rows else None,
-                "stream_status":self.snapshot()["status"]}
+                "stream_status":self.snapshot()["status"],"reconnects":self.reconnects,
+                "stale_reconnects":self.stale_reconnects,"rejected_prices":self.rejected_prices,
+                "last_valid_at":self.last_valid_at,"last_event_at":self.last_event_at,
+                "last_disconnect_reason":self.last_disconnect_reason}
 
     def snapshot(self, now=None):
         now=time.time() if now is None else now
@@ -86,11 +98,15 @@ class SpotStream:
         return {"source":"Twelve Data spot WebSocket","status":"STREAMING" if fresh else self.status if not self.connected else "STALE",
                 "fresh":fresh,"quote":dict(q) if q else None,"bars":{k:dict(v) for k,v in self.bars.items()} if fresh else {}}
 
-    async def run(self,key,symbol):
+    async def run(self,key,symbol,market_open=None):
         import websockets
         delay=2
         while True:
             self.connected=False
+            if market_open is not None and not market_open():
+                self.status="market closed"
+                await asyncio.sleep(30)
+                continue
             self.status="connecting"
             try:
                 url="wss://ws.twelvedata.com/v1/quotes/price?"+urlencode({"apikey":key})
@@ -101,23 +117,40 @@ class SpotStream:
                     await ws.send(json.dumps({"action":"subscribe","params":{"symbols":symbol}}))
                     self.connected=True
                     self.status="waiting for quotes"
+                    connected_at=time.monotonic()
+                    valid_at=connected_at
                     while True:
+                        if market_open is not None and not market_open():
+                            self.status="market closed"
+                            break
+                        # A socket can receive heartbeats indefinitely with no usable prices.
+                        # Reconnect on missing valid quotes, with backoff; do not relax freshness.
+                        if time.monotonic()-valid_at>90:
+                            self.stale_reconnects+=1
+                            self.last_disconnect_reason="no valid quote for 90 seconds"
+                            self.status="stale stream reconnecting"
+                            break
                         try: message=await asyncio.wait_for(ws.recv(),timeout=10)
                         except asyncio.TimeoutError:
                             await ws.send(json.dumps({"action":"heartbeat"}))
                             continue
+                        self.last_event_at=time.time()
                         event=json.loads(message)
                         if event.get("event")=="subscribe-status" and event.get("status") in ("error","failed"):
                             self.status="subscription rejected"
+                            self.last_disconnect_reason="subscription rejected"
                             break
                         if self.ingest(event,symbol):
+                            valid_at=time.monotonic()
                             delay=2
             except asyncio.CancelledError:
                 self.connected=False; self.status="stopped"; raise
             except Exception:
                 # Never log exceptions containing API-key query strings.
                 self.status="stream disconnected"
+                self.last_disconnect_reason="socket disconnected"
             self.connected=False
+            self.reconnects+=1
             await asyncio.sleep(delay)
             delay=min(60,delay*2)
 
