@@ -1,11 +1,25 @@
-# Independent XAU/USD feed
+# XAU/USD market data and failover
 
-The existing Twelve Data scanner, REST candles and strong-only publication gates remain authoritative. The optional OANDA adapter is observational only, uses the fixed practice streaming host and GET pricing endpoint, and cannot submit orders.
+One provider drives the whole desk at a time (scanner, technical agents, trade tracker, City charts). The Doctor and `market_feed.py` pick the first healthy provider in `FEED_ORDER` (default `oanda,dukascopy,twelve_data`). Quote, minutes, five-minute and daily history always come from that same provider. Providers are never spliced.
 
-To enable: create an eligible OANDA v20 practice account with XAU_USD access, generate a practice API token and add `OANDA_PRACTICE_TOKEN` and `OANDA_PRACTICE_ACCOUNT_ID` as private Railway production variables. Never send tokens in chat or commit them to Git. See https://developer.oanda.com/rest-live-v20/introduction/ and https://developer.oanda.com/rest-live-v20/pricing-ep/.
+A provider is healthy when its quote is at most 15 s old and its closed one-minute history is complete for the last hour and no more than 75 s behind.
 
-Check `/api/desk/broker-feed` or `/api/desk/latency`. Confirm sustained timestamp freshness, valid bid/ask, reconnect frequency, and contemporaneous comparison with Twelve Data during multiple open sessions. The comparison measures price differences, not complete tick/candle parity. No automatic failover or publication is enabled. Different spot sources may quote different prices; do not splice candles or change tested entry levels without independent evaluation. Before enabling any broker feed for signal generation, validate broker-specific candles, entry timing and risk geometry in paper mode. Respect provider data usage and redistribution rights.
+| Provider | Needs | Notes |
+|---|---|---|
+| OANDA v20 | `OANDA_PRACTICE_TOKEN`, `OANDA_PRACTICE_ACCOUNT_ID` | Read-only GET pricing stream + candles. The adapter tries the practice host and then the live (fxTrade) host, so either kind of token works. No order endpoint is ever called. |
+| Dukascopy | nothing | Free, keyless ticks and candles (mid of bid/ask). |
+| Twelve Data | `TWELVEDATA_API_KEY` | Used last. After a "run out of API credits" reply it pauses until 00:00 UTC instead of retrying every cycle. |
 
-## City chart display
+Status: `/api/desk/feed` (no prices, tokens or account IDs). If OANDA shows `auth_hint`, follow it: a 401 on both hosts means the token itself is wrong or revoked.
 
-After confirming the account's XAU_USD real-time entitlement and permission to display its prices through the deployed site, set `OANDA_CHART_DISPLAY=1` in Railway. Default is off. The City chart uses the broker's own midpoint candle history and one-second display updates from fresh broker prices, with primary chart fallback when the broker stream is unavailable. The browser never receives the API token. Broker data is labelled display-only; cross-provider strategy overlays are suppressed to avoid misleading comparisons. Keep the dashboard access restricted as required by the provider's terms. The existing scanner and trade tracking remain unchanged and do not consume the alternative prices until separately validated. OANDA's pricing stream is sampled, not a complete tick tape.
+## Paper mode
+
+`HAZWAY_SIGNAL_MODE` defaults to `paper`: approved calls are logged in the paper ledger, tracked to TP1/TP2/stop and sent to `TELEGRAM_CHAT_ID` only, marked PAPER. Nothing is posted to the group. Set `HAZWAY_SIGNAL_MODE=live` in Railway to post to the group again. The 8/10 Quant floor, council, Risk Guard and timing gates are unchanged in both modes.
+
+## Licensing
+
+OANDA prices are only shown on the City chart to viewers signed in through `/broker-access` with `OANDA_CHART_DISPLAY=1`. Everyone else sees Dukascopy display prices. Respect each provider's data terms.
+
+## Verification
+
+Each deploy runs `paper_checks.py` inside production and records the result, feed status and Telegram reachability at `/api/desk/verification`. The Telegram delivery check goes to the owner's private chat at most once a day, never to the group.

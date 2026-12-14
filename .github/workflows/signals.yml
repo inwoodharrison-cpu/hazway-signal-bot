@@ -1,7 +1,7 @@
 name: Hazway gold signals
+# Legacy free edition. Its schedule is off: it posted straight to the group and
+# bypassed the server's Risk Guard, council and 8/10 Quant floor. Manual runs only.
 on:
-  schedule:
-    - cron: "3-59/10 7-19 * * 1-5"   # every 10 min, 07:00-19:59 UTC, Mon-Fri
   workflow_dispatch: {}
 permissions:
   contents: write

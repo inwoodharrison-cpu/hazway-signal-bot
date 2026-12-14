@@ -58,25 +58,48 @@ def agg5(c1):
     if out and out[-1]["n"] < 5: out.pop()
     return [{k: v for k, v in x.items() if k != "n"} for x in out]
 
-LAST = {"at": 0, "c": None, "c1": None, "err": None}   # latest Twelve Data candles, shared with the chart to save API credits
+LAST = {"at": 0, "c": None, "c1": None, "err": None, "provider": None}
+TD_DAILY = {"at": 0, "c": None}   # Twelve Data daily candles, cached an hour (was refetched every 5 min)   # latest Twelve Data candles, shared with the chart to save API credits
 
 async def live_candles(S):
-    if S.TD_KEY:
+    # 1) OANDA / Dukascopy through the failover manager: one provider per cycle, never spliced.
+    feed = getattr(S, "FEED", None)
+    if feed is not None:
+        try:
+            snap = feed.select(time.time())
+        except Exception as e:
+            snap = None
+            S.mark("listener", "failed", f"feed selection error: {type(e).__name__}", feed=False)
+        if snap:
+            LAST.update(at=time.time(), c=snap["fives"], c1=snap["minutes"], err=None, source="spot",
+                        provider=snap["provider"], provider_label=snap["source"],
+                        daily=snap["daily"], c5_long=snap["fives_long"])
+            return snap["fives"]
+    # 2) Twelve Data REST, only while it still has credits (no more hammering after a refusal).
+    if S.TD_KEY and (feed is None or feed.td_allowed()):
         try:   # one Twelve Data call: 5,000 one-minute candles (~3.5 days); 5-min candles are built from them
             from strong_policy import closed_minutes, complete_fives
             c1 = closed_minutes(await S.fetch_candles("1min", 5000), time.time())
             c = complete_fives(c1)
             if not c: raise RuntimeError("no complete spot candles")
-            LAST.update(at=time.time(), c=c, c1=c1, err=None, source="spot")
+            LAST.update(at=time.time(), c=c, c1=c1, err=None, source="spot", provider="twelve_data",
+                        provider_label="Twelve Data spot", daily=None, c5_long=None)
+            if feed is not None: feed.note_twelve_data(True)
             try:
                 S.STREAM.compare_rest(c1)
             except Exception:
                 pass
             return c
         except Exception as e:                    # bad key / out of credits: fall back to Yahoo, keep working
-            LAST.update(err=str(e)[:160], source="futures_fallback")
+            if feed is not None:
+                feed.td_refused(str(e)); feed.note_twelve_data(False, str(e)[:80])
+            LAST.update(err=str(e)[:160], source="futures_fallback", provider=None)
             S.mark("listener", "failed", f"Twelve Data refused ({str(e)[:70]}) · using Yahoo instead")
+    elif feed is not None:
+        feed.note_twelve_data(False, feed.td_block_reason or "no key")
+        LAST.update(err="no live spot provider available", source="futures_fallback", provider=None)
     LAST["source"] = "futures_fallback"
+    LAST["provider"] = None
     d = await asyncio.to_thread(_yf, "5d", "5m")
     try:
         d1 = await asyncio.to_thread(_yf, "2d", "1m")
@@ -651,7 +674,11 @@ async def intel_loop(S):
                 import smc as SM
                 c = LAST.get("c") or []
                 source = "spot" if LAST.get("source")=="spot" and not LAST.get("err") and fresh_five_snapshot(c,time.time()) else "unverified chart"
-                if S.TD_KEY and len(c) < 2000:
+                long5 = closed_five_snapshot(LAST.get("c5_long") or [], time.time())
+                if source=="spot" and LAST.get("provider") in ("oanda","dukascopy") and len(long5)>len(c) and long5 and c and long5[-1]["time"]>=c[-1]["time"]-300:
+                    # Same provider's longer five-minute history; append its newest complete bars.
+                    c = [x for x in long5 if x["time"] < c[0]["time"]] + c
+                if S.TD_KEY and len(c) < 2000 and LAST.get("provider") in (None,"twelve_data") and (getattr(S,"FEED",None) is None or S.FEED.td_allowed()):
                     try:
                         fetched = await S.fetch_candles("5min",5000)
                         verified = closed_five_snapshot(fetched,time.time())
@@ -676,9 +703,14 @@ async def intel_loop(S):
                 c = LAST.get("c") or []
                 source = "spot" if LAST.get("source")=="spot" and not LAST.get("err") and fresh_five_snapshot(c,time.time()) else "unverified chart"
                 dc = None
-                if S.TD_KEY:
-                    try: dc = await S.fetch_candles("1day",400)
-                    except Exception: dc = None
+                if LAST.get("provider") in ("oanda","dukascopy") and source=="spot":
+                    dc = [x for x in (LAST.get("daily") or []) if x["time"]+86400 <= time.time()] or None
+                elif S.TD_KEY and (getattr(S,"FEED",None) is None or S.FEED.td_allowed()):
+                    if time.time()-TD_DAILY["at"] > 3600 or not TD_DAILY["c"]:
+                        try: TD_DAILY.update(c=await S.fetch_candles("1day",400), at=time.time())
+                        except Exception: TD_DAILY.update(c=None)
+                    dc = TD_DAILY["c"]
+                if S.TD_KEY and LAST.get("provider") in (None,"twelve_data") and (getattr(S,"FEED",None) is None or S.FEED.td_allowed()):
                     if source!="spot":
                         try:
                             verified=closed_five_snapshot(await S.fetch_candles("5min",500),time.time())
@@ -932,7 +964,7 @@ async def health_loop(S):
                 a = age("listener")
                 if a is not None:
                     S.record_transfer("listener", "health", f"Scanner heartbeat inspected: {a:.1f} min old; quote {S.shared_quote().get('status', 'unknown')}", "health_probe")
-                if S.TD_KEY:
+                if S.TD_KEY and LAST.get("provider") == "twelve_data":
                     stream = S.STREAM.shadow_report()
                     valid = stream.get("last_valid_at")
                     if stream.get("stream_status") != "STREAMING" and (valid is None or time.time()-valid > 90):
@@ -943,12 +975,13 @@ async def health_loop(S):
                         problems.append(("stream", f"Spot WebSocket stale across consecutive health checks; quote source {S.shared_quote().get('status', 'unknown')}; reconnects {stream.get('reconnects', 0)}"))
                 if a is not None and a > 10: problems.append(("scanner", f"the Scanner hasn't checked gold for {a:.0f} min"))
                 if S.TD_KEY and LAST.get("at") and time.time() - LAST["at"] > 20 * 60: problems.append(("prices", "no fresh prices for 20+ min"))
-                if LAST.get("err"): problems.append(("td", f"Twelve Data problem: {LAST['err'][:80]} (using backup prices)"))
+                if LAST.get("err") and LAST.get("source") != "spot": problems.append(("td", f"live spot prices unavailable: {LAST['err'][:80]}"))
             for k, a in S.AGENTS.items():
                 if a.get("status") == "failed" and "error" in (a.get("note") or ""): problems.append((k, f"{k}: {a['note'][:100]}"))
             if not S.TG_TOKEN: problems.append(("tg", "Telegram isn't connected, so calls can't be posted"))
             if not open_: sent["stream_stale_checks"] = 0
             for k, txt in problems: await alert(k, txt)
+            if problems: S.mark("health", "failed", f"{len(problems)} problem(s): " + problems[0][1][:110], feed=False)
             if not problems: S.mark("health", "ok", "all systems normal" + ("" if S.TG_CHAT else " · add TELEGRAM_CHAT_ID to get alerts on your phone"), feed=False)
             # nightly backup at 03:00 UK, keep the last 7
             uk = dt.datetime.now(ZoneInfo("Europe/London")); bdir = os.path.join(os.path.dirname(os.path.abspath(S.DB_PATH)), "backups")
@@ -1309,7 +1342,7 @@ async def run(S):
             if LAST.get("source") != "spot":
                 WAITING.clear()
                 S.mark("listener","failed","Strong-only mode: spot candles unavailable · no new calls")
-                await asyncio.sleep(110)
+                await asyncio.sleep(30)   # free providers recover quickly; Twelve Data is credit-governed separately
                 continue
             if time.time() - daily_at > 3600:
                 dd = await asyncio.to_thread(_yf, "2y", "1d")
@@ -1459,4 +1492,4 @@ async def run(S):
         SCAN_TIMING["cycle_ms"]=round((time.monotonic()-cycle_start)*1000,1)
         # Start-to-start cadence rather than adding compute time to every poll.
         # Keep the existing minimum REST interval; never burst requests after a slow cycle.
-        await asyncio.sleep(max(1,(110 if S.TD_KEY else 60)-(time.monotonic()-cycle_start)))
+        await asyncio.sleep(max(1,(110 if LAST.get("provider")=="twelve_data" else 45)-(time.monotonic()-cycle_start)))
