@@ -668,7 +668,7 @@ async def check_trades(candles):
                 mark("notifier","failed",f"paper update failed: {type(e).__name__}")
         if TG_TOKEN and TG_GROUP and row.get("tg_msg_id"):
             try:
-                await tg_send(TG_GROUP,f"<b>#{row['id']} · {row['side']} XAUUSD</b>\n{note}\nConfirmed spot-minute paper model; not broker execution.",reply_to=row["tg_msg_id"],urgent=True)
+                await tg_send(TG_GROUP,f"🧪 <b>PAPER UPDATE #{row['id']} · {row['side']} XAUUSD · {new}</b>\n{note}\nConfirmed spot-minute paper model; not broker execution.",reply_to=row["tg_msg_id"],urgent=True)
                 mark("notifier","ok",f"group update: #{row['id']} {new}")
             except Exception as e:
                 mark("notifier","failed",f"group update failed: {type(e).__name__}")
