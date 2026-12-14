@@ -44,6 +44,25 @@ class OpportunityAuditTests(unittest.TestCase):
         self.assertEqual(result["groups"]["threshold:7/70"]["resolved"],1)
         self.assertEqual(result["groups"]["threshold:8/80"]["resolved"],0)
 
+    def test_later_grading_never_expands_detection_window(self):
+        t=12000
+        rows=[dict(time=i,open=100,high=101,low=99,close=100) for i in range(0,t+300,60)]
+        rows[-2]["high"]=107
+        checkpoints=[]
+        def signals(name,past,mode,prefix):
+            checkpoints.append(prefix[-1]["time"])
+            return [{**SIG,"time":t-60}] if prefix[-1]["time"]==t-60 else []
+        sg=SimpleNamespace(LINEUP={"inactive":(None,{},1)},ZONE_LINEUP={},signals=signals,session_of=lambda _: "ASIA")
+        sm=SimpleNamespace(structure=lambda _: {},liquidity=lambda _: {},smc=lambda _: {})
+        co=SimpleNamespace(regime=lambda _: {},collect=lambda *a:VOTES,decide=lambda *a:{"support":75})
+        ep=SimpleNamespace(review=lambda *a,**kw:{"state":"reviewed"})
+        with patch.dict("sys.modules",{"strategies":sg,"smc":sm,"council":co,"execution_plan":ep}):
+            result=replay(rows,t,t+60,{"selection_unknown":True},lambda *a:(7,{}),grade_end=t+300)
+        self.assertEqual(checkpoints,[t-60])
+        self.assertEqual(result["cases"][0]["result"]["status"],"TP2")
+        self.assertNotIn("not armed for session",result["cases"][0]["reasons"])
+        self.assertFalse(result["selection_known"])
+
     def test_shadow_grades_only_after_observation(self):
         import sqlite3,json
         from shadow_opportunities import schema,advance,report
