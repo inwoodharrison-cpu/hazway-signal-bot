@@ -1005,7 +1005,8 @@ def record_desk_case(S, sig, strat, score, parts, decision, votes):
     from strong_policy import confirmed_at
     t = confirmed_at(sig)
     case_id = json.dumps([strat,t,sig["side"]],separators=(",",":"))
-    evidence = {"strategy":strat,"confirmed_at":t,"reviewed_at":time.time(),
+    from desk_forward import VERSION
+    evidence = {"forward_version":VERSION,"strategy":strat,"confirmed_at":t,"reviewed_at":time.time(),
                 "score":score,"score_parts":parts,"votes":votes,"decision":decision["verdict"],
                 "support":decision["support"],"signal":sig,
                 "scope":"council-reviewed candidate; not a published trade"}
@@ -1251,6 +1252,16 @@ async def run(S):
                 if case is not None: approved.append(case)
             selected=choose_desk_case(approved)
             if selected:
+                # Keep a comparison of all eligible opportunities, not just the winner.
+                comparison=[{"case_id":x["case_id"],"score":x["score"],
+                    "support":x["sig"]["council"]["support"],"flags":x["sig"]["execution_review"]["flags"],
+                    "selected":x is selected} for x in approved]
+                INTEL["head_comparison"]={"at":time.time(),"candidates":comparison,
+                    "ranking":"fewest structural flags, score, council support, recency; uncalibrated"}
+                with S.db() as con:
+                    for x in approved:
+                        con.execute("UPDATE desk_cases SET selection=? WHERE case_id=?",
+                            ("selected for final gate" if x is selected else "approved runner-up",x["case_id"]))
                 sig=selected["sig"]
                 S.mark("head","running",f"Selected strongest of {len(approved)} approved setups · {selected['score']}/10")
                 published=await S.process(sig,json.dumps(sig),quant=(selected["score"],selected["parts"]))
@@ -1262,6 +1273,13 @@ async def run(S):
                 S.mark("head","ok","NO TRADE · unresolved opposing approved setups")
             # Publication has priority over trade-update messages.
             await S.check_trades(c)
+            # Research never blocks an otherwise valid live alert.
+            try:
+                from desk_forward import advance
+                with S.db() as con:
+                    advance(con,LAST.get("c1") or [],time.time())
+            except Exception as e:
+                S.mark("researcher","failed","forward study: "+str(e)[:100],feed=False)
         except Exception as e:
             S.mark("listener", "failed", f"crew loop error: {str(e)[:120]}")
         await asyncio.sleep(110 if S.TD_KEY else 60)   # 1 Twelve Data call per check: ~785/day, inside the free 800
