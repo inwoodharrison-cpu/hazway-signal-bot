@@ -27,3 +27,22 @@ class AsiaPaperTest(unittest.TestCase):
         self.assertTrue(in_window(t(0)))
         self.assertTrue(in_window(t(6)))
         self.assertFalse(in_window(t(7)))
+
+    def test_session_research_consumes_real_records(self):
+        import sqlite3, json
+        from asia_paper import schema, research_report
+        class Server:
+            con=sqlite3.connect(":memory:")
+            def db(self): return self.con
+        server=Server()
+        at=datetime(2026,12,14,20,0,tzinfo=timezone.utc).timestamp()
+        with server.db() as con:
+            schema(con)
+            scan={"session":"NEW YORK","partial":False,"due":2,"checked":["a","b"]}
+            con.execute("INSERT INTO all_session_scan_audit VALUES(?,?)",(at,json.dumps(scan)))
+            sig={"strat":"a","tf":"1","time":at-60}
+            con.execute("INSERT INTO asia_paper_cases VALUES(?,?,?,?)",("id",at,json.dumps(sig),json.dumps({"status":"TP2","R":2.0,"tp1":True})))
+        r=research_report(server,at-3600,at+3600)
+        self.assertEqual(r["coverage"]["NEW YORK"]["strategy_checks"],{"a":1,"b":1})
+        self.assertEqual(r["strategies"][0]["resolved"],1)
+        self.assertEqual(r["strategies"][0]["tp2_rate"],1)

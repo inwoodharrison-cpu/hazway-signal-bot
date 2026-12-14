@@ -1,4 +1,4 @@
-"""Isolated prospective Asia research. Never publishes signals or changes live settings."""
+"""Isolated prospective all-session research. Never publishes signals or changes live settings."""
 import asyncio
 import json
 import time
@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from strong_policy import closed_minutes, complete_fives, confirmed_at
 from desk_forward import paper_result, metrics
 
-VERSION = "asia-paper-v1"
+VERSION = "all-session-paper-v1"
 
 def in_window(t):
     return datetime.fromtimestamp(t, ZoneInfo("Europe/London")).hour < 7
@@ -40,8 +40,9 @@ def detect(rows, checkpoint, lineup, signal_fn, budget=8):
 def schema(con):
     con.execute("""CREATE TABLE IF NOT EXISTS asia_paper_cases(
         id TEXT PRIMARY KEY, observed REAL NOT NULL, signal TEXT NOT NULL, result TEXT)""")
+    con.execute("CREATE TABLE IF NOT EXISTS all_session_scan_audit(checkpoint INTEGER PRIMARY KEY, evidence TEXT NOT NULL)")
 
-def save(S, rows, hits, observed):
+def save(S, rows, hits, observed, scan=None):
     with S.db() as con:
         schema(con)
         con.execute("DELETE FROM asia_paper_cases WHERE observed<?", (observed-35*86400,))
@@ -54,6 +55,9 @@ def save(S, rows, hits, observed):
         for sig in hits:
             key = json.dumps([VERSION,sig["strat"],sig["side"],sig["time"]], separators=(",",":"))
             count += con.execute("INSERT OR IGNORE INTO asia_paper_cases VALUES(?,?,?,NULL)", (key, observed, json.dumps(sig, allow_nan=False, default=str))).rowcount
+        if scan is not None:
+            con.execute("INSERT OR IGNORE INTO all_session_scan_audit VALUES(?,?)", (scan["checkpoint"],json.dumps({**scan,"saved":count})))
+            con.execute("DELETE FROM all_session_scan_audit WHERE checkpoint<?",(observed-35*86400,))
         # Aggregate results only: no licensed raw quote or candle data in logs.
         day = datetime.fromtimestamp(observed, ZoneInfo("Europe/London")).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         groups = {}
@@ -77,16 +81,33 @@ async def loop(S):
                     if checkpoint != last and 0 <= now-checkpoint <= 75:
                         last = checkpoint
                         lineup = dict(SG.LINEUP)
-                        if in_window(checkpoint-1):
-                            hits, checked, errors, due = await asyncio.to_thread(detect, rows, checkpoint, lineup, SG.signals)
-                        else:
-                            hits, checked, errors, due = [], [], {}, 0
+                        session = SG.session_of(checkpoint-1)
+                        hits, checked, errors, due = await asyncio.to_thread(detect, rows, checkpoint, lineup, SG.signals)
                         observed = time.time()
-                        if observed-checkpoint > 75 or not in_window(observed):
+                        expired = observed-checkpoint > 75
+                        if expired:
                             hits = []
-                        count, groups = await asyncio.to_thread(save, S, rows, hits, observed)
-                        if in_window(checkpoint-1):
-                            print("HAZWAY_ASIA_PAPER", json.dumps({"version":VERSION,"provider":"oanda","checkpoint":checkpoint,"registered":len(lineup),"due":due,"checked":checked,"errors":errors,"partial":len(checked)!=due,"saved":count,"metrics":groups},default=str), flush=True)
+                        scan = {"version":VERSION,"provider":"oanda","session":session,"checkpoint":checkpoint,"registered":len(lineup),"due":due,"checked":checked,"errors":errors,"partial":len(checked)!=due or expired,"expired":expired}
+                        count, groups = await asyncio.to_thread(save, S, rows, hits, observed, scan)
+                        print("HAZWAY_SESSION_PAPER", json.dumps({**scan,"saved":count},default=str), flush=True)
         except Exception as exc:
             print("HAZWAY_ASIA_PAPER_ERROR",type(exc).__name__,flush=True)
         await asyncio.sleep(5)
+
+def research_report(S, start, end):
+    """Read persisted prospective evidence, grouped by session and strategy; no live settings writes."""
+    from collections import defaultdict, Counter
+    from strategies import session_of
+    groups=defaultdict(list)
+    coverage=defaultdict(lambda: {"scans":0,"partial":0,"due":0,"checked":0,"strategy_checks":Counter()})
+    with S.db() as con:
+        schema(con)
+        for raw, in con.execute("SELECT evidence FROM all_session_scan_audit WHERE checkpoint>? AND checkpoint<=?",(start,end)):
+            x=json.loads(raw); c=coverage[x["session"]]
+            c["scans"]+=1; c["partial"]+=int(x["partial"]); c["due"]+=x["due"]; c["checked"]+=len(x["checked"])
+            c["strategy_checks"].update(x["checked"])
+        for raw,result in con.execute("SELECT signal,result FROM asia_paper_cases WHERE observed>=? AND observed<?",(start,end)):
+            sig=json.loads(raw); session=session_of(confirmed_at(sig)-1)
+            r=json.loads(result) if result else {"status":"pending"}
+            groups[(session,sig["strat"])].append(r)
+    return {"version":VERSION,"coverage":dict(coverage),"strategies":[{"session":session,"strategy":name,"candidates":len(rs),**metrics(rs),"tp2_rate":sum(r.get("status")=="TP2" for r in rs)/sum("R" in r for r in rs) if any("R" in r for r in rs) else None} for (session,name),rs in sorted(groups.items())],"scope":"Prospective OANDA paper candidates; modelled cost, overlapping trades, no live approvals or execution. No automatic promotion."}
