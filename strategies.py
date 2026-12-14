@@ -51,11 +51,17 @@ def resample(c, tf):
     """5-min candles -> tf-min candles. 'time' = start of the last 5-min candle in the bar,
     so entries line up with the 5-min data used for testing and live tracking."""
     if tf == 5: return c
-    d = frame(c)
+    if not c: return []
+    d = frame(c).sort_index()
+    # A duplicate or off-grid input must not disguise a missing five-minute bar.
+    d = d[~d.index.duplicated(keep=False)]
+    d = d[d["time"] % 300 == 0]
+    if d.empty: return []
     g = d.resample(f"{tf}min", label="left", closed="left").agg(
         {"open": "first", "high": "max", "low": "min", "close": "last", "time": ["last", "count"]}).dropna()
     g.columns = ["open", "high", "low", "close", "time", "n"]
-    if len(g) and g.n.iat[-1] < tf // 5: g = g.iloc[:-1]
+    # Reject incomplete buckets anywhere in history, not just the latest one.
+    g = g[g.n == tf // 5]
     return [{"time": int(r.time), "open": r.open, "high": r.high, "low": r.low, "close": r.close} for r in g.itertuples()]
 
 # 1) Hazway SDP: trendline sweep + structure flip
