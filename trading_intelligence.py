@@ -198,6 +198,11 @@ async def loop(S):
                     await asyncio.to_thread(persist,S,view,rows,time.time())
                     LATEST={**view,"version":VERSION}
                     last=rows[-1]["time"]
+                    try:
+                        from shadow_opportunities import capture
+                        await asyncio.to_thread(capture,S,rows,last+60)
+                    except Exception as e:
+                        print("BROAD_SHADOW_ERROR",type(e).__name__,str(e)[:100],flush=True)
             elif not S.agents.market_status()[0]:
                 LATEST={"version":VERSION,"state":"market closed","opportunities":[]}
         except Exception as e:
