@@ -116,7 +116,7 @@ body.mobile-ui #mobile-primary{bottom:calc(env(safe-area-inset-bottom) + 12px)}
 #hz-fullscreen-notice{position:fixed;z-index:80;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 150px);width:max-content;max-width:calc(100vw - 32px);padding:10px 14px;border:1px solid #527087;border-radius:8px;background:#111a24f5;color:#edf2f6;font:12px system-ui;text-align:center;pointer-events:none}
 @media(max-height:480px){body.mobile-ui #hz-right-dock{bottom:calc(env(safe-area-inset-bottom) + 80px)}}
 #scannerOpen{position:fixed;z-index:44;left:20px;top:155px;background:#101820;color:#d7bb80;border:1px solid #7e745a;border-radius:8px;min-height:42px;padding:9px 12px;font:600 13px system-ui}body.mobile-ui #scannerOpen{top:130px;left:max(12px,env(safe-area-inset-left));font-size:12px;min-height:40px}#scannerChartDialog{box-sizing:border-box;width:min(94vw,1200px);height:85dvh;max-width:none;max-height:none;padding:14px;background:#101820;color:#e8edf1;border:1px solid #51606b;border-radius:12px;overflow:hidden}#scannerChartDialog[open]{display:flex;flex-direction:column;gap:10px}#scannerChartDialog::backdrop{background:#050a10c9}.scanner-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.scanner-head strong{font:700 18px system-ui}.scanner-head small{display:block;color:#b7c0ca;font:12px system-ui;margin-top:4px}#scannerLarge{display:block;flex:1 1 0;min-height:0;min-width:0;width:100%;height:0;touch-action:none}#scannerChartFoot{font:12px system-ui;color:#b7c0ca;line-height:1.4}#scannerClose{min-height:44px;flex-shrink:0} @media(max-height:480px){#scannerChartDialog{height:94dvh;padding:8px;gap:5px}#scannerOpen{top:130px}}
-</style></head><body><header><h1>HAZWAY CITY / V18.0 HD</h1><small>THE LIVING CITY · 24 AGENT MODELS</small></header><div id="status">Starting 3D viewer…</div><div id="help">Scroll or swipe to orbit · Select a bottom button to enter</div><button id="enter">Enter building</button><aside id="panel" hidden></aside><button id="strategyOpen" type="button" aria-haspopup="dialog">Strategy board</button>
+</style></head><body><header><h1>HAZWAY CITY / V19 TERMINALS</h1><small>THE LIVING CITY · 24 AGENT MODELS</small></header><div id="status">Starting 3D viewer…</div><div id="help">Scroll or swipe to orbit · Select a bottom button to enter</div><button id="enter">Enter building</button><aside id="panel" hidden></aside><button id="strategyOpen" type="button" aria-haspopup="dialog">Strategy board</button>
 <dialog id="strategyBoard" aria-labelledby="strategyTitle"><div class="sbhead"><h2 id="strategyTitle">Hazway strategy control</h2><button id="strategyClose" type="button">Close</button></div><div class="sbbody">
 <div class="sbnotice" id="sbMode">Proposed stricter rules · not yet active in live trading</div>
 <h3>Latest recorded council decision</h3><p id="sbConnection" role="status">Waiting for backend data…</p><div id="sbDecision" class="sbitem">No recorded decision available.</div><div id="sbVotes"></div>
@@ -555,38 +555,61 @@ trainingRoles.forEach((keys,floor)=>keys.forEach((key,j)=>{const [x,y,z,rot]=tra
 const newsScreens=[-1,1].map(side=>({side,...monitor(departments[7].interior,side*6.99,3.2,-2,7.8,3.0,-side*Math.PI/2)}));
 const detailScreens=departments.slice(1,7).flatMap((d,j)=>[-1,1].map(side=>({i:j+1,detail:true,side,...monitor(d.interior,side*6.87,3.1,1,5.2,1.8,-side*Math.PI/2)})));
 // Workstation screens are a view of the real backend, never simulated activity.
+// Terminal V19: live role-specific evidence, no generated market data.
 function drawAgentMonitor(c,key,snapshot){
  const ctx=c.getContext('2d'),q=c.width/1024;ctx.setTransform(q,0,0,q,0,0);const W=1024,H=c.height/q;
- const a=snapshot?.agents?.[key],audit=snapshot?.replay?null:snapshot?.desk_roles?.roles?.[key],behavior=agentBehavior(snapshot,key),status=behavior.task,color=behavior.health==='decision'?'#ffcf88':['attention','offline'].includes(behavior.health)?'#ff8894':behavior.status==='running'?'#57e7b0':behavior.status==='ok'?'#81cefa':'#b0bfcf';
- ctx.fillStyle='#061321';ctx.fillRect(0,0,W,H);ctx.fillStyle='#142b41';ctx.fillRect(0,0,W,90);ctx.fillStyle=color;ctx.fillRect(0,0,W,6);
- const text=(v,x,y,size,col='#e2effb',weight=500,max=960)=>{ctx.fillStyle=col;ctx.font=weight+' '+size+'px system-ui';ctx.fillText(String(v??'Unavailable'),x,y,max)};
- const wrap=(value,x,y,width,size,limit,col='#e2effb')=>{ctx.font='500 '+size+'px system-ui';let line='',lines=[];for(const word of String(value||'Unavailable').split(/\s+/)){const t=line?line+' '+word:word;if(ctx.measureText(t).width>width&&line){lines.push(line);line=word}else line=t}if(line)lines.push(line);lines.slice(0,limit).forEach((l,j)=>text(l+(j===limit-1&&lines.length>limit?'…':''),x,y+j*(size+8),size,col));return Math.min(limit,lines.length)};
+ const a=snapshot?.agents?.[key],audit=snapshot?.desk_roles?.roles?.[key],behavior=agentBehavior(snapshot,key),lb=snapshot?.leaderboard,scan=snapshot?.scanner_status;
+ const accent=behavior.health==='decision'?'#e8b96f':['attention','offline'].includes(behavior.health)?'#f08392':behavior.status==='running'?'#67ddba':'#9cacf8';
+ const txt=(v,x,y,size=23,col='#e4ebf7',weight=500,max=970)=>{ctx.font=weight+' '+size+'px system-ui';ctx.fillStyle=col;ctx.fillText(String(v??'—'),x,y,max)};
+ const rect=(x,y,w,h,col)=>{ctx.fillStyle=col;ctx.fillRect(x,y,w,h)};
+ const card=(x,y,w,h,label,value,col='#e4ebf7')=>{rect(x,y,w,h,'#101d31');rect(x,y,3,h,accent);txt(label,x+13,y+23,16,'#91a6c4',700,w-25);txt(value,x+13,y+54,27,col,700,w-25)};
+ const wrap=(v,x,y,w,size,limit,col='#d6dfef')=>{ctx.font='500 '+size+'px system-ui';let lines=[],line='';for(const word of String(v||'No recorded evidence').split(/\s+/)){const next=line?line+' '+word:word;if(line&&ctx.measureText(next).width>w){lines.push(line);line=word}else line=next}if(line)lines.push(line);lines.slice(0,limit).forEach((l,i)=>txt(l+(i===limit-1&&lines.length>limit?'…':''),x,y+i*(size+6),size,col,500,w))};
+ const stamp=t=>typeof t==='number'?ukTime(new Date(t*1000).toISOString()):ukTime(t);
+ rect(0,0,W,H,'#07101f');rect(0,0,W,67,'#142039');rect(0,0,6,67,accent);
+ txt('HAZWAY  /  '+(a?.name?.split(' · ')[0]||key.toUpperCase()).toUpperCase(),20,29,25,'#f2f5ff',800,760);
+ txt(snapshot?.replay?'HISTORICAL REPLAY':snapshot?.training?'PAPER TRAINING':snapshot?.market?.open?'MARKET OPEN':'MARKET CLOSED / UNKNOWN',20,53,17,'#9db0cb',600);
+ rect(824,15,180,37,'#23334d');txt(snapshot?'TERMINAL V19':'OFFLINE',836,40,17,accent,800,155);
  if(key==='listener'&&!snapshot?.replay&&!snapshot?.training){
- const lb=snapshot?.leaderboard,names=lb?.calling,liveScan=snapshot?.scanner_status;
- text('SCANNER · '+(lb?.session||'UNKNOWN SESSION'),24,43,35,color,800);
- text((lb?.signal_mode||'unknown').toUpperCase()+' MODE · '+(snapshot?.market?.open?'MARKET OPEN':'MARKET CLOSED / UNKNOWN'),24,76,22,'#a5c5df',600);
- text(Array.isArray(names)?names.length+' ARMED · '+(lb?.total??'—')+' RESEARCH REGISTERED':'ARMED LINEUP UNAVAILABLE',24,123,31,color,800);
- const list=Array.isArray(names)?names:[],columns=list.length>6?2:1,per=Math.ceil(list.length/columns),size=list.length>10?20:24;
- list.slice(0,12).forEach((name,i)=>{const col=Math.floor(i/per),row=i%per;text((i+1)+'. '+name,24+col*490,166+row*36,size,'#e2effb',600,columns===2?470:960)});
- if(list.length>12)text('+'+(list.length-12)+' more · click monitor for full lineup',24,395,20,'#a5c5df');
- const bottom=Math.max(345,H-111);ctx.fillStyle='#10263a';ctx.fillRect(12,bottom-15,W-24,H-bottom+3);
- text('FEED '+(snapshot?.quote?.status||'UNKNOWN')+' · '+(snapshot?.quote?.age_s!=null?Number(snapshot.quote.age_s).toFixed(1)+'s old':'age unknown'),24,bottom+13,22,'#a5c5df',700);
- text('Latest scan: '+(liveScan?.at?ukTime(new Date(liveScan.at*1000).toISOString())+' UK · '+(liveScan.fresh_candidates??'—')+' candidates':'awaiting evidence'),24,bottom+43,22,'#e2effb');
- text('Click monitor for full session lineup / live activity',24,H-18,20,'#a5c5df');return
+ const names=Array.isArray(lb?.calling)?lb.calling:[],valid=Array.isArray(lb?.calling),quote=snapshot?.quote;
+ card(16,78,242,69,'CURRENT SESSION',lb?.session||'UNKNOWN');
+ card(266,78,242,69,'ARMED STRATEGIES',valid?names.length:'—',accent);
+ card(516,78,242,69,'RESEARCH REGISTRY',lb?.total??'—');
+ card(766,78,242,69,'QUOTE AGE',quote?.age_s!=null?Number(quote.age_s).toFixed(1)+'s':'—',quote?.status==='STREAMING'?'#67ddba':'#f08392');
+ rect(16,158,992,33,'#1b2b46');txt('ACTIVE STRATEGY WATCHLIST',28,181,19,'#b9c9e5',800);txt(String(lb?.signal_mode||'unknown').toUpperCase()+' MODE',795,181,17,accent,700,196);
+ const count=Math.min(names.length,12),cols=count>6?2:1,rows=Math.ceil(count/cols),rw=992/cols;
+ for(let i=0;i<count;i++){const col=Math.floor(i/rows),row=i%rows,x=16+col*rw,y=196+row*34;rect(x,y,rw-5,31,row%2?'#101e33':'#14243a');txt(String(i+1).padStart(2,'0'),x+10,y+22,17,'#9cacf8',700,31);txt(names[i],x+49,y+22,22,'#e4ebf7',600,rw-62)}
+ if(!valid)txt('Waiting for effective strategy configuration',29,226,22,'#e8b96f');
+ else if(!count)txt('No eligible armed strategies in this session',29,226,22,'#e8b96f');
+ if(names.length>12)txt('+'+(names.length-12)+' more · click workstation for all',29,412,17,'#91a6c4');
+ rect(16,420,992,66,'#101d31');txt('FEED '+(quote?.status||'UNKNOWN')+'   |   LAST SCAN '+(scan?.at?stamp(scan.at):'Awaiting evidence'),29,444,19,'#b7c9e5',700,962);
+ txt('Candidates '+(scan?.fresh_candidates??'—')+'   ·   Compute '+(scan?.strategy_ms!=null?scan.strategy_ms+' ms':'—')+'   ·   Click workstation for full session lineup',29,469,18,'#9cacf8',600,962);
+ }else{
+ const evidence=snapshot?agentEvidence(snapshot,key):[],log=(snapshot?.agent_log?.[key]||[]).filter(x=>x?.note);
+ const latest=a?.last||a?.at;
+ card(16,78,325,69,'WORKER STATUS',String(a?.status||'unknown').toUpperCase(),accent);
+ card(349,78,325,69,'ACTIVITY',behavior.task||'Unavailable');
+ card(682,78,326,69,'DATA SOURCE',audit?.evidence?.state||behavior.mode||'Unknown');
+ rect(16,158,992,94,'#101d31');txt('CURRENT ASSIGNMENT  /  '+(audit?.job||behavior.role||key).toUpperCase(),29,182,17,'#91a6c4',700,960);
+ wrap(a?.note,29,208,960,20,2);
+ const isTechnical=['structure','liquidity','smc','atlas','analyst','manager','risk','regime'].includes(key)&&!snapshot?.training&&!snapshot?.replay;
+ const chart=isTechnical?snapshot?.terminal_chart:null;
+ const actual=Array.isArray(chart?.candles)?chart.candles.filter(b=>[b.open,b.high,b.low,b.close,b.time].every(Number.isFinite)).slice(-36):[];
+ const useChart=isTechnical&&actual.length>1;
+ rect(16,263, useChart?480:992,211,'#101d31');txt('RECORDED INPUTS',29,287,18,'#9cacf8',800);
+ const rows=evidence.length?evidence:log.slice(0,4).map(x=>x.note);
+ if(!rows.length)txt('No evidence recorded for this role',29,320,20,'#91a6c4');
+ rows.slice(0,4).forEach((row,i)=>{rect(26,299+i*38,useChart?460:972,34,i%2?'#14243a':'#0c1728');txt(row,34,322+i*38,19,'#e4ebf7',500,useChart?440:950)});
+ if(useChart){
+ rect(506,263,502,211,'#0c1728');txt('XAUUSD · SCANNER CONTEXT / 5m',518,286,17,'#9cacf8',700,480);
+ const quote=chart.quote,age=Number.isFinite(quote?.timestamp)?Date.now()/1000-quote.timestamp:Infinity,fresh=quote?.streaming===true&&quote.status==='STREAMING'&&age>=-3&&age<=15;
+ const bars=actual.slice(),forming=chart.bars?.['5'];if(fresh&&forming&&[forming.open,forming.high,forming.low,forming.close,forming.time].every(Number.isFinite)&&forming.time>=bars.at(-1).time){const b={...forming,close:quote.price,high:Math.max(forming.high,quote.price),low:Math.min(forming.low,quote.price)};if(b.time===bars.at(-1).time)bars[bars.length-1]=b;else if(b.time===bars.at(-1).time+300)bars.push(b)}
+ const lo=Math.min(...bars.map(b=>b.low)),hi=Math.max(...bars.map(b=>b.high)),span=Math.max(hi-lo,.01),y=p=>446-(p-lo)/span*130,step=456/bars.length;
+ for(let k=0;k<4;k++)rect(518,316+k*43,456,1,'#243650');
+ bars.forEach((b,i)=>{const x=518+step*(i+.5),col=b.close>=b.open?'#9aaafa':'#eff2fa';rect(x, y(b.high),1,Math.max(1,y(b.low)-y(b.high)),col);rect(x-Math.max(1,step*.28),Math.min(y(b.open),y(b.close)),Math.max(2,step*.56),Math.max(2,Math.abs(y(b.open)-y(b.close))),col)});
+ txt(fresh?'LIVE '+Number(quote.price).toFixed(2):'LAST CONFIRMED '+Number(bars.at(-1).close).toFixed(2),518,466,17,fresh?'#67ddba':'#e8b96f',700,480);
  }
- text(a?.name?.split(' · ')[0]||key.toUpperCase(),24,44,36,color,800);
- text(snapshot?.replay?'HISTORICAL REPLAY':snapshot?.market?.open===true?'MARKET OPEN':snapshot?.market?.open===false?'MARKET CLOSED':'MARKET UNKNOWN',24,76,23,'#a5c5df',600);
- text(status.toUpperCase()+' · '+behavior.mode,24,124,29,color,700);
- text((audit?.job||behavior.role).toUpperCase()+' / REPORTED TASK',24,166,22,'#a5c5df',700);
- wrap(a?.note||'No agent data received',24,204,972,29,3);
- text('Reported '+ukTime(a?.last||a?.at)+(audit?' · '+audit.heartbeat+' · worker '+audit.worker_state:''),24,322,22,'#9bb6cb');
- const log=(snapshot?.agent_log?.[key]||[]).filter(e=>e?.note),event=[...(snapshot?.chat||[]),...(snapshot?.events||[])].find(e=>e.agent===key&&e.note&&e.note!==a?.note);
- const earlier=log.find(e=>e.note!==a?.note)||event;
- ctx.fillStyle='#10263a';ctx.fillRect(12,345,W-24,H-357);
- const evidence=snapshot?agentEvidence(snapshot,key):[];if(audit?.evidence){evidence.unshift('Feed: '+audit.evidence.state+(audit.evidence.age_s!=null?' · '+Math.round(audit.evidence.age_s)+'s since refresh':''));}
- text(evidence.length?'LATEST REPORTED MARKET EVIDENCE':'PREVIOUS RECORDED ACTIVITY',24,375,22,'#a5c5df',700);
- wrap(evidence.length?evidence.slice(0,2).join(' / '):earlier?.note||'No additional activity recorded',24,413,972,26,2);
- text(evidence.length?'Backend intelligence snapshot':earlier?ukTime(earlier.t||earlier.at):'No fabricated activity',24,H-19,21,'#9bb6cb');
+ txt('Reported '+stamp(latest)+' UK · '+(audit?.heartbeat||behavior.mode||'unknown')+' · '+(snapshot?.training?'training evidence':'recorded backend data'),29,497,17,'#91a6c4',500,965);
+ }
 }
 
 function drawRows(c,title,rows,color='#5ce8ff'){const x=c.getContext('2d'),q=c.width/512,h=c.height/q;x.setTransform(q,0,0,q,0,0);x.fillStyle='#071423';x.fillRect(0,0,512,h);x.fillStyle=color;x.fillRect(0,0,512,4);x.fillStyle='#132b40';x.fillRect(0,5,512,43);x.fillStyle=color;x.font='bold 25px system-ui';x.fillText(title,16,34,480);let y=66;for(const [i,v] of rows.slice(0,6).entries()){x.font='600 19px system-ui';const words=String(v).split(/\s+/),lines=[];let line='';for(const word of words){const test=(line?line+' ':'')+word;if(x.measureText(test).width>472&&line){lines.push(line);line=word}else line=test}if(line)lines.push(line);const count=Math.min(2,lines.length),rh=count*23+7;if(y+rh>h-4)break;x.fillStyle=i%2?'#0c2032':'#10283b';x.fillRect(8,y-17,496,rh);x.fillStyle='#f0f7ff';for(let k=0;k<count;k++)x.fillText(lines[k]+(k===1&&lines.length>2?'…':''),16,y+k*23,480);y+=rh} }
@@ -702,7 +725,7 @@ async function refreshCityQuote(){
  cityQuoteBusy=true;const epoch=chartEpoch;
  try{const r=await fetch('/api/desk/scanner-chart',{cache:'no-store',signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(10000):undefined});if(!r.ok)throw Error('unavailable');const d=await r.json();if(replayMode||epoch!==chartEpoch)return;marketChart=d;cityQuote={feed_id:d.feed_id,quote:d.quote,bars:d.bars};chartFetchedAt=Date.now()}
  catch{if(marketChart)marketChart={...marketChart,quote:null,bars:{},state:'CONNECTION LOST — LAST VERIFIED CANDLES',historical:true};cityQuote=null}
- finally{cityQuoteBusy=false;if(!replayMode&&inside&&!busy&&!(selected===0&&councilStage)){const screen=selected===TRAINING?trainingScreens[trainingFloor]:displays[selected];if(screen){drawMarketChart(screen.c,marketChart,live?.signals,live?.market,false);screen.tex.needsUpdate=true;dirty=true}}renderLargeScanner()}
+ finally{cityQuoteBusy=false;if(!replayMode&&inside&&!busy&&selected!==TRAINING&&live){const terminal={...live,quote:marketChart?.quote||{status:'UNAVAILABLE'},terminal_chart:marketChart};for(const m of stations){if(!m.training&&m.i===selected){drawAgentMonitor(m.c,m.key,terminal);m.tex.needsUpdate=true;dirty=true}}}if(!replayMode&&inside&&!busy&&!(selected===0&&councilStage)){const screen=selected===TRAINING?trainingScreens[trainingFloor]:displays[selected];if(screen){drawMarketChart(screen.c,marketChart,live?.signals,live?.market,false);screen.tex.needsUpdate=true;dirty=true}}renderLargeScanner()}
 }
 async function refreshMarketChart(){return refreshCityQuote()}
 
@@ -746,7 +769,7 @@ function drawResearchWall(c,l){
  if(!actual.length)tx('No recorded strategy results available',24,250,27);
  ctx.strokeStyle='#54738a';ctx.beginPath();ctx.moveTo(zero,209);ctx.lineTo(zero,460);ctx.stroke();const a=l?.agents?.researcher;tx((a?.status||'unknown').toUpperCase()+' · '+(a?.note||'No current task reported'),24,H-19,21,'#a7c7d9');
 }
-function updateDisplays(){if(inside&&selected===TRAINING){drawTrainingScreens();return}for(const l of avatarLamps){const status=live?.agents?.[l.key]?.status;l.mat.color.set(status==='running'?0x45edb3:status==='failed'?0xff566d:status==='ok'?0x7ec5ff:0x8393ad)}displays.forEach(({c,tex},i)=>{if(!inside||i!==selected)return;if(i===0&&councilStage)drawCouncilStage(c,currentCouncilStage());else drawMarketChart(c,live?.replay?live.chart:marketChart,live?.signals,live?.market,!!live?.replay);tex.needsUpdate=true});for(const m of stations){if(!inside||m.i!==selected)continue;drawAgentMonitor(m.c,m.key,live);m.tex.needsUpdate=true}for(const m of detailScreens){if(!inside||m.i!==selected)continue;const d=detailData(m.i,m.side);drawRows(m.c,d.title,d.rows,'#'+palette[m.i].toString(16).padStart(6,'0'));m.tex.needsUpdate=true}for(const m of newsScreens){if(!inside||selected!==7)continue;const n=live?.news;drawRows(m.c,m.side<0?'GOLD HEADLINES':'ACTUAL VS FORECAST',!n?['FEED UNAVAILABLE']:[(newsFresh(n)?'Latest scan ':'STALE ')+ukTime(n.at)+' UK',...(m.side<0?(n.headlines||[]).slice(0,5).map(e=>(e.score>0?'BULLISH':e.score<0?'BEARISH':'NEUTRAL')+' / '+e.title):(n.released||[]).slice(0,5).map(e=>e.title+' / '+(e.actual||'—')+' vs '+(e.forecast||'—')))],'#ff7593');m.tex.needsUpdate=true}}
+function updateDisplays(){if(inside&&selected===TRAINING){drawTrainingScreens();return}for(const l of avatarLamps){const status=live?.agents?.[l.key]?.status;l.mat.color.set(status==='running'?0x45edb3:status==='failed'?0xff566d:status==='ok'?0x7ec5ff:0x8393ad)}displays.forEach(({c,tex},i)=>{if(!inside||i!==selected)return;if(i===0&&councilStage)drawCouncilStage(c,currentCouncilStage());else drawMarketChart(c,live?.replay?live.chart:marketChart,live?.signals,live?.market,!!live?.replay);tex.needsUpdate=true});for(const m of stations){if(!inside||m.i!==selected)continue;drawAgentMonitor(m.c,m.key,live?.replay?live:{...live,terminal_chart:marketChart});m.tex.needsUpdate=true}for(const m of detailScreens){if(!inside||m.i!==selected)continue;const d=detailData(m.i,m.side);drawRows(m.c,d.title,d.rows,'#'+palette[m.i].toString(16).padStart(6,'0'));m.tex.needsUpdate=true}for(const m of newsScreens){if(!inside||selected!==7)continue;const n=live?.news;drawRows(m.c,m.side<0?'GOLD HEADLINES':'ACTUAL VS FORECAST',!n?['FEED UNAVAILABLE']:[(newsFresh(n)?'Latest scan ':'STALE ')+ukTime(n.at)+' UK',...(m.side<0?(n.headlines||[]).slice(0,5).map(e=>(e.score>0?'BULLISH':e.score<0?'BEARISH':'NEUTRAL')+' / '+e.title):(n.released||[]).slice(0,5).map(e=>e.title+' / '+(e.actual||'—')+' vs '+(e.forecast||'—')))],'#ff7593');m.tex.needsUpdate=true}}
 function coreMetrics(){const a=Object.values(live?.agents||{}),sig=live?.signals||[],rec=live?.record||{};return {pnl:money(live?.paper?.pnl),day:money(live?.paper?.today),balance:money(live?.paper?.balance),open:typeof rec.open==='number'?rec.open:'—',win:typeof rec.win_rate==='number'?(rec.win_rate*100).toFixed(1)+'%':'—',running:a.filter(x=>x.status==='running').length,total:a.length,market:live?.replay?'HISTORICAL REPLAY':live?.market?.open===true?'MARKET OPEN':live?.market?.open===false?'MARKET CLOSED':'MARKET UNKNOWN',bias:live?.bias?.bias||'UNKNOWN'}}
 function drawCore(){const m=coreMetrics(),isReplay=!!live?.replay;const value=isReplay?live.record?.total_R:live?.paper?.pnl;coreHUD.querySelector('.pnl-kicker').textContent=isReplay?'HAZWAY / HISTORICAL REPLAY':'HAZWAY / PAPER ACCOUNT';coreHUD.querySelector('.pnl-caption').textContent=isReplay?'REPLAY · P&L (R)':'PAPER P&L';coreHUD.querySelector('.pnl-stats span').textContent=isReplay?'GOLD PRICE':'24H P&L';coreMain.textContent=isReplay?(typeof value==='number'?value.toFixed(2)+'R':'—'):m.pnl;coreMain.style.color=typeof value!=='number'?'#d6edf5':value<0?'#ff999c':value>0?'#71efbf':'#e1f6ff';coreStats[0].textContent=isReplay?(typeof live.replayPrice==='number'?live.replayPrice.toFixed(2):'—'):m.day;coreStats[1].textContent=m.win;coreStats[2].textContent=live?String(m.open):'—';coreMarket.textContent=live?m.market+' · '+String(live.server_time||'').slice(11,19)+' UTC':'LIVE FEED UNAVAILABLE'}
 function showCore(){renderCommand(panel,live,roles,{getLive:()=>live,isActive:()=>coreFocus&&!inside,onAgent:visitAgent,onCouncil:visitCouncil})}
