@@ -43,6 +43,7 @@ def schema(con):
     con.execute("CREATE TABLE IF NOT EXISTS all_session_scan_audit(checkpoint INTEGER PRIMARY KEY, evidence TEXT NOT NULL)")
 
 def save(S, rows, hits, observed, scan=None):
+    events=[]
     with S.db() as con:
         schema(con)
         con.execute("DELETE FROM asia_paper_cases WHERE observed<?", (observed-35*86400,))
@@ -50,11 +51,16 @@ def save(S, rows, hits, observed, scan=None):
             sig = json.loads(raw)
             result = paper_result(sig, sig, rows, at, observed)
             if result is not None:
-                con.execute("UPDATE asia_paper_cases SET result=? WHERE id=? AND result IS NULL", (json.dumps(result), cid))
+                changed=con.execute("UPDATE asia_paper_cases SET result=? WHERE id=? AND result IS NULL", (json.dumps(result), cid)).rowcount
+                if changed:
+                    events.append(("researcher","archive",f"{sig['strat']} · {sig['side']} · paper outcome: {result['status']}","paper_candidate_outcome"))
         count = 0
         for sig in hits:
             key = json.dumps([VERSION,sig["strat"],sig["side"],sig["time"]], separators=(",",":"))
-            count += con.execute("INSERT OR IGNORE INTO asia_paper_cases VALUES(?,?,?,NULL)", (key, observed, json.dumps(sig, allow_nan=False, default=str))).rowcount
+            changed=con.execute("INSERT OR IGNORE INTO asia_paper_cases VALUES(?,?,?,NULL)", (key, observed, json.dumps(sig, allow_nan=False, default=str))).rowcount
+            count += changed
+            if changed:
+                events.append(("listener","researcher",f"{sig['strat']} · {sig['side']} · candidate detected; paper tracking started (fill not confirmed)","paper_candidate_detected"))
         if scan is not None:
             con.execute("INSERT OR IGNORE INTO all_session_scan_audit VALUES(?,?)", (scan["checkpoint"],json.dumps({**scan,"saved":count})))
             con.execute("DELETE FROM all_session_scan_audit WHERE checkpoint<?",(observed-35*86400,))
@@ -64,7 +70,7 @@ def save(S, rows, hits, observed, scan=None):
         for raw, result in con.execute("SELECT signal,result FROM asia_paper_cases WHERE observed>=?", (day,)):
             name = json.loads(raw)["strat"]
             groups.setdefault(name, []).append(json.loads(result) if result else {"status":"pending"})
-        return count, {name: metrics(rs) for name, rs in groups.items()}
+        return count, {name: metrics(rs) for name, rs in groups.items()}, events
 
 async def loop(S):
     import strategies as SG
@@ -88,7 +94,9 @@ async def loop(S):
                         if expired:
                             hits = []
                         scan = {"version":VERSION,"provider":"oanda","session":session,"checkpoint":checkpoint,"registered":len(lineup),"due":due,"checked":checked,"errors":errors,"partial":len(checked)!=due or expired,"expired":expired}
-                        count, groups = await asyncio.to_thread(save, S, rows, hits, observed, scan)
+                        count, groups, events = await asyncio.to_thread(save, S, rows, hits, observed, scan)
+                        for sender,recipient,note,kind in events:
+                            S.record_transfer(sender,recipient,note,kind)
                         print("HAZWAY_SESSION_PAPER", json.dumps({**scan,"saved":count},default=str), flush=True)
         except Exception as exc:
             print("HAZWAY_ASIA_PAPER_ERROR",type(exc).__name__,flush=True)
