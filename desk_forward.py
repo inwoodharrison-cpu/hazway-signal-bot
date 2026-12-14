@@ -115,12 +115,15 @@ def report(con):
             if "R" in r: pairs[case_id][variant]=r
     paired=[p for p in pairs.values() if "original" in p and "structural" in p]
     comparisons={"pairs":len(paired),"original":metrics([p["original"] for p in paired]),"structural":metrics([p["structural"] for p in paired])}
+    cohort=0
+    if exists:
+        cohort=sum(1 for row in con.execute("SELECT evidence FROM desk_cases") if json.loads(row[0]).get("forward_version")==VERSION)
     rows=[dict(r) for r in con.execute("""SELECT channel,state,confirmation_age_s,quote_age_s,request_ms,recorded_at
         FROM desk_delivery ORDER BY recorded_at DESC LIMIT 200""")]
     for threshold in (6,7,8,9,10): groups.setdefault("approved_score_ge_"+str(threshold),[])
     return {"version":VERSION,"scope":"Forward paper candidates only; no broker fills. Overlapping thresholds and correlated setups, not independent samples.",
             "assumptions":{"entry_window_s":ENTRY_WINDOW,"horizon_s":HORIZON,"fixed_cost_price":COST_PRICE,"same_bar":"stop first; no target credit on entry bar"},
-            "closed_or_classified_candidates":cases,"score_groups":{k:metrics(v) for k,v in groups.items()},
+            "cohort_candidates":cohort,"pending_candidates":max(0,cohort-cases),"closed_or_classified_candidates":cases,"score_groups":{k:metrics(v) for k,v in groups.items()},
             "paired_execution":comparisons,"directional_vote_diagnostics":{k:{"resolved_votes":len(v),"agreement":sum(x["agrees"] for x in v),
               "signed_outcome_R":round(sum(x["R"] for x in v)/len(v),4)} for k,v in agents.items()},
             "delivery_recent":rows,"minimum_sample_warning":"Do not promote rules on these descriptive statistics alone; require independent chronological validation and realistic execution costs."}
