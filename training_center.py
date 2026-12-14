@@ -70,6 +70,8 @@ def record_scan(S,at,report):
     with S.db() as con:
         schema(con)
         con.execute("INSERT OR IGNORE INTO training_scan_audit VALUES(?,?)",(at,json.dumps(report,default=str)))
+        from opportunity_review import capture_scan
+        capture_scan(con,at,report)
         con.execute("DELETE FROM training_scan_audit WHERE at<?",(time.time()-35*86400,))
 
 def cohort(S,day):
@@ -116,7 +118,9 @@ def stored(S):
     from desk_forward import report as forward_report
     with S.db() as con:
         head=forward_report(con).get("head_challenge")
-    return {"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day()),"intelligence_study":study(S),"head_challenge":head}
+        from opportunity_review import report as opportunity_report
+        opportunity=opportunity_report(con)
+    return {"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day()),"intelligence_study":study(S),"head_challenge":head,"opportunity_review":opportunity}
 
 # Actual paper-workflow milestones. Never mark a live agent as training independently.
 CITY_PHASE={"day":None,"phase":"idle","at":None}
