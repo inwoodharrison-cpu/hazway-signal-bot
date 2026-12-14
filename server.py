@@ -170,10 +170,13 @@ def entry_zone(sig):
 TG_HEALTH = {"down_since": None, "last_ok": None, "fails": 0}
 OUTBOX = deque(maxlen=50)   # messages Telegram couldn't take during an outage; the Doctor sends them when it's back
 
-async def tg_send(chat, text, reply_to=None, _queue=True):
+async def tg_send(chat, text, reply_to=None, _queue=True, urgent=False):
     """Send with retries: a network blip is retried for about 2 minutes; if Telegram is still unreachable
     the message is queued and the Doctor delivers it (marked as delayed) once the connection is back."""
-    waits = (2, 5, 10, 20, 30, 45)
+    # Trade calls are time-sensitive; a timeout may mean Telegram accepted the message.
+    # Never replay an urgent call after an ambiguous network failure.
+    waits = () if urgent else (2, 5, 10, 20, 30, 45)
+    if urgent: _queue = False
     for i, w in enumerate(waits + (None,)):
         try:
             mid = await _tg_send_once(chat, text, reply_to)
@@ -236,8 +239,8 @@ def group_msg(sig, ai):
              f"Entry <code>{fmt(entry_zone(sig)[0])}–{fmt(entry_zone(sig)[1])}</code>",
              f"SL <code>{fmt(sig['sl'])}</code> · TP1 <code>{fmt(sig['tp1'])}</code> · TP2 <code>{fmt(sig['tp2'])}</code>"]
     dist = abs(float(sig["entry"]) - float(sig["sl"]))
-    if dist > 0:   # 1% risk in pounds (1 lot = 100 oz = $100 per $1 move)
-        rp = float(sig.get("risk_pct") or 1); fx = gbpusd(); lot = lambda bal: max(0.01, round(bal * rp / 100 * fx / (dist * 100), 2))
+    if dist > 0 and _time.time()-FX["at"] < 3600:   # cached FX only; no network lookup on alert path
+        rp = float(sig.get("risk_pct") or 1); fx = FX["v"]; lot = lambda bal: max(0.01, round(bal * rp / 100 * fx / (dist * 100), 2))
         lines.append(f"{rp:g}% risk: £1k {lot(1000)} · £10k {lot(10000)} lots")
     top = (w.get("for") or [])[:1]
     if top: lines.append(f"✅ {top[0][:70]}")
@@ -256,7 +259,7 @@ def details_msg(sig, ai):
     if w.get("mc"): lines.append(f"🎲 {w['mc'].replace('Monte Carlo: worst likely drawdown', 'Worst run to expect:').replace(', up to', ', and up to')}")
     dist = abs(float(sig["entry"]) - float(sig["sl"]))
     if dist > 0:
-        rp = float(sig.get("risk_pct") or 1); fx = gbpusd(); lot = lambda bal: max(0.01, round(bal * rp / 100 * fx / (dist * 100), 2))
+        rp = float(sig.get("risk_pct") or 1); fx = FX["v"]; lot = lambda bal: max(0.01, round(bal * rp / 100 * fx / (dist * 100), 2))
         lines.append(f"📐 {rp:g}% risk: £1k {lot(1000)} · £5k {lot(5000)} · £10k {lot(10000)} · £25k {lot(25000)} lots")
     co = sig.get("council") or {}
     if co:
@@ -290,25 +293,31 @@ async def notify(sig: dict, ai: dict, sid: int):
             mark("notifier", "ok", f"held back from group: Quant {ai.get('verdict')}")
         else:
             try:
-                mid = await tg_send(TG_GROUP, group_msg(sig, ai))
-                try: await tg_send(TG_GROUP, details_msg(sig, ai), reply_to=mid)
-                except Exception: pass
+                mid = await tg_send(TG_GROUP, group_msg(sig, ai), urgent=True)
                 with db() as con:
                     con.execute("UPDATE signals SET tg_msg_id=? WHERE id=?", (mid, sid))
+                # Explanatory replies must not delay the scanner or queue a second call.
+                async def followup():
+                    try: await tg_send(TG_GROUP, details_msg(sig, ai), reply_to=mid, _queue=False)
+                    except Exception: pass
+                asyncio.create_task(followup())
                 posted = "posted ✅"
                 mark("notifier", "ok", f"posted {sig['side']} to {GROUP_NAME.title()}")
             except Exception as e:
                 posted = f"FAILED: {e}"
                 mark("notifier", "failed", f"group post failed: {e}")
-    if TG_CHAT:
+    if TG_CHAT and str(TG_CHAT) != str(TG_GROUP):
         try:
-            await tg_send(TG_CHAT, admin_msg(sig, ai, posted))
+            await tg_send(TG_CHAT, admin_msg(sig, ai, posted), urgent=True)
             if not TG_GROUP: mark("notifier", "ok", f"sent {sig['side']} {sig['symbol']} to you")
         except Exception as e:
             mark("notifier", "failed", f"private alert failed: {e}")
 
 # ── pipeline ──────────────────────────────────────────────────
 async def process(sig: dict, raw: str, quant=None):
+    try: validate_signal(sig)
+    except (ValueError, TypeError, KeyError, OverflowError) as exc:
+        mark("risk","failed",f"invalid candidate: {exc}"); return
     mark("risk", "running", f"checking stop {sig['risk_pips']}p")
     cap = MAX_SL_PIPS * (2.5 if str(sig.get("tf")) == "60" else 1)
     if float(sig["risk_pips"]) > cap:
@@ -324,12 +333,10 @@ async def process(sig: dict, raw: str, quant=None):
             ai, block = None, f"Quant review unavailable ({type(exc).__name__})"
         if block:
             mark("analyst", "failed", f"TradingView held: {block}")
-            if TG_TOKEN and TG_CHAT:
-                try:
-                    await tg_send(TG_CHAT, admin_msg(sig, {"score": None, "verdict": "SKIP", "review": block}, "held by rule-based review"))
-                except Exception:
-                    mark("notifier", "failed", "private skip alert failed")
+            # A rejected candidate is not a trade alert. Keep it on the dashboard only.
             return
+    if (ai.get("verdict") or "").upper() in GROUP_SKIP:
+        mark("analyst","ok","candidate held by Quant; no trade logged"); return
     mark("analyst", "ok", f"{ai['verdict']} · Quant score {ai['score']}/10")
     with db() as con:
         # Global rolling one-minute call guard across scanner, copy and TradingView.
