@@ -1205,6 +1205,11 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
         sig["decision_audit"]=compare(sig,votes,reg,st.get("agent_accuracy") or {},CO.TH,sc,st["min_score"],plan,d["verdict"])
     except Exception as e:
         sig["decision_audit"]={"state":"unavailable","reason":type(e).__name__}
+    try:
+        from threshold_study import compare as threshold_compare
+        sig["threshold_study"]=threshold_compare(sig,votes,reg,st.get("agent_accuracy") or {},sc,plan,st["min_score"])
+    except Exception as e:
+        sig["threshold_study"]={"state":"unavailable","reason":type(e).__name__}
     COUNCILS.appendleft({"t": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "side": sig["side"], "entry": sig["entry"],
                          "strat": strat, "tf": str(sig.get("tf") or ""), "regime": reg.get("regime"),
                          "votes": [{k: v.get(k) for k in ("agent", "dir", "conf", "reason", "veto")} for v in votes],

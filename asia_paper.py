@@ -93,6 +93,12 @@ async def loop(S):
                         expired = observed-checkpoint > 75
                         if expired:
                             hits = []
+                        if hits:
+                            try:
+                                from threshold_study import assess_research
+                                await asyncio.to_thread(assess_research,S,hits,rows,observed)
+                            except Exception as exc:
+                                print("HAZWAY_THRESHOLD_STUDY_ERROR",type(exc).__name__,flush=True)
                         scan = {"version":VERSION,"provider":"oanda","session":session,"checkpoint":checkpoint,"registered":len(lineup),"due":due,"checked":checked,"errors":errors,"partial":len(checked)!=due or expired,"expired":expired}
                         count, groups, events = await asyncio.to_thread(save, S, rows, hits, observed, scan)
                         for sender,recipient,note,kind in events:
@@ -107,6 +113,7 @@ def research_report(S, start, end):
     from collections import defaultdict, Counter
     from strategies import session_of
     groups=defaultdict(list)
+    threshold_rows=[]
     coverage=defaultdict(lambda: {"scans":0,"partial":0,"due":0,"checked":0,"strategy_checks":Counter()})
     with S.db() as con:
         schema(con)
@@ -118,4 +125,8 @@ def research_report(S, start, end):
             sig=json.loads(raw); session=session_of(confirmed_at(sig)-1)
             r=json.loads(result) if result else {"status":"pending"}
             groups[(session,sig["strat"])].append(r)
-    return {"version":VERSION,"coverage":dict(coverage),"strategies":[{"session":session,"strategy":name,"candidates":len(rs),**metrics(rs),"tp2_rate":sum(r.get("status")=="TP2" for r in rs)/sum("R" in r for r in rs) if any("R" in r for r in rs) else None} for (session,name),rs in sorted(groups.items())],"scope":"Prospective OANDA paper candidates; modelled cost, overlapping trades, no live approvals or execution. No automatic promotion."}
+            threshold_rows.append((sig.get("threshold_study") or {},r))
+    from threshold_study import report as threshold_report, official_report
+    with S.db() as con:
+        official=official_report(con)
+    return {"threshold_study":{"official":official,"broad_research":threshold_report(threshold_rows),"research_limitation":"Daily trend unavailable in broad assessment; not equivalent to official score."},"version":VERSION,"coverage":dict(coverage),"strategies":[{"session":session,"strategy":name,"candidates":len(rs),**metrics(rs),"tp2_rate":sum(r.get("status")=="TP2" for r in rs)/sum("R" in r for r in rs) if any("R" in r for r in rs) else None} for (session,name),rs in sorted(groups.items())],"scope":"Prospective OANDA paper candidates; modelled cost, overlapping trades, no live approvals or execution. No automatic promotion."}
