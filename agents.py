@@ -1041,6 +1041,7 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
     if not rb:
         rb = timing_block(sig, LAST.get("c1") or [], time.time(), S.shared_quote(), S.ZONE_PCT)
     sc, parts = quant_score(sig, c, daily_above,current,NEWS if not calendar_block(NEWS,reviewed_at) else {})
+    S.record_transfer("analyst", "head", f"Candidate quant score {sc}/10 from point-in-time evidence", "candidate_score")
     row = next((r for r in ((st.get("leaderboard") or {}).get("rows") or []) if r["strategy"] == strat), None)
     votes = CO.collect(sig, {"intel": current, "news": NEWS if not calendar_block(NEWS,reviewed_at) else {}, "row": row, "vault_ok": vault_ok(strat), "copy_same": None,
                              "risk_block": rb, "score": sc, "parts": parts, "reg": reg})
@@ -1198,6 +1199,7 @@ async def run(S):
             import council as CO
             INTEL["regime"] = {**CO.regime(c), "gvz": (INTEL.get("gold_vol") or {}).get("state")}
             stamp_evidence("regime","spot")
+            S.record_transfer("listener", "regime", f"Spot candle snapshot consumed: {len(c)} five-minute bars", "market_data")
             S.mark("regime", "ok", f"{INTEL['regime']['regime']} · {INTEL['regime']['why']}", feed=False)
             try: review_trades(S)
             except Exception as e: S.mark("archive", "failed", f"review error: {str(e)[:80]}")
@@ -1240,14 +1242,20 @@ async def run(S):
             S.mark("listener", "ok", f"gold {last_price:.2f} · {now_ses} session · calling: {', '.join(active) if active else 'nothing (no strategy qualified)'}", feed=False)
             probe = {"side": "BUY", "risk_pips": 50.0, "time": c[-1]["time"]}
             gate = hedge(S, {**probe}, st)
+            S.record_transfer("listener", "risk", f"Market-state risk probe evaluated: {gate or 'clear'}", "risk_check")
             S.mark("risk", "failed" if gate else "ok", f"right now: {'blocked: ' + gate if gate else 'clear to trade'}", feed=False)
-            sb, _ = quant_score(probe, c, daily_above); ss, _ = quant_score({**probe, "side": "SELL"}, c, daily_above)
+            sb, buy_parts = quant_score(probe, c, daily_above); ss, sell_parts = quant_score({**probe, "side": "SELL"}, c, daily_above)
+            S.record_transfer("listener", "analyst", f"Spot data consumed for diagnostic BUY {sb}/10 and SELL {ss}/10; not trade calls", "market_data")
+            for name, component in (("macro","Macro"),("etf","ETF flows"),("news","News")):
+                if component in buy_parts or component in sell_parts:
+                    S.record_transfer(name, "analyst", f"{component} used in diagnostic market score; not a signal approval", "score_input")
             S.mark("analyst", "ok", f"market read: a BUY now would score {sb}/10, a SELL {ss}/10 (minimum {st['min_score']})", feed=False)
             approved=[]
             for s in fresh:
                 sig = {"symbol":"XAUUSD","tf":s["tf"],"side":s["side"],"entry":s["entry"],"sl":s["sl"],
                        "tp1":s["tp1"],"tp2":s["tp2"],"risk_pips":s["risk_pips"],"setup":f"SNIPER · {s['strat']}","time":s["time"]}
                 S.mark("listener","running",f"strong-call review: {sig['side']} @ {sig['entry']}")
+                S.record_transfer("listener", "head", f"Confirmed {sig['tf']}m {sig['side']} candidate submitted for review", "candidate")
                 case=await council_round(S,sig,s["strat"],c,daily_above,st,assess_only=True)
                 if case is not None: approved.append(case)
             selected=choose_desk_case(approved)
