@@ -130,6 +130,16 @@ def record_transfer(sender, recipient, note, kind="analysis_input"):
     print(f"DESK_TRANSFER {sender} -> {recipient} [{kind}] {row['note']}", flush=True)
     return row
 
+@app.get("/api/training/centre")
+def training_centre_api():
+    import training_center as TC
+    return JSONResponse(TC.stored(sys.modules[__name__]),headers={"Cache-Control":"no-store"})
+
+@app.get("/api/desk/readiness")
+def readiness_api():
+    import training_center as TC
+    return JSONResponse(TC.readiness(sys.modules[__name__]),headers={"Cache-Control":"no-store"})
+
 @app.get("/api/desk/latency")
 def desk_latency():
     return {"server_time": now(), "scanner": agents.SCAN_TIMING,
@@ -835,6 +845,8 @@ async def _start():
     for name in ("run", "stream_scan_loop", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
     TASKS["doctor_loop"] = asyncio.create_task(doctor_loop())
+    import training_center as TC
+    app.state.training_task=asyncio.create_task(TC.loop(sys.modules[__name__]))
 
 def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")
