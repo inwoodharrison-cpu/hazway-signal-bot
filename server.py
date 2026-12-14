@@ -939,6 +939,96 @@ async def _history(start, end, minutes=5):
     c = await asyncio.to_thread(feeds.spot_range, start, end, minutes, _duka_dir())
     return [x for x in c if agents.trading_bar(x["time"])]
 
+
+# External research is isolated from process(), signal DB and live agent decisions.
+EXTERNAL_RESEARCH_LOCK = asyncio.Lock()
+EXTERNAL_HISTORY_LAST = -1e9
+
+@app.get("/research/external", response_class=HTMLResponse)
+def external_research_page():
+    return FileResponse(HERE / "external_research.html", media_type="text/html",
+                        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
+
+@app.post("/api/research/external")
+async def external_research_api(req: Request):
+    import csv, io
+    import external_research as ER
+    global EXTERNAL_HISTORY_LAST
+    raw = bytearray()
+    async for chunk in req.stream():
+        if len(raw)+len(chunk)>7_000_000:
+            raise HTTPException(413,"Research input exceeds 7 MB")
+        raw.extend(chunk)
+    try:
+        payload=json.loads(raw)
+        if not isinstance(payload,dict) or payload.get("reviewed") is not True:
+            raise ValueError("Confirm original-message review")
+        csv_text=payload["csv"]
+        if not isinstance(csv_text,str) or len(csv_text)>250_000:
+            raise ValueError("CSV exceeds 250 KB")
+        spread=float(payload.get("spread",.25))
+        if not math.isfinite(spread) or not 0<=spread<=5:
+            raise ValueError("Spread must be between 0 and 5 USD")
+        reader=csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
+        required={"channel","message_id","published_utc","side","entry","sl","tp1","order_type","evidence"}
+        if not required.issubset(set(reader.fieldnames or [])):
+            raise ValueError("CSV missing required columns; use the template")
+        rows=[]
+        for row in reader:
+            if len(rows)>=500:
+                raise ValueError("Maximum 500 signal rows per batch")
+            if None in row:
+                raise ValueError("Malformed CSV row")
+            rows.append({k:(v or "") for k,v in row.items()})
+        valid,_=ER.load_rows(rows)
+        now_t=int(_time.time())
+        if valid:
+            first=min(r["time"] for r in valid)
+            last=max(r["time"] for r in valid)
+            if first<946684800 or last>now_t or last-first>31*86400:
+                raise ValueError("Use historical records within a 31-day batch")
+            if any(not all(10<=r[k]<=100000 for k in ("entry","sl","tp1")) or abs(r["entry"]-r["sl"])<.01 for r in valid):
+                raise ValueError("Check XAUUSD prices and stop distances")
+        supplied=payload.get("candles")
+        if supplied is not None:
+            if not isinstance(supplied,list) or len(supplied)>50_000:
+                raise ValueError("Candle JSON must be an array of at most 50,000 one-minute records")
+            candles=[]; seen=set()
+            for b in supplied:
+                if not isinstance(b,dict): raise ValueError("Invalid candle record")
+                t=int(b["time"])
+                o,h,l,c=(float(b[k]) for k in ("open","high","low","close"))
+                if t%60 or t in seen or not all(math.isfinite(x) and 10<=x<=100000 for x in (o,h,l,c)) or not l<=min(o,c)<=max(o,c)<=h:
+                    raise ValueError("Invalid or duplicate candle; expected UTC epoch-second one-minute BID OHLC")
+                seen.add(t)
+                if t+60<=now_t:candles.append(dict(time=t,open=o,high=h,low=l,close=c))
+            source="User-supplied one-minute BID candles (unverified)"
+        else:
+            candles=[]
+            source="Dukascopy one-minute BID history + fixed illustrative spread"
+    except (ValueError,TypeError,KeyError,OverflowError,csv.Error) as e:
+        raise HTTPException(400,str(e)[:180])
+    if EXTERNAL_RESEARCH_LOCK.locked():
+        raise HTTPException(429,"Research engine busy; try again after the current replay")
+    async with EXTERNAL_RESEARCH_LOCK:
+        if supplied is None and valid:
+            if _time.monotonic()-EXTERNAL_HISTORY_LAST<120:
+                raise HTTPException(429,"Historical data requests are limited to one per two minutes")
+            EXTERNAL_HISTORY_LAST=_time.monotonic()
+            try:
+                start=dt.datetime.fromtimestamp(first,dt.timezone.utc)
+                end=dt.datetime.fromtimestamp(min(now_t,last+91000),dt.timezone.utc)
+                candles=await _history(start,end,1)
+                candles=[b for b in candles if b["time"]+60<=now_t]
+                if not candles: raise ValueError("No historical candles")
+            except Exception:
+                raise HTTPException(503,"Historical provider unavailable; supply your own closed 1-minute BID candle JSON")
+        result=await asyncio.to_thread(ER.compare,rows,candles,spread)
+        result["history_source"]=source
+        result["original_message_evidence"]="User-attested; not independently authenticated by Hazway"
+        return result
+
+
 @app.get("/api/replay/days")
 async def replay_days():
     """Every trading day of roughly the last year can be replayed (real spot history), most recent first."""
