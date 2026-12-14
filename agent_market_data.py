@@ -66,6 +66,7 @@ async def loop(S):
                 primary=None
                 if A.LAST.get("source")=="spot" and not A.LAST.get("err") and now-A.LAST.get("at",0)<=180:
                     primary={"quote":S.shared_quote(),"minutes":A.LAST.get("c1") or []}
+                # Snapshot refresh is lightweight; strategy analysis only runs on a new closed minute.
                 CURRENT=select_snapshot(S.BROKER,primary,now)
                 if CURRENT is None:
                     STATE.update(state="waiting for fresh quote and closed same-source history",source=None,
@@ -120,8 +121,10 @@ async def loop(S):
                         with S.db() as con:
                             rows=[dict(x) for x in con.execute("SELECT * FROM signals WHERE status IN ('OPEN','TP1')")]
                         outcomes=[evaluate(x,c1,stamp) for x in rows]
-                        roles=["listener","structure","liquidity","smc","regime","analyst","risk","head","manager"]
+                        roles=["listener","structure","liquidity","smc","regime","manager"]
+                        if candidates: roles.extend(("analyst","risk","head"))
                         if "atlas" in context: roles.append("atlas")
+                        STATE.pop("error_type",None)
                         STATE.update(last_analysis_at=stamp,source=snap["source"],evaluated_roles=roles,
                             candidates=len(candidates),paper_gate_passes=approved,paper_gate_rejections=rejected,
                             open_calls_observed=len(outcomes),hypothetical_transitions=sum(bool(x.get("status")) for x in outcomes),
