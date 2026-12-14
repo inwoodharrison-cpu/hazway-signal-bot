@@ -29,3 +29,6 @@ jobs:
               Path(f"/tmp/city-{i}.mjs").write_text(module)
           PY
           for f in /tmp/city-*.mjs; do node --check "$f"; done
+
+      - name: Check BMW engine audio control
+        run: node test_city_engine.mjs
