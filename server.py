@@ -717,7 +717,7 @@ def _start_feeds():
         _spawn_feed(name)
     return bool(tok and acct)
 # loop -> (agent whose updates prove it's alive, minutes of silence allowed while gold is open)
-WATCH = {"run": ("listener", 10), "intel_loop": ("structure", 20), "alpha_loop": ("researcher", 90)}
+WATCH = {"run": ("listener", 10), "technical_loop": ("structure", 10), "intel_loop": ("macro", 20), "alpha_loop": ("researcher", 90)}
 DOCTOR = {"fixes": deque(maxlen=30), "restarts": {}}
 
 def _spawn(name):
@@ -848,7 +848,7 @@ async def doctor_loop():
             # 5. a failed agent with an error -> give it a fresh start (once an hour each)
             for k, a in AGENTS.items():
                 if a.get("status") == "failed" and "error" in (a.get("note") or "") and k not in ("doctor", "health", "notifier"):
-                    loop = {"notifier": "telegram_loop", "structure": "intel_loop", "liquidity": "intel_loop", "smc": "intel_loop", "macro": "intel_loop", "atlas": "intel_loop",
+                    loop = {"notifier": "telegram_loop", "structure": "technical_loop", "liquidity": "technical_loop", "smc": "technical_loop", "macro": "intel_loop", "atlas": "technical_loop",
                             "tide": "intel_loop", "etf": "intel_loop", "researcher": "alpha_loop", "optimizer": "alpha_loop", "manager": "manager_loop",
                             "copy": "copy_loop", "news": "herald_loop", "listener": "run", "vault": "vault_loop"}.get(k)
                     key = (k, hour)
@@ -1193,7 +1193,7 @@ async def _start():
         app.state.broker_health_task=asyncio.create_task(broker_health_loop())
         from agent_market_data import loop as shared_market_loop
         app.state.shared_market_task=asyncio.create_task(shared_market_loop(sys.modules[__name__]))
-    for name in ("run", "stream_scan_loop", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
+    for name in ("run", "stream_scan_loop", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "technical_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
     TASKS["doctor_loop"] = asyncio.create_task(doctor_loop())
     import training_center as TC
