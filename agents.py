@@ -63,13 +63,16 @@ LAST = {"at": 0, "c": None, "c1": None, "err": None}   # latest Twelve Data cand
 async def live_candles(S):
     if S.TD_KEY:
         try:   # one Twelve Data call: 5,000 one-minute candles (~3.5 days); 5-min candles are built from them
-            c1 = await S.fetch_candles("1min", 5000)
-            c = agg5(c1)
-            LAST.update(at=time.time(), c=c, c1=c1, err=None)
+            from strong_policy import closed_minutes, complete_fives
+            c1 = closed_minutes(await S.fetch_candles("1min", 5000), time.time())
+            c = complete_fives(c1)
+            if not c: raise RuntimeError("no complete spot candles")
+            LAST.update(at=time.time(), c=c, c1=c1, err=None, source="spot")
             return c
         except Exception as e:                    # bad key / out of credits: fall back to Yahoo, keep working
-            LAST["err"] = str(e)[:160]
+            LAST.update(err=str(e)[:160], source="futures_fallback")
             S.mark("listener", "failed", f"Twelve Data refused ({str(e)[:70]}) · using Yahoo instead")
+    LAST["source"] = "futures_fallback"
     d = await asyncio.to_thread(_yf, "5d", "5m")
     try:
         d1 = await asyncio.to_thread(_yf, "2d", "1m")
@@ -846,7 +849,8 @@ async def copy_loop(S):
             set_setting(S, "copy_calls", calls); set_setting(S, "copy_board", rows)
             # fresh calls from proven channels -> crew check -> post if they agree
             proven = {b["channel"]: b for b in rows if b["proven"]}
-            if market_status()[0] and c:
+            # External calls remain research/context only; the main scanner owns publication.
+            if False:
                 sent = set(st.get("copy_sent") or [])
                 for k, x in calls.items():
                     if k in sent or x["ch"] not in proven or time.time() - x["time"] > 15 * 60: continue
@@ -992,8 +996,11 @@ COUNCILS = _dq(maxlen=10)   # the last council meetings, for the desk's council 
 
 async def council_round(S, sig, strat, c, daily_above, st, announce=True):
     import council as CO
+    from strong_policy import timing_block, strong_review
     reg = INTEL.get("regime") or {}
     rb = hedge(S, sig, st)
+    if not rb:
+        rb = timing_block(sig, LAST.get("c1") or [], time.time(), S.shared_quote(), S.ZONE_PCT)
     sc, parts = quant_score(sig, c, daily_above)
     row = next((r for r in ((st.get("leaderboard") or {}).get("rows") or []) if r["strategy"] == strat), None)
     votes = CO.collect(sig, {"intel": INTEL, "news": NEWS, "row": row, "vault_ok": vault_ok(strat), "copy_same": copy_same_side(st, sig["side"], sig["time"]),
@@ -1002,6 +1009,11 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True):
         if announce or v["veto"]:
             S.mark(v["agent"], "failed" if v["veto"] else "ok", f"{sig['side']} @ {sig['entry']}: {'VETO · ' if v['veto'] else ''}{v['dir']} {v['conf']}% · {v['reason']}"[:160],feed=False, chat=True)
     d = CO.decide(sig, votes, reg, st.get("agent_accuracy") or {})
+    review = strong_review(sig, votes, d, sc, st["min_score"])
+    sig["strong_review"] = review
+    INTEL["strong_review"] = review
+    if not review["approved"]:
+        d = {**d, "verdict":"SKIP","risk_pct":0,"headline":"NO TRADE · "+"; ".join(review["reasons"])}
     # Original TradingView indicator is an additional read-only specialist input.
     # Keep it visible for audit; it does not change the approved vote weights.
     from sdp_bridge import assessment as sdp_assessment
@@ -1009,7 +1021,7 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True):
     COUNCILS.appendleft({"t": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "side": sig["side"], "entry": sig["entry"],
                          "strat": strat, "tf": str(sig.get("tf") or ""), "regime": reg.get("regime"),
                          "votes": [{k: v.get(k) for k in ("agent", "dir", "conf", "reason", "veto")} for v in votes],
-                         "verdict": d["verdict"], "support": d["support"], "risk_pct": d["risk_pct"], "headline": d["headline"], "sdp_v4_review": sig["sdp_v4_review"]})
+                         "verdict": d["verdict"], "support": d["support"], "risk_pct": d["risk_pct"], "headline": d["headline"], "sdp_v4_review": sig["sdp_v4_review"], "strong_review": review})
     S.mark("head", "ok" if d["verdict"] == "TAKE" else "running" if d["verdict"] == "WAIT" else "failed",
            f"{sig['side']} @ {sig['entry']} · {d['headline']}")
     if d["verdict"] != "TAKE": return d["verdict"]
@@ -1099,7 +1111,7 @@ async def run(S):
     await asyncio.sleep(5)
     seen = set()   # (strategy, signal time) already handled
     daily_above, daily_at = None, 0
-    S.mark("listener", "running", "SCANNER on watch: checking gold every minute")
+    S.mark("listener", "running", "STRONG ONLY · no call quota · wait for confirmed price action")
     while True:
         is_open, why = market_status()
         if not is_open:   # nothing to trade: stand down, check again in 5 minutes
@@ -1109,11 +1121,15 @@ async def run(S):
         try:
             st = get_settings(S)
             c = await live_candles(S)
+            if LAST.get("source") != "spot":
+                WAITING.clear()
+                S.mark("listener","failed","Strong-only mode: spot candles unavailable · no new calls")
+                await asyncio.sleep(110)
+                continue
             if time.time() - daily_at > 3600:
                 dd = await asyncio.to_thread(_yf, "2y", "1d")
                 daily_above = bool(dd.Close.iloc[-1] > dd.Close.rolling(200).mean().iloc[-1]); daily_at = time.time()
             # LEDGER: follow open calls, then calibrate
-            await S.check_trades(c)
             dropped = ledger_drop(S)
             S.mark("archive", "ok", ledger_calibrate(S, st) + (f" · benched: {len(dropped)}" if dropped else ""), feed=False)
             # SNIPER trades only ALPHA's current winner
@@ -1127,11 +1143,35 @@ async def run(S):
             bys = st.get("by_session") or {}
             now_ses = SG.session_of(time.time())
             active = [n for n in (bys.get(now_ses) or []) if n in SG.LINEUP]
+            from strong_policy import confirmed_at, MAX_SIGNAL_AGE, timing_block
+            WAITING.clear()  # no deferred or stale approval queue
             fresh = []
-            for n in {m for lst in bys.values() for m in lst if m in SG.LINEUP}:
-                fresh += [{**x, "strat": n} for x in SG.signals(n, c, (st.get("entry_mode") or {}).get(n, "market"), LAST.get("c1")) if (n, x["time"]) not in seen
-                          and time.time() - x["time"] < 35 * 60 and n in (bys.get(SG.session_of(x["time"])) or [])]
-            fresh.sort(key=lambda x: x["time"])
+            scan_now = time.time()
+            seen = {(n,t) for n,t in seen if scan_now-t<3600}
+            for n in sorted({m for lst in bys.values() for m in lst if m in SG.LINEUP}):
+                if n in dropped or (st.get("entry_mode") or {}).get(n, "market") != "market":
+                    continue
+                tf = str(SG.LINEUP[n][2])
+                for x in SG.signals(n, c, "market", LAST.get("c1")):
+                    sig0 = {**x,"strat":n,"tf":tf}
+                    if (n,x["time"]) not in seen and 0 <= scan_now-confirmed_at(sig0) <= MAX_SIGNAL_AGE and n in (bys.get(SG.session_of(x["time"])) or []):
+                        fresh.append(sig0)
+            fresh.sort(key=lambda x: (-confirmed_at(x),x["strat"]))
+            # Do not choose a side just because it appeared first.
+            viable=[]
+            for x in fresh:
+                seen.add((x["strat"],x["time"]))
+                reason=timing_block(x,LAST.get("c1") or [],time.time(),S.shared_quote(),S.ZONE_PCT)
+                if not reason: viable.append(x)
+                else: S.mark("listener","ok","NO TRADE · "+reason,feed=False)
+            if len({x["side"] for x in viable})>1:
+                S.mark("head","ok","NO TRADE · conflicting fresh BUY and SELL setups")
+                viable=[]
+            fresh=viable
+            if fresh:
+                # Technical votes must use the same completed spot snapshot as the scanner.
+                import smc as SM
+                INTEL.update(structure=SM.structure(c),liquidity=SM.liquidity(c),smc=SM.smc(c))
             if fresh:
                 rs_ = (st.get("recent_setups") or []) + [{"side": x["side"], "time": x["time"], "strat": x["strat"]} for x in fresh]
                 set_setting(S, "recent_setups", rs_[-30:])
@@ -1142,24 +1182,13 @@ async def run(S):
             sb, _ = quant_score(probe, c, daily_above); ss, _ = quant_score({**probe, "side": "SELL"}, c, daily_above)
             S.mark("analyst", "ok", f"market read: a BUY now would score {sb}/10, a SELL {ss}/10 (minimum {st['min_score']})", feed=False)
             for s in fresh:
-                seen.add((s["strat"], s["time"]))
-                sig = {"symbol": "XAUUSD", "tf": str(SG.LINEUP[s["strat"]][2]), "side": s["side"], "entry": s["entry"], "sl": s["sl"],
-                       "tp1": s["tp1"], "tp2": s["tp2"], "risk_pips": s["risk_pips"], "setup": f"SNIPER · {s['strat']}" + ("" if (st.get("entry_mode") or {}).get(s["strat"], "market") == "market" else " · " + SG.ENTRY_LABEL[(st.get("entry_mode") or {})[s["strat"]]]),
-                       "time": s["time"]}
-                S.mark("listener", "running", f"setup found: {s['side']} @ {s['entry']}")
-                px = c[-1]["close"]; buy = s["side"] == "BUY"
-                if (px >= s["tp1"] or px <= s["sl"]) if buy else (px <= s["tp1"] or px >= s["sl"]):
-                    S.mark("listener", "ok", f"{s['side']} @ {s['entry']} skipped: price {px:.2f} already hit TP1 or the stop"); continue
-                WAITING[(s["strat"], s["time"])] = {"sig": sig, "strat": s["strat"], "until": time.time() + 30 * 60, "first": True}
-            # every setup (new, or waiting from earlier) goes to the council
-            for k, w in list(WAITING.items()):
-                if time.time() > w["until"]:
-                    S.mark("head", "ok", f"dropped waiting {w['sig']['side']} @ {w['sig']['entry']}: no green light within 30 min"); WAITING.pop(k); continue
-                sig = w["sig"]; px = c[-1]["close"]; buy = sig["side"] == "BUY"
-                if (px >= sig["tp1"] or px <= sig["sl"]) if buy else (px <= sig["tp1"] or px >= sig["sl"]):
-                    WAITING.pop(k); continue
-                verdict = await council_round(S, sig, w["strat"], c, daily_above, st, announce=w["first"]); w["first"] = False
-                if verdict != "WAIT": WAITING.pop(k)
+                sig = {"symbol":"XAUUSD","tf":s["tf"],"side":s["side"],"entry":s["entry"],"sl":s["sl"],
+                       "tp1":s["tp1"],"tp2":s["tp2"],"risk_pips":s["risk_pips"],"setup":f"SNIPER · {s['strat']}","time":s["time"]}
+                S.mark("listener","running",f"strong-call review: {sig['side']} @ {sig['entry']}")
+                verdict=await council_round(S,sig,s["strat"],c,daily_above,st)
+                if verdict=="TAKE": break
+            # Publication has priority over trade-update messages.
+            await S.check_trades(c)
         except Exception as e:
             S.mark("listener", "failed", f"crew loop error: {str(e)[:120]}")
         await asyncio.sleep(110 if S.TD_KEY else 60)   # 1 Twelve Data call per check: ~785/day, inside the free 800
