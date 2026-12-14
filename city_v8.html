@@ -596,7 +596,7 @@ function drawMarketChart(c,data,signals,market,replay){
  x.fillStyle='#e4f2ff';x.font='700 43px system-ui';const futures=!replay&&/Yahoo/i.test(data?.feed||'');x.fillText(futures?'GC=F · GOLD FUTURES (FALLBACK)':'XAUUSD · GOLD / USD',34,49,1130);
  x.font='24px system-ui';x.fillStyle='#a7bfd5';const label=replay?'HISTORICAL REPLAY · 5m':(market?.open===false?'MARKET CLOSED · ':'')+'5m · '+(data?.feed||'FEED UNAVAILABLE');x.fillText(label,36,86,1050);
  const raw=(data?.candles||[]).filter(b=>[b.open,b.high,b.low,b.close,b.time].every(Number.isFinite)),bars=raw.slice(-65),latest=bars.at(-1);
- const brokerDisplay=data?.feed_id==='oanda_practice',sameFeed=(cityQuote?.feed_id||'twelve_data')===(data?.feed_id||'twelve_data');
+ const brokerDisplay=/^oanda_/.test(data?.feed_id||'')||data?.feed_id==='dukascopy_display',sameFeed=(cityQuote?.feed_id||'twelve_data')===(data?.feed_id||'twelve_data');
  const sdp=!replay&&!futures&&!brokerDisplay?(cityQuote?.sdp_v4||live?.sdp_v4)?.['5']:null;
  const freshSDP=sdp&&sdp.fresh&&Date.now()/1000-sdp.bar_close<=390?sdp:null;
  const tick=!replay&&!futures&&sameFeed?(cityQuote?.quote||(!brokerDisplay?live?.quote:null)):null;

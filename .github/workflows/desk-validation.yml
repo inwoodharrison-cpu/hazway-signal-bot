@@ -14,8 +14,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m py_compile agents.py spot_stream.py broker_feed.py telegram_recovery.py spot_evidence.py desk_accountability.py broker_access.py agent_market_data.py server.py
-      - run: python -m unittest test_spot_stream test_broker_feed test_telegram_recovery test_spot_evidence test_broker_access test_agent_market_data
+      - run: python -m py_compile agents.py spot_stream.py broker_feed.py telegram_recovery.py spot_evidence.py desk_accountability.py broker_access.py agent_market_data.py market_feed.py dukascopy_feed.py paper_checks.py server.py
+      - run: python -m unittest test_spot_stream test_broker_feed test_telegram_recovery test_spot_evidence test_broker_access test_agent_market_data test_market_feed
       - name: Check City module syntax
         run: |
           python - <<'PY'
