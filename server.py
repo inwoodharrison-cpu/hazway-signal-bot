@@ -301,30 +301,48 @@ def entry_zone(sig):
     e, w = float(sig["entry"]), abs(float(sig["entry"]) - float(sig["sl"])) * ZONE_PCT
     return (e - w, e) if sig["side"] == "BUY" else (e, e + w)
 
-TG_HEALTH = {"down_since": None, "last_ok": None, "fails": 0}
-OUTBOX = deque(maxlen=50)   # messages Telegram couldn't take during an outage; the Doctor sends them when it's back
+TG_HEALTH = {"down_since": None, "last_ok": None, "fails": 0,
+             "last_delivery_ok": None, "delivery_state": "unverified",
+             "last_delivery_error": None, "recoveries": 0}
+TG_RECOVERY_WAKE = asyncio.Event()
+OUTBOX = deque(maxlen=50)   # Only definite pre-send failures of nonurgent messages.
 
-async def tg_send(chat, text, reply_to=None, _queue=True, urgent=False):
-    """Send with retries: a network blip is retried for about 2 minutes; if Telegram is still unreachable
-    the message is queued and the Doctor delivers it (marked as delayed) once the connection is back."""
-    # Trade calls are time-sensitive; a timeout may mean Telegram accepted the message.
-    # Never replay an urgent call after an ambiguous network failure.
-    waits = () if urgent else (2, 5, 10, 20, 30, 45)
-    if urgent: _queue = False
-    for i, w in enumerate(waits + (None,)):
-        try:
-            mid = await _tg_send_once(chat, text, reply_to)
-            TG_HEALTH.update(down_since=None, last_ok=now(), fails=0)
-            return mid
-        except (httpx.TransportError, httpx.TimeoutException) as e:
-            TG_HEALTH["fails"] += 1
-            TG_HEALTH["down_since"] = TG_HEALTH["down_since"] or now()
-            if w is None:
-                if _queue:
-                    OUTBOX.append({"t": now(), "chat": chat, "text": text, "reply_to": reply_to})
-                    mark("notifier", "failed", f"Telegram unreachable ({type(e).__name__}): message queued, the Doctor will send it when it's back")
-                raise
-            await asyncio.sleep(w)
+async def tg_send(chat, text, reply_to=None, _queue=True, urgent=False, preflight=None, on_attempt=None):
+    """Doctor-managed recovery. Recheck live entry gates before every attempt."""
+    from telegram_recovery import recover_send
+    safe_errors=(httpx.ConnectError,httpx.ConnectTimeout,httpx.PoolTimeout)
+    delays=(0.5,1,2) if urgent else (2,5,10,20,30,45)
+    if urgent: _queue=False
+    def failed(exc,attempt,retrying):
+        safe=isinstance(exc,safe_errors)
+        TG_HEALTH["fails"]+=1
+        if isinstance(exc,(httpx.TransportError,httpx.TimeoutException)):
+            TG_HEALTH["down_since"]=TG_HEALTH["down_since"] or now()
+        TG_HEALTH.update(delivery_state="retrying connection" if retrying else
+                         "connection failed before send" if safe else "delivery failed or uncertain",
+                         last_delivery_error=type(exc).__name__)
+        TG_RECOVERY_WAKE.set()
+        record_transfer("notifier","doctor",f"Telegram delivery attempt {attempt}: {type(exc).__name__}; "+("safe retry" if retrying else "no automatic replay"),"delivery_fault")
+        print("DOCTOR_TELEGRAM_FAULT",json.dumps({"attempt":attempt,"error_type":type(exc).__name__,"safe_retry":retrying}),flush=True)
+    def recovered(attempt):
+        TG_HEALTH["recoveries"]+=1
+        note=f"Telegram delivery recovered automatically on attempt {attempt}"
+        DOCTOR["fixes"].appendleft({"t":now(),"note":note})
+        mark("doctor","ok",note)
+        record_transfer("doctor","notifier",note,"delivery_recovery")
+        print("DOCTOR_TELEGRAM_RECOVERY",json.dumps({"attempt":attempt,"state":"telegram accepted"}),flush=True)
+    try:
+        mid=await recover_send(lambda:_tg_send_once(chat,text,reply_to),
+            safe_errors=safe_errors,delays=delays,preflight=preflight,on_attempt=on_attempt,
+            on_failure=failed,on_recovery=recovered)
+    except safe_errors:
+        if _queue:
+            OUTBOX.append({"t":now(),"chat":chat,"text":text,"reply_to":reply_to})
+            mark("notifier","failed","Telegram connection unavailable; nonurgent message queued for Doctor")
+        raise
+    TG_HEALTH.update(down_since=None,last_ok=now(),fails=0,last_delivery_ok=now(),
+                     delivery_state="telegram accepted",last_delivery_error=None)
+    return mid
 
 async def _tg_send_once(chat, text, reply_to=None):
     global TG_GROUP
@@ -426,7 +444,8 @@ async def timed_signal_send(sig, sid, channel, chat, message):
     age=None; quote_age=None
     began=_time.monotonic()
     state="failed or unacknowledged"
-    try:
+    def preflight():
+        nonlocal age,quote_age,state
         q=shared_quote()
         stamp=_time.time()
         age=max(0,stamp-confirmed_at(sig))
@@ -437,7 +456,8 @@ async def timed_signal_send(sig, sid, channel, chat, message):
         if block:
             state="held before delivery: "+block
             raise RuntimeError(state)
-        result=await tg_send(chat,message,urgent=True)
+    try:
+        result=await tg_send(chat,message,urgent=True,preflight=preflight)
         state="Telegram acknowledged"
         return result
     finally:
@@ -623,7 +643,11 @@ def _spawn(name):
 async def doctor_loop():
     """Finds problems and fixes them on its own, then tells you what it did."""
     import agents, time as _t
-    await asyncio.sleep(int(os.getenv('DOCTOR_DELAY','180')))
+    async def wait_or_fault(seconds):
+        try: await asyncio.wait_for(TG_RECOVERY_WAKE.wait(),timeout=seconds)
+        except asyncio.TimeoutError: pass
+        TG_RECOVERY_WAKE.clear()
+    await wait_or_fault(int(os.getenv('DOCTOR_DELAY','180')))
     def fixed(text):
         DOCTOR["fixes"].appendleft({"t": now(), "note": text})
         mark("doctor", "ok", "fixed: " + text)
@@ -660,17 +684,22 @@ async def doctor_loop():
                     was_down = TG_HEALTH["down_since"]
                     TG_HEALTH.update(down_since=None, last_ok=now(), fails=0)
                     note = (AGENTS["notifier"].get("note") or "").lower()
-                    if AGENTS["notifier"]["status"] == "failed" and ("error" in note or "unreachable" in note):
-                        _spawn("telegram_loop"); AGENTS["notifier"]["status"] = "idle"
-                        fixed("Telegram connection dropped, reconnected it" + (f" (down since {was_down[11:16]} UTC)" if was_down else ""))
+                    if AGENTS["notifier"]["status"] == "failed" and "telegram updates error" in note:
+                        _spawn("telegram_loop")
+                        mark("doctor","running","Telegram API reachable; polling restarted, delivery not yet confirmed")
+                    if was_down:
+                        record_transfer("doctor","notifier","Telegram API reachable again; actual delivery requires sendMessage acknowledgement","connection_probe")
                     sent = 0
                     while OUTBOX:
                         m = OUTBOX[0]; age = (t_now - dt.datetime.fromisoformat(m["t"])).total_seconds() / 60
                         text = m["text"] if age < 3 else f"⏱ <i>Delayed {int(age)} min by a Telegram outage, check the price before acting.</i>\n\n" + m["text"]
                         try:
                             await tg_send(m["chat"], text, m["reply_to"], _queue=False); OUTBOX.popleft(); sent += 1
-                        except Exception:
+                        except (httpx.ConnectError,httpx.ConnectTimeout,httpx.PoolTimeout):
                             break
+                        except Exception:
+                            # Delivery may already have occurred. Never replay this message.
+                            OUTBOX.popleft(); break
                     if sent:
                         fixed(f"sent {sent} message{'s' if sent > 1 else ''} that Telegram missed while it was down")
                 else:
@@ -704,7 +733,7 @@ async def doctor_loop():
                 mark("doctor", "ok", f"checked everything, nothing to fix · {len(DOCTOR['fixes'])} fixes so far", feed=False)
         except Exception as e:
             mark("doctor", "failed", f"doctor error: {str(e)[:100]}")
-        await asyncio.sleep(int(os.getenv('DOCTOR_EVERY','60')))
+        await wait_or_fault(int(os.getenv('DOCTOR_EVERY','60')))
 
 # Owner-requested one-time clean paper ledger. Idempotent across restarts.
 # No public reset endpoint; keep trade IDs monotonic and preserve historical research.
@@ -925,22 +954,16 @@ async def telegram_delivery_test():
                 await asyncio.sleep(3)
             step = {"stage":stage,"state":"not sent"}
             result["steps"].append(step)
-            for attempt in range(1,5):
-                step["attempts"] = attempt
-                try:
-                    mid = await tg_send(chat,prefix+body,reply_to=root_mid,urgent=True)
-                    if root_mid is None:
-                        root_mid = mid
-                    step.update(state="telegram accepted",message_id=mid,at=now())
-                    step.pop("error_type",None)
-                    break
-                except (httpx.ConnectError,httpx.ConnectTimeout,httpx.PoolTimeout) as exc:
-                    step.update(state="connection failed before send",error_type=type(exc).__name__)
-                    if attempt<4:
-                        await asyncio.sleep(2**attempt)
-                except Exception as exc:
-                    step.update(state="failed or delivery uncertain",error_type=type(exc).__name__)
-                    break
+            try:
+                mid = await tg_send(chat,prefix+body,reply_to=root_mid,urgent=True,
+                                    on_attempt=lambda attempt:step.update(attempts=attempt))
+                if root_mid is None:
+                    root_mid = mid
+                step.update(state="telegram accepted",message_id=mid,at=now())
+            except (httpx.ConnectError,httpx.ConnectTimeout,httpx.PoolTimeout) as exc:
+                step.update(state="connection failed before send",error_type=type(exc).__name__)
+            except Exception as exc:
+                step.update(state="failed or delivery uncertain",error_type=type(exc).__name__)
             # Persist each result, but never replay a stage after an uncertain send.
             with db() as con:
                 con.execute("UPDATE settings SET v=? WHERE k=?",(json.dumps(result),key))
