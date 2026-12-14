@@ -139,7 +139,7 @@ def record_transfer(sender, recipient, note, kind="analysis_input"):
 
 @app.get("/training",response_class=HTMLResponse)
 def training_page():
-    return FileResponse(HERE / "training_center.html",media_type="text/html",headers={"Cache-Control":"no-store"})
+    return HTMLResponse(hazway_brand.page((HERE / "training_center.html").read_text(),"training"),headers={"Cache-Control":"no-store"})
 
 @app.get("/api/training/city")
 def training_city_api():
@@ -1801,7 +1801,7 @@ EXTERNAL_HISTORY_LAST = -1e9
 
 @app.get("/research/external", response_class=HTMLResponse)
 def external_research_page():
-    return FileResponse(HERE / "external_research.html", media_type="text/html",
+    return HTMLResponse(hazway_brand.page((HERE / "external_research.html").read_text(),"research"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
 
 @app.post("/api/research/external")
@@ -1985,7 +1985,7 @@ def welcome(who: str = "trader"):
     import html, re
     name = re.sub(r"[-_]+", " ", who).strip()[:40] or "trader"
     name = " ".join(w[:1].upper() + w[1:] for w in name.split())
-    page = (HERE / "welcome.html").read_text()
+    page = hazway_brand.page((HERE / "welcome.html").read_text(),"desk")
     return HTMLResponse(page.replace("{{NAME_UPPER}}", html.escape(name.upper())).replace("{{NAME}}", html.escape(name)),
                         headers={"Cache-Control": "no-store"})
 
@@ -2142,7 +2142,7 @@ def city_latest():
 @app.get("/city-desk", response_class=HTMLResponse)
 @app.get("/", response_class=HTMLResponse)
 def dashboard():
-    return HTMLResponse((HERE / "desk.html").read_text(), headers={"Cache-Control": "no-store"})   # HAZWAY DESK is the dashboard
+    return HTMLResponse(hazway_brand.page((HERE / "desk.html").read_text(),"desk"), headers={"Cache-Control": "no-store"})   # HAZWAY DESK is the dashboard
 
 
 @app.get("/api/lab")
@@ -2165,11 +2165,11 @@ def lab_api():
 
 @app.get("/os", response_class=HTMLResponse)
 def hazway_os():
-    return HTMLResponse((HERE / "os.html").read_text(), headers={"Cache-Control": "no-store"})
+    return HTMLResponse(hazway_brand.page((HERE / "os.html").read_text(),"strategy"), headers={"Cache-Control": "no-store"})
 
 @app.get("/classic", response_class=HTMLResponse)
 def classic():
-    return HTMLResponse((HERE / "dashboard.html").read_text(), headers={"Cache-Control": "no-store"})
+    return HTMLResponse(hazway_brand.page((HERE / "dashboard.html").read_text(),"station"), headers={"Cache-Control": "no-store"})
 
 @app.get("/preview")
 def preview():
@@ -2291,7 +2291,7 @@ requestAnimationFrame(hzMeasure);
 @app.get("/city-v7/")
 def city_v7_preview():
     from fastapi.responses import FileResponse
-    return FileResponse(HERE / "city_v7.html", media_type="text/html",
+    return HTMLResponse(hazway_brand.page((HERE / "city_v7.html").read_text(),"city"),
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 # Isolated V8 preview; it consumes the existing read-only state endpoint.
@@ -2301,7 +2301,7 @@ def city_v7_preview():
 @app.get("/city-v8/")
 def city_v8_preview():
     from fastapi.responses import FileResponse
-    return FileResponse(HERE / "city_v8.html", media_type="text/html",
+    return HTMLResponse(hazway_brand.page((HERE / "city_v8.html").read_text(),"city"),
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 @app.get("/city-v8/command.js")
@@ -2457,3 +2457,8 @@ async def desk_verification():
 
 import hazway_notifications
 hazway_notifications.install(sys.modules[__name__])
+
+
+import hazway_brand, city_scanner_chart
+hazway_brand.install(sys.modules[__name__])
+city_scanner_chart.install(sys.modules[__name__])
