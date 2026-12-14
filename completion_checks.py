@@ -30,4 +30,6 @@ def run():
     assert con.execute("SELECT attempts FROM training_attempts").fetchone()[0]==1
     con.close()
     counts["migration"]=1
+    from chronological_training import self_test as chronological_test
+    counts["chronological"]=chronological_test()
     return counts
