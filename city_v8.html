@@ -900,12 +900,12 @@ function showCityEventWorld(e){
  c.fillStyle=color;c.fillRect(13,13,998,5);c.fillRect(13,431,998,5);
  const text=(v,x,y,size,col='#f2f5fa',weight=600,max=950)=>{c.font=weight+' '+size+'px system-ui';c.fillStyle=col;c.fillText(String(v??'—'),x,y,max)};
  text('H A Z W A Y     /     C I T Y   E V E N T',40,62,22,'#d5c4a2',700);
- text(isCall?(e.mode==='paper'?'APPROVED PAPER CALL':'APPROVED SIGNAL'):e.kind==='council_started'?'COUNCIL REVIEW STARTED':e.kind==='council_error'?'REVIEW INTERRUPTED':approved?'COUNCIL APPROVED · FINAL GATE PENDING':'COUNCIL REVIEW · '+(e.verdict||'HELD'),40,112,30,color,800);
+ text(e.preview?'VISUAL TEST · '+(isCall?'TRADE ANNOUNCEMENT':e.kind==='council_started'?'COUNCIL REVIEW':'COUNCIL DECISION'):isCall?(e.mode==='paper'?'APPROVED PAPER CALL':'APPROVED SIGNAL'):e.kind==='council_started'?'COUNCIL REVIEW STARTED':e.kind==='council_error'?'REVIEW INTERRUPTED':approved?'COUNCIL APPROVED · FINAL GATE PENDING':'COUNCIL REVIEW · '+(e.verdict||'HELD'),40,112,30,color,800);
  text((e.side||'')+'  '+(e.symbol||'XAUUSD'),40,190,68,color,800);
  text((e.strategy||'Unknown setup')+'  ·  '+(e.tf||'—')+'m',42,231,25,'#c1ccdb',500);
  if(isCall){for(const [i,k] of ['entry','sl','tp1','tp2'].entries()){const x=40+i*240;c.fillStyle='#203045';c.fillRect(x,254,224,96);text(['ENTRY','STOP LOSS','TP1','TP2'][i],x+12,282,19,'#adbcd0',700);text(Number.isFinite(e[k])?e[k].toFixed(2):'—',x+12,327,35,'#ffffff',700,200)}}
  else{text(e.kind==='council_started'?'Awaiting actual recorded verdict':'Quant '+(e.score??'—')+'/10  ·  Council '+(e.support??'—')+'%',42,306,32,'#e3eaf4',600);text(e.kind==='council_started'?'Candidate only · no trade called':(e.votes?.length||0)+' recorded votes · '+(e.votes||[]).filter(v=>v.veto).length+' vetoes',42,350,24,'#9fb1c8',500)}
- text(isCall?'SIGNAL LEDGER #'+(e.signal_id??'—')+'  ·  '+(e.mode==='paper'?'PAPER SIMULATION':'EXECUTION NOT CONFIRMED'):'RECORDED COUNCIL EVIDENCE · NOT A TRADE CALL',42,405,21,'#d5c4a2',600);
+ text(e.preview?'DEMO ONLY · NO MARKET SIGNAL OR LEDGER ENTRY':isCall?'SIGNAL LEDGER #'+(e.signal_id??'—')+'  ·  '+(e.mode==='paper'?'PAPER SIMULATION':'EXECUTION NOT CONFIRMED'):'RECORDED COUNCIL EVIDENCE · NOT A TRADE CALL',42,405,21,'#d5c4a2',600);
  w.texture.needsUpdate=true;w.ringMat.color.set(color);w.root.visible=true;cityEventWorldKind=e.kind;cityEventWorldUntil=performance.now()+(isCall?22000:14000);dirty=true
 }
 function animateCityEventWorld(t){
@@ -922,29 +922,42 @@ function showCouncilNotice(e){
  const started=e.kind==='council_started',error=e.kind==='council_error',take=e.verdict==='TAKE';
  const label=started?'SETUP SUBMITTED TO COUNCIL':error?'COUNCIL REVIEW INTERRUPTED':take?'COUNCIL APPROVED · FINAL GATE PENDING':'COUNCIL REVIEW COMPLETED · HELD';
  cityReviewNotice.style.setProperty('--event-accent',started?'#c1b4ff':take?'#73e9b7':error?'#ffaaa4':'#e8c484');
- cityEventHeader(cityReviewNotice,label);cityEventText(cityReviewNotice,'div',(e.side||'')+' '+(e.symbol||'XAUUSD'),'hz-event-title');
+ cityEventHeader(cityReviewNotice,e.preview?'VISUAL TEST · '+label:label);cityEventText(cityReviewNotice,'div',(e.side||'')+' '+(e.symbol||'XAUUSD'),'hz-event-title');
  cityEventText(cityReviewNotice,'div',(e.strategy||'Unknown setup')+' · '+(e.tf||'—')+'m · '+cityEventTime(e.at)+' UK','hz-event-sub');
  if(started)cityEventText(cityReviewNotice,'div','Review started · awaiting a recorded decision. No signal approved.','hz-event-sub');
  else if(error)cityEventText(cityReviewNotice,'div','Review did not finish: '+(e.reason||'unavailable'),'hz-event-sub');
  else{cityEventText(cityReviewNotice,'div','Score '+(e.score??'—')+'/10 · support '+(e.support??'—')+'% · '+(e.verdict||'unknown'),'hz-event-sub');if(e.reasons?.length)cityEventText(cityReviewNotice,'div',e.reasons.join(' · '),'hz-event-sub');if(e.votes?.length)cityEventText(cityReviewNotice,'div',e.votes.length+' recorded votes · '+e.votes.filter(v=>v.veto).length+' vetoes','hz-event-sub')}
- const actions=cityEventText(cityReviewNotice,'div','','hz-event-actions');const b=cityEventText(actions,'button','Inspect council');b.onclick=()=>{cityReviewNotice.hidden=true;const c=(live?.councils||[]).find(x=>x.side===e.side&&x.entry===e.entry&&x.strat===(e.strategy||'').replace(/^SNIPER · /,''));if(c)visitCouncil(c);else opsOpen('Live activity')};
+ const actions=cityEventText(cityReviewNotice,'div','','hz-event-actions');const b=cityEventText(actions,'button','Inspect council');b.onclick=()=>{cityReviewNotice.hidden=true;const c=e.preview?null:(live?.councils||[]).find(x=>x.side===e.side&&x.entry===e.entry&&x.strat===(e.strategy||'').replace(/^SNIPER · /,''));if(c)visitCouncil(c);else opsOpen('Live activity')};
  cityReviewNotice.hidden=false;noticeMotion(cityReviewNotice);showCityEventWorld(e);clearTimeout(cityReviewTimer);cityReviewTimer=setTimeout(()=>{cityReviewNotice.hidden=true},14000);
  const t=performance.now();buildingPulse[0]=Math.max(buildingPulse[0],t+6000);buildingReceive[0]=t+6000;dirty=true
 }
 function showTradeNotice(e){
  if(document.hidden||replayMode||live?.replay)return;
- const mode=e.mode==='paper'?'PAPER CALL':e.mode==='live'?'LIVE SIGNAL':'RECORDED CALL';
+ const mode=e.preview?'VISUAL TEST':e.mode==='paper'?'PAPER CALL':e.mode==='live'?'LIVE SIGNAL':'RECORDED CALL';
  cityTradeNotice.style.setProperty('--event-accent',e.side==='BUY'?'#69e5b3':'#ff8c9e');
  cityEventHeader(cityTradeNotice,'HAZWAY  /  '+mode+'  /  #'+(e.signal_id??'—'));
  cityEventText(cityTradeNotice,'div',(e.side||'')+' '+(e.symbol||'XAUUSD'),'hz-event-title');
  cityEventText(cityTradeNotice,'div',(e.strategy||'Unknown setup')+' · '+(e.tf||'—')+'m · '+cityEventTime(e.at)+' UK','hz-event-sub');
  eventLevels(cityTradeNotice,e);cityEventText(cityTradeNotice,'div','Quant '+(e.score??'—')+'/10 · council '+(e.support??'—')+'% · final gate passed','hz-event-sub');
- cityEventText(cityTradeNotice,'div','Recorded in signal ledger · '+(e.mode==='paper'?'paper simulation; no real-money fill':'signal only; broker execution not established')+' · notification delivery tracked separately.','hz-event-sub');
+ cityEventText(cityTradeNotice,'div',e.preview?'Demo only · no trade, ledger entry or Telegram message.':'Recorded in signal ledger · '+(e.mode==='paper'?'paper simulation; no real-money fill':'signal only; broker execution not established')+' · notification delivery tracked separately.','hz-event-sub');
  const actions=cityEventText(cityTradeNotice,'div','','hz-event-actions'),b=cityEventText(actions,'button','Open trade desk');b.onclick=()=>{cityTradeNotice.hidden=true;opsOpen('Trades')};
  const c=cityEventText(actions,'button','View live gold chart');c.onclick=()=>{cityTradeNotice.hidden=true;bigButton.click()};
  cityTradeNotice.hidden=false;noticeMotion(cityTradeNotice);showCityEventWorld(e);clearTimeout(cityTradeTimer);cityTradeTimer=setTimeout(()=>{cityTradeNotice.hidden=true},22000);
  const t=performance.now();for(const i of [0,1,4,6]){buildingPulse[i]=Math.max(buildingPulse[i],t+9000);buildingReceive[i]=t+9000}dirty=true;
  if(voiceEnabled)speakCity(mode+'. '+e.side+' gold. Entry '+e.entry+'. Stop '+e.sl+'. Targets '+e.tp1+' and '+e.tp2+'.')
+}
+// Explicit browser-only visual test. No HTTP write, no backend event, no trade.
+let cityPreviewTimers=[];
+function cancelCityPreview(){for(const id of cityPreviewTimers)clearTimeout(id);cityPreviewTimers=[]}
+function runCityPreview(){
+ if(replayMode||live?.replay||document.hidden)return;
+ cancelCityPreview();
+ const demo={preview:true,mode:'preview',symbol:'XAUUSD',strategy:'Visual demo — example levels',tf:15,signal_id:'DEMO',side:'BUY',entry:2500,sl:2495,tp1:2510,tp2:2515,score:9,support:90};
+ const show=(kind,other={})=>{const e={...demo,...other,kind,at:Date.now()/1000};if(kind==='trade_called')showTradeNotice(e);else showCouncilNotice(e)};
+ show('council_started');
+ cityPreviewTimers.push(setTimeout(()=>show('council_finished',{verdict:'TAKE',votes:[]}),4000));
+ cityPreviewTimers.push(setTimeout(()=>show('trade_called'),8500));
+ cityPreviewTimers.push(setTimeout(()=>show('trade_called',{side:'SELL',sl:2505,tp1:2490,tp2:2485}),22000));
 }
 function selectCityEvents(rows,seen,now,initial){
  const novel=[];for(const e of (Array.isArray(rows)?rows:[]).slice().reverse()){
@@ -957,12 +970,12 @@ function collectCityEvents(rows){
  if(replayMode||live?.replay)return;
  const novel=selectCityEvents(rows,cityEventSeen,Date.now()/1000,!cityEventSeeded);cityEventSeeded=true;
  if(cityEventSeen.size>1000)cityEventSeen=new Set([...cityEventSeen].slice(-500));
- if(!novel.length)return;cityEventHistory=[...novel.reverse(),...cityEventHistory].slice(0,30);
+ if(!novel.length)return;cancelCityPreview();cityEventHistory=[...novel.reverse(),...cityEventHistory].slice(0,30);
  // If a review completed between polls, show the true completed state, never invent a pending review.
  const latestReview=novel.find(e=>e.kind!=='trade_called'),latestCall=novel.find(e=>e.kind==='trade_called');
  if(latestReview)showCouncilNotice(latestReview);if(latestCall)showTradeNotice(latestCall);
 }
-function clearCityNotices(){if(cityEventWorld)cityEventWorld.root.visible=false;cityEventWorldUntil=0;cityTradeNotice.hidden=cityReviewNotice.hidden=true;clearTimeout(cityTradeTimer);clearTimeout(cityReviewTimer);cityEventSeeded=false;cityEventSeen.clear();cityEventHistory=[]}
+function clearCityNotices(){cancelCityPreview();if(cityEventWorld)cityEventWorld.root.visible=false;cityEventWorldUntil=0;cityTradeNotice.hidden=cityReviewNotice.hidden=true;clearTimeout(cityTradeTimer);clearTimeout(cityReviewTimer);cityEventSeeded=false;cityEventSeen.clear();cityEventHistory=[]}
 function flowLabel(event,idx){showPaperEvent(event);const row=document.createElement('div');row.style.cssText='padding:8px 10px;background:#081727ed;border-left:3px solid #'+palette[idx].toString(16).padStart(6,'0')+';border-radius:5px;font-size:11px;color:#d9e9f8;box-shadow:0 3px 12px #0006';const h=document.createElement('strong');h.textContent=names[idx]+' · '+String(event.agent).toUpperCase()+(event.recipient?' → '+String(event.recipient).toUpperCase():' · activity')+' · '+(live?.replay?'REPLAY':'LIVE');h.style.cssText='display:block;color:#'+palette[idx].toString(16).padStart(6,'0')+';margin-bottom:3px';row.append(h);const note=document.createElement('span');note.textContent=event.note;row.append(note);signalFeed.prepend(row);signalRows.unshift({row,until:performance.now()+6500});while(signalRows.length>5)signalRows.pop().row.remove()}
 function collectFlow(snapshot){if(!snapshot)return;if(!snapshot.replay&&flowReplay===false&&Number.isFinite(flowClock)&&Date.parse(snapshot.server_time)<flowClock)return;const clock=Date.parse(snapshot.server_time),replay=!!snapshot.replay,rewound=replay&&flowClock!==null&&clock<flowClock;if(flowReplay!==null&&flowReplay!==replay||rewound)clearFlow();
  const verified=(Array.isArray(snapshot.transfers)?snapshot.transfers:[]).filter(e=>e&&e.agent&&e.recipient&&e.note&&Number.isFinite(Date.parse(e.t)));
@@ -1371,6 +1384,7 @@ function renderOperations(){if(!operations.open)return;for(const [k,b] of Object
  if(replayMode&&opsPage!=='Trades'&&opsPage!=='Audio'){opsNode(opsBody,'p','Live operations are unavailable during historical replay. Return to the live city to inspect current workers.');return}
  if(opsPage==='Live activity'){
  const cityLifecycle=opsSection('Recent council and trade lifecycle events');if(!cityEventHistory.length)opsNode(cityLifecycle,'p','No newly observed lifecycle events in this City session.');for(const e of cityEventHistory.slice(0,12))opsLine(cityLifecycle,cityEventTime(e.at)+' · '+e.kind.replace(/_/g,' '),(e.side||'')+' · '+(e.strategy||'')+' · '+(e.verdict||e.state||e.mode||''));
+ const previewSection=opsSection('Visual test · local demo only');const previewButton=opsNode(previewSection,'button','Test council → BUY → SELL animations');previewButton.onclick=()=>{operations.close();runCityPreview()};opsNode(previewSection,'p','Runs in this browser only. No ledger, scanner, orders or Telegram changes.');
  const d=paperResearch(),stamp=t=>Number.isFinite(t)?new Date(t*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'}):'Unavailable';
  const desk=opsSection('LIVE DESK · actual recorded evidence');
  opsLine(desk,'Market',d?d.current_session+' · '+(d.market_open?'open':'closed'):'Research feed unavailable');opsLine(desk,'Price feed',live?.quote?.status);opsLine(desk,'Quote age',opsAge(live?.quote?.age_s));opsLine(desk,'Official scanner',live?.agents?.listener?.note);opsLine(desk,'Risk assessment',live?.agents?.risk?.note);opsLine(desk,'Head decision',live?.agents?.head?.note);opsLine(desk,'Research snapshot',d?ukTime(trainingData.server_time)+' UK':'Unavailable');opsNode(desk,'p','Research candidates are not official signals; pending means no terminal result has been recorded.');
