@@ -884,7 +884,7 @@ async def _start():
     asyncio.create_task(clear_retired_telegram_calls())
     asyncio.create_task(clear_hazway_group_history_once())
     if TD_KEY:
-        asyncio.create_task(STREAM.run(TD_KEY, CHART_SYMBOL))
+        app.state.spot_stream_task=asyncio.create_task(STREAM.run(TD_KEY, CHART_SYMBOL, lambda: agents.market_status()[0]))
     for name in ("run", "stream_scan_loop", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
     TASKS["doctor_loop"] = asyncio.create_task(doctor_loop())
