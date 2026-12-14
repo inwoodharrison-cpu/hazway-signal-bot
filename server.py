@@ -26,6 +26,52 @@ CHART_SYMBOL    = os.getenv("CHART_SYMBOL", "XAU/USD")
 CHART_REFRESH   = int(os.getenv("CHART_REFRESH", "300"))   # seconds; 120 keeps the free plan under its daily limit
 
 app = FastAPI(title="Hazway SDP Bot")
+TICK_PROBE = {"status":"not started","ticks":0,"distinct_prices":0,"max_delay_ms":None}
+async def tick_probe():
+    """One short, read-only provider entitlement test. No trade decisions or raw quote redistribution."""
+    if not TD_KEY:
+        TICK_PROBE["status"]="no API key"; return
+    import logging
+    log=logging.getLogger("uvicorn.error")
+    try:
+        import websockets
+        from urllib.parse import urlencode
+        TICK_PROBE.update(status="connecting",ticks=0,distinct_prices=0)
+        url="wss://ws.twelvedata.com/v1/quotes/price?"+urlencode({"apikey":TD_KEY})
+        distinct=set()
+        async with websockets.connect(url,open_timeout=10,close_timeout=3,ping_interval=15) as ws:
+            await ws.send(json.dumps({"action":"subscribe","params":{"symbols":CHART_SYMBOL}}))
+            deadline=_time.monotonic()+40
+            TICK_PROBE["status"]="awaiting ticks"
+            while _time.monotonic()<deadline:
+                try: raw=await asyncio.wait_for(ws.recv(),timeout=min(10,max(.1,deadline-_time.monotonic())))
+                except asyncio.TimeoutError:
+                    if _time.monotonic()<deadline: await ws.send(json.dumps({"action":"heartbeat"}))
+                    continue
+                e=json.loads(raw)
+                if e.get("event")=="subscribe-status":
+                    TICK_PROBE["subscription_status"]=str(e.get("status","unknown"))[:30]
+                    if e.get("status") in ("error","failed"):
+                        TICK_PROBE["status"]="subscription rejected"; break
+                if e.get("event")!="price" or e.get("symbol")!=CHART_SYMBOL: continue
+                try: px,ts=float(e["price"]),float(e["timestamp"])
+                except (KeyError,ValueError,TypeError): continue
+                lag=_time.time()-ts
+                if not (math.isfinite(px) and px>0 and math.isfinite(ts) and -3<=lag<=15): continue
+                distinct.add(px)
+                TICK_PROBE["ticks"]+=1
+                TICK_PROBE["distinct_prices"]=len(distinct)
+                TICK_PROBE["max_delay_ms"]=max(TICK_PROBE["max_delay_ms"] or 0,round(max(0,lag)*1000))
+            if TICK_PROBE["ticks"]:
+                TICK_PROBE["status"]="tick stream verified"
+            elif TICK_PROBE["status"]!="subscription rejected":
+                TICK_PROBE["status"]="no fresh ticks in test"
+    except Exception as exc:
+        TICK_PROBE["status"]="connection failed: "+type(exc).__name__
+    finally:
+        TICK_PROBE["tested_at"]=now()
+        log.info("HAZWAY TICK PROBE %s",json.dumps(TICK_PROBE))
+
 
 # ── agent status board (what the dashboard shows) ─────────────
 AGENTS = {
@@ -521,6 +567,7 @@ async def doctor_loop():
 
 @app.on_event("startup")
 async def _start():
+    asyncio.create_task(tick_probe())
     for name in ("run", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
     asyncio.create_task(doctor_loop())
@@ -632,7 +679,7 @@ def state():
         try: x["raw_council"] = {k: v for k, v in (json.loads(x.get("raw") or "{}").get("council") or {}).items() if k != "votes"} or None
         except Exception: x["raw_council"] = None
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "quote": shared_quote(), "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "telegram": {**TG_HEALTH, "queued": len(OUTBOX)}, "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
+    return {"agents": AGENTS, "quote": shared_quote(), "tick_probe":dict(TICK_PROBE), "signals": sigs, "events": list(EVENTS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "telegram": {**TG_HEALTH, "queued": len(OUTBOX)}, "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
         "waiting": [{"side": w["sig"]["side"], "entry": w["sig"]["entry"], "strat": w["strat"], "until": w["until"]} for w in agents.WAITING.values()], "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()}, "market": dict(zip(("open", "note"), agents.market_status())), "server_time": now(), "copy_board": _settings_get("copy_board"),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
