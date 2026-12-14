@@ -130,6 +130,18 @@ def record_transfer(sender, recipient, note, kind="analysis_input"):
     print(f"DESK_TRANSFER {sender} -> {recipient} [{kind}] {row['note']}", flush=True)
     return row
 
+@app.get("/training",response_class=HTMLResponse)
+def training_page():
+    return FileResponse(HERE / "training_center.html",media_type="text/html",headers={"Cache-Control":"no-store"})
+
+@app.get("/api/training/status")
+def training_status():
+    import training_center as TC
+    with db() as con:
+        TC.schema(con)
+        row=con.execute("SELECT day,state FROM training_attempts ORDER BY day DESC LIMIT 1").fetchone()
+    return {"latest":dict(row) if row else None,"schedule":"23:30 UK","mode":"paper research only"}
+
 @app.get("/api/training/centre")
 def training_centre_api():
     import training_center as TC
