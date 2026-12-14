@@ -134,7 +134,8 @@ def report(con):
         FROM desk_delivery ORDER BY recorded_at DESC LIMIT 200""")]
     for threshold in (6,7,8,9,10): groups.setdefault("approved_score_ge_"+str(threshold),[])
     for key in ("baseline_approved","challenger_would_hold","challenger_retained","baseline_rejected"): challenged.setdefault(key,[])
-    return {"version":VERSION,"head_challenge":{"version":"head-challenge-v1","groups":{k:metrics(v) for k,v in challenged.items()},
+    from decision_audit import report as decision_report
+    return {"version":VERSION,"decision_audit":decision_report(con,VERSION),"head_challenge":{"version":"head-challenge-v1","groups":{k:metrics(v) for k,v in challenged.items()},
             "failed_checks":{k:metrics(v) for k,v in misses.items()},
             "scope":"Prospective candidate outcomes. Held profitable candidates are potential missed opportunities; held losing candidates are potential avoided losses. Overlapping check cohorts, not portfolio returns. No production veto added."},"scope":"Forward paper candidates only; no broker fills. Overlapping thresholds and correlated setups, not independent samples.",
             "assumptions":{"entry_window_s":ENTRY_WINDOW,"horizon_s":HORIZON,"fixed_cost_price":COST_PRICE,"same_bar":"stop first; no target credit on entry bar"},
