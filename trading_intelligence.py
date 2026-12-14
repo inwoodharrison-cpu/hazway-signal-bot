@@ -119,6 +119,9 @@ def schema(con):
 def persist(S,view,rows,now):
     with S.db() as con:
         schema(con)
+        from opportunity_review import lifecycle, advance
+        lifecycle(con,view,now)
+        advance(con,rows,now)
         for x in view["opportunities"]:
             if x["stage"]!="research confirmed" or not 0<=now-x["confirmed_at"]<=150: continue
             key=json.dumps([VERSION,x["family"],x["tf"],x["side"],x["confirmed_at"]],separators=(",",":"))
@@ -169,10 +172,12 @@ def status(S):
     gate=calendar_block(S.agents.NEWS,at)
     with S.db() as con:
         open_rows=con.execute("SELECT side,status,entry,sl FROM signals WHERE status IN ('OPEN','TP1')").fetchall()
+        from opportunity_review import report as opportunity_report
+        tracks=opportunity_report(con,at)["tracks"]
     view=dict(LATEST)
     if view.get("at") is not None and at-view["at"]>180:
         view={**view,"state":"stale","opportunities":[]}
-    return {"version":VERSION,"radar":view,"quote":q,"calendar":gate or "clear",
+    return {"version":VERSION,"radar":view,"tracks":tracks,"quote":q,"calendar":gate or "clear",
             "telegram":(roster["roles"]["notifier"].get("evidence") or {}).get("state"),
             "stream_validation":S.STREAM.shadow_report(),"scanner":dict(S.agents.SCAN_TIMING),
             "regime":S.agents.INTEL.get("regime"),"risk":{"open_buy":sum(x[0]=="BUY" for x in open_rows),"open_sell":sum(x[0]=="SELL" for x in open_rows),
