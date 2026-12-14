@@ -17,7 +17,7 @@ body.mobile-ui #city-tools,body.mobile-ui #city-diagnostics,body.mobile-ui #pane
 body.mobile-ui #city-tools canvas{width:145px;height:145px}body.mobile-ui #city-tools button{min-height:38px;font-size:12px}
 body.mobile-ui .mobile-walkpad{left:10px!important;bottom:max(12px,env(safe-area-inset-bottom))!important}
 body.mobile-ui .mobile-vehiclehud{bottom:65px!important;left:auto!important;right:12px!important;transform:none!important;max-width:45vw;padding:6px!important;font-size:11px!important}
-</style></head><body><header><h1>HAZWAY CITY / V14.1</h1><small>THE LIVING CITY · 24 AGENT MODELS</small></header><div id="status">Starting 3D viewer…</div><div id="help">Scroll or swipe to orbit · Select a bottom button to enter</div><button id="enter">Enter building</button><aside id="panel" hidden></aside><button id="strategyOpen" type="button" aria-haspopup="dialog">Strategy board</button>
+</style></head><body><header><h1>HAZWAY CITY / V14.2</h1><small>THE LIVING CITY · 24 AGENT MODELS</small></header><div id="status">Starting 3D viewer…</div><div id="help">Scroll or swipe to orbit · Select a bottom button to enter</div><button id="enter">Enter building</button><aside id="panel" hidden></aside><button id="strategyOpen" type="button" aria-haspopup="dialog">Strategy board</button>
 <dialog id="strategyBoard" aria-labelledby="strategyTitle"><div class="sbhead"><h2 id="strategyTitle">Hazway strategy control</h2><button id="strategyClose" type="button">Close</button></div><div class="sbbody">
 <div class="sbnotice" id="sbMode">Proposed stricter rules · not yet active in live trading</div>
 <h3>Latest recorded council decision</h3><p id="sbConnection" role="status">Waiting for backend data…</p><div id="sbDecision" class="sbitem">No recorded decision available.</div><div id="sbVotes"></div>
@@ -337,7 +337,14 @@ function val(v){return v==null||v===''?'Unavailable':String(v)}
 function deptLines(i){if(!live)return ['LIVE FEED UNAVAILABLE'];const l=live,n=l.news||{},ag=l.agents||{},rec=l.record||{},p=l.paper||{},sig=l.signals||[],b=l.bias||{};let rows=[];
 if(i===0)rows=['Market: '+(l.replay?'HISTORICAL REPLAY':l.market?.open?'OPEN':'CLOSED'),'Bias: '+val(b.bias),'Paper P&L: '+money(p.pnl),...(l.councils||[]).slice(0,3).map(c=>'Council: '+val(c.verdict||c.decision||c.side))];
 if(i===1)rows=[...(l.replay?['Replay gold: '+val(l.replayPrice),'Closed candles shown: '+val(l.replayBarCount)]:[]),'Recent calls: '+sig.length,...sig.slice(0,5).map(t=>[t.side,t.symbol,t.status,t.entry].join(' / '))];
-if(i===2)rows=['Waiting setups: '+(l.waiting||[]).length,'Bias: '+val(b.bias),...(l.waiting||[]).slice(0,4).map(t=>[t.side,t.strat,t.entry].join(' / '))];
+if(i===2){const q=l.councils?.[0],sr=q?.strong_review,sd=q?.sdp_v4_review;rows=[
+ 'STRONG ONLY · NO TRADE IS VALID',
+ q?'Last assessed: '+val(q.side)+' · '+val(q.verdict):'Awaiting confirmed setup',
+ sr?'Quant '+val(sr.score)+'/10 · support '+val(sr.support)+'%':'No score available',
+ sr?.technical?.length?'Technical: '+sr.technical.join(', '):'Technical evidence not yet confirmed',
+ sd?'SDP V4: '+val(sd.state)+' · '+val(sd.direction):'SDP V4: awaiting connection',
+ sr?.reasons?.length?sr.reasons.join(' · '):q?'See execution evidence and final risk check':'No trade manufactured'
+ ];}
 if(i===3)rows=['Research records: '+(Array.isArray(l.research)?l.research.length:'Unavailable'),...(Array.isArray(l.research)?l.research:[]).slice(0,4).map(t=>val(t.strategy||t.name))];
 if(i===4)rows=['News blackout: '+(n.at?(n.blackout?'ACTIVE':'Inactive'):'Unknown'),'Paper max drawdown: '+val(p.max_dd_pct)+'%','Recent open calls: '+sig.filter(t=>['OPEN','TP1'].includes(t.status)).length,val(ag.risk?.note)];
 if(i===5)rows=['Recent events: '+(l.events||[]).length,...(l.events||[]).slice(0,5).map(e=>e.agent+' / '+e.note)];
@@ -421,7 +428,19 @@ function drawAgentMonitor(c,key,snapshot){
 }
 
 function drawRows(c,title,rows,color='#5ce8ff'){const x=c.getContext('2d'),q=c.width/512,h=c.height/q;x.setTransform(q,0,0,q,0,0);x.fillStyle='#071423';x.fillRect(0,0,512,h);x.fillStyle=color;x.fillRect(0,0,512,4);x.fillStyle='#132b40';x.fillRect(0,5,512,43);x.fillStyle=color;x.font='bold 25px system-ui';x.fillText(title,16,34,480);let y=66;for(const [i,v] of rows.slice(0,6).entries()){x.font='600 19px system-ui';const words=String(v).split(/\s+/),lines=[];let line='';for(const word of words){const test=(line?line+' ':'')+word;if(x.measureText(test).width>472&&line){lines.push(line);line=word}else line=test}if(line)lines.push(line);const count=Math.min(2,lines.length),rh=count*23+7;if(y+rh>h-4)break;x.fillStyle=i%2?'#0c2032':'#10283b';x.fillRect(8,y-17,496,rh);x.fillStyle='#f0f7ff';for(let k=0;k<count;k++)x.fillText(lines[k]+(k===1&&lines.length>2?'…':''),16,y+k*23,480);y+=rh} }
-function detailData(i,side){if(!live)return {title:'LIVE FEED',rows:['FEED UNAVAILABLE']};const l=live,rec=l.record||{},p=l.paper||{},n=l.news||{},ag=l.agents||{},t=l.signals||[];let title='',rows=[];const mapped=(xs,fn)=>Array.isArray(xs)?xs.slice(0,6).map(fn):[];if(i===1){title=side<0?'OPEN CALLS':'RECENT EXECUTION';rows=mapped(side<0?t.filter(x=>['OPEN','TP1'].includes(x.status)):t,x=>[val(x.side),val(x.entry),val(x.status),'SL '+val(x.sl),'TP '+val(x.tp2)].join(' · '))}if(i===2){title=side<0?'WAITING SETUPS':'COUNCIL DECISIONS';rows=side<0?mapped(l.waiting,x=>[x.side,x.strat,x.entry].join(' · ')):mapped(l.councils,x=>[x.verdict,x.side,x.strat].join(' · '))}if(i===3){title=side<0?'STRATEGY RECORD':'RESEARCH VALIDATION';rows=side<0?mapped(rec.by_strategy,x=>x.strategy+' · R '+val(x.R)+' · '+val(x.calls)+' calls'):mapped(l.research,x=>x.strategy+' · '+val(x.verdict)+' · OOS '+val(x.return_oos))}if(i===4){title=side<0?'RISK STATUS':'NEWS RISK';rows=side<0?['Max paper DD '+val(p.max_dd_pct)+'%','Open calls '+val(rec.open),val(ag.risk?.note)]:[!n.at?'News status unavailable':n.blackout?'BLACKOUT ACTIVE':'No active blackout in feed',val(n.blackout_why),val(n.bias)]}if(i===5){title=side<0?'SYSTEM EVENTS':'SERVICE STATUS';rows=side<0?mapped(l.events,x=>x.agent+' · '+x.note):roles[i].map(k=>(ag[k]?.name||k)+' · '+val(ag[k]?.status))}if(i===6){title=side<0?'PAPER EQUITY':'RECENT CLOSED RESULTS';rows=side<0?['Balance '+money(p.balance),'P&L '+money(p.pnl),'Drawdown '+val(p.max_dd_pct)+'%']:mapped((p.trades||[]).slice().reverse(),x=>'#'+x.id+' · '+money(x.gbp)+' · '+money(x.balance))}return {title,rows:rows.length?rows:['No recorded data']}}
+function detailData(i,side){if(!live)return {title:'LIVE FEED',rows:['FEED UNAVAILABLE']};const l=live,rec=l.record||{},p=l.paper||{},n=l.news||{},ag=l.agents||{},t=l.signals||[];let title='',rows=[];const mapped=(xs,fn)=>Array.isArray(xs)?xs.slice(0,6).map(fn):[];if(i===1){title=side<0?'OPEN CALLS':'RECENT EXECUTION';rows=mapped(side<0?t.filter(x=>['OPEN','TP1'].includes(x.status)):t,x=>[val(x.side),val(x.entry),val(x.status),'SL '+val(x.sl),'TP '+val(x.tp2)].join(' · '))}if(i===2){
+ const c=l.councils?.[0],e=c?.execution_review,sr=c?.strong_review;
+ title=side<0?'EXECUTION EVIDENCE':'COUNCIL DECISIONS';
+ rows=side<0?(e?.state==='reviewed'?[
+ 'Original entry '+val(e.original?.entry)+' · SL '+val(e.original?.sl),
+ 'TP1 '+val(e.original?.tp1)+' · TP2 '+val(e.original?.tp2),
+ 'R:R '+val(e.original?.rr1)+' / '+val(e.original?.rr2),
+ 'Reaction extreme '+val(e.reaction_extreme),
+ e.nearest_opposition?'Opposing level '+val(e.nearest_opposition.price)+' · '+val(e.nearest_opposition.tf)+'m':'No nearby opposing level identified',
+ e.flags?.length?e.flags.join(' · '):'No immediate structural concern'
+ ]: [e?.reason||'Awaiting a real assessed setup','No simulated trade evidence']):
+ mapped(l.councils,x=>[x.verdict,x.side,x.strong_review?.score==null?'':x.strong_review.score+'/10',val(x.strat)].filter(Boolean).join(' · '));
+ }if(i===3){title=side<0?'STRATEGY RECORD':'RESEARCH VALIDATION';rows=side<0?mapped(rec.by_strategy,x=>x.strategy+' · R '+val(x.R)+' · '+val(x.calls)+' calls'):mapped(l.research,x=>x.strategy+' · '+val(x.verdict)+' · OOS '+val(x.return_oos))}if(i===4){title=side<0?'RISK STATUS':'NEWS RISK';rows=side<0?['Max paper DD '+val(p.max_dd_pct)+'%','Open calls '+val(rec.open),val(ag.risk?.note)]:[!n.at?'News status unavailable':n.blackout?'BLACKOUT ACTIVE':'No active blackout in feed',val(n.blackout_why),val(n.bias)]}if(i===5){title=side<0?'SYSTEM EVENTS':'SERVICE STATUS';rows=side<0?mapped(l.events,x=>x.agent+' · '+x.note):roles[i].map(k=>(ag[k]?.name||k)+' · '+val(ag[k]?.status))}if(i===6){title=side<0?'PAPER EQUITY':'RECENT CLOSED RESULTS';rows=side<0?['Balance '+money(p.balance),'P&L '+money(p.pnl),'Drawdown '+val(p.max_dd_pct)+'%']:mapped((p.trades||[]).slice().reverse(),x=>'#'+x.id+' · '+money(x.gbp)+' · '+money(x.balance))}return {title,rows:rows.length?rows:['No recorded data']}}
 // Real feed chart shared between Executive and Trading main displays.
 let marketChart=null,chartFetchBusy=false,chartFetchedAt=0,chartEpoch=0;
 function drawMarketChart(c,data,signals,market,replay){
