@@ -34,7 +34,7 @@ def _with_trend(c, i, side):
     return True
 
 def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, daily_above=None, rows=None, vault=None, accuracy=None, zones=True,
-        tp=None, th=None, trend_lock=False):
+        tp=None, th=None, trend_lock=False, consolidation_filter=False):
     """tp=(1, 2): targets at 1R/2R instead of 2R/3R. th: Head Trader thresholds. trend_lock: only trade with the 1h and 4h trend."""
     R_OF = dict(globals()["R_OF"])
     if tp: R_OF = {"TP2": round(0.5 * tp[0] + 0.5 * tp[1], 2), "BE": round(0.5 * tp[0], 2), "SL": -1.0}
@@ -87,6 +87,13 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
         events.append({"t": t, "agent": "risk", "note": f"{s['side']} passed risk checks ({s['risk_pips']:.0f}p stop)"})
         # price-action agents on candles available NOW
         past = c[max(0, i - 3000):i + 1]
+        if consolidation_filter:
+            from consolidation_gate import evaluate
+            gate = evaluate(past, s["side"])
+            if not gate["allow"]:
+                rejected.append({"time":t,"side":s["side"],"entry":s["entry"],"reason":"Consolidation: "+gate["reason"],"strat":name})
+                events.append({"t":t,"agent":"risk","note":"Consolidation: "+gate["reason"],"status":"failed"})
+                continue
         intel = {}
         try:
             intel = {"structure": SM.structure(past), "liquidity": SM.liquidity(past), "smc": SM.smc(past)}
