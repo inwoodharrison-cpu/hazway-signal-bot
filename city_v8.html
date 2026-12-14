@@ -570,7 +570,7 @@ function drawAgentMonitor(c,key,snapshot){
  if(list.length>12)text('+'+(list.length-12)+' more · click monitor for full lineup',24,395,20,'#a5c5df');
  const bottom=Math.max(345,H-111);ctx.fillStyle='#10263a';ctx.fillRect(12,bottom-15,W-24,H-bottom+3);
  text('FEED '+(snapshot?.quote?.status||'UNKNOWN')+' · '+(snapshot?.quote?.age_s!=null?Number(snapshot.quote.age_s).toFixed(1)+'s old':'age unknown'),24,bottom+13,22,'#a5c5df',700);
- text('Latest scan: '+(liveScan?.at?ukTime(liveScan.at)+' UK · '+(liveScan.fresh_candidates??'—')+' candidates':'awaiting evidence'),24,bottom+43,22,'#e2effb');
+ text('Latest scan: '+(liveScan?.at?ukTime(new Date(liveScan.at*1000).toISOString())+' UK · '+(liveScan.fresh_candidates??'—')+' candidates':'awaiting evidence'),24,bottom+43,22,'#e2effb');
  text('Click monitor for full session lineup / live activity',24,H-18,20,'#a5c5df');return
  }
  text(a?.name?.split(' · ')[0]||key.toUpperCase(),24,44,36,color,800);
