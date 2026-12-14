@@ -1840,6 +1840,45 @@ async def publish_v9_agent_pack(request: Request):
     return {"ok": True, "already_hosted": False, "sha256": _V9_PACK_SHA}
 
 
+# One verified user-supplied BMW asset, shared across devices.
+_BMW_SIZE=19962404
+_BMW_SHA="582316b26fcc14bddebd4b23b278726b106546dd7401f40705fa45f7910dae17"
+_BMW_FILE=Path("/data/hazway_city_assets/bmw-m340i-582316b2.glb")
+
+@app.get("/city-v9/bmw.glb")
+def city_bmw():
+    if not _BMW_FILE.is_file() or _BMW_FILE.stat().st_size!=_BMW_SIZE:
+        raise HTTPException(404,"BMW not published yet")
+    return FileResponse(_BMW_FILE,media_type="model/gltf-binary",headers={"Cache-Control":"public, max-age=86400"})
+
+@app.post("/city-v9/bmw.glb")
+async def publish_city_bmw(request: Request):
+    import hashlib,tempfile
+    if _BMW_FILE.is_file() and _BMW_FILE.stat().st_size==_BMW_SIZE:
+        return {"ok":True,"already_hosted":True}
+    if not Path("/data").is_dir():
+        raise HTTPException(503,"Persistent storage unavailable")
+    length=request.headers.get("content-length")
+    if length is not None and length!=str(_BMW_SIZE):
+        raise HTTPException(400,"Expected exact verified BMW file")
+    _BMW_FILE.parent.mkdir(parents=True,exist_ok=True)
+    tmp=None
+    try:
+        digest=hashlib.sha256(); size=0
+        with tempfile.NamedTemporaryFile(dir=_BMW_FILE.parent,prefix=".bmw-",delete=False) as out:
+            tmp=Path(out.name)
+            async for chunk in request.stream():
+                size+=len(chunk)
+                if size>_BMW_SIZE: raise HTTPException(413,"BMW exceeds verified size")
+                digest.update(chunk);out.write(chunk)
+            if size!=_BMW_SIZE or digest.hexdigest()!=_BMW_SHA:
+                raise HTTPException(400,"BMW asset does not match verified model")
+            out.flush();os.fsync(out.fileno())
+        os.replace(tmp,_BMW_FILE)
+    finally:
+        if tmp is not None: tmp.unlink(missing_ok=True)
+    return {"ok":True,"sha256":_BMW_SHA}
+
 @app.get("/health")
 def health():
     return JSONResponse({"ok": True})
