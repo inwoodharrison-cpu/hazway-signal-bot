@@ -1030,6 +1030,8 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True):
         if announce or v["veto"]:
             S.mark(v["agent"], "failed" if v["veto"] else "ok", f"{sig['side']} @ {sig['entry']}: {'VETO · ' if v['veto'] else ''}{v['dir']} {v['conf']}% · {v['reason']}"[:160],feed=False, chat=True)
     d = CO.decide(sig, votes, reg, st.get("agent_accuracy") or {})
+    from desk_policy import review_decision
+    d = review_decision(sig, votes, d, sig.get("professional_review"))
     # A one-agent vote cannot authorise a trade, including half-size trades.
     supporting = {v["agent"] for v in votes if v["dir"] == sig["side"] and v["conf"] > 0 and not v["veto"]}
     if d["verdict"] == "TAKE" and len(supporting) < 2:
@@ -1037,7 +1039,7 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True):
     COUNCILS.appendleft({"t": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "side": sig["side"], "entry": sig["entry"],
                          "strat": strat, "tf": str(sig.get("tf") or ""), "regime": reg.get("regime"),
                          "votes": [{k: v.get(k) for k in ("agent", "dir", "conf", "reason", "veto")} for v in votes],
-                         "verdict": d["verdict"], "support": d["support"], "risk_pct": d["risk_pct"], "headline": d["headline"], "professional_review": sig.get("professional_review"), "strategy_review": evidence})
+                         "verdict": d["verdict"], "support": d["support"], "risk_pct": d["risk_pct"], "headline": d["headline"], "professional_review": sig.get("professional_review"), "strategy_review": evidence, "desk_review": d.get("desk_review")})
     S.mark("head", "ok" if d["verdict"] == "TAKE" else "running" if d["verdict"] == "WAIT" else "failed",
            f"{sig['side']} @ {sig['entry']} · {d['headline']}")
     if d["verdict"] != "TAKE": return d["verdict"]
