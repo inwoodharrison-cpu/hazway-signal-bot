@@ -1005,13 +1005,15 @@ async def health_loop(S):
                         sent["stream_stale_checks"] = 0
                     if sent["stream_stale_checks"] >= 2:
                         problems.append(("stream", f"Spot WebSocket stale across consecutive health checks; quote source {S.shared_quote().get('status', 'unknown')}; reconnects {stream.get('reconnects', 0)}"))
-                if a is not None and a > 10: problems.append(("scanner", f"the Scanner hasn't checked gold for {a:.0f} min"))
+                if a is None: problems.append(("scanner", "Scanner heartbeat missing"))
+                elif a > 10: problems.append(("scanner", f"the Scanner hasn't checked gold for {a:.0f} min"))
                 quote = S.shared_quote()
                 fresh = quote.get("status") in ("STREAMING", "POLLED SPOT") and quote.get("price") is not None and quote.get("age_s") is not None and quote["age_s"] <= 120
                 sent["quote_fault_checks"] = 0 if fresh else sent.get("quote_fault_checks", 0) + 1
                 if sent["quote_fault_checks"] >= 2:
                     problems.append(("prices", f"Active spot quote unavailable or stale: {quote.get('status', 'unknown')}"))
             for k, a in S.AGENTS.items():
+                if k == "health": continue  # do not recursively report our own previous fault
                 if a.get("status") == "failed" and "error" in (a.get("note") or ""): problems.append((k, f"{k}: {a['note'][:100]}"))
             if not S.TG_TOKEN: problems.append(("tg", "Telegram isn't connected, so calls can't be posted"))
             if not open_:
@@ -1019,7 +1021,7 @@ async def health_loop(S):
                 sent["quote_fault_checks"] = 0
             for k, txt in problems: await alert(k, txt)
             if problems: S.mark("health", "failed", f"{len(problems)} problem(s): " + problems[0][1][:110], feed=False)
-            if not problems: S.mark("health", "ok", "all systems normal" + ("" if S.TG_CHAT else " · add TELEGRAM_CHAT_ID to get alerts on your phone"), feed=False)
+            if not problems: S.mark("health", "ok", "health checks clear" + ("" if S.TG_CHAT else " · add TELEGRAM_CHAT_ID to get alerts on your phone"), feed=False)
             # nightly backup at 03:00 UK, keep the last 7
             uk = dt.datetime.now(ZoneInfo("Europe/London")); bdir = os.path.join(os.path.dirname(os.path.abspath(S.DB_PATH)), "backups")
             fn = os.path.join(bdir, f"hazway-{uk:%Y%m%d}.db")
