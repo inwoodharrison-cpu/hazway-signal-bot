@@ -1,5 +1,6 @@
 """Explicit paper-only lineup experiment. No persistent or live-mode promotion."""
-VERSION="paper-diversified-v1"
+VERSION="paper-diversified-v2-orb"
+LONDON_ORB=["London ORB 15m (close)","London ORB 15m (retest)","London ORB 1h range (15m close)","London ORB 1h range (15m retest)","London ORB 1h range (1h close)"]
 TARGET=8
 COMMON=[
     "Liquidity sweep 5m", "S/D zone rejection 5m (1h zones)",
@@ -35,6 +36,12 @@ def expand(settings, lineup, mode, vault_allowed=None):
             names.append(n)
             additions[session].append(n)
             count+=1
+        # Owner-requested additional London paper variants: extend, never replace the prior eight.
+        if session=="LONDON":
+            for n in LONDON_ORB:
+                if n in names or not eligible(n) or (vault_allowed is not None and not vault_allowed(n,session)): continue
+                names.append(n)
+                additions[session].append(n)
     return {**settings,"by_session":out,"paper_lineup":{"version":VERSION,"target":TARGET,"additions":additions,
         "baseline":base,"scope":"Owner-approved paper-only experiment; no live-mode change or automatic promotion."}}
 
