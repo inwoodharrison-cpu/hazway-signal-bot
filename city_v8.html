@@ -596,16 +596,17 @@ function drawMarketChart(c,data,signals,market,replay){
  x.fillStyle='#e4f2ff';x.font='700 43px system-ui';const futures=!replay&&/Yahoo/i.test(data?.feed||'');x.fillText(futures?'GC=F · GOLD FUTURES (FALLBACK)':'XAUUSD · GOLD / USD',34,49,1130);
  x.font='24px system-ui';x.fillStyle='#a7bfd5';const label=replay?'HISTORICAL REPLAY · 5m':(market?.open===false?'MARKET CLOSED · ':'')+'5m · '+(data?.feed||'FEED UNAVAILABLE');x.fillText(label,36,86,1050);
  const raw=(data?.candles||[]).filter(b=>[b.open,b.high,b.low,b.close,b.time].every(Number.isFinite)),bars=raw.slice(-65),latest=bars.at(-1);
- const sdp=!replay&&!futures?(cityQuote?.sdp_v4||live?.sdp_v4)?.['5']:null;
+ const brokerDisplay=data?.feed_id==='oanda_practice',sameFeed=(cityQuote?.feed_id||'twelve_data')===(data?.feed_id||'twelve_data');
+ const sdp=!replay&&!futures&&!brokerDisplay?(cityQuote?.sdp_v4||live?.sdp_v4)?.['5']:null;
  const freshSDP=sdp&&sdp.fresh&&Date.now()/1000-sdp.bar_close<=390?sdp:null;
- const tick=!replay&&!futures?(cityQuote?.quote||live?.quote):null;
+ const tick=!replay&&!futures&&sameFeed?(cityQuote?.quote||(!brokerDisplay?live?.quote:null)):null;
  // A live quote is only used when fresh and explicitly reported by the backend.
  if(latest&&tick?.streaming===true&&tick?.status==='STREAMING'&&Number.isFinite(tick.price)&&Number.isFinite(tick.timestamp)&&Math.abs(Date.now()/1000-tick.timestamp)<=15){
   const bucket=Math.floor(tick.timestamp/300)*300,streamBar=cityQuote?.bars?.['5'];
   const b=streamBar?.time===bucket?streamBar:{time:bucket,open:tick.price,high:tick.price,low:tick.price,close:tick.price};
   if(bucket===latest.time){bars[bars.length-1]={...latest,close:tick.price,high:Math.max(latest.high,b.high,tick.price),low:Math.min(latest.low,b.low,tick.price)}}
   else if(bucket===latest.time+300){bars.push({...b,close:tick.price});if(bars.length>65)bars.shift()}
-  x.fillStyle='#61e8b1';x.font='600 22px system-ui';x.fillText('LIVE SPOT · '+Math.max(0,Date.now()/1000-tick.timestamp).toFixed(1)+'s age',36,115,1100);
+  x.fillStyle='#61e8b1';x.font='600 22px system-ui';x.fillText((brokerDisplay?'OANDA DEMO · DISPLAY ONLY':'LIVE SPOT')+' · '+Math.max(0,Date.now()/1000-tick.timestamp).toFixed(1)+'s age',36,115,1100);
  }
  if(!latest){x.fillStyle='#b7cfe0';x.font='32px system-ui';x.fillText(replay?'Waiting for first completed replay candle':'Waiting for real market feed',45,H/2);return}
  const shown=bars.at(-1);x.font='700 45px system-ui';x.fillStyle=shown.close>=shown.open?'#61e8b1':'#ff8297';x.textAlign='right';x.fillText(shown.close.toFixed(2),W-32,55);x.font='21px system-ui';x.fillStyle='#a7bfd5';x.fillText(new Date(shown.time*1000).toLocaleString('en-GB',{timeZone:'Europe/London',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})+' UK',W-32,86);x.textAlign='left';
@@ -614,7 +615,7 @@ function drawMarketChart(c,data,signals,market,replay){
  const y=p=>bottom-(p-lo)/(hi-lo)*(bottom-top),step=(right-left)/65;
  x.lineWidth=1;x.font='22px system-ui';x.strokeStyle='#23374b';x.fillStyle='#a7bfd5';
  for(let i=0;i<=5;i++){const p=lo+(hi-lo)*i/5,Y=y(p);x.beginPath();x.moveTo(left,Y);x.lineTo(right,Y);x.stroke();x.fillText(p.toFixed(2),right+15,Y+7)}
- if(!futures&&!replay&&!freshSDP){const zones=(live?.intel?.smc?.zones||[]).filter(z=>Number.isFinite(z.top)&&Number.isFinite(z.bot)&&z.top>=lo&&z.bot<=hi).slice(0,4);x.save();x.beginPath();x.rect(left,top,right-left,bottom-top);x.clip();for(const z of zones){const a=y(Math.min(hi,z.top)),b=y(Math.max(lo,z.bot)),col=z.dir==='BULL'?'#58a5df':'#ef8297';x.globalAlpha=.13;x.fillStyle=col;x.fillRect(left,a,right-left,Math.max(2,b-a));x.globalAlpha=.8;x.strokeStyle=col;x.strokeRect(left,a,right-left,Math.max(2,b-a));x.font='600 18px system-ui';x.fillStyle=col;x.fillText(String(z.type||'ZONE')+' '+z.bot+'–'+z.top,right-310,Math.max(top+19,a+18),300)}x.restore()}
+ if(!futures&&!replay&&!freshSDP&&!brokerDisplay){const zones=(live?.intel?.smc?.zones||[]).filter(z=>Number.isFinite(z.top)&&Number.isFinite(z.bot)&&z.top>=lo&&z.bot<=hi).slice(0,4);x.save();x.beginPath();x.rect(left,top,right-left,bottom-top);x.clip();for(const z of zones){const a=y(Math.min(hi,z.top)),b=y(Math.max(lo,z.bot)),col=z.dir==='BULL'?'#58a5df':'#ef8297';x.globalAlpha=.13;x.fillStyle=col;x.fillRect(left,a,right-left,Math.max(2,b-a));x.globalAlpha=.8;x.strokeStyle=col;x.strokeRect(left,a,right-left,Math.max(2,b-a));x.font='600 18px system-ui';x.fillStyle=col;x.fillText(String(z.type||'ZONE')+' '+z.bot+'–'+z.top,right-310,Math.max(top+19,a+18),300)}x.restore()}
  if(freshSDP){
   x.save();x.beginPath();x.rect(left,top,right-left,bottom-top);x.clip();
   for(const z of [...freshSDP.zones,...freshSDP.fvgs]){
@@ -624,25 +625,26 @@ function drawMarketChart(c,data,signals,market,replay){
   }x.restore();
  }
  for(let i=0;i<bars.length;i++){const b=bars[i],X=left+(65-bars.length+i+.5)*step,col=b.close>=b.open?'#53e0ae':'#f36b86';x.strokeStyle=x.fillStyle=col;x.lineWidth=2;x.beginPath();x.moveTo(X,y(b.high));x.lineTo(X,y(b.low));x.stroke();x.fillRect(X-step*.30,Math.min(y(b.open),y(b.close)),step*.60,Math.max(2,Math.abs(y(b.open)-y(b.close))));if(i%15===0){x.fillStyle='#94a9be';x.font='20px system-ui';x.fillText(new Date(b.time*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit'}),X-20,bottom+33)}}
- const levels=active&&!futures?[['ENTRY',active.entry,'#ffd16b'],['SL',active.sl,'#ff8297'],['TP1',active.tp1,'#61e8b1'],['TP2',active.tp2,'#61e8b1']]:[];
+ const levels=active&&!futures&&!brokerDisplay?[['ENTRY',active.entry,'#ffd16b'],['SL',active.sl,'#ff8297'],['TP1',active.tp1,'#61e8b1'],['TP2',active.tp2,'#61e8b1']]:[];
  if(freshSDP){
   for(const f of freshSDP.fib)levels.push([(f.ratio*100).toFixed(1)+'%'+(Math.abs(f.price-freshSDP.selected)<.001?' SDP ENTRY':''),f.price,Math.abs(f.price-freshSDP.selected)<.001?'#59a5ff':'#8a9bb1']);
   levels.push(['SDP SUPPORT',freshSDP.support,'#f4cf88'],['SDP RESISTANCE',freshSDP.resistance,'#f4cf88']);
   if(freshSDP.active)for(const k of ['entry','sl','tp1','tp2'])levels.push(['SDP '+k.toUpperCase(),freshSDP[k],k==='sl'?'#ff8494':'#59a5ff']);
  }
- if(!futures&&!replay&&!freshSDP){const atlas=live?.intel?.atlas,liq=live?.intel?.liquidity;for(const [v,col] of [[atlas?.support,'#66bfff'],[atlas?.resistance,'#ff9b9b'],[liq?.nearest_above,'#b799f9'],[liq?.nearest_below,'#b799f9']])if(v&&Number.isFinite(v.price))levels.push([v.name||'LEVEL',v.price,col])}
+ if(!futures&&!replay&&!freshSDP&&!brokerDisplay){const atlas=live?.intel?.atlas,liq=live?.intel?.liquidity;for(const [v,col] of [[atlas?.support,'#66bfff'],[atlas?.resistance,'#ff9b9b'],[liq?.nearest_above,'#b799f9'],[liq?.nearest_below,'#b799f9']])if(v&&Number.isFinite(v.price))levels.push([v.name||'LEVEL',v.price,col])}
  for(const [name,p,col] of levels){if(!Number.isFinite(p)||p<lo||p>hi)continue;const Y=y(p);x.strokeStyle=col;x.setLineDash([10,8]);x.beginPath();x.moveTo(left,Y);x.lineTo(right,Y);x.stroke();x.setLineDash([]);x.font='700 21px system-ui';x.fillStyle=col;x.fillText(name+' '+p.toFixed(2),left+7,Y-7)}
- x.fillStyle='#a7bfd5';x.font='20px system-ui';x.fillText(freshSDP?'SDP V4 · '+freshSDP.feed+' · confirmed '+new Date(freshSDP.bar_close*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'})+' UK · BUY '+freshSDP.long_score+'/7 · SELL '+freshSDP.short_score+'/7 · '+(freshSDP.signal==='NONE'?'no new signal':freshSDP.signal+' candidate (not approved)'):sdp?'SDP V4 · STALE · waiting for fresh confirmed snapshot':!replay&&!futures?'SDP V4 · waiting for TradingView alert connection':active&&!futures?'ACTIVE CALL · '+active.side+' · '+active.status+' · Entry '+active.entry+' / SL '+active.sl+' / TP1 '+active.tp1+' / TP2 '+active.tp2:futures?'Futures proxy · XAUUSD trade levels not overlaid':'No recorded open call · Price chart only',left,H-13,W-60);
+ x.fillStyle='#a7bfd5';x.font='20px system-ui';x.fillText(brokerDisplay?'OANDA PRACTICE · chart observation only · strategy feed separate':freshSDP?'SDP V4 · '+freshSDP.feed+' · confirmed '+new Date(freshSDP.bar_close*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'})+' UK · BUY '+freshSDP.long_score+'/7 · SELL '+freshSDP.short_score+'/7 · '+(freshSDP.signal==='NONE'?'no new signal':freshSDP.signal+' candidate (not approved)'):sdp?'SDP V4 · STALE · waiting for fresh confirmed snapshot':!replay&&!futures?'SDP V4 · waiting for TradingView alert connection':active&&!futures?'ACTIVE CALL · '+active.side+' · '+active.status+' · Entry '+active.entry+' / SL '+active.sl+' / TP1 '+active.tp1+' / TP2 '+active.tp2:futures?'Futures proxy · XAUUSD trade levels not overlaid':'No recorded open call · Price chart only',left,H-13,W-60);
 }
 let cityQuote=null,cityQuoteBusy=false;
 async function refreshCityQuote(){
  if(replayMode||!inside||![0,1].includes(selected)||document.hidden||cityQuoteBusy){if(replayMode||!inside)cityQuote=null;return}
  cityQuoteBusy=true;const epoch=chartEpoch;
  try{
-  const response=await fetch('/api/live-quote',{cache:'no-store',signal:AbortSignal.timeout(3000)});
+  const response=await fetch('/api/live-quote?display=true&tf=5',{cache:'no-store',signal:AbortSignal.timeout(3000)});
   if(!response.ok)throw Error('quote unavailable');
   const payload=await response.json();if(replayMode||epoch!==chartEpoch)return;
   cityQuote=payload;
+  if((payload.feed_id||'twelve_data')!==(marketChart?.feed_id||'twelve_data')){chartFetchedAt=0;void refreshMarketChart()}
  }catch{cityQuote=null}
  finally{
   cityQuoteBusy=false;
@@ -651,7 +653,7 @@ async function refreshCityQuote(){
   }
  }
 }
-async function refreshMarketChart(){if(replayMode||chartFetchBusy||!inside||![0,1].includes(selected)||Date.now()-chartFetchedAt<25000)return;chartFetchBusy=true;chartFetchedAt=Date.now();const epoch=chartEpoch;try{const r=await fetch('/api/chart?tf=5',{cache:'no-store',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error();const data=await r.json();if(replayMode||epoch!==chartEpoch)return;if(data.ok&&Array.isArray(data.candles)){marketChart=data;chartFetchedAt=Date.now()}else marketChart=null}catch{if(!replayMode&&epoch===chartEpoch)marketChart=null}finally{chartFetchBusy=false;if(!replayMode&&inside&&[0,1].includes(selected)){if(!busy&&!motionActive){updateDisplays();dirty=true}else pendingSnapshot=true}}}
+async function refreshMarketChart(){if(replayMode||chartFetchBusy||!inside||![0,1].includes(selected)||Date.now()-chartFetchedAt<25000)return;chartFetchBusy=true;chartFetchedAt=Date.now();const epoch=chartEpoch;try{const r=await fetch('/api/chart?tf=5&display=true',{cache:'no-store',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error();const data=await r.json();if(replayMode||epoch!==chartEpoch)return;if(data.ok&&Array.isArray(data.candles)){marketChart=data;chartFetchedAt=Date.now()}else marketChart=null}catch{if(!replayMode&&epoch===chartEpoch)marketChart=null}finally{chartFetchBusy=false;if(!replayMode&&inside&&[0,1].includes(selected)){if(!busy&&!motionActive){updateDisplays();dirty=true}else pendingSnapshot=true}}}
 
 
 // Recorded council presentation: visual-only reconstruction of the actual backend decision.
