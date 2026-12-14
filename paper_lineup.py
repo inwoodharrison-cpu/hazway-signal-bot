@@ -1,0 +1,39 @@
+"""Explicit paper-only lineup experiment. No persistent or live-mode promotion."""
+VERSION="paper-diversified-v1"
+TARGET=8
+COMMON=[
+    "Liquidity sweep 5m", "S/D zone rejection 5m (1h zones)",
+    "Key zone bounce 15m", "Hazway SDP 5m (swing 5)",
+    "EMA pullback 15m (21/55)", "Bollinger squeeze 5m",
+    "Prev-day high/low sweep 5m", "Sweep into S/D zone 15m (1h zones)",
+    "RSI(2) reversion 5m (10/90)", "Donchian breakout 15m (20)",
+]
+PRIORITY={
+    "ASIA":["Key zone bounce 5m","Liquidity sweep 5m","RSI(2) reversion 5m (10/90)"],
+    "LONDON":["Asia breakout 5m (tight stop)","Prev-day high/low sweep 5m","Liquidity sweep 5m"],
+    "OVERLAP":["S/D zone rejection 5m (1h zones)","EMA pullback 15m (21/55)","Hazway SDP 5m (swing 5)"],
+    "NEW YORK":["NY opening range 5m (candle stop)","Liquidity sweep 5m","Sweep into S/D zone 15m (1h zones)"],
+}
+
+def expand(settings, lineup, mode, vault_allowed=None):
+    # Fail closed for missing or unfamiliar mode; preserve original settings object.
+    if mode!="paper": return settings
+    base=settings.get("by_session") or {}
+    modes=settings.get("entry_mode") or {}
+    dropped=settings.get("dropped") or {}
+    out={k:list(v) for k,v in base.items()}
+    additions={}
+    for session,priority in PRIORITY.items():
+        names=out.setdefault(session,[])
+        def eligible(n):
+            return n in lineup and n not in dropped and modes.get(n,"market")=="market"
+        count=sum(eligible(n) for n in dict.fromkeys(names))
+        additions[session]=[]
+        for n in dict.fromkeys(priority+COMMON):
+            if count>=TARGET: break
+            if n in names or not eligible(n) or (vault_allowed is not None and not vault_allowed(n,session)): continue
+            names.append(n)
+            additions[session].append(n)
+            count+=1
+    return {**settings,"by_session":out,"paper_lineup":{"version":VERSION,"target":TARGET,"additions":additions,
+        "baseline":base,"scope":"Owner-approved paper-only experiment; no live-mode change or automatic promotion."}}
