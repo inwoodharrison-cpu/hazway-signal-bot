@@ -7,7 +7,7 @@ function kitFor(T){if(kitCache)return kitCache;
  const cylinder=new T.CylinderGeometry(1,1,1,32),sphere=new T.SphereGeometry(1,18,12),ring=new T.TorusGeometry(1,.035,8,48);
  for(const g of [rounded,cylinder,sphere,ring])interiorStatic.add(g);
  const mat=(color,metalness,roughness)=>new T.MeshStandardMaterial({color,metalness,roughness});
- return kitCache={rounded,cylinder,sphere,ring,graphite:mat(0x253144,.55,.35),silver:mat(0x869bb3,.76,.26),leather:mat(0x202c3d,.05,.82),wall:mat(0x35475c,.25,.52),glass:mat(0x25485f,.7,.22),carpet:mat(0x17283c,0,.96),stone:mat(0x617184,.28,.45),wood:mat(0x4c3d32,.12,.5),white:new T.MeshBasicMaterial({color:0xe3edf4,toneMapped:false}),warm:new T.MeshBasicMaterial({color:0xffd7a2,toneMapped:false}),black:new T.MeshStandardMaterial({color:0x090f1a,metalness:.3,roughness:.55})}
+ return kitCache={rounded,cylinder,sphere,ring,graphite:mat(0x43566c,.55,.35),silver:mat(0xb8cee1,.76,.26),leather:mat(0x36516c,.05,.72),wall:mat(0x7896ab,.25,.52),glass:mat(0x5bafd2,.7,.22),carpet:mat(0x344f72,0,.96),stone:mat(0xa7bfcb,.28,.45),wood:mat(0x99734e,.12,.5),white:new T.MeshBasicMaterial({color:0xe3edf4,toneMapped:false}),warm:new T.MeshBasicMaterial({color:0xffd7a2,toneMapped:false}),black:new T.MeshStandardMaterial({color:0x090f1a,metalness:.3,roughness:.55})}
 }
 export const layouts=[
  [[4.4,8,-1,-Math.PI/2],[7.6,8,-1,Math.PI/2]],
@@ -71,7 +71,7 @@ export function buildInterior(T,g,i,{box,group,materials,accents}){
  // Each room uses its own desk arrangement, not six empty duplicate workstations.
  layouts[i].forEach(([x,y,z,rot])=>{const p=group(g,x,y,z);p.rotation.y=rot;workstation(p)});
  // Department-specific finishes and recessed accent lighting, outside the walkable aisle.
- const finishColors=[0x293743,0x183c55,0x26364b,0x304338,0x48323a,0x283d49,0x58462e,0x344359];
+ const finishColors=[0x298fa0,0x397ed0,0xb74292,0x8052c2,0xb95d40,0x299c80,0xb78b37,0xbd4265];
  const finish=new T.MeshStandardMaterial({color:finishColors[i]||0x26364b,metalness:.42,roughness:.48});
  const roomLight=new T.MeshBasicMaterial({color:i===6?0xffd597:i===3?0xc5ffe5:i===4?0xffb0a0:0xc1e9ff,toneMapped:false});
  for(const side of [-1,1]){
