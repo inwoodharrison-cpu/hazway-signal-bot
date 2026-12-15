@@ -482,10 +482,80 @@ for(let i=0;i<28;i++){
  const a=i*Math.PI*2/28+.045,r=133+(i%3)*9,h=13+((i*17)%25);
  const t=group(campusBackdrop,Math.sin(a)*r,-1,Math.cos(a)*r);t.rotation.y=a;
  const w=8+(i%4)*2,d=7+(i%3)*2;
- box(t,w,h,d,0,h/2,0,parkTowerMaterials[i%5]);
- box(t,w*.84,h*.40,d*.83,0,h*1.2,0,parkTowerMaterials[(i+1)%5]);
- for(const k of [-1,1])box(t,w*.70,h*.70,.10,0,h*.55,k*(d/2+.06),skylineGlass);
- box(t,w*.9,.30,d*.9,0,h+.2,0,parkTrim);
+ // A varied secondary skyline: four silhouettes and distinct facade rhythms.
+ const body=parkTowerMaterials[i%5],cap=parkTowerMaterials[(i+1)%5];
+ if(i%4===0){
+  box(t,w,h,d,0,h/2,0,body);box(t,w*.72,h*.40,d*.76,w*.08,h*1.20,0,cap);
+  box(t,w*.51,h*.13,d*.54,w*.08,h*1.465,0,parkTrim);
+ }else if(i%4===1){
+  box(t,w*.92,h*1.22,d,0,h*.61,0,body);
+  profileMesh(t,[[-w*.40,0],[w*.40,0],[w*.28,h*.30],[-w*.31,h*.18]],d*.80,0,h*1.22,0,cap);
+ }else if(i%4===2){
+  box(t,w,h*.82,d,0,h*.41,0,body);box(t,w*.63,h*.58,d*.76,-w*.12,h*1.11,0,cap);
+  box(t,w*.43,.36,d*.55,-w*.12,h*1.41,0,parkTrim);
+ }else{
+  box(t,w,h,d,0,h*.50,0,body);box(t,w*.32,h*.38,d*.80,-w*.25,h*1.19,0,cap);
+  box(t,w*.28,.32,d*.74,-w*.25,h*1.385,0,parkTrim);
+ }
+ for(const k of [-1,1]){
+  for(const f of [-.27,0,.27])box(t,w*.20,h*.67,.10,f*w,h*.47,k*(d/2+.06),skylineGlass);
+  for(let j=1;j<=3;j++)box(t,w*.88,.12,.12,0,h*j*.23,k*(d/2+.12),parkTrim);
+ }
+}
+// Human-scale civic amenities. They occupy spaces BETWEEN the radial access
+// routes, never the doorway corridors, traffic lanes or agent interiors.
+const civicPlazas=group(scene);
+const civicPaving=mat(0xe1d5bd),civicTimber=mat(0xb18359),civicSteel=mat(0x637c8a);
+const civicGreen=mat(0x4d9a75),civicFlower=[mat(0xf4a3bf),mat(0xffd07d),mat(0xb5a1e8),mat(0x7ed5cb)];
+const civicWater=new T.MeshStandardMaterial({color:0x42b7d0,metalness:.22,roughness:.34});
+const civicLamp=new T.MeshBasicMaterial({color:0xfff0d0,toneMapped:false});
+const civicDisc=new T.CylinderGeometry(1,1,1,24),civicPlant=new T.IcosahedronGeometry(1,1);
+function civicCylinder(p,r,h,x,y,z,m){const o=new T.Mesh(civicDisc,m);o.scale.set(r,h,r);o.position.set(x,y,z);p.add(o);return o}
+function civicObstacle(p,x,z,r,h){const world=new T.Vector3(x,0,z);p.updateWorldMatrix(true,false);p.localToWorld(world);streetObstacles.push({x:world.x,z:world.z,r,h})}
+for(let i=0;i<8;i++){
+ const a=(i+.5)*Math.PI/4,p=group(civicPlazas,Math.sin(a)*22.8,.06,Math.cos(a)*22.8);p.rotation.y=a;
+ // Contrasting stone plazas with district-colour mosaic perimeter.
+ civicCylinder(p,3.4,.08,0,.04,0,civicPaving);
+ ring(p,3.38,.12,.09,accents[i]);
+ ring(p,2.70,.07,.095,civicSteel);
+ if(i%2===0){
+  // Recessed-style turquoise basin with a sculpted central fountain. Static water
+  // geometry, not an expensive reflection or particle simulation.
+  civicCylinder(p,1.42,.22,0,.16,0,civicPaving);
+  civicCylinder(p,1.22,.045,0,.30,0,civicWater);
+  civicCylinder(p,.29,.56,0,.56,0,civicSteel);
+  civicCylinder(p,.59,.12,0,.88,0,civicPaving);
+  civicCylinder(p,.51,.035,0,.96,0,civicWater);
+  civicObstacle(p,0,0,1.42,1.0);
+ }else{
+  // Small art gardens: individual architectural motifs rather than identical fountains.
+  civicCylinder(p,.80,.22,0,.17,0,civicPaving);
+  const sculpture=new T.Mesh(new T.TorusGeometry(.75,.115,5,24),accents[i]);
+  sculpture.rotation.set(.2,i*.39,.3);sculpture.position.y=1.18;p.add(sculpture);
+  civicCylinder(p,.16,.72,0,.66,0,civicSteel);
+  civicObstacle(p,0,0,.85,2.1);
+ }
+ for(const side of [-1,1]){
+  const x=side*2.30;
+  // Benches and planted containers face inwards.
+  box(p,.64,.12,1.65,x,.55,0,civicTimber);
+  box(p,.12,.53,1.65,x+side*.29,.83,0,civicTimber);
+  for(const z of [-.58,.58])box(p,.48,.45,.14,x,.29,z,civicSteel);
+  civicObstacle(p,x,0,.53,.95);
+  civicCylinder(p,.44,.42,x,.27,-1.65,civicPaving);
+  const plant=new T.Mesh(civicPlant,civicGreen);plant.scale.set(.36,.48,.36);plant.position.set(x,.82,-1.65);p.add(plant);
+  for(let j=0;j<3;j++){const fl=new T.Mesh(civicPlant,civicFlower[(i+j)%4]);fl.scale.setScalar(.15);fl.position.set(x+Math.cos(j*2.1)*.21,1.0,-1.65+Math.sin(j*2.1)*.21);p.add(fl)}
+  civicObstacle(p,x,-1.65,.44,1.1);
+ }
+ // Warm bollards mark plaza edges, no point lights needed.
+ for(const z of [-2.7,2.7]){civicCylinder(p,.10,.73,0,.42,z,civicSteel);civicCylinder(p,.15,.10,0,.81,z,civicLamp);civicObstacle(p,0,z,.15,.9)}
+}
+// Road markings and crossings at the ring-road junctions. Flat, non-colliding meshes.
+for(let i=0;i<8;i++){
+ const a=(i+.5)*Math.PI/4,p=group(civicPlazas,Math.sin(a)*59.8,.072,Math.cos(a)*59.8);p.rotation.y=a;
+ for(let j=-3;j<=3;j++)box(p,.54,.012,2.2,j*1.05,0,0,marking);
+ // Lane-edge approach marks are separated from the zebra stripes.
+ for(const x of [-3.9,3.9])box(p,.13,.012,3.5,x,0,-3.2,marking);
 }
 const districtOutdoor=scene.children.filter(o=>o!==core&&!o.isLight&&!departments.some(d=>d.g===o));
 function sceneVisibility(){if(!move?.curve){return}const d=departments[selected],p=d.g.worldToLocal(camera.position.clone()),near=p.y<(selected===0?13.2:5.5)&&p.z<12.6&&p.z>-10;for(const q of departments){attachInterior(q,q===d&&near);q.g.visible=q===d||!near}core.visible=!near;for(const o of districtOutdoor)o.visible=!near}
@@ -1226,7 +1296,7 @@ function batch(root,exclude=null){
  for(const o of objects){const k=o.geometry.uuid+'|'+m.uuid;const a=inst.get(k)||[];a.push(o);inst.set(k,a)}}
  for(const objects of inst.values()){if(objects.length<2)continue;const im=new T.InstancedMesh(objects[0].geometry,objects[0].material,objects.length);objects.forEach((o,i)=>{dummy.multiplyMatrices(inv,o.matrixWorld);im.setMatrixAt(i,dummy);o.removeFromParent()});im.instanceMatrix.needsUpdate=true;im.computeBoundingSphere();root.add(im);batchStats.before+=objects.length;batchStats.after++}
 }
-batch(streets);batch(campusLandscape);batch(campusBackdrop);for(const d of departments){d.d.a.userData.dynamic=d.d.b.userData.dynamic=true;if(d===departments[TRAINING]){for(const g of trainingFloors)batch(g,fallbackAvatars)}else batch(d.interior,fallbackAvatars);batch(d.g,d.interior);attachInterior(d,false)}
+batch(streets);batch(campusLandscape);batch(campusBackdrop);batch(civicPlazas);for(const d of departments){d.d.a.userData.dynamic=d.d.b.userData.dynamic=true;if(d===departments[TRAINING]){for(const g of trainingFloors)batch(g,fallbackAvatars)}else batch(d.interior,fallbackAvatars);batch(d.g,d.interior);attachInterior(d,false)}
 // Batch stationary core structure separately from the actual animated data links.
 const coreExcluded=new Set([reactor,...orbitals,coreLabel]);batch(core,coreExcluded);
 for(const o of orbitals)batch(o);
@@ -1825,6 +1895,7 @@ async function loadV2Campus(){
     recolored.set(original,m);return m;
    }
    model.traverse(o=>{if(o.isMesh)o.material=Array.isArray(o.material)?o.material.map(colorfulMaterial):colorfulMaterial(o.material)});
+   batch(model);
    // Normalize model and architectural kit together in city metres.
    const landmark=new T.Group();landmark.add(model);
    addDistrictDetail(landmark,i,profile.w,profile.d,profile.h,false);
