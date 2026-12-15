@@ -9,7 +9,8 @@ CONFIGS={"strict_8_80":(8,80),"balanced_7_75":(7,75),"score8_support70":(8,70),"
 
 OPPOSITION_CONFIGS={"majority_8_80":(8,80),"majority_7_75":(7,75),"majority_7_70":(7,70)}
 
-FAMILY_CONFIGS={"family_reversal_8_80":(8,80),"family_reversal_7_75":(7,75)}
+FAMILY_CONFIGS={"family_reversal_8_80":(8,80),"family_reversal_7_75":(7,75),"family_breakout_7_75":(7,75),"family_pullback_7_75":(7,75)}
+OVERLAP_CONFIGS={"no_analyst_double_count_8_80":(8,80),"no_analyst_double_count_7_75":(7,75)}
 
 def compare(sig,votes,reg,accuracy,score,plan,baseline_min=8):
     import council
@@ -24,11 +25,16 @@ def compare(sig,votes,reg,accuracy,score,plan,baseline_min=8):
     strong_against=any(v["agent"] in opposing and v["conf"]>=75 for v in votes)
     family=str(sig.get("strat") or sig.get("setup") or "").lower()
     reversal=any(k in family for k in ("liquidity sweep","sweep into","reversal"))
-    for label,(minimum,support) in {**CONFIGS,**OPPOSITION_CONFIGS,**FAMILY_CONFIGS,"configured_baseline":(baseline_min,80)}.items():
-        d=council.decide(sig,votes,reg,accuracy,th={"full":support,"half":support})
+    breakout=any(k in family for k in ("breakout","opening range","donchian","squeeze","orb"))
+    pullback="pullback" in family
+    for label,(minimum,support) in {**CONFIGS,**OPPOSITION_CONFIGS,**FAMILY_CONFIGS,**OVERLAP_CONFIGS,"configured_baseline":(baseline_min,80)}.items():
+        weighted_votes=[v for v in votes if v["agent"]!="analyst" or v.get("veto")] if label in OVERLAP_CONFIGS else votes
+        d=council.decide(sig,weighted_votes,reg,accuracy,th={"full":support,"half":support})
         reasons=common.copy()
-        family_exception=label in FAMILY_CONFIGS and reversal and {"liquidity","smc"} <= technical and opposing <= {"structure"} and not strong_against
-        if label in FAMILY_CONFIGS and not reversal: reasons.append("outside reversal research family")
+        family_exception=label.startswith("family_reversal") and reversal and {"liquidity","smc"} <= technical and opposing <= {"structure"} and not strong_against
+        if label.startswith("family_reversal") and not reversal: reasons.append("outside reversal research family")
+        if label.startswith("family_breakout") and (not breakout or "structure" not in technical or not technical & {"atlas","smc"}): reasons.append("breakout family / structure and location confirmation")
+        if label.startswith("family_pullback") and (not pullback or "structure" not in technical or not technical & {"smc","atlas"} or reg.get("dir") != ("up" if sig["side"]=="BUY" else "down")): reasons.append("pullback family / trend and location confirmation")
         if opposing and not family_exception and (label not in OPPOSITION_CONFIGS or strong_against or len(technical)<=len(opposing)):
             reasons.append("opposing technical evidence")
         if score<minimum: reasons.append("quant floor")
@@ -52,7 +58,7 @@ def report(rows):
                 groups[k].append(result)
                 if not baseline: extra[k].append(result)
             else: blocked[k].update(c["reasons"])
-    return {"version":VERSION,"observed":observed,"groups":{k:{"observed":coverage[k],"eligible":len(groups[k]),**metrics(groups[k]),"tp2_rate":sum(r["status"]=="TP2" for r in groups[k])/sum("R" in r for r in groups[k]) if any("R" in r for r in groups[k]) else None,"additional_vs_configured":metrics(extra[k]),"blocked":dict(blocked[k])} for k in [*CONFIGS,*OPPOSITION_CONFIGS,*FAMILY_CONFIGS,"configured_baseline"]},"scope":"Same observed candidates and fixed original paper entry; overlapping cohorts, not portfolio returns. Safety vetoes and entry-location requirements retained; majority variants test moderate technical disagreement. No automatic promotion."}
+    return {"version":VERSION,"observed":observed,"groups":{k:{"observed":coverage[k],"eligible":len(groups[k]),**metrics(groups[k]),"tp2_rate":sum(r["status"]=="TP2" for r in groups[k])/sum("R" in r for r in groups[k]) if any("R" in r for r in groups[k]) else None,"additional_vs_configured":metrics(extra[k]),"blocked":dict(blocked[k])} for k in [*CONFIGS,*OPPOSITION_CONFIGS,*FAMILY_CONFIGS,*OVERLAP_CONFIGS,"configured_baseline"]},"scope":"Same observed candidates and fixed original paper entry; overlapping cohorts, not portfolio returns. Safety vetoes and entry-location requirements retained; majority variants test moderate technical disagreement. No automatic promotion."}
 
 def official_report(con):
     from desk_forward import VERSION as FORWARD
