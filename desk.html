@@ -275,7 +275,7 @@ body.city-immersive{overflow:hidden!important}
 
 </style>
 <link rel="stylesheet" href="/static/hz.css">
-</head>
+<script src="/static/timeframe-review.js?v=1"></script></head>
 <body>
 <script>document.body.classList.add(location.pathname.replace(/\/$/, '') === '/city-desk' ? 'city-page' : 'dashboard-page');</script>
 <div id="cov"><div class="ctab" id="ctab"></div></div>
@@ -298,6 +298,7 @@ body.city-immersive{overflow:hidden!important}
 <div class="pipe" id="pipe"></div><div class="ag slimhide" id="agGrid"></div>
 <div class="lgd">Tap a step to see what that agent did · WORKING = doing it this second · DONE = finished its last job · WAITING = nothing to do yet · PAUSED = market closed · PROBLEM = something broke · times are UK · tap a card for its full log</div></div>
 
+<section class="pn" aria-label="Multi-timeframe advisory" style="margin:8px 0"><div class="pt">MULTI-TIMEFRAME ADVISORY <span>OANDA · PAPER</span></div><div style="padding:10px"><div id="mtfDesk">Waiting for scanner…</div><button type="button" id="mtfResearchBtn" style="margin:5px 0">Compare paper outcomes</button><div id="mtfResearch"></div></div></section>
 <section class="pn" id="directPanel" aria-label="Strategy Direct paper decision audit" style="margin:8px 0"><div class="pt">STRATEGY DIRECT <span id="directMode">CHECKING POLICY</span></div><div style="padding:10px;max-height:340px;overflow:auto" id="directBody">Waiting for verified scanner data…</div></section>
 <div class="row2">
   <div class="pn" id="tapePn" style="position:relative"><div class="pt">LIVE CHART <span id="tapeSub">XAUUSD · CALLS · KEY LEVELS</span><span class="r" id="tPx">—</span></div>
@@ -820,7 +821,7 @@ function renderDrawer(){if(!openK)return;drawer.classList.toggle("wide",openK===
       <div class="now"><b class="${m.bias==="BULLISH"?"up":m.bias==="BEARISH"?"dn":""}">${esc(m.bias||"—")} for gold</b> · ${esc(m.why||a.note||"")}</div><div class="mk4" id="mkBox"></div>`;macroScreen()}return}
   drawnK=openK;const a=S.agents[openK]||{},lg=(S.agent_log||{})[openK]||[];
   dBody.innerHTML=`<div style="display:flex;gap:10px;align-items:center"><span class="aic" style="width:30px;height:30px;font-size:17px;border-color:${A[openK][1]};color:${A[openK][1]}">${IC[openK]||""}</span><b style="font:800 14px Inter;color:${A[openK][1]}">${A[openK][0]}</b></div>
-   <div class="dim" style="margin-top:6px">${esc(((S.agents||{})[openK]||{}).name||"")}</div><div class="now"><b style="color:${(STAT[stOf(a,S.market||{open:true})]||STAT.idle)[1]}">${(STAT[stOf(a,S.market||{open:true})]||STAT.idle)[0]} NOW</b> · ${esc(a.note||"waiting…")}<div class="dim" style="margin-top:3px">${a.last?"last update "+ago(a.last):"hasn't run yet"}</div></div><div class="dim" style="margin:8px 0 2px;font:700 9px var(--ui);letter-spacing:.1em">WHAT IT DID, NEWEST FIRST (UK TIME)</div>${lg.slice(0,18).map(l=>`<div class="lg"><div><span class="dim">${hm(l.t).slice(0,5)}</span><span><b style="color:${(STAT[l.status]||STAT.idle)[1]}">${(STAT[l.status]||STAT.idle)[0]}</b> ${esc(l.note)}${l.n>1?` <span class="dim">(×${l.n}, latest ${ago(l.t)})</span>`:""}</span></div></div>`).join("")||'<div class="dim">nothing logged since the last restart</div>'}`}
+   <div class="dim" style="margin-top:6px">${esc(((S.agents||{})[openK]||{}).name||"")}</div><div class="now"><b style="color:${(STAT[stOf(a,S.market||{open:true})]||STAT.idle)[1]}">${(STAT[stOf(a,S.market||{open:true})]||STAT.idle)[0]} NOW</b> · ${esc(a.note||"waiting…")}<div class="dim" style="margin-top:3px">${a.last?"last update "+ago(a.last):"hasn't run yet"}</div></div><div class="dim">${esc(window.HazwayMTF?.summary(S,openK).join(" · ")||"")}</div><div class="dim" style="margin:8px 0 2px;font:700 9px var(--ui);letter-spacing:.1em">WHAT IT DID, NEWEST FIRST (UK TIME)</div>${lg.slice(0,18).map(l=>`<div class="lg"><div><span class="dim">${hm(l.t).slice(0,5)}</span><span><b style="color:${(STAT[l.status]||STAT.idle)[1]}">${(STAT[l.status]||STAT.idle)[0]}</b> ${esc(l.note)}${l.n>1?` <span class="dim">(×${l.n}, latest ${ago(l.t)})</span>`:""}</span></div></div>`).join("")||'<div class="dim">nothing logged since the last restart</div>'}`}
 
 /* ══════ REPLAY: the whole crew, candle by candle ══════ */
 let liveTF=5,RP=null;
@@ -1013,12 +1014,14 @@ function simApply(s){if(!SIM)return s;const sc=simScript(SIM.p),step=Math.min(sc
   simStep.textContent=step>=sc.length?"FINISHED · PRESS STOP SIM":`STEP ${step}/${sc.length}`;
   if(step>=sc.length+3){SIM=null;simB.textContent="▶ SIMULATE";simBan.style.display="none"}
   return s}
+document.getElementById('mtfResearchBtn').onclick=()=>window.HazwayMTF?.research(document.getElementById('mtfResearch'));
 function renderDirect(s){
+ window.HazwayMTF?.paint(document.getElementById('mtfDesk'),s);
  const d=s.strategy_direct,body=document.getElementById("directBody");
  document.getElementById("directMode").textContent=d?.enabled?"PAPER · STRATEGY RULES + INDEPENDENT RISK":"COUNCIL POLICY / DISABLED";
  if(!d?.recent?.length){body.textContent="No recorded Strategy Direct candidates yet. No signal is fabricated.";return}
  body.innerHTML=d.recent.map(c=>{const x=c.signal||{},p=c.mandatory||{},req=p.required||[],got=p.satisfied||[],opt=c.optional||{},risk=p.risk_checks||{};
- return `<details style="padding:8px 0;border-bottom:1px solid #314051"><summary style="cursor:pointer;color:#e8ecf6">${esc(x.strat)} · ${esc(x.tf)}m · ${esc(x.side)} · ${esc(c.state)} · ${got.length}/${req.length||"—"} mandatory</summary><div style="padding:6px 0;line-height:1.7"><div>Entry ${esc(x.entry)} · SL ${esc(x.sl)} · TP1 ${esc(x.tp1)} · TP2 ${esc(x.tp2)}</div><div>Mandatory: ${esc(req.map(v=>(got.includes(v)?"PASS: ":"NOT VERIFIED: ")+v).join(" · ")||"Not evaluated")}</div><div>Optional / research: ${esc(Object.entries(opt).map(([k,v])=>k+" "+v).join(" · ")||"Pending / none")}</div><div>Independent safety: ${esc(Object.entries(risk).map(([k,v])=>k+": "+v).join(" · ")||"Not cleared")}</div><div>Reason: ${esc(c.reason||"—")} · Council (advisory): ${esc(c.council||"not assessed")} · QUANT ${esc(c.score??"—")}/10</div><div>Publication: ${esc(c.signal_id?"#"+c.signal_id:"not published")} · Outcome: ${esc(c.trade_outcome||"—")} · Telegram: ${esc(c.telegram_group_id||c.telegram_private_id?"acknowledged":c.delivery?.map(v=>v.channel+": "+v.state).join(" · ")||"not acknowledged")}</div></div></details>`}).join("");
+ return `<details style="padding:8px 0;border-bottom:1px solid #314051"><summary style="cursor:pointer;color:#e8ecf6">${esc(x.strat)} · ${esc(x.tf)}m · ${esc(x.side)} · ${esc(c.state)} · ${got.length}/${req.length||"—"} mandatory</summary><div style="padding:6px 0;line-height:1.7"><div>Entry ${esc(x.entry)} · SL ${esc(x.sl)} · TP1 ${esc(x.tp1)} · TP2 ${esc(x.tp2)}</div><div>Mandatory: ${esc(req.map(v=>(got.includes(v)?"PASS: ":"NOT VERIFIED: ")+v).join(" · ")||"Not evaluated")}</div><div>Optional / research: ${esc(Object.entries(opt).map(([k,v])=>k+" "+v).join(" · ")||"Pending / none")}</div><div>Multi-timeframe: ${esc(window.HazwayMTF?.candidate(p)||"Not recorded")}</div><div>Independent safety: ${esc(Object.entries(risk).map(([k,v])=>k+": "+v).join(" · ")||"Not cleared")}</div><div>Reason: ${esc(c.reason||"—")} · Council (advisory): ${esc(c.council||"not assessed")} · QUANT ${esc(c.score??"—")}/10</div><div>Publication: ${esc(c.signal_id?"#"+c.signal_id:"not published")} · Outcome: ${esc(c.trade_outcome||"—")} · Telegram: ${esc(c.telegram_group_id||c.telegram_private_id?"acknowledged":c.delivery?.map(v=>v.channel+": "+v.state).join(" · ")||"not acknowledged")}</div></div></details>`}).join("");
 }
 async function poll(){try{const s=simApply(await (await fetch("/api/state")).json());if(s.bias&&window.HZ)HZ.setBias(s.bias);const now=performance.now();
   for(const [k,a] of Object.entries(s.agents)){if(prevNote[k]!==undefined&&prevNote[k]!==a.note)flare[k]=now+6000;prevNote[k]=a.note}

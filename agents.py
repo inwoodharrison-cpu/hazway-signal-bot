@@ -1648,6 +1648,11 @@ async def run(S):
                         history={tf:list(S.BROKER.history.get(tf) or []) for tf in (60,240)} if LAST.get("provider")=="oanda" else {}
                         ctx=await asyncio.to_thread(MTF.context,list(LAST["c1"]),history,cutoff)
                         ctx["provider"]=LAST.get("provider"); INTEL["timeframe_review"]=ctx
+                        # Report actual shared scanner evidence to the relevant specialist roles.
+                        ctx["role_stages"]={r:list(stages) for r,stages in MTF.ROLE_STAGES.items()}
+                        for role in ("atlas","structure","liquidity","smc","risk","head"):
+                            parts=MTF.role_evidence(ctx,role)
+                            S.record_transfer("listener",role,"MTF advisory: "+", ".join(k+" "+v["direction"] for k,v in parts.items()),"timeframe_context")
                         print("HAZWAY_MTF_CONTEXT",json.dumps(ctx),flush=True)
                 except Exception as exc:
                     print("HAZWAY_MTF_CONTEXT_ERROR",type(exc).__name__,flush=True)

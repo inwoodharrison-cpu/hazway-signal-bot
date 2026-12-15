@@ -35,4 +35,10 @@ class MTF(unittest.TestCase):
             con.execute("CREATE TABLE strategy_direct_outcomes(case_id TEXT,result TEXT)")
             con.execute("INSERT INTO strategy_direct_outcomes VALUES(?,?)",("1",json.dumps({"status":"TP2","R":2,"tp1":True})))
             r=report(con); self.assertEqual(r["published"],2); self.assertEqual(r["pending"],1); self.assertEqual(r["excluded_winners"],1)
+    def test_role_evidence_is_relevant_only(self):
+        from timeframe_review import role_evidence
+        m,h=data(); ctx=context(m,h,T)
+        self.assertEqual(set(role_evidence(ctx,'structure')),{"1h_structure"})
+        self.assertEqual(set(role_evidence(ctx,'head')),set(KEYS))
+        self.assertEqual(role_evidence(ctx,'news'),{})
 if __name__=="__main__": unittest.main()

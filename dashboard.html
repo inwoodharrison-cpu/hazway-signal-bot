@@ -240,7 +240,7 @@ tbody tr:hover td{background:rgba(76,141,255,.05)}
 .rp-top{font:700 12.5px var(--disp)}
 ::-webkit-scrollbar-thumb{background:#243152}
 </style>
-</head>
+<script src="/static/timeframe-review.js?v=1"></script></head>
 <body>
 <header>
   <div class="logo">HAZWAY</div>
@@ -262,6 +262,7 @@ tbody tr:hover td{background:rgba(76,141,255,.05)}
     <div class="frame roster">
       <div class="hd"><span class="dot"></span>TRADING CREW<span class="r" id="crewCount">0/0 ONLINE</span></div>
       <div id="roster"></div>
+<div class="frame"><div class="hd">MULTI-TIMEFRAME ADVISORY</div><div id="mtfStation" style="padding:10px">Waiting for scanner…</div></div>
     </div>
     <div class="frame">
       <div class="hd"><span class="dot" style="background:var(--gold);box-shadow:0 0 8px var(--gold)"></span>SESSION DESK<span class="r">TODAY</span></div>
@@ -782,6 +783,7 @@ const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&g
 const tm=iso=>iso?new Date(iso).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"}):"—";
 function portrait(col){return `<svg viewBox="0 0 26 30" shape-rendering="crispEdges"><rect x="5" y="2" width="16" height="13" rx="5" fill="#eef3ff"/><rect x="9" y="5" width="11" height="7" rx="2" fill="#1a4fb0"/><rect x="15" y="6" width="3" height="1" fill="#fff"/><rect x="4" y="16" width="18" height="12" rx="3" fill="${col}"/><rect x="4" y="22" width="18" height="2" fill="rgba(0,0,0,.25)"/></svg>`}
 function render(){
+  window.HazwayMTF?.paint(document.getElementById('mtfStation'),state);
   const ag=state.agents||{};
   const ids=Object.keys(CREW).filter(id=>filter==="all"||["running","ok"].includes(bots[id].status));
   crewCount.textContent=`${Object.values(ag).filter(a=>a.status!=="off").length}/${Object.keys(CREW).length} ONLINE`;

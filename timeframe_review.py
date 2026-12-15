@@ -76,6 +76,17 @@ def context(minutes,history,cutoff):
     return {"version":VERSION,"mode":"advisory only","cutoff":cutoff,"4h_direction":four,"1h_structure":one,"15m_setup":fifteen,"5m_entry":five}
 
 KEYS=("4h_direction","1h_structure","15m_setup","5m_entry")
+# Shared evidence routing, not extra mandatory confirmations or separate trade calls.
+ROLE_STAGES={
+    "head":KEYS,"listener":KEYS,"analyst":KEYS,
+    "atlas":("4h_direction","1h_structure"),"regime":("4h_direction",),
+    "structure":("1h_structure",),"liquidity":("15m_setup",),
+    "smc":("1h_structure","15m_setup"),"risk":("1h_structure","5m_entry"),
+    "researcher":KEYS,"optimizer":KEYS,"coach":KEYS,
+}
+def role_evidence(ctx,role):
+    return {k:ctx[k] for k in ROLE_STAGES.get(role,()) if k in ctx}
+
 def review(sig,minutes,history):
     x=context(minutes,history,confirmed_at(sig)); side=sig["side"]
     for k in KEYS:

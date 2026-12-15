@@ -219,7 +219,7 @@ def desk_transfers():
 @app.get("/api/desk/terminal")
 def desk_terminal():
     # Light workstation snapshot: only existing worker evidence, no new market requests.
-    keys=("structure","liquidity","smc","atlas","macro","etf","tide","crowd","regime","strong_review","execution_review")
+    keys=("structure","liquidity","smc","atlas","macro","etf","tide","crowd","regime","strong_review","execution_review","timeframe_review")
     return JSONResponse({"server_time":now(),"build":BUILD,"agents":{k:dict(v) for k,v in AGENTS.items()},
         "intel":{k:agents.INTEL[k] for k in keys if k in agents.INTEL},
         "agent_log":{k:list(v)[:4] for k,v in AGENT_LOG.items()},
@@ -441,6 +441,9 @@ def group_msg(sig, ai, sid=None):
     if sig.get("strategy_direct",{}).get("verified") and SIGNAL_MODE=="paper":
         lines.extend(["", "<b>Strategy:</b> "+escape(str(sig.get("strat"))), "<b>Mandatory confirmations:</b> "+str(len(sig["strategy_direct"]["satisfied"]))+"/"+str(len(sig["strategy_direct"]["required"]))])
         lines.extend("• "+escape(str(x)) for x in sig["strategy_direct"]["satisfied"])
+        mtf=sig["strategy_direct"].get("timeframe_review")
+        if mtf:
+            lines.append("MTF advisory (not a gate): "+str(mtf["aligned"])+"/4 aligned · "+escape(" / ".join(mtf[k]["direction"] for k in ("4h_direction","1h_structure","15m_setup","5m_entry"))))
     q=sig.get("quality_policy") or {}
     if q.get("state")=="passed":
         lines.extend([f"Stop distance: {sig['risk_pips']:g} pips · R:R {q['rr1']:g} / {q['rr2']:g}","Stop basis: "+escape(q["reason"])])
@@ -1621,6 +1624,10 @@ def strategy_direct_api():
     with db() as con: quality=TQ.report(con)
     return JSONResponse({"enabled":SD.enabled(SIGNAL_MODE),"mode":SIGNAL_MODE,
         "recent":SD.recent(S),"comparison":SD.report(S),"quality":quality},headers={"Cache-Control":"no-store"})
+
+@app.get("/static/timeframe-review.js")
+def timeframe_review_script():
+    return FileResponse(HERE / "static" / "timeframe-review.js",media_type="application/javascript",headers={"Cache-Control":"no-store"})
 
 @app.get("/api/desk/timeframes")
 def timeframe_api():
