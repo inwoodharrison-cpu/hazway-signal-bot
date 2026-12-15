@@ -441,6 +441,9 @@ def group_msg(sig, ai, sid=None):
     if sig.get("strategy_direct",{}).get("verified") and SIGNAL_MODE=="paper":
         lines.extend(["", "<b>Strategy:</b> "+escape(str(sig.get("strat"))), "<b>Mandatory confirmations:</b> "+str(len(sig["strategy_direct"]["satisfied"]))+"/"+str(len(sig["strategy_direct"]["required"]))])
         lines.extend("• "+escape(str(x)) for x in sig["strategy_direct"]["satisfied"])
+    q=sig.get("quality_policy") or {}
+    if q.get("state")=="passed":
+        lines.extend([f"Stop distance: {sig['risk_pips']:g} pips · R:R {q['rr1']:g} / {q['rr2']:g}","Stop basis: "+escape(q["reason"])])
     lines.append("After TP1: stop to entry.")
     return "\n".join(lines)
 
@@ -507,6 +510,7 @@ async def push_signal(sig,ai,sid):
     import hazway_push as P
     from strong_policy import timing_block
     from desk_accountability import calendar_block
+    import trade_quality as TQ
     def preflight():
         stamp=_time.time()
         block=calendar_block(agents.NEWS,stamp) or timing_block(sig,agents.LAST.get("c1") or [],stamp,shared_quote(),ZONE_PCT)
@@ -620,6 +624,7 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     if agents.LAST.get("source")!="spot" or not agents.market_status()[0]:
         mark("risk","ok","NO TRADE · live spot market unavailable",feed=False)
         return reject("live spot market unavailable")
+    # Check original entry timing before widening; do not rescue an already invalidated setup.
     block=timing_block(sig,agents.LAST.get("c1") or [],_time.time(),shared_quote(),ZONE_PCT)
     if block:
         mark("risk","ok","NO TRADE · "+block,feed=False)
@@ -638,12 +643,22 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     try: validate_signal(sig)
     except (ValueError, TypeError, KeyError, OverflowError) as exc:
         mark("risk","failed",f"invalid candidate: {exc}"); return reject(str(exc))
-    mark("risk", "running", f"checking stop {sig['risk_pips']}p")
-    cap = MAX_SL_PIPS * (2.5 if str(sig.get("tf")) == "60" else 1)
-    if float(sig["risk_pips"]) > cap:
-        mark("risk", "failed", f"blocked: stop {sig['risk_pips']}p > {cap:g}p cap")
-        return reject("stop exceeds configured cap")
-    mark("risk", "ok", f"stop {sig['risk_pips']}p within {cap:g}p cap")
+    import trade_quality as TQ
+    if SIGNAL_MODE == "paper":
+        revised,quality=TQ.plan(sig,agents.LAST.get("c1") or [],shared_quote(),PIP)
+        sig["quality_policy"]=quality
+        if direct: sig["strategy_direct"]["quality_policy"]=quality
+        if revised is None: return reject(quality["reason"])
+        sig.update(revised)
+        block=timing_block(sig,agents.LAST.get("c1") or [],_time.time(),shared_quote(),ZONE_PCT)
+        if block: return reject(block)
+        reason=TQ.boundary(sig)
+        if reason: return reject(reason)
+        raw=json.dumps(sig)
+        mark("risk","ok",f"{TQ.VERSION}: {sig['risk_pips']}p structural stop")
+    else:
+        cap=MAX_SL_PIPS * (2.5 if str(sig.get("tf")) == "60" else 1)
+        if float(sig["risk_pips"])>cap: return reject("stop exceeds configured cap")
     if direct:
         st=agents.get_settings(sys.modules[__name__])
         rb=agents.hedge(sys.modules[__name__],sig,st) or agents.hedge(sys.modules[__name__],{**sig,"setup":f"SNIPER · {sig['strat']}"},st)
@@ -721,6 +736,12 @@ async def check_trades(candles):
     minutes=spot["c1"]; stamp=_time.time()
     with db() as con:
         rows=[dict(r) for r in con.execute("SELECT * FROM signals WHERE status IN ('OPEN','TP1') ORDER BY id")]
+    import trade_quality as TQ
+    try:
+        with db() as con:
+            TQ.advance(con,minutes,stamp)
+    except Exception as exc:
+        print('QUALITY_RESEARCH_ERROR',type(exc).__name__,flush=True)
     for row in rows:
         outcome=evaluate(row,minutes,stamp)
         new=outcome.get("status")
@@ -1587,8 +1608,15 @@ def desk_roles_api():
 @app.get("/api/desk/strategy-direct")
 def strategy_direct_api():
     S=sys.modules[__name__]
+    import trade_quality as TQ
+    with db() as con: quality=TQ.report(con)
     return JSONResponse({"enabled":SD.enabled(SIGNAL_MODE),"mode":SIGNAL_MODE,
-        "recent":SD.recent(S),"comparison":SD.report(S)},headers={"Cache-Control":"no-store"})
+        "recent":SD.recent(S),"comparison":SD.report(S),"quality":quality},headers={"Cache-Control":"no-store"})
+
+@app.get("/api/desk/quality")
+def trade_quality_api():
+    import trade_quality as TQ
+    with db() as con: return JSONResponse(TQ.report(con),headers={"Cache-Control":"no-store"})
 
 @app.get("/api/state")
 def state():
