@@ -1,0 +1,16 @@
+name: Strategy Direct regression
+on:
+  push:
+    branches: [strategy-direct-paper]
+  pull_request:
+jobs:
+  safety:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pandas
+      - run: python -m compileall -q agents.py server.py strategy_direct.py strategies.py
+      - run: python -m unittest discover -s tests -p test_strategy_direct.py -v
