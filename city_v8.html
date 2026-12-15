@@ -171,7 +171,7 @@ import {makeReplay} from '/city-v8/replay.js?v=16.3.2';
 import {buildInterior,layouts,interiorStatic} from '/city-v8/interiors.js?v=17.1';
 const $=s=>document.getElementById(s), status=$('status'), nav=$('nav'), entry=$('enter'), panel=$('panel');
 const scene=new T.Scene();scene.background=new T.Color(0x779cc9);scene.fog=new T.FogExp2(0x95accf,.0013);
-const sky=document.createElement('canvas');sky.width=8;sky.height=256;const skyCtx=sky.getContext('2d'),skyGrad=skyCtx.createLinearGradient(0,0,0,256);skyGrad.addColorStop(0,'#4b8ee1');skyGrad.addColorStop(.43,'#a6ddf6');skyGrad.addColorStop(.76,'#f7d5c1');skyGrad.addColorStop(1,'#f9bd8d');skyCtx.fillStyle=skyGrad;skyCtx.fillRect(0,0,8,256);const skyTex=new T.CanvasTexture(sky);skyTex.colorSpace=T.SRGBColorSpace;scene.background=skyTex;
+const sky=document.createElement('canvas');sky.width=8;sky.height=512;const skyCtx=sky.getContext('2d'),skyGrad=skyCtx.createLinearGradient(0,0,0,256);skyGrad.addColorStop(0,'#4b8ee1');skyGrad.addColorStop(.43,'#a6ddf6');skyGrad.addColorStop(.76,'#f7d5c1');skyGrad.addColorStop(1,'#f9bd8d');skyCtx.fillStyle=skyGrad;skyCtx.fillRect(0,0,8,256);const skyTex=new T.CanvasTexture(sky);skyTex.colorSpace=T.SRGBColorSpace;scene.background=skyTex;
 let renderer;try{renderer=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'});}catch(e){status.textContent='WebGL unavailable';throw e}
 renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.20;renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.75));renderer.setSize(innerWidth,innerHeight,false);renderer.domElement.classList.add("hz-city-canvas");document.body.prepend(renderer.domElement);
 const camera=new T.PerspectiveCamera(48,innerWidth/innerHeight,.12,450);
@@ -582,7 +582,7 @@ for(let i=0;i<8;i++){
  for(const x of [-3.9,3.9])box(p,.13,.012,3.5,x,0,-3.2,marking);
 }
 const districtOutdoor=scene.children.filter(o=>o!==core&&!o.isLight&&!departments.some(d=>d.g===o));
-function sceneVisibility(){if(!move?.curve){return}const d=departments[selected],p=d.g.worldToLocal(camera.position.clone()),near=p.y<(selected===0?13.2:5.5)&&p.z<12.6&&p.z>-10;for(const q of departments){attachInterior(q,q===d&&near);q.g.visible=q===d||!near}core.visible=!near;for(const o of districtOutdoor)o.visible=!near}
+function sceneVisibility(){if(!move?.curve){return}const d=departments[selected],p=d.g.worldToLocal(camera.position.clone()),near=p.y<(selected===0?13.2:5.5)&&p.z<14.5&&p.z>-10,entered=near&&p.z<doorFront(selected)-.40;for(const q of departments){attachInterior(q,q===d&&near);q.g.visible=q===d||!entered}core.visible=!entered;for(const o of districtOutdoor)o.visible=!entered}
 
 let switching=false;
 function setNavBusy(v){departments.forEach(d=>{d.b.disabled=v});coreButton.disabled=v}
@@ -1942,6 +1942,47 @@ function finishNativeLandmarks(){
  batch(news);batch(training);
 }
 finishNativeLandmarks();
+// Permanent street-level architecture with physically aligned portal openings.
+// The GLB is an upper architectural mass, not a solid block across the entrance.
+function makeDistrictPodium(d,i,profile,baseH){
+ const g=new T.Group(),w=i===0?21:15,depth=i===0?20:19,front=doorFront(i);
+ const tint=new T.Color(palette[i]);
+ const stone=new T.MeshStandardMaterial({color:new T.Color(i===6?0xf3e1bc:0xe8edf1).lerp(tint,.12),roughness:.55,metalness:.08});
+ const glass=new T.MeshStandardMaterial({color:new T.Color(0x87bbd5).lerp(tint,.32),roughness:.24,metalness:.28,envMapIntensity:.8});
+ const frame=new T.MeshStandardMaterial({color:new T.Color(0x29445a).lerp(tint,.25),roughness:.45,metalness:.28});
+ const band=new T.MeshBasicMaterial({color:tint,toneMapped:false});
+ const floorH=i===0?16:7+i*.65,doorXs=i===0?[-6,6]:[0],edge=w/2;
+ // Floor and visible base shell. Entrance openings align with live sliding door coordinates.
+ box(g,w+.35,.18,depth+.4,0,.04,0,stone);
+ const wallH=baseH;
+ let cursor=-edge;
+ for(const x of doorXs){
+  const left=x-1.74,right=x+1.74;
+  if(left>cursor)box(g,left-cursor,wallH,.28,(left+cursor)/2,wallH/2,front,glass);
+  box(g,3.48,Math.max(.12,wallH-3.12),.28,x,3.12+Math.max(.12,wallH-3.12)/2,front,stone);
+  for(const sign of [-1,1])box(g,.21,3.13,.48,x+sign*1.84,1.565,front,frame);
+  box(g,3.94,.16,.52,x,3.18,front,band);cursor=right;
+ }
+ if(edge>cursor)box(g,edge-cursor,wallH,.28,(edge+cursor)/2,wallH/2,front,glass);
+ for(const side of [-1,1]){
+  box(g,.28,wallH,depth,side*edge,wallH/2,0,glass);
+  for(let z=-depth/2+1.4;z<depth/2-.4;z+=2.3)box(g,.38,wallH-.2,.15,side*edge,wallH/2,z,frame);
+ }
+ box(g,w,wallH,.28,0,wallH/2,-depth/2,glass);
+ for(let x=-edge+.9;x<edge;x+=2.1){if(doorXs.every(k=>Math.abs(x-k)>2.05))box(g,.13,wallH-.2,.4,x,wallH/2,front,frame);box(g,.13,wallH-.2,.4,x,wallH/2,-depth/2,frame)}
+ // Material-rich canopy and distinct department-colour cornice.
+ box(g,w+.6,.34,depth+.6,0,baseH-.15,0,stone);
+ for(const side of [-1,1]){box(g,.09,.12,depth+.62,side*(edge+.32),baseH+.04,0,band);box(g,w+.62,.12,.09,0,baseH+.04,side*(depth/2+.32),band)}
+ for(const x of doorXs){box(g,4.6,.22,1.50,x,3.55,front+.65,stone);box(g,4.65,.10,.09,x,3.55,front+1.43,band)}
+ // The existing interior uses a higher room ceiling; do not put a solid slab across that room.
+ if(i!==0){box(g,w,.13,depth,0,floorH,0,materials.dark);for(const side of [-1,1])box(g,.20,Math.max(.1,floorH-wallH),depth,side*edge,wallH+(floorH-wallH)/2,0,glass)}
+ addDistrictDetail(g,i,w,depth,baseH,true);
+ batch(g);return g;
+}
+function registerNewArchitecture(root){
+ const start=surfaceMeshes.length;registerSurface(root);
+ for(let j=start;j<surfaceMeshes.length;j++){const m=surfaceMeshes[j];m.o.material=lightingTier===1?m.original:lightingTier===2?m.fast:m.polished}
+}
 async function loadV2Campus(){
  let loader;
  try{const {GLTFLoader}=await import('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js');loader=new GLTFLoader()}
@@ -1952,12 +1993,11 @@ async function loadV2Campus(){
    const model=asset.scene;model.updateMatrixWorld(true);
    const bounds=new T.Box3().setFromObject(model),size=bounds.getSize(new T.Vector3()),center=bounds.getCenter(new T.Vector3());
    if(![size.x,size.y,size.z].every(x=>Number.isFinite(x)&&x>0))throw Error('Invalid model bounds');
-   const profile=v2Profiles[i],scaleX=profile.w/size.x,scaleY=profile.h/size.y,scaleZ=profile.d/size.z;
-   model.scale.set(scaleX,scaleY,scaleZ);model.position.set(-center.x*scaleX,.10-bounds.min.y*scaleY,-center.z*scaleZ);
+   const profile=v2Profiles[i],baseH=i===0?6.1:i===6?4.5:4.8,scaleX=profile.w/size.x,scaleY=(profile.h-baseH)/size.y,scaleZ=profile.d/size.z;
+   model.scale.set(scaleX,scaleY,scaleZ);model.position.set(-center.x*scaleX,baseH-bounds.min.y*scaleY,-center.z*scaleZ);
    const d=departments[i];
-   // Keep the same design language near real doors, without touching room furniture.
-   addDistrictDetail(d.g,i,i===0?21:15,i===0?20:19,i===0?16:7+i*.65,true);
-   const fallback=d.g.children.filter(o=>o!==d.highlight&&o!==d.interior);
+   const fallback=d.g.children.filter(o=>o!==d.highlight&&o!==d.interior&&o!==d.d.a&&o!==d.d.b&&o!==d.lift);
+   const podium=makeDistrictPodium(d,i,profile,baseH);
    // Apply a distinct department identity to the actual imported GLB, not just its fallback.
    const tint=new T.Color(palette[i]),recolored=new Map();
    function colorfulMaterial(original){
@@ -1969,7 +2009,7 @@ async function loadV2Campus(){
     else if(hsl.l<.17){m.color.lerp(tint,.28)} // retain a dark base for contrast
     else if(hsl.l>.78&&hsl.s<.13){m.color.lerp(tint,.22)} // pale structural trim
     else{m.color.copy(tint).lerp(original.color,.18);if(m.emissive){m.emissive.copy(tint);m.emissiveIntensity=.12}}
-    if(m.isMeshStandardMaterial){m.roughness=Math.max(.32,m.roughness);m.metalness=Math.min(.35,m.metalness)}
+    if(m.isMeshStandardMaterial){m.roughness=Math.min(.65,Math.max(.24,m.roughness));m.metalness=Math.min(.42,m.metalness);m.envMapIntensity=.9}
     // GPU-friendly opaque facade materials with stable district color.
     recolored.set(original,m);return m;
    }
@@ -1978,21 +2018,28 @@ async function loadV2Campus(){
    // Normalize model and architectural kit together in city metres.
    const landmark=new T.Group();landmark.add(model);
    addDistrictDetail(landmark,i,profile.w,profile.d,profile.h,false);
-   landmark.visible=false;d.g.add(landmark);
+   d.g.add(podium);d.g.add(landmark);
    const sign=districtSign(d.g,i,Math.min(profile.h*.63,23),profile.d/2+.40);
-   v2CampusModels.set(i,{model:landmark,sign,fallback,saved:null});v2CampusState.loaded++;dirty=true;
+   const saved=fallback.map(o=>[o,o.visible]);for(const [o] of saved)o.visible=false;
+   sign.visible=true;landmark.visible=true;podium.visible=true;
+   registerNewArchitecture(landmark);registerNewArchitecture(podium);
+   v2CampusModels.set(i,{model:landmark,podium,sign,fallback,saved,interiorMode:false});v2CampusState.loaded++;dirty=true;
   }catch(e){v2CampusState.failed++;console.warn('V2 campus asset fallback:',v2CampusNames[i],e);dirty=true}
  }
 }
-// Keep the real V2 facades visible on the street except immediately around
-// an active portal, where the collision-aligned existing shell takes over.
+// The permanent new exterior never changes on selection, street approach, or door opening.
+// Only the upper solid mass is hidden AFTER entering, so it cannot obstruct the room.
+// HQ retains its special lift/bridge shell exclusively behind the doorway.
 function updateV2Campus(){
  for(const [i,rec] of v2CampusModels){
-  const d=departments[i],distance=Math.hypot(camera.position.x-d.g.position.x,camera.position.z-d.g.position.z);
-  const protectedPortal=(i===selected&&(inside||busy||!!move))||portalVisible===i;
-  const useAsset=!protectedPortal&&(!streetMode&&!driving&&!inside||distance>(rec.saved?22:28));
-  if(useAsset&&!rec.saved){rec.saved=rec.fallback.map(o=>[o,o.visible]);for(const [o] of rec.saved)o.visible=false;rec.model.visible=true;rec.sign.visible=true;dirty=true}
-  else if(!useAsset&&rec.saved){for(const [o,visible] of rec.saved)o.visible=visible;rec.saved=null;rec.model.visible=false;rec.sign.visible=false;dirty=true}
+  const d=departments[i],p=d.g.worldToLocal(camera.position.clone());
+  const inRoom=i===selected&&(inside||busy||!!move||portalVisible===i)&&p.z<doorFront(i)-.20&&p.z>-10.3&&Math.abs(p.x)<(i===0?11.5:8.0)&&p.y<(i===0?16.0:7+i*.65);
+  if(inRoom===rec.interiorMode)continue;
+  rec.interiorMode=inRoom;rec.model.visible=!inRoom;rec.sign.visible=!inRoom;
+  rec.podium.visible=i!==0||!inRoom;
+  // Native shell is essential for HQ elevator and elevated bridge only.
+  if(i===0){for(const [o,was] of rec.saved)o.visible=inRoom&&was}
+  dirty=true;
  }
 }
 const v2StreetLife=new T.Group();scene.add(v2StreetLife);
