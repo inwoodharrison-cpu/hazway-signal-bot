@@ -360,7 +360,7 @@ function roadRPM(speed,gear){return Math.abs(speed)*60/(2*Math.PI*.34)*2.81*driv
 function nextDriveGear(speed,gear,throttle,sport){const kph=Math.abs(speed)*3.6;if(kph<5)return 1;const r=roadRPM(speed,gear),up=sport?6100:2600+throttle*3000,down=sport?2600:1350+throttle*700;if(gear<8&&r>up)return gear+1;if(gear>1&&r<down&&roadRPM(speed,gear-1)<6500)return gear-1;return gear}
 function speedStep(speed,throttle,brake,sport,gear,dt){const limit=sport?30:20;if(brake||(throttle&&speed*throttle<-.15)){return Math.sign(speed)*Math.max(0,Math.abs(speed)-9*dt)}if(throttle>0&&speed>limit)return Math.max(limit,speed-1.3*dt);if(throttle>0)return Math.min(limit,speed+Math.max(1.1,(sport?6.2:4.7)*Math.pow(driveRatios[gear]/5,.38)-Math.abs(speed)*.055)*dt);if(throttle<0)return Math.max(-6,speed-3.2*dt);return Math.sign(speed)*Math.max(0,Math.abs(speed)-(0.40+Math.abs(speed)*.035)*dt)}
 function choose(i){selected=i;departments.forEach((d,j)=>{d.highlight.visible=j===i;d.b.classList.toggle('active',j===i)});entry.textContent='Enter '+names[i];dirty=true}
-const cityRadius=174,cityHeight=96;let interiorSpot=0,lookOffset=0,freeYaw=0,freePitch=0,yawGoal=0,pitchGoal=0,fovGoal=48;const freeEuler=new T.Euler(0,0,0,'YXZ'),freeQuat=new T.Quaternion(),freeDir=new T.Vector3();
+const cityRadius=185,cityHeight=108;let interiorSpot=0,lookOffset=0,freeYaw=0,freePitch=0,yawGoal=0,pitchGoal=0,fovGoal=48;const freeEuler=new T.Euler(0,0,0,'YXZ'),freeQuat=new T.Quaternion(),freeDir=new T.Vector3();
 function syncFreeLook(){freeEuler.setFromQuaternion(camera.quaternion,'YXZ');freeYaw=yawGoal=freeEuler.y;freePitch=pitchGoal=freeEuler.x;fovGoal=48}
 function updateFreeLook(dt){let changed=false;const k=1-Math.exp(-19*dt);if(Math.abs(yawGoal-freeYaw)+Math.abs(pitchGoal-freePitch)>.00003){freeYaw+=(yawGoal-freeYaw)*k;freePitch+=(pitchGoal-freePitch)*k;freeQuat.setFromEuler(freeEuler.set(freePitch,freeYaw,0,'YXZ'));camera.quaternion.copy(freeQuat);target.copy(camera.position).add(freeDir.set(0,0,-1).applyQuaternion(freeQuat).multiplyScalar(10));changed=true}if(Math.abs(camera.fov-fovGoal)>.025){camera.fov+=(fovGoal-camera.fov)*k;camera.updateProjectionMatrix();changed=true}return changed}
 function resetZoom(){camera.fov=fovGoal=48;camera.updateProjectionMatrix()}
@@ -1688,6 +1688,62 @@ compactMedia.addEventListener('change',()=>{mobileInputReset();compactMode();arr
 const v2CampusModels=new Map();
 const v2CampusState={loaded:0,failed:0,lod:compactMedia.matches?'mobile':'desktop'};
 const v2CampusNames=['executive_hq','trading_tower','intelligence','research_lab','risk_command','operations','treasury'];
+// Masterplan heights are architectural importance, not a representation of trading performance.
+// Width/depth remain within the existing site lots and near-portal collision geometry.
+const v2Profiles=[
+ {w:21.0,d:19.2,h:36,style:'Executive landmark'},
+ {w:15.8,d:18.2,h:49,style:'Financial skyscraper'},
+ {w:15.5,d:17.5,h:30,style:'Intelligence spire'},
+ {w:16.0,d:17.8,h:23,style:'Research pavilion'},
+ {w:15.4,d:17.8,h:21,style:'Risk command citadel'},
+ {w:16.4,d:18.0,h:15,style:'Operations headquarters'},
+ {w:17.0,d:18.0,h:12,style:'Private treasury mansion'}
+];
+const districtLimestone=mat(0xe8dac3),districtBronze=mat(0xb69050),districtFrame=mat(0x4a647a);
+const districtGlazing=mat(0x65a7c8,.05);districtGlazing.metalness=.25;districtGlazing.roughness=.35;
+function addDistrictDetail(root,i,w,d,h,near=false){
+ const g=group(root),accent=accents[i],mobile=v2CampusState.lod==='mobile',face=d/2+.13;
+ // Emphasize bay rhythm and expressed structure, not full-wall noise.
+ if(i===6){
+  const top=near?Math.min(h-.4,7.0):h*.71,base=near?.16:.25,columns=mobile?[-.34,.34]:[-.38,-.22,.22,.38];
+  for(const f of columns){const x=f*w,cy=(top+base)/2,ht=top-base;
+   box(g,.48,ht,.48,x,cy,face,districtLimestone);
+   box(g,.73,.22,.72,x,base+.15,face,districtBronze);
+   box(g,.76,.24,.72,x,top-.10,face,districtLimestone);
+  }
+  box(g,w*.86,.32,.72,0,top+.16,face,districtLimestone);
+  box(g,w*.84,.12,.75,0,top+.40,face,accent);
+  if(!near){profileMesh(g,[[-w*.42,0],[w*.42,0],[0,h*.16]],.45,0,top+.43,face,districtLimestone);
+   box(g,w*.60,.15,.26,0,h*.92,0,districtBronze);
+   for(const x of [-w*.33,w*.33])box(g,w*.22,h*.19,.08,x,h*.36,face+.03,districtGlazing)}
+ }else{
+  const sides=[-1,1],top=near?h-.22:h*.86,low=near?3.7:Math.max(3.8,h*.15);
+  const span=Math.max(.1,top-low),rows=near?1:Math.max(2,Math.min(mobile?5:9,Math.floor(span/3.5)));
+  for(const side of sides){
+   // Corner pilasters and slender vertical fins.
+   for(const f of (mobile?[-.42,.42]:[-.43,-.27,.27,.43])){
+    const x=w*f;box(g,.15,span,.18,x,low+span/2,side*face,i===4?districtLimestone:districtFrame);
+    if(Math.abs(f)>.4)box(g,.11,span,.045,x,low+span/2,side*(face+.10),accent);
+   }
+   // Horizontal slab edges reflect the actual vertical hierarchy.
+   for(let j=1;j<=rows;j++){const y=low+span*j/(rows+1);
+    box(g,w*.81,.12,.19,0,y,side*face,districtLimestone);
+    if(j%3===1)box(g,w*.55,.075,.035,0,y-.16,side*(face+.11),accent);
+   }
+  }
+  if(!near){
+   for(const side of sides)box(g,.19,.30,d*.86,side*(w/2+.08),h*.89,0,districtLimestone);
+   if(i===0||i===1||i===2){
+    const crownH=i===1?1.15:.65;
+    for(const side of sides){box(g,w*.55,.18,.20,0,h*.91,side*d*.32,accent);box(g,.18,crownH,.18,side*w*.30,h*.93,0,districtBronze)}
+   }
+   if(i===3||i===5){
+    for(const side of sides){box(g,w*.23,.28,d*.30,side*w*.26,h*.72,0,districtLimestone);box(g,w*.20,.10,d*.27,side*w*.26,h*.74,0,accent)}
+   }
+  }
+ }
+ batch(g);return g;
+}
 // Consistent wayfinding across buildings and destination controls.
 departments.forEach((d,i)=>{d.b.dataset.district=keys[i];d.b.style.setProperty('--district-color','#'+palette[i].toString(16).padStart(6,'0'))});
 function districtSign(parent,i,y,z){
@@ -1710,9 +1766,12 @@ async function loadV2Campus(){
    const model=asset.scene;model.updateMatrixWorld(true);
    const bounds=new T.Box3().setFromObject(model),size=bounds.getSize(new T.Vector3()),center=bounds.getCenter(new T.Vector3());
    if(![size.x,size.y,size.z].every(x=>Number.isFinite(x)&&x>0))throw Error('Invalid model bounds');
-   const scale=Math.min((i===0?21:17)/size.x,20/size.z,30/size.y);
-   model.scale.setScalar(scale);model.position.set(-center.x*scale,.10-bounds.min.y*scale,-center.z*scale);
-   const d=departments[i];const fallback=d.g.children.filter(o=>o!==d.highlight&&o!==d.interior);
+   const profile=v2Profiles[i],scaleX=profile.w/size.x,scaleY=profile.h/size.y,scaleZ=profile.d/size.z;
+   model.scale.set(scaleX,scaleY,scaleZ);model.position.set(-center.x*scaleX,.10-bounds.min.y*scaleY,-center.z*scaleZ);
+   const d=departments[i];
+   // Keep the same design language near real doors, without touching room furniture.
+   addDistrictDetail(d.g,i,i===0?21:15,i===0?20:19,i===0?16:7+i*.65,true);
+   const fallback=d.g.children.filter(o=>o!==d.highlight&&o!==d.interior);
    // Apply a distinct department identity to the actual imported GLB, not just its fallback.
    const tint=new T.Color(palette[i]),recolored=new Map();
    function colorfulMaterial(original){
@@ -1729,16 +1788,12 @@ async function loadV2Campus(){
     recolored.set(original,m);return m;
    }
    model.traverse(o=>{if(o.isMesh)o.material=Array.isArray(o.material)?o.material.map(colorfulMaterial):colorfulMaterial(o.material)});
-   // Add broad, unmistakable color panels and roof trim to the imported silhouette.
-   const trimGroup=group(model),width=size.x*.83,depth=size.z*.86;
-   const strip=new T.MeshBasicMaterial({color:tint,toneMapped:false});
-   // model is normalized afterwards by its existing transform; use original GLB coordinates.
-   for(const side of [-1,1]){
-    box(trimGroup,width,.10*size.y,.025*size.z,center.x,bounds.min.y+size.y*.79,center.z+side*size.z*.51,strip);
-    box(trimGroup,.025*size.x,.10*size.y,depth,center.x+side*size.x*.51,bounds.min.y+size.y*.79,center.z,strip);
-   }
-   batch(trimGroup);
-   model.visible=false;d.g.add(model);const sign=districtSign(d.g,i,Math.min(size.y*scale*.68,17),size.z*scale/2+.16);v2CampusModels.set(i,{model,sign,fallback,saved:null});v2CampusState.loaded++;dirty=true;
+   // Normalize model and architectural kit together in city metres.
+   const landmark=new T.Group();landmark.add(model);
+   addDistrictDetail(landmark,i,profile.w,profile.d,profile.h,false);
+   landmark.visible=false;d.g.add(landmark);
+   const sign=districtSign(d.g,i,Math.min(profile.h*.63,23),profile.d/2+.40);
+   v2CampusModels.set(i,{model:landmark,sign,fallback,saved:null});v2CampusState.loaded++;dirty=true;
   }catch(e){v2CampusState.failed++;console.warn('V2 campus asset fallback:',v2CampusNames[i],e);dirty=true}
  }
 }
