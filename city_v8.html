@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Hazway City"><meta name="mobile-web-app-capable" content="yes"><meta name="theme-color" content="#071019"><title>Hazway City V18.0 HD | The Living City</title><style>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Hazway City"><meta name="mobile-web-app-capable" content="yes"><meta name="theme-color" content="#071019"><title>Hazway City | Financial District</title><style>
 *{box-sizing:border-box}body{margin:0;background:#071019;color:#d8faff;font:14px system-ui;overflow:hidden}canvas{display:block;touch-action:none}header{position:fixed;top:18px;left:20px;pointer-events:none}h1{font-size:22px;letter-spacing:.18em;margin:0}small{color:#81a5b5;letter-spacing:.12em}#status{position:fixed;top:20px;right:20px;color:#8feeff;text-align:right}#nav{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);display:flex;gap:6px;flex-wrap:wrap;justify-content:center;width:min(95%,900px)}button,a{font:600 13px system-ui;border:1px solid #365a6b;background:#0b202de8;color:#b4dce9;padding:10px 13px;border-radius:8px;text-decoration:none;cursor:pointer}button.active{background:#17d6ec;color:#061018;border-color:#aafaff}button:disabled{opacity:.45}#enter{position:fixed;bottom:90px;left:50%;transform:translateX(-50%);font-size:16px;background:#08c9df;color:#071019;box-shadow:0 0 20px #00d0ee44}#panel{position:fixed;top:95px;right:20px;width:min(300px,85vw);background:#0a1b27e8;border:1px solid #28617a;border-radius:12px;padding:16px;max-height:60vh;overflow:auto}#panel h2{margin:0 0 12px;font-size:18px}#panel p{margin:8px 0;color:#9ac4d3}#panel[hidden],#enter[hidden]{display:none}#help{position:fixed;bottom:64px;left:20px;color:#8faebd;font-size:12px;pointer-events:none}@media(max-width:600px){#help{display:none}#enter{bottom:125px}#panel{top:85px;right:8px;width:220px}header{left:10px}h1{font-size:17px}#status{right:10px;font-size:11px}}
 header{z-index:8}header h1{font-weight:800;letter-spacing:.11em;font-size:23px}header small{color:#a8cfeb;letter-spacing:.1em}#nav{padding:7px;background:#081425ed;border:1px solid #445d79;border-radius:13px;box-shadow:0 8px 32px #02081288}#nav button{border-radius:6px;letter-spacing:.015em}#panel{box-shadow:0 15px 50px #030913a0}#status{z-index:8}button:focus-visible,a:focus-visible{outline:2px solid #b7f5ff;outline-offset:3px}.v8-record{padding:11px 0;border-bottom:1px solid #29435a}.v8-record strong{display:block;line-height:1.4;color:#eaf8ff}.v8-record p{font-size:13px;line-height:1.5}.v8-chip{display:inline-block;font-size:12px;font-weight:700;padding:3px 8px;border:1px solid #476a88;border-radius:4px}.v8-nav{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.v8-nav button{font-size:12px;padding:7px 10px}
 #strategyOpen{position:fixed;left:20px;top:76px;z-index:21;background:#13243a;color:#f1d797;border-color:#9d814e;min-height:44px;font-size:13px}
@@ -116,7 +116,23 @@ body.mobile-ui #mobile-primary{bottom:calc(env(safe-area-inset-bottom) + 12px)}
 #hz-fullscreen-notice{position:fixed;z-index:80;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 150px);width:max-content;max-width:calc(100vw - 32px);padding:10px 14px;border:1px solid #527087;border-radius:8px;background:#111a24f5;color:#edf2f6;font:12px system-ui;text-align:center;pointer-events:none}
 @media(max-height:480px){body.mobile-ui #hz-right-dock{bottom:calc(env(safe-area-inset-bottom) + 80px)}}
 #scannerOpen{position:fixed;z-index:44;left:20px;top:155px;background:#101820;color:#d7bb80;border:1px solid #7e745a;border-radius:8px;min-height:42px;padding:9px 12px;font:600 13px system-ui}body.mobile-ui #scannerOpen{top:130px;left:max(12px,env(safe-area-inset-left));font-size:12px;min-height:40px}#scannerChartDialog{box-sizing:border-box;width:min(94vw,1200px);height:85dvh;max-width:none;max-height:none;padding:14px;background:#101820;color:#e8edf1;border:1px solid #51606b;border-radius:12px;overflow:hidden}#scannerChartDialog[open]{display:flex;flex-direction:column;gap:10px}#scannerChartDialog::backdrop{background:#050a10c9}.scanner-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.scanner-head strong{font:700 18px system-ui}.scanner-head small{display:block;color:#b7c0ca;font:12px system-ui;margin-top:4px}#scannerLarge{display:block;flex:1 1 0;min-height:0;min-width:0;width:100%;height:0;touch-action:none}#scannerChartFoot{font:12px system-ui;color:#b7c0ca;line-height:1.4}#scannerClose{min-height:44px;flex-shrink:0} @media(max-height:480px){#scannerChartDialog{height:94dvh;padding:8px;gap:5px}#scannerOpen{top:130px}}
-</style></head><body><header><h1>HAZWAY CITY / V19 TERMINALS</h1><small>THE LIVING CITY · 24 AGENT MODELS</small></header><div id="status">Starting 3D viewer…</div><div id="help">Scroll or swipe to orbit · Select a bottom button to enter</div><button id="enter">Enter building</button><aside id="panel" hidden></aside><button id="strategyOpen" type="button" aria-haspopup="dialog">Strategy board</button>
+/* Financial district visual system */
+:root{--hz-surface:#162d44;--hz-stroke:#52728b;--hz-text:#f5f9fd;--hz-muted:#b6cbdc}
+body>header{padding:11px 15px;border:1px solid #d4e5f34d;border-radius:12px;background:#162d44ed;box-shadow:0 5px 18px #203c5833}
+header h1{font-weight:800;letter-spacing:.075em;color:#fff}header h1 span{color:#86e7db}header small{color:#d6e6f1;letter-spacing:.095em}
+#hz-left-dock>button,#hz-right-actions>button{background:#17334bec!important;border-color:#6e98b366!important;border-radius:9px;color:#f1f7fb!important}
+#hz-left-dock>button:hover,#hz-right-actions>button:hover{background:#28556f!important;border-color:#8cded9!important}
+#hz-left-dock>button.active,#hz-right-actions>button.active{background:#d1f5eb!important;color:#17334b!important;border-color:#d1f5eb!important}
+#hz-right-dock #panel,#hz-right-dock #city-tools,#hz-right-dock #city-diagnostics,#hz-right-dock #room-music,#hz-right-dock #replay-control{background:#18334af5!important;border-color:#6e98b377!important;border-radius:12px!important}
+#hz-bottom-dock #nav{background:#163149f5;border-color:#a8c7d080;border-radius:12px;padding:6px}
+#hz-bottom-dock #nav button[data-district]{border-left:3px solid var(--district-color)!important;background:#24445d;color:#f4f8fb}
+#hz-bottom-dock #nav button[data-district].active{background:#e9f7f6!important;color:#17334b!important;border-left-color:var(--district-color)!important}
+#hz-bottom-dock #enter,body.mobile-ui #mobile-primary{background:#a9f0d9!important;color:#153449!important;border-color:#d1fff0!important;border-radius:10px}
+.hz-section-label{color:#f4faff;text-shadow:0 1px 5px #23374f,0 0 5px #23374f}
+#status{background:#18334ae8;border-radius:8px;padding:6px 10px;color:#e5f4fc}
+body.mobile-ui #hz-mobile-header header{padding:5px 8px;background:transparent;border:0;box-shadow:none}
+body.mobile-ui #mobile-destinations,body.mobile-ui #mobile-view{background:#17334bed;border-color:#8ec7d499!important}
+</style></head><body><header><h1>HAZWAY <span>CITY</span></h1><small>FINANCIAL DISTRICT · PAPER TRADING</small></header><div id="status">Starting 3D viewer…</div><div id="help">Scroll or swipe to orbit · Select a bottom button to enter</div><button id="enter">Enter building</button><aside id="panel" hidden></aside><button id="strategyOpen" type="button" aria-haspopup="dialog">Strategy board</button>
 <dialog id="strategyBoard" aria-labelledby="strategyTitle"><div class="sbhead"><h2 id="strategyTitle">Hazway strategy control</h2><button id="strategyClose" type="button">Close</button></div><div class="sbbody">
 <div class="sbnotice" id="sbMode">Proposed stricter rules · not yet active in live trading</div>
 <h3>Latest recorded council decision</h3><p id="sbConnection" role="status">Waiting for backend data…</p><div id="sbDecision" class="sbitem">No recorded decision available.</div><div id="sbVotes"></div>
@@ -155,22 +171,22 @@ import {makeReplay} from '/city-v8/replay.js?v=16.3.2';
 import {buildInterior,layouts,interiorStatic} from '/city-v8/interiors.js?v=17.1';
 const $=s=>document.getElementById(s), status=$('status'), nav=$('nav'), entry=$('enter'), panel=$('panel');
 const scene=new T.Scene();scene.background=new T.Color(0x779cc9);scene.fog=new T.FogExp2(0x95accf,.0013);
-const sky=document.createElement('canvas');sky.width=8;sky.height=256;const skyCtx=sky.getContext('2d'),skyGrad=skyCtx.createLinearGradient(0,0,0,256);skyGrad.addColorStop(0,'#326ed5');skyGrad.addColorStop(.43,'#77b9f4');skyGrad.addColorStop(.72,'#f0a6c4');skyGrad.addColorStop(1,'#ffc287');skyCtx.fillStyle=skyGrad;skyCtx.fillRect(0,0,8,256);const skyTex=new T.CanvasTexture(sky);skyTex.colorSpace=T.SRGBColorSpace;scene.background=skyTex;
+const sky=document.createElement('canvas');sky.width=8;sky.height=256;const skyCtx=sky.getContext('2d'),skyGrad=skyCtx.createLinearGradient(0,0,0,256);skyGrad.addColorStop(0,'#4b8ee1');skyGrad.addColorStop(.43,'#a6ddf6');skyGrad.addColorStop(.76,'#f7d5c1');skyGrad.addColorStop(1,'#f9bd8d');skyCtx.fillStyle=skyGrad;skyCtx.fillRect(0,0,8,256);const skyTex=new T.CanvasTexture(sky);skyTex.colorSpace=T.SRGBColorSpace;scene.background=skyTex;
 let renderer;try{renderer=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'});}catch(e){status.textContent='WebGL unavailable';throw e}
-renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.32;renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.75));renderer.setSize(innerWidth,innerHeight,false);renderer.domElement.classList.add("hz-city-canvas");document.body.prepend(renderer.domElement);
+renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.20;renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.75));renderer.setSize(innerWidth,innerHeight,false);renderer.domElement.classList.add("hz-city-canvas");document.body.prepend(renderer.domElement);
 const camera=new T.PerspectiveCamera(48,innerWidth/innerHeight,.12,450);
-const ambient=new T.HemisphereLight(0xe0f3ff,0xc6a58b,3.1);scene.add(ambient);const sun=new T.DirectionalLight(0xffe1b5,2.65);sun.position.set(45,75,30);scene.add(sun);
+const ambient=new T.HemisphereLight(0xe5f6ff,0xc5b69e,2.8);scene.add(ambient);const sun=new T.DirectionalLight(0xffe7c4,2.35);sun.position.set(45,75,30);scene.add(sun);
 // A baked, reflection-only studio environment; no network textures or realtime reflection pass.
 const reflectionScene=new T.Scene();reflectionScene.background=new T.Color(0x384967);
 for(const [color,x,y,z,sx,sy,sz] of [[0xabcfff,0,14,0,22,1,22],[0x65d5ff,-12,6,0,1,8,22],[0xe8adff,12,5,0,1,6,15],[0xc4d4f2,0,8,12,20,7,1]]){const o=new T.Mesh(new T.BoxGeometry(sx,sy,sz),new T.MeshBasicMaterial({color,toneMapped:false}));o.position.set(x,y,z);reflectionScene.add(o)}
 const pmrem=new T.PMREMGenerator(renderer);const reflected=pmrem.fromScene(reflectionScene,.15,.1,100);scene.environment=reflected.texture;pmrem.dispose();reflectionScene.traverse(o=>{if(o.isMesh){o.geometry.dispose();o.material.dispose()}});
 const mat=(c,e=0)=>new T.MeshStandardMaterial({color:c,roughness:.62,metalness:.22,emissive:c,emissiveIntensity:e});
-const materials={ground:mat(0x6b9b9a),road:mat(0x304c63),metal:mat(0x829cb4),glass:mat(0x356e97,.12),dark:mat(0x34485c),floor:mat(0x8096a1),cyan:new T.MeshBasicMaterial({color:0x26e5ff}),white:new T.MeshBasicMaterial({color:0xc7f8ff}),screen:mat(0x17617b,.65),seat:mat(0x1e2c42)};
+const materials={ground:mat(0x92b9ae),road:mat(0x304c63),metal:mat(0x829cb4),glass:mat(0x356e97,.12),dark:mat(0x34485c),floor:mat(0x8096a1),cyan:new T.MeshBasicMaterial({color:0x26e5ff}),white:new T.MeshBasicMaterial({color:0xc7f8ff}),screen:mat(0x17617b,.65),seat:mat(0x1e2c42)};
 // Low-cost facade maps: shared brushed titanium, tiled glass and floor texture.
 function surface(kind){const c=document.createElement('canvas');c.width=c.height=128;const x=c.getContext('2d');let seed=75;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);x.fillStyle=kind==='glass'?'#427caa':kind==='floor'?'#a2b7c2':'#b1c3d1';x.fillRect(0,0,128,128);for(let y=0;y<128;y++){x.fillStyle='rgba(255,255,255,'+(rnd()*.12)+')';x.fillRect(0,y,128,1)}if(kind==='glass'){const g=x.createLinearGradient(0,0,128,128);g.addColorStop(0,'#a0d9ff');g.addColorStop(.45,'#467aa8');g.addColorStop(1,'#76b5d3');x.fillStyle=g;x.fillRect(0,0,128,128);x.fillStyle='#0c1a29';x.fillRect(0,0,128,3);x.fillRect(0,0,3,128);x.fillStyle='#4f7083';x.fillRect(4,4,2,120)}if(kind==='floor'){x.strokeStyle='#2b3642';x.strokeRect(0,0,128,128)}const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=2;return t}
 materials.glass.map=surface('glass');materials.glass.color.set(0xc4d6e5);materials.glass.roughness=.22;materials.glass.metalness=.52;materials.glass.envMapIntensity=.9;materials.metal.map=surface('metal');materials.metal.color.set(0x9aa6b5);materials.metal.metalness=.68;materials.metal.roughness=.32;materials.floor.map=surface('floor');materials.floor.color.set(0xd3dbe1);
 const facadeWhite=new T.MeshBasicMaterial({color:0xd4e1ec,toneMapped:false}),facadeWarm=new T.MeshBasicMaterial({color:0xe6bf89,toneMapped:false});
-const palette=[0x00e8ff,0x387fff,0xff36b5,0xb05aff,0xff653c,0x15e5a4,0xffc733,0xff4770,0x4de6d2];
+const palette=[0x36cce2,0x498cf3,0xe86ba8,0xa68bea,0xf18a55,0x4bc9a0,0xe9b84e,0xe77383,0x62d4c5];
 const accents=palette.map(color=>new T.MeshBasicMaterial({color,toneMapped:false}));
 const panels=palette.map(color=>new T.MeshStandardMaterial({color,emissive:color,emissiveIntensity:.4,roughness:.38,metalness:.38}));
 const inlays=palette.map(color=>new T.MeshBasicMaterial({color:new T.Color(color).multiplyScalar(.48),toneMapped:false}));
@@ -434,6 +450,42 @@ function updateDoors(t,dt){
 function closeDoorNow(d){d.d.goal=d.d.t=0;d.d.a.position.x=d.d.x-.82;d.d.b.position.x=d.d.x+.82;dirty=true}
 function attachInterior(d,visible){if(visible){if(d.interior.parent!==d.g)d.g.add(d.interior);d.interior.visible=true}else if(d.interior.parent===d.g)d.g.remove(d.interior)}
 function setOtherDepartments(visible){portalVisible=-1;departments.forEach((d,i)=>{d.g.visible=visible||i===selected;attachInterior(d,!visible&&i===selected)});core.visible=visible;for(const o of districtOutdoor)o.visible=visible}
+// Masterplanned park belt and surrounding skyline: static batched scenery.
+const campusLandscape=group(scene),campusBackdrop=group(scene);
+const parkStone=mat(0xe6d6bf),parkLawn=mat(0x76b878),parkWater=new T.MeshStandardMaterial({color:0x49b8d6,metalness:.35,roughness:.27}),parkTrim=mat(0xf2e8d5);
+const blossom=[mat(0xeaa5be),mat(0xf8c687),mat(0x86c6a0),mat(0xb6a4dd)];
+const parkTreeGeo=new T.IcosahedronGeometry(1,1);
+const parkTowerMaterials=[mat(0xa9c3d2),mat(0x9eb9dd),mat(0xd7c3b5),mat(0xa4c9c5),mat(0xb7b4ce)];
+const skylineGlass=mat(0x81b3d0);
+for(let i=0;i<8;i++){
+ const a=(i+.5)*Math.PI/4,x=Math.sin(a)*89,z=Math.cos(a)*89;
+ const tr=departments[8]?.g.position;
+ if(tr&&Math.hypot(x-tr.x,z-tr.z)<21)continue;
+ const p=group(campusLandscape,x,.04,z);p.rotation.y=a;
+ box(p,15,.12,10,0,.02,0,parkStone);box(p,14,.13,9,0,.09,0,parkLawn);
+ box(p,2.0,.08,9,0,.19,0,parkStone);
+ box(p,9.3,.10,2.4,0,.20,-2.65,parkTrim);box(p,8.8,.09,1.9,0,.26,-2.65,parkWater);
+ for(const side of [-1,1]){
+  for(const zz of [-.7,2.9]){
+   const tx=side*4.5,tree=group(p,tx,.2,zz);
+   box(tree,.22,1.6,.22,0,.8,0,trunk);
+   const crown=new T.Mesh(parkTreeGeo,blossom[(i+(side>0?1:0))%4]);crown.scale.set(1.25,1.35,1.25);crown.position.y=2.0;tree.add(crown);
+   const wx=x+Math.cos(a)*tx+Math.sin(a)*zz,wz=z-Math.sin(a)*tx+Math.cos(a)*zz;
+   streetObstacles.push({x:wx,z:wz,r:.48,h:3.6});
+  }
+  box(p,2.2,.18,.62,side*2.7,.58,1.6,parkTrim);
+  box(p,.12,.45,.49,side*2.7-.8,.31,1.6,parkStone);box(p,.12,.45,.49,side*2.7+.8,.31,1.6,parkStone);
+ }
+}
+for(let i=0;i<28;i++){
+ const a=i*Math.PI*2/28+.045,r=133+(i%3)*9,h=13+((i*17)%25);
+ const t=group(campusBackdrop,Math.sin(a)*r,-1,Math.cos(a)*r);t.rotation.y=a;
+ const w=8+(i%4)*2,d=7+(i%3)*2;
+ box(t,w,h,d,0,h/2,0,parkTowerMaterials[i%5]);
+ box(t,w*.84,h*.40,d*.83,0,h*1.2,0,parkTowerMaterials[(i+1)%5]);
+ for(const k of [-1,1])box(t,w*.70,h*.70,.10,0,h*.55,k*(d/2+.06),skylineGlass);
+ box(t,w*.9,.30,d*.9,0,h+.2,0,parkTrim);
+}
 const districtOutdoor=scene.children.filter(o=>o!==core&&!o.isLight&&!departments.some(d=>d.g===o));
 function sceneVisibility(){if(!move?.curve){return}const d=departments[selected],p=d.g.worldToLocal(camera.position.clone()),near=p.y<(selected===0?13.2:5.5)&&p.z<12.6&&p.z>-10;for(const q of departments){attachInterior(q,q===d&&near);q.g.visible=q===d||!near}core.visible=!near;for(const o of districtOutdoor)o.visible=!near}
 
@@ -1173,7 +1225,7 @@ function batch(root,exclude=null){
  for(const o of objects){const k=o.geometry.uuid+'|'+m.uuid;const a=inst.get(k)||[];a.push(o);inst.set(k,a)}}
  for(const objects of inst.values()){if(objects.length<2)continue;const im=new T.InstancedMesh(objects[0].geometry,objects[0].material,objects.length);objects.forEach((o,i)=>{dummy.multiplyMatrices(inv,o.matrixWorld);im.setMatrixAt(i,dummy);o.removeFromParent()});im.instanceMatrix.needsUpdate=true;im.computeBoundingSphere();root.add(im);batchStats.before+=objects.length;batchStats.after++}
 }
-batch(streets);for(const d of departments){d.d.a.userData.dynamic=d.d.b.userData.dynamic=true;if(d===departments[TRAINING]){for(const g of trainingFloors)batch(g,fallbackAvatars)}else batch(d.interior,fallbackAvatars);batch(d.g,d.interior);attachInterior(d,false)}
+batch(streets);batch(campusLandscape);batch(campusBackdrop);for(const d of departments){d.d.a.userData.dynamic=d.d.b.userData.dynamic=true;if(d===departments[TRAINING]){for(const g of trainingFloors)batch(g,fallbackAvatars)}else batch(d.interior,fallbackAvatars);batch(d.g,d.interior);attachInterior(d,false)}
 // Batch stationary core structure separately from the actual animated data links.
 const coreExcluded=new Set([reactor,...orbitals,coreLabel]);batch(core,coreExcluded);
 for(const o of orbitals)batch(o);
