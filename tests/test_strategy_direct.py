@@ -20,7 +20,7 @@ STAMP=1800000030
 T=STAMP//300*300
 
 def rows():
-    return [dict(time=t,open=2000,high=2001,low=1999,close=2000) for t in range(T-300,T,60)]
+    return [dict(time=t,open=2000,high=2001,low=1999,close=2000) for t in range(T-4500,T,60)]
 
 def candidate():
     return dict(strat="EMA pullback 5m (21/55)",symbol="XAUUSD",tf="5",side="BUY",
@@ -63,6 +63,8 @@ class Publication(unittest.IsolatedAsyncioTestCase):
     def count(self): return self.con.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
     async def test_low_quant(self):
         self.assertTrue(await self.call(quant=(3,{}))); self.assertEqual(self.count(),1)
+        row=self.con.execute('SELECT risk_pips,sl,tp1,tp2 FROM signals').fetchone()
+        self.assertEqual(tuple(row),(60,1994,2012,2018))
     async def test_council_skip(self):
         s=candidate(); s.update(council={"verdict":"SKIP"},strong_review={"approved":False})
         self.assertTrue(await self.call(s)); self.assertEqual(self.count(),1)

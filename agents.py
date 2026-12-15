@@ -209,7 +209,11 @@ def quant_score(sig, c, daily_above_200, intel_override=None, news_override=None
 # ── HEDGE ───────────────────────────────────────────────────
 def hedge(S, sig, st):
     now = dt.datetime.now(dt.timezone.utc)
-    cap = S.MAX_SL_PIPS * (2.5 if str(sig.get("tf")) == "60" else 1)
+    from trade_quality import MAX_PIPS, boundary
+    cap = MAX_PIPS if S.SIGNAL_MODE=="paper" else S.MAX_SL_PIPS * (2.5 if str(sig.get("tf")) == "60" else 1)
+    if sig.get("quality_policy",{}).get("state")=="passed":
+        reason=boundary(sig)
+        if reason: return reason
     if sig["risk_pips"] > cap:
         return f"stop {sig['risk_pips']:.0f}p over the {cap:g}p cap"
     if now.weekday() >= 5:
