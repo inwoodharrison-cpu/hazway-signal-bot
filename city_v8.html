@@ -1693,7 +1693,7 @@ async function loadV2StreetLife(){
      model.scale.setScalar(scale);model.position.set(-center.x*scale,-b.min.y*scale,-center.z*scale);model.rotation.y=Math.PI;
      // Four fictional luxury silhouettes using the supplied mesh kit, not brand replicas.
      const variant=i%4,paint=new T.MeshStandardMaterial({color:colors[i],metalness:.75,roughness:.23});
-     model.traverse(o=>{if(!o.isMesh)return;const name=o.name.toLowerCase();
+     model.traverse(o=>{if(!o.isMesh)return;const name=o.name.toLowerCase().replace(/[_\s]+/g,' ');
       if(/vehicle.?body|roof/.test(name)){o.material=paint;}
       if(/vehicle.?body/.test(name)){o.scale.x*=variant===2?1.12:variant===3?1.03:1.08;o.scale.y*=variant===0?.72:variant===1?.86:variant===2?1.18:.94;}
       if(/roof|cabin/.test(name)){o.position.y*=variant===0?.76:variant===1?.87:variant===2?1.18:1.03;o.scale.y*=variant===0?.72:variant===2?1.12:1;}
@@ -1715,7 +1715,7 @@ async function loadV2StreetLife(){
    const display=new T.Group();
    // Import only display furniture and bullion, never replace charts, desks,
    // portal geometry or navigation/collision anchors.
-   props.traverse(o=>{if(o.isMesh&&/^(Steel cabinet|Cabinet inset|Shelf|Decorative gold bullion)/i.test(o.name)){
+   props.traverse(o=>{if(o.isMesh&&/^(steel cabinet|cabinet inset|shelf|decorative gold bullion)/i.test(o.name.replace(/[_\s]+/g," "))){
     const m=o.clone();o.matrixWorld.decompose(m.position,m.quaternion,m.scale);display.add(m)
    }});
    display.scale.setScalar(.80);display.position.set(0,.15,2.7);departments[6].interior.add(display);v2CampusState.treasuryProps=display.children.length;
@@ -1729,7 +1729,7 @@ function updateV2StreetLife(t){
  const animateStreet=visible&&(streetMode||!!driving)&&frameMs<65;
  if(v2StreetLife.visible!==visible){v2StreetLife.visible=visible;dirty=true}
  if(!visible){v2LastStreet=t;return false}
- if(!animateStreet&&v2LastStreet>0){v2LastStreet=t;return false}
+ if(!animateStreet){v2LastStreet=t;return false}
  if(t-v2LastStreet<(compactMedia.matches?66:42))return false;
  const dt=Math.min(.1,Math.max(0,(t-v2LastStreet)/1000));v2LastStreet=t;
  const hero=cars.find(c=>c.hero);
