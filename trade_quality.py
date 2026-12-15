@@ -6,10 +6,10 @@ from decimal import Decimal, ROUND_CEILING
 from strong_policy import confirmed_at, closed_minutes
 from execution_plan import aggregate, swings
 
-VERSION = "quality-v1"
+VERSION = "quality-v2"
 PIP = .10
 MIN_PIPS = 60
-MAX_PIPS = 80
+MAX_PIPS = 100
 MODEL_SPREAD = .25
 HORIZONS = {1: 2*3600, 5: 6*3600, 15: 12*3600, 60: 24*3600}
 
@@ -34,7 +34,7 @@ def boundary(sig):
         sign=1 if sig["side"]=="BUY" else -1
         p=round(sign*(e-sl)/PIP,6)
         if sig["side"] not in ("BUY","SELL") or not all(math.isfinite(x) and x>0 for x in (e,sl,t1,t2)) or not 0<sign*(t1-e)<sign*(t2-e): return "invalid trade geometry"
-        if not MIN_PIPS<=p<=MAX_PIPS: return "stop outside universal 60–80 pip band"
+        if not MIN_PIPS<=p<=MAX_PIPS: return f"stop outside universal {MIN_PIPS}–{MAX_PIPS} pip band"
         if abs(p-float(sig["risk_pips"]))>.051: return "stop distance mismatch"
     except (KeyError,TypeError,ValueError,OverflowError): return "invalid trade geometry"
     return None
@@ -69,7 +69,7 @@ def plan(sig, minutes, quote=None, pip=PIP):
         required=max(original,sign*(e-reaction)+buffer,1.2*atr,MIN_PIPS*PIP)
         dist=float(Decimal(str(round(required,8))).quantize(Decimal(".01"),rounding=ROUND_CEILING))
         proof.update(atr=round(atr,4),structural_invalidation=round(reaction,2),buffer=round(buffer,4),spread=spread,spread_source=source,required_pips=round(required/PIP,3))
-        if dist>MAX_PIPS*PIP: return fail("structural/ATR stop requires more than 80 pips")
+        if dist>MAX_PIPS*PIP: return fail(f"structural/ATR stop requires more than {MAX_PIPS} pips")
         revised=reprice(sig,dist)
         reason=boundary(revised)
         if reason: return fail(reason)
@@ -111,7 +111,7 @@ def review_loss(row, minutes, now):
     out.update(state="complete" if upto==end else "pending",mae_pips=round(max(0,max(map(adverse,seq)))/PIP,2),
                mfe_pips=round(max(0,max(map(favorable,seq)))/PIP,2),original_tp1_after_stop=hit(row["tp1"]),original_tp2_after_stop=hit(row["tp2"]))
     out["alternatives"]={}
-    for p in (40,60,70,80):
+    for p in (40,60,70,80,90,100):
         a=reprice(row,p*PIP); stop=a["sl"]; partial=False; status="horizon_open" if upto==end else "pending"
         for b in seq:
             if (b["low"]<=stop if sign==1 else b["high"]>=stop):
