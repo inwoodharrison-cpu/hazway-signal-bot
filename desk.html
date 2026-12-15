@@ -298,6 +298,7 @@ body.city-immersive{overflow:hidden!important}
 <div class="pipe" id="pipe"></div><div class="ag slimhide" id="agGrid"></div>
 <div class="lgd">Tap a step to see what that agent did · WORKING = doing it this second · DONE = finished its last job · WAITING = nothing to do yet · PAUSED = market closed · PROBLEM = something broke · times are UK · tap a card for its full log</div></div>
 
+<section class="pn" id="directPanel" aria-label="Strategy Direct paper decision audit" style="margin:8px 0"><div class="pt">STRATEGY DIRECT <span id="directMode">CHECKING POLICY</span></div><div style="padding:10px;max-height:340px;overflow:auto" id="directBody">Waiting for verified scanner data…</div></section>
 <div class="row2">
   <div class="pn" id="tapePn" style="position:relative"><div class="pt">LIVE CHART <span id="tapeSub">XAUUSD · CALLS · KEY LEVELS</span><span class="r" id="tPx">—</span></div>
     <div class="rbar"><span class="tfb"><button data-tf="1">1M</button><button class="on" data-tf="5">5M</button><button data-tf="15">15M</button><button data-tf="60">1H</button><button data-tf="240">4H</button></span>
@@ -1012,9 +1013,16 @@ function simApply(s){if(!SIM)return s;const sc=simScript(SIM.p),step=Math.min(sc
   simStep.textContent=step>=sc.length?"FINISHED · PRESS STOP SIM":`STEP ${step}/${sc.length}`;
   if(step>=sc.length+3){SIM=null;simB.textContent="▶ SIMULATE";simBan.style.display="none"}
   return s}
+function renderDirect(s){
+ const d=s.strategy_direct,body=document.getElementById("directBody");
+ document.getElementById("directMode").textContent=d?.enabled?"PAPER · STRATEGY RULES + INDEPENDENT RISK":"COUNCIL POLICY / DISABLED";
+ if(!d?.recent?.length){body.textContent="No recorded Strategy Direct candidates yet. No signal is fabricated.";return}
+ body.innerHTML=d.recent.map(c=>{const x=c.signal||{},p=c.mandatory||{},req=p.required||[],got=p.satisfied||[],opt=c.optional||{},risk=p.risk_checks||{};
+ return `<details style="padding:8px 0;border-bottom:1px solid #314051"><summary style="cursor:pointer;color:#e8ecf6">${esc(x.strat)} · ${esc(x.tf)}m · ${esc(x.side)} · ${esc(c.state)} · ${got.length}/${req.length||"—"} mandatory</summary><div style="padding:6px 0;line-height:1.7"><div>Entry ${esc(x.entry)} · SL ${esc(x.sl)} · TP1 ${esc(x.tp1)} · TP2 ${esc(x.tp2)}</div><div>Mandatory: ${esc(req.map(v=>(got.includes(v)?"PASS: ":"NOT VERIFIED: ")+v).join(" · ")||"Not evaluated")}</div><div>Optional / research: ${esc(Object.entries(opt).map(([k,v])=>k+" "+v).join(" · ")||"Pending / none")}</div><div>Independent safety: ${esc(Object.entries(risk).map(([k,v])=>k+": "+v).join(" · ")||"Not cleared")}</div><div>Reason: ${esc(c.reason||"—")} · Council (advisory): ${esc(c.council||"not assessed")} · QUANT ${esc(c.score??"—")}/10</div><div>Publication: ${esc(c.signal_id?"#"+c.signal_id:"not published")} · Outcome: ${esc(c.trade_outcome||"—")} · Telegram: ${esc(c.telegram_group_id||c.telegram_private_id?"acknowledged":c.delivery?.map(v=>v.channel+": "+v.state).join(" · ")||"not acknowledged")}</div></div></details>`}).join("");
+}
 async function poll(){try{const s=simApply(await (await fetch("/api/state")).json());if(s.bias&&window.HZ)HZ.setBias(s.bias);const now=performance.now();
   for(const [k,a] of Object.entries(s.agents)){if(prevNote[k]!==undefined&&prevNote[k]!==a.note)flare[k]=now+6000;prevNote[k]=a.note}
-  S=s;applySharedQuote(s.quote);if(CITY_PAGE){cityReceive(s);renderCityControl()}const on=Object.values(s.agents).filter(a=>a.status!=="off").length;sOn.textContent=on;hOn.textContent=on+"/"+Object.keys(s.agents).length+" ONLINE";
+  S=s;renderDirect(s);applySharedQuote(s.quote);if(CITY_PAGE){cityReceive(s);renderCityControl()}const on=Object.values(s.agents).filter(a=>a.status!=="off").length;sOn.textContent=on;hOn.textContent=on+"/"+Object.keys(s.agents).length+" ONLINE";
   const lb=s.leaderboard||{},it=s.intel||{},nw=s.news||{},r=s.record||{};sSes.textContent=lb.session||"—";
   const bias=[nw.bias,(it.macro||{}).bias,(it.etf||{}).bias,(it.structure||{}).bias].reduce((x,y)=>x+(y==="BULLISH"?1:y==="BEARISH"?-1:0),0);
   sBias.innerHTML=`<span class="${bias>0?"up":bias<0?"dn":""}">${bias>0?"+":""}${bias}</span>`;sGate.textContent=(s.agents.risk||{}).status==="failed"?"BLOCKED":(s.agents.risk||{}).status==="idle"?"STANDBY":"CLEAR";
@@ -1043,7 +1051,7 @@ function headline(s){const m=s.market||{},sig=(s.signals||[]).find(x=>!/TP2|SL|B
   else{t="Scanning gold live for a setup. No trade right now: nothing has passed every check yet."}
   if(bad.length){c="#ff4d6d";sub.push("⚠ "+bad.map(([k])=>(A[k]||[k])[0]).join(", ")+" hit a problem")}
   if(m.open&&nw.next_high)sub.push(`Next big news: ${nw.next_high.title} in ${nw.mins_to_next} min`);
-  const sc=(s.agents.analyst||{}).note||"",q=sc.match(/BUY now would score (\d+)\/10, a SELL (\d+)/);if(q&&m.open)sub.push(`If a setup appeared now: buy scores ${q[1]}/10, sell ${q[2]}/10 (needs 6+)`);
+  const sc=(s.agents.analyst||{}).note||"",q=sc.match(/BUY now would score (\d+)\/10, a SELL (\d+)/);if(q&&m.open)sub.push(`If a setup appeared now: buy scores ${q[1]}/10, sell ${q[2]}/10 (diagnostic only in Strategy Direct)`);
   const lb=s.leaderboard||{};if(lb.session)sub.push(`${lb.session} session · ${((lb.by_session||{})[lb.session]||[]).length} strategies armed`);
   nowHl.style.color=c;nowHl.innerHTML=`<i></i><span style="color:#fff">${esc(t)}</span>`;nowSub.textContent=sub.join("  ·  ")}
 const PIPE=[["listener","1 · SCANNER","looks for setups"],["analyst","2 · SCORER","rates it 0–10"],["risk","3 · RISK GUARD","blocks bad trades"],["regime","4 · COUNCIL","agents vote"],["head","5 · HEAD TRADER","take / wait / skip"],["notifier","6 · TELEGRAM","posts the call"],["manager","7 · TRADE MANAGER","looks after it"]];
