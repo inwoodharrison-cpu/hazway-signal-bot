@@ -99,8 +99,14 @@ def recent(S, limit=50):
         rows=con.execute("""SELECT d.evidence,d.signal_id,s.status,s.tg_msg_id,s.tg_private_id
             FROM strategy_direct_cases d LEFT JOIN signals s ON s.id=d.signal_id
             ORDER BY d.confirmed_at DESC LIMIT ?""",(limit,)).fetchall()
+        has_delivery=con.execute("SELECT 1 FROM sqlite_master WHERE name='desk_delivery'").fetchone()
+        deliveries={}
+        if has_delivery:
+            for sid,channel,state,age,quote_age,request_ms in con.execute("""SELECT d.signal_id,d.channel,d.state,d.confirmation_age_s,d.quote_age_s,d.request_ms FROM desk_delivery d
+                JOIN strategy_direct_cases c ON c.signal_id=d.signal_id ORDER BY c.confirmed_at DESC LIMIT 200"""):
+                deliveries.setdefault(sid,[]).append({"channel":channel,"state":state,"confirmation_age_s":age,"quote_age_s":quote_age,"request_ms":request_ms})
     return [{**json.loads(r[0]),"signal_id":r[1],"trade_outcome":r[2],
-             "telegram_group_id":r[3],"telegram_private_id":r[4]} for r in rows]
+             "telegram_group_id":r[3],"telegram_private_id":r[4],"delivery":deliveries.get(r[1],[])} for r in rows]
 
 def advance(con, minutes, now):
     """Separate, chronological shadow outcomes; never inserts into signals."""
