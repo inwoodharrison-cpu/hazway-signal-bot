@@ -600,6 +600,15 @@ async def publish_strategy_candidate(candidate, st):
         if not proof["verified"]:
             SD.record(sys.modules[__name__],sig,"rejected",proof["reason"])
             return False
+        # Advisory research cannot delay publication with network requests or veto it.
+        try:
+            import timeframe_review as MTF
+            history={tf:list(BROKER.history.get(tf) or []) for tf in (60,240)} if agents.LAST.get("provider")=="oanda" else {}
+            mtf=MTF.review(sig,list(agents.LAST.get("c1") or []),history)
+            proof["timeframe_review"]=mtf
+            print("HAZWAY_MTF_CANDIDATE",json.dumps({"strategy":sig["strat"],"side":sig["side"],"review":mtf}),flush=True)
+        except Exception as exc:
+            print("HAZWAY_MTF_REVIEW_ERROR",type(exc).__name__,flush=True)
         return await process(sig,json.dumps(sig),_direct_token=SD.TOKEN)
     except Exception as exc:
         SD.record(sys.modules[__name__],sig,"error",type(exc).__name__)
@@ -1612,6 +1621,12 @@ def strategy_direct_api():
     with db() as con: quality=TQ.report(con)
     return JSONResponse({"enabled":SD.enabled(SIGNAL_MODE),"mode":SIGNAL_MODE,
         "recent":SD.recent(S),"comparison":SD.report(S),"quality":quality},headers={"Cache-Control":"no-store"})
+
+@app.get("/api/desk/timeframes")
+def timeframe_api():
+    import timeframe_review as MTF
+    with db() as con: comparison=MTF.report(con)
+    return JSONResponse({"current":agents.INTEL.get("timeframe_review"),"comparison":comparison},headers={"Cache-Control":"no-store"})
 
 @app.get("/api/desk/quality")
 def trade_quality_api():

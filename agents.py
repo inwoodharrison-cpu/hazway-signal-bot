@@ -1636,8 +1636,21 @@ async def run(S):
                     S.mark("head","ok","NO TRADE · unresolved opposing approved setups")
                 elif not audit["conflict"]:
                     S.mark("head","idle",f"NO TRADE · {len(audit['detected'])} detected, {len(fresh)} timing-eligible, none approved",feed=False)
-            # Publication has priority over trade-update messages.
+            # Publication has priority over trade-update messages and advisory context.
             await S.check_trades(c)
+            if SD.enabled(S.SIGNAL_MODE):
+                try:
+                    import timeframe_review as MTF
+                    cutoff=LAST["c1"][-1]["time"]+60
+                    cutoff-=cutoff%300
+                    old=INTEL.get("timeframe_review") or {}
+                    if old.get("cutoff")!=cutoff or old.get("provider")!=LAST.get("provider"):
+                        history={tf:list(S.BROKER.history.get(tf) or []) for tf in (60,240)} if LAST.get("provider")=="oanda" else {}
+                        ctx=await asyncio.to_thread(MTF.context,list(LAST["c1"]),history,cutoff)
+                        ctx["provider"]=LAST.get("provider"); INTEL["timeframe_review"]=ctx
+                        print("HAZWAY_MTF_CONTEXT",json.dumps(ctx),flush=True)
+                except Exception as exc:
+                    print("HAZWAY_MTF_CONTEXT_ERROR",type(exc).__name__,flush=True)
             try:
                 from training_center import record_scan
                 await asyncio.to_thread(record_scan,S,scan_now,audit)

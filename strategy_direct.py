@@ -122,7 +122,9 @@ def advance(con, minutes, now):
         WHERE o.case_id IS NULL AND d.confirmed_at>=?""",(int(now)-3*86400,)).fetchall():
         case=json.loads(raw)
         proof=case.get("mandatory") or {}
-        if not proof.get("verified") or not proof.get("risk_checks") or case.get("council") in (None,"pending","error","unavailable"): continue
+        if not proof.get("verified") or not proof.get("risk_checks"): continue
+        # MTF cohort tracks published decisions independently of advisory council completion.
+        if not proof.get("timeframe_review") and case.get("council") in (None,"pending","error","unavailable"): continue
         decision=proof.get("decision_at")
         if not decision: continue
         sig=case["signal"]
