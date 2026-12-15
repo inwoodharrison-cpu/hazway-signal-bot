@@ -1183,6 +1183,10 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
     d = CO.decide(sig, votes, reg, st.get("agent_accuracy") or {})
     review = strong_review(sig, votes, d, sc, st["min_score"])
     sig["strong_review"] = review
+    # Point-in-time advisory expiry evidence, persisted with the existing desk case.
+    from strong_policy import timing_study
+    sig["timing_study"] = timing_study(sig, LAST.get("c1") or [], reviewed_at, S.shared_quote(), S.ZONE_PCT)
+
     sig["evidence_sources"]={k:dict(EVIDENCE_STAMPS[k]) for k in current}
     INTEL["strong_review"] = review
     if not review["approved"]:
