@@ -64,11 +64,23 @@ def official_report(con):
     from desk_forward import VERSION as FORWARD
     exists=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_cases'").fetchone()
     rows=[]
+    timing=defaultdict(list)
+    timing_seen=defaultdict(int)
     if exists:
         for raw,outcome in con.execute("""SELECT c.evidence,f.result FROM desk_cases c LEFT JOIN desk_forward f
                     ON c.case_id=f.case_id AND f.version=? AND f.variant='original'""",(FORWARD,)):
-            d=json.loads(raw); rows.append(((d.get("signal") or {}).get("threshold_study") or {},json.loads(outcome) if outcome else {"status":"pending"}))
-    return report(rows)
+            d=json.loads(raw); sig=d.get("signal") or {}; result=json.loads(outcome) if outcome else {"status":"pending"}
+            rows.append((sig.get("threshold_study") or {},result))
+            study=sig.get("timing_study") or {}
+            for age in ("150","180","300"):
+                if age not in study: continue
+                timing_seen[age]+=1
+                if study[age].get("block") is None: timing[age].append(result)
+                if age!="150" and study.get("150",{}).get("block")=="confirmation unclosed or expired" and study[age].get("block") is None:
+                    timing["recovered_"+age].append(result)
+    out=report(rows)
+    out["timing_only"]={"scope":"Observed council cases only; original forward outcome, other approval gates not implied; not a simulated extended fill window.","groups":{age:{"observed":timing_seen[age.replace("recovered_","")],"timing_pass":len(timing[age]),**metrics(timing[age])} for age in ("150","180","300","recovered_180","recovered_300")}}
+    return out
 
 def assess_research(S,hits,minutes,observed):
     """Read-only broader scanner assessment; missing daily trend explicitly unverified."""
