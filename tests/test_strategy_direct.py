@@ -53,7 +53,7 @@ class Publication(unittest.IsolatedAsyncioTestCase):
             if self.fail_notify: raise RuntimeError("mock outage")
         self.env=extracted("server.py",{"process","validate_signal","quant_review"},dict(
             SD=SD,SIGNAL_MODE="paper",agents=agents,BROKER=types.SimpleNamespace(history=native_history()),sys=sys,__name__=__name__,math=math,dt=dt,json=json,
-            _time=types.SimpleNamespace(time=lambda:STAMP),shared_quote=lambda:self.quote,ZONE_PCT=.25,
+            _time=types.SimpleNamespace(time=lambda:STAMP),shared_quote=lambda **kwargs:self.quote,ZONE_PCT=.25,
             LEDGER_RESET_AT=None,PIP=.1,MAX_SL_PIPS=80,GROUP_SKIP={"SKIP"},db=lambda:self.con,
             now=lambda:dt.datetime.fromtimestamp(STAMP,dt.timezone.utc).isoformat(),
             mark=lambda *a,**k:None,record_transfer=lambda *a,**k:None,record_city_event=lambda *a,**k:self.ledger_events.append("city"),notify=notify))
@@ -98,6 +98,25 @@ class Publication(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.call(s)); self.assertEqual(self.count(),1)
         row=self.con.execute("SELECT risk_pips,sl,tp1,tp2 FROM signals").fetchone()
         self.assertEqual(tuple(row),(100,1990,2020,2030))
+    async def test_liquidity_stop_is_widened_before_publication(self):
+        c=self.env["agents"].LAST["c1"]
+        c[35]["low"]=1993.5
+        c[85]["low"]=1998.0
+        self.assertTrue(await self.call())
+        row=self.con.execute("SELECT risk_pips,sl,raw FROM signals").fetchone()
+        self.assertAlmostEqual(row["sl"],1992.5)
+        self.assertAlmostEqual(row["risk_pips"],75)
+        q=json.loads(row["raw"])["quality_policy"]
+        self.assertGreaterEqual(q["actual_clearance_pips"],10)
+        self.assertTrue(q["nearby_liquidity_protected"])
+    async def test_unsafe_buffer_rejected_before_publication(self):
+        c=self.env["agents"].LAST["c1"]
+        c[35]["low"]=1990.8
+        c[85]["low"]=1998
+        s=candidate(); s.update(sl=1991,tp1=2018,tp2=2027,risk_pips=90)
+        self.assertFalse(await self.call(s))
+        self.assertEqual(self.count(),0)
+        self.assertEqual(self.ledger_events,[])
     async def test_market_structure_missing_is_held_before_notification(self):
         self.env["BROKER"].history={}
         self.assertFalse(await self.call())
@@ -136,6 +155,18 @@ class Publication(unittest.IsolatedAsyncioTestCase):
     async def test_market_closed(self):
         self.env["agents"].market_status=lambda:(False,"closed")
         self.assertFalse(await self.call()); self.assertEqual(self.count(),0)
+
+class PrivateSpread(unittest.TestCase):
+    def test_spread_available_only_to_internal_stop_planner(self):
+        quote=dict(price=2000,bid=1999.6,ask=2000.4,timestamp=STAMP,received_at=STAMP)
+        shared=extracted("server.py",{"shared_quote"},dict(
+            agents=types.SimpleNamespace(LAST={"source":"spot","provider":"oanda"},market_status=lambda:(True,"open")),
+            FEED=types.SimpleNamespace(order=["oanda"],quote=lambda *a:quote),
+            _time=types.SimpleNamespace(time=lambda:STAMP)))["shared_quote"]
+        self.assertNotIn("bid",shared())
+        self.assertNotIn("ask",shared())
+        self.assertEqual(shared(include_spread=True)["bid"],1999.6)
+        self.assertEqual(shared(include_spread=True)["ask"],2000.4)
 
 class Provenance(unittest.TestCase):
     def test_actual_donchian_prefix(self):

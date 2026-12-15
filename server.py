@@ -652,7 +652,7 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
         mark("risk","failed",f"invalid candidate: {exc}"); return reject(str(exc))
     import trade_quality as TQ
     if SIGNAL_MODE == "paper":
-        revised,quality=TQ.plan(sig,agents.LAST.get("c1") or [],shared_quote(),PIP)
+        revised,quality=TQ.plan(sig,agents.LAST.get("c1") or [],shared_quote(include_spread=True),PIP)
         sig["quality_policy"]=quality
         if direct: sig["strategy_direct"]["quality_policy"]=quality
         if revised is None: return reject(quality["reason"])
@@ -1737,7 +1737,7 @@ def _spot_snapshot():
         return None
     return cache
 
-def shared_quote():
+def shared_quote(*, include_spread=False):
     """Latest scanner spot sample; never silently substitute futures or an older timeframe."""
     cache=agents.LAST
     stamp=_time.time()
@@ -1749,9 +1749,13 @@ def shared_quote():
         label=cache.get("provider_label") or prov
         q=FEED.quote(prov,stamp) if open_ else None
         if q:
-            return {"price":q["price"],"status":"STREAMING","source":label,"streaming":True,"provider":prov,
-                    "timestamp":q["timestamp"],"received_at":q["received_at"],"seq":q.get("seq",0),
-                    "age_s":max(0,round(stamp-q["timestamp"],2))}
+            out={"price":q["price"],"status":"STREAMING","source":label,"streaming":True,"provider":prov,
+                 "timestamp":q["timestamp"],"received_at":q["received_at"],"seq":q.get("seq",0),
+                 "age_s":max(0,round(stamp-q["timestamp"],2))}
+            # Internal stop planner only. Keep the public quote contract unchanged.
+            if include_spread and "bid" in q and "ask" in q:
+                out.update(bid=q["bid"],ask=q["ask"])
+            return out
         # Never borrow another provider's quote for this provider's candles.
         return {"price":None,"status":"STALE" if open_ else "MARKET CLOSED","source":label,"streaming":False,"provider":prov}
     stream=STREAM.snapshot(stamp)
