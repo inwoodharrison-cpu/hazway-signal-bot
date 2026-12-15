@@ -1138,7 +1138,7 @@ def record_desk_case(S, sig, strat, score, parts, decision, votes):
     t = confirmed_at(sig)
     case_id = json.dumps([strat,t,sig["side"]],separators=(",",":"))
     from desk_forward import VERSION
-    evidence = {"forward_version":VERSION,"strategy":strat,"confirmed_at":t,"reviewed_at":time.time(),
+    evidence = {"forward_version":VERSION,"strategy":strat,"confirmed_at":t,"reviewed_at":sig.get("research_reviewed_at",time.time()),
                 "score":score,"score_parts":parts,"votes":votes,"decision":decision["verdict"],
                 "support":decision["support"],"signal":sig,
                 "scope":"council-reviewed candidate; not a published trade"}
@@ -1162,16 +1162,22 @@ def choose_desk_case(cases):
                                   x["score"], x["sig"]["council"]["support"],
                                   x["sig"]["time"]))
 
-async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess_only=False):
+async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess_only=False, research_snapshot=None):
     import council as CO
     from strong_policy import timing_block, strong_review
     from desk_accountability import usable_intel, calendar_block
-    reviewed_at=time.time()
+    reviewed_at=research_snapshot["at"] if research_snapshot is not None else time.time()
+    if research_snapshot is not None: sig["research_reviewed_at"]=reviewed_at
     current=usable_intel(INTEL,EVIDENCE_STAMPS,reviewed_at)
     reg=current.get("regime") or {}
-    rb = hedge(S, sig, st) or calendar_block(NEWS,reviewed_at)
-    if not rb:
-        rb = timing_block(sig, LAST.get("c1") or [], time.time(), S.shared_quote(), S.ZONE_PCT)
+    minutes=research_snapshot["minutes"] if research_snapshot is not None else LAST.get("c1") or []
+    quote=research_snapshot["quote"] if research_snapshot is not None else S.shared_quote()
+    if research_snapshot is not None:
+        rb=research_snapshot["risk"]
+    else:
+        rb = hedge(S, sig, st) or calendar_block(NEWS,reviewed_at)
+        if not rb:
+            rb = timing_block(sig, minutes, time.time(), quote, S.ZONE_PCT)
     sc, parts = quant_score(sig, c, daily_above,current,NEWS if not calendar_block(NEWS,reviewed_at) else {})
     S.record_transfer("analyst", "head", f"Candidate quant score {sc}/10 from point-in-time evidence", "candidate_score")
     row = next((r for r in ((st.get("leaderboard") or {}).get("rows") or []) if r["strategy"] == strat), None)
@@ -1185,7 +1191,7 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
     sig["strong_review"] = review
     # Point-in-time advisory expiry evidence, persisted with the existing desk case.
     from strong_policy import timing_study
-    sig["timing_study"] = timing_study(sig, LAST.get("c1") or [], reviewed_at, S.shared_quote(), S.ZONE_PCT)
+    sig["timing_study"] = timing_study(sig, minutes, reviewed_at, quote, S.ZONE_PCT)
 
     sig["evidence_sources"]={k:dict(EVIDENCE_STAMPS[k]) for k in current}
     INTEL["strong_review"] = review
@@ -1199,7 +1205,7 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
     # Execution specialist: original geometry is preserved; alternative levels are
     # recorded as research evidence, not silently substituted into a tested setup.
     from execution_plan import review as execution_review
-    plan=execution_review(sig,LAST.get("c1") or [],S.shared_quote(),snapshots.get(str(sig["tf"])),
+    plan=execution_review(sig,minutes,quote,snapshots.get(str(sig["tf"])),
                           S.MAX_SL_PIPS*(2.5 if str(sig["tf"])=="60" else 1),S.PIP)
     sig["execution_review"]=plan
     INTEL["execution_review"]=plan
@@ -1213,7 +1219,7 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
     # Challenger evaluates the real candidate before its outcome; never changes the baseline verdict.
     try:
         from head_challenge import challenge
-        sig["head_challenge"]=challenge(sig,plan,d,votes,sc,st,reg,time.time(),S.shared_quote(),LAST.get("c1") or [],S.ZONE_PCT,row)
+        sig["head_challenge"]=challenge(sig,plan,d,votes,sc,st,reg,reviewed_at,quote,minutes,S.ZONE_PCT,row)
         INTEL["head_challenge"]=sig["head_challenge"]
         S.record_transfer("risk","head","Advisory quality challenge: "+sig["head_challenge"]["verdict"]+" · "+", ".join(sig["head_challenge"]["failed"]),"quality_challenge")
     except Exception as e:
@@ -1417,7 +1423,8 @@ async def stream_scan_loop(S):
 async def run(S):
     seen = set()   # (strategy, signal time) already handled
     daily_above, daily_at, daily_task = None, 0, None
-    S.mark("listener", "running", "STRONG ONLY · no call quota · wait for confirmed price action")
+    import strategy_direct as SD
+    S.mark("listener", "running", "STRATEGY DIRECT · PAPER · confirmed strategy rules + independent safety" if SD.enabled(S.SIGNAL_MODE) else "STRONG ONLY · wait for confirmed price action")
     while True:
         is_open, why = market_status()
         if not is_open:   # nothing to trade: stand down, check again in 5 minutes
@@ -1433,7 +1440,7 @@ async def run(S):
             fetch_ms=round((time.monotonic()-fetch_start)*1000,1)
             if LAST.get("source") != "spot":
                 WAITING.clear()
-                S.mark("listener","failed","Strong-only mode: spot candles unavailable · no new calls")
+                S.mark("listener","failed","Spot candles unavailable · no new calls")
                 await asyncio.sleep(3)   # quick recovery; REST is independently rate limited
                 continue
             if daily_task is not None and daily_task.done():
@@ -1510,9 +1517,12 @@ async def run(S):
                 else:
                     audit["rejected"].append({"strategy":x["strat"],"time":x["time"],"tf":x["tf"],"side":x["side"],"entry":x["entry"],"reason":reason})
                     S.mark("listener","ok","NO TRADE · "+reason,feed=False)
+                    if SD.enabled(S.SIGNAL_MODE): SD.record(S,x,"rejected",reason)
             if len({x["side"] for x in viable})>1:
                 audit["conflict"]=True
                 S.mark("head","ok","NO TRADE · conflicting fresh BUY and SELL setups")
+                if SD.enabled(S.SIGNAL_MODE):
+                    for x in viable: SD.record(S,x,"rejected","conflicting fresh BUY and SELL setups")
                 viable=[]
             fresh=viable
             if fresh:
@@ -1534,42 +1544,87 @@ async def run(S):
                 if component in buy_parts or component in sell_parts:
                     S.record_transfer(name, "analyst", f"{component} used in diagnostic market score; not a signal approval", "score_input")
             S.mark("analyst", "ok", f"market read: a BUY now would score {sb}/10, a SELL {ss}/10 (minimum {st['min_score']})", feed=False)
-            approved=[]
-            for s in fresh:
-                sig = {"symbol":"XAUUSD","tf":s["tf"],"side":s["side"],"entry":s["entry"],"sl":s["sl"],
-                       "tp1":s["tp1"],"tp2":s["tp2"],"risk_pips":s["risk_pips"],"setup":f"SNIPER · {s['strat']}","time":s["time"]}
-                S.mark("listener","running",f"strong-call review: {sig['side']} @ {sig['entry']}")
-                S.record_transfer("listener", "head", f"Confirmed {sig['tf']}m {sig['side']} candidate submitted for review", "candidate")
-                sig["city_review_id"]=S.record_city_event("council_started",sig)
-                try:
-                    case=await council_round(S,sig,s["strat"],c,daily_above,st,assess_only=True)
-                except Exception as exc:
-                    S.record_city_event("council_error",sig,review_id=sig.get("city_review_id"),state="review interrupted",reason=type(exc).__name__)
-                    raise
-                if case is not None: approved.append(case)
-            selected=choose_desk_case(approved)
-            if selected:
-                # Keep a comparison of all eligible opportunities, not just the winner.
-                comparison=[{"case_id":x["case_id"],"score":x["score"],
-                    "support":x["sig"]["council"]["support"],"flags":x["sig"]["execution_review"]["flags"],
-                    "selected":x is selected} for x in approved]
-                INTEL["head_comparison"]={"at":time.time(),"candidates":comparison,
-                    "ranking":"fewest structural flags, score, council support, recency; uncalibrated"}
-                with S.db() as con:
-                    for x in approved:
+            if SD.enabled(S.SIGNAL_MODE):
+                # Freeze baseline risk/entry evidence before any new ledger entries.
+                # All direct publication precedes council analysis.
+                from desk_accountability import calendar_block
+                direct_reviews=[]
+                for candidate in fresh:
+                    stamp=time.time()
+                    minutes=list(LAST.get("c1") or [])
+                    quote=dict(S.shared_quote())
+                    sig={**candidate,"symbol":"XAUUSD","setup":f"SNIPER · {candidate['strat']}"}
+                    rb=hedge(S,sig,st) or calendar_block(NEWS,stamp) or timing_block(sig,minutes,stamp,quote,S.ZONE_PCT)
+                    direct_reviews.append((candidate,sig,{"at":stamp,"risk":rb,"minutes":minutes,"quote":quote}))
+                published=[]
+                for candidate,sig,snapshot in direct_reviews:
+                    sid=await S.publish_strategy_candidate(candidate,{**st,"dropped":dropped})
+                    published.append((candidate,sig,snapshot,sid))
+                # Council remains active as research. It cannot modify the publication verdict.
+                approved=[]
+                for candidate,sig,snapshot,sid in published:
+                    sig["city_review_id"]=S.record_city_event("council_started",sig,state="Strategy Direct advisory review")
+                    try:
+                        case=await council_round(S,sig,candidate["strat"],c,daily_above,st,assess_only=True,research_snapshot=snapshot)
+                        if case is not None: approved.append(case)
+                        with S.db() as con:
+                            row=con.execute("SELECT evidence FROM desk_cases WHERE case_id=?",(SD.case_key(candidate),)).fetchone()
+                            evidence=json.loads(row[0]) if row else {}
+                            if sid and evidence:
+                                old=con.execute("SELECT raw FROM signals WHERE id=?",(sid,)).fetchone()
+                                if old:
+                                    raw=json.loads(old[0])
+                                    raw["council"]={**(evidence.get("signal",{}).get("council") or {}),"votes":evidence.get("votes",[]),"verdict":evidence.get("decision"),"support":evidence.get("support")}
+                                    raw["research_score"]=evidence.get("score")
+                                    raw["strategy_direct"]["optional"]=evidence.get("score_parts",{})
+                                    con.execute("UPDATE signals SET raw=? WHERE id=?",(json.dumps(raw),sid))
+                        SD.record(S,candidate,None,council=evidence.get("decision","unavailable"),score=evidence.get("score"),
+                                  optional=evidence.get("score_parts",{}),council_reasons=(evidence.get("signal",{}).get("strong_review") or {}).get("reasons",[]))
+                    except Exception as exc:
+                        SD.record(S,candidate,None,council="error",council_error=type(exc).__name__)
+                        S.record_city_event("council_error",sig,review_id=sig.get("city_review_id"),reason=type(exc).__name__)
+                selected=choose_desk_case(approved)
+                for candidate,sig,snapshot,sid in published:
+                    SD.record(S,candidate,None,baseline_selected=bool(selected and selected["case_id"]==SD.case_key(candidate)))
+                if published:
+                    S.mark("head","ok",f"STRATEGY DIRECT · {sum(bool(x[3]) for x in published)}/{len(published)} paper setups published; council advisory",feed=False)
+            else:
+                approved=[]
+                for s in fresh:
+                    sig = {"symbol":"XAUUSD","tf":s["tf"],"side":s["side"],"entry":s["entry"],"sl":s["sl"],
+                           "tp1":s["tp1"],"tp2":s["tp2"],"risk_pips":s["risk_pips"],"setup":f"SNIPER · {s['strat']}","time":s["time"]}
+                    S.mark("listener","running",f"strong-call review: {sig['side']} @ {sig['entry']}")
+                    S.record_transfer("listener", "head", f"Confirmed {sig['tf']}m {sig['side']} candidate submitted for review", "candidate")
+                    sig["city_review_id"]=S.record_city_event("council_started",sig)
+                    try:
+                        case=await council_round(S,sig,s["strat"],c,daily_above,st,assess_only=True)
+                    except Exception as exc:
+                        S.record_city_event("council_error",sig,review_id=sig.get("city_review_id"),state="review interrupted",reason=type(exc).__name__)
+                        raise
+                    if case is not None: approved.append(case)
+                selected=choose_desk_case(approved)
+                if selected:
+                    # Keep a comparison of all eligible opportunities, not just the winner.
+                    comparison=[{"case_id":x["case_id"],"score":x["score"],
+                        "support":x["sig"]["council"]["support"],"flags":x["sig"]["execution_review"]["flags"],
+                        "selected":x is selected} for x in approved]
+                    INTEL["head_comparison"]={"at":time.time(),"candidates":comparison,
+                        "ranking":"fewest structural flags, score, council support, recency; uncalibrated"}
+                    with S.db() as con:
+                        for x in approved:
+                            con.execute("UPDATE desk_cases SET selection=? WHERE case_id=?",
+                                ("selected for final gate" if x is selected else "approved runner-up",x["case_id"]))
+                    sig=selected["sig"]
+                    S.mark("head","running",f"Selected strongest of {len(approved)} approved setups · {selected['score']}/10")
+                    published=await S.process(sig,json.dumps(sig),quant=(selected["score"],selected["parts"]))
+                    with S.db() as con:
                         con.execute("UPDATE desk_cases SET selection=? WHERE case_id=?",
-                            ("selected for final gate" if x is selected else "approved runner-up",x["case_id"]))
-                sig=selected["sig"]
-                S.mark("head","running",f"Selected strongest of {len(approved)} approved setups · {selected['score']}/10")
-                published=await S.process(sig,json.dumps(sig),quant=(selected["score"],selected["parts"]))
-                with S.db() as con:
-                    con.execute("UPDATE desk_cases SET selection=? WHERE case_id=?",
-                                ("ledger accepted; delivery tracked separately" if published else "final publication gate held",selected["case_id"]))
-                S.mark("head","ok",f"{'Ledger accepted' if published else 'NO TRADE · final gate held'} · {sig['side']} @ {sig['entry']}")
-            elif approved:
-                S.mark("head","ok","NO TRADE · unresolved opposing approved setups")
-            elif not audit["conflict"]:
-                S.mark("head","idle",f"NO TRADE · {len(audit['detected'])} detected, {len(fresh)} timing-eligible, none approved",feed=False)
+                                    ("ledger accepted; delivery tracked separately" if published else "final publication gate held",selected["case_id"]))
+                    S.mark("head","ok",f"{'Ledger accepted' if published else 'NO TRADE · final gate held'} · {sig['side']} @ {sig['entry']}")
+                elif approved:
+                    S.mark("head","ok","NO TRADE · unresolved opposing approved setups")
+                elif not audit["conflict"]:
+                    S.mark("head","idle",f"NO TRADE · {len(audit['detected'])} detected, {len(fresh)} timing-eligible, none approved",feed=False)
             # Publication has priority over trade-update messages.
             await S.check_trades(c)
             try:
@@ -1582,7 +1637,7 @@ async def run(S):
                 cal=calendar_block(NEWS,time.time())
                 print("DESK_READINESS",json.dumps({"spot":q.get("status"),"quote_age_s":q.get("age_s"),
                     "calendar":cal or "clear","telegram_connection":(roster["roles"]["notifier"].get("evidence") or {}).get("state"),
-                    "min_score":st["min_score"],"armed_count":len(active),"scanner_ms":strategy_ms,
+                    "min_score":st["min_score"],"strategy_direct":SD.enabled(S.SIGNAL_MODE),"max_per_day":st["max_per_day"],"armed":active,"armed_count":len(active),"scanner_ms":strategy_ms,
                     "detected":len(audit["detected"]),"timing_rejects":len(audit["rejected"]),
                     "shadow":S.STREAM.shadow_report(),"shadow_scan":STREAM_SCAN},default=str),flush=True)
             except Exception as e:
