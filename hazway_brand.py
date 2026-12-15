@@ -78,11 +78,47 @@ def manifest(app):
 def tags(app,include_manifest=True):
     spec(app)
     return f'<link rel="icon" type="image/svg+xml" href="/brand/{app}/icon.svg?v={VERSION}"><link rel="apple-touch-icon" sizes="180x180" href="/brand/{app}/180.png?v={VERSION}">'+(f'<link rel="manifest" href="/brand/{app}/manifest.json?v={VERSION}">' if include_manifest else "")
+
+def rejected_rows(con):
+    import json
+    from desk_forward import VERSION
+    tables={r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "desk_cases" not in tables: return []
+    join="LEFT JOIN desk_forward f ON c.case_id=f.case_id AND f.version=? AND f.variant='original'" if "desk_forward" in tables else ""
+    outcome="f.result" if join else "NULL"
+    rows=[]
+    for raw,selection,result in con.execute(f"SELECT c.evidence,c.selection,{outcome} FROM desk_cases c {join} ORDER BY c.confirmed_at DESC", (VERSION,) if join else ()):
+        d=json.loads(raw)
+        if d.get("decision")=="TAKE" and selection not in ("approved runner-up","final publication gate held"): continue
+        s=d.get("signal") or {}
+        rows.append({"strategy":d.get("strategy"),"confirmed_at":d.get("confirmed_at"),"score":d.get("score"),"support":d.get("support"),"decision":d.get("decision"),"selection":selection,**{k:s.get(k) for k in ("side","tf","entry","sl","tp1","tp2")},"reasons":(s.get("strong_review") or {}).get("reasons",[]),"votes":[{k:v.get(k) for k in ("agent","dir","conf","reason","veto")} for v in d.get("votes",[])],"outcome":json.loads(result) if result else {"status":"pending" if d.get("forward_version")==VERSION else "unavailable"}})
+        if len(rows)>=200: break
+    return rows
+
+def rejected_panel():
+    return """<script>
+document.addEventListener('DOMContentLoaded',()=>{
+const b=document.createElement('button');b.textContent='Rejected setups';b.style.cssText='position:fixed;right:12px;bottom:70px;z-index:9998;background:#172531;color:#f2d28c;border:1px solid #a68c56;border-radius:8px;padding:10px;font:600 13px system-ui';document.body.append(b);
+const p=document.createElement('dialog');p.style.cssText='width:min(850px,90vw);max-height:75vh;overflow:auto;background:#101820;color:#eaf0f5;border:1px solid #a68c56;border-radius:12px;padding:16px;font:14px system-ui';document.body.append(p);
+const add=(parent,tag,t)=>{const e=document.createElement(tag);e.textContent=t;parent.append(e);return e};
+add(p,'button','Close').onclick=()=>p.close();add(p,'h2','Rejected setups · paper research');
+const note=add(p,'p','Loading');const filter=document.createElement('input');filter.placeholder='Filter strategy, timeframe, reason or side';filter.style.cssText='width:95%;padding:8px';p.append(filter);const body=add(p,'div','');let rows=[];
+function render(){body.replaceChildren();for(const x of rows.filter(x=>JSON.stringify(x).toLowerCase().includes(filter.value.toLowerCase()))){const a=add(body,'article','');a.style.cssText='border-top:1px solid #41505c;padding:10px 0';add(a,'strong',x.strategy+' · '+x.side+' · '+x.tf+'m · '+(x.score??'—')+'/10 · '+x.decision);add(a,'div',new Date(x.confirmed_at*1000).toLocaleString()+' | Council '+(x.support??'—')+'% | '+x.selection);add(a,'div','Entry '+x.entry+' | SL '+x.sl+' | TP1 '+x.tp1+' | TP2 '+x.tp2);add(a,'div',x.reasons.join(' · ')||'No explicit rejection reason recorded');add(a,'div','Paper: '+x.outcome.status+' | TP1 '+(x.outcome.tp1==null?'unknown':x.outcome.tp1?'hit':'not hit')+' | R '+(x.outcome.R??'—'));const d=add(a,'details','');add(d,'summary','Agent evidence');for(const v of x.votes)add(d,'div',v.agent+': '+v.dir+' '+v.conf+'% · '+(v.veto?'VETO · ':'')+v.reason)}}
+filter.oninput=render;let busy=false;async function load(){if(busy)return;busy=true;try{const r=await fetch('/api/desk/rejected',{cache:'no-store'});if(!r.ok)throw Error(r.status);const j=await r.json();rows=j.rows;note.textContent='Latest '+rows.length+' recorded holds / runner-ups · '+rows.filter(x=>x.outcome.R>0).length+' profitable / '+rows.filter(x=>x.outcome.R<0).length+' losing paper outcomes. Not actual trades.';render()}catch(e){note.textContent='Data unavailable; displayed records may be stale.'}finally{busy=false}}
+b.onclick=()=>{if(!p.open)p.showModal();load()};setInterval(()=>{if(p.open&&!document.hidden)load()},15000);
+});
+</script>"""
+
 def page(html,app):
     if "</head>" not in html: return html
-    extra=tags(app)
+    extra=tags(app)+(rejected_panel() if app in ("desk","city") else "")
     return html.replace("</head>",extra+"</head>",1)
 def install(S):
+    @S.app.get("/api/desk/rejected")
+    def rejected_api():
+        with S.db() as con:
+            rows=rejected_rows(con)
+        return JSONResponse({"rows":rows},headers={"Cache-Control":"no-store"})
     @S.app.get("/brand/{app}/icon.svg")
     def brand_svg(app:str):return Response(svg(app),media_type="image/svg+xml",headers={"Cache-Control":"public,max-age=86400"})
     @S.app.get("/brand/{app}/{size}.png")
