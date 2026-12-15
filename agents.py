@@ -1241,7 +1241,7 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
     S.record_city_event("council_finished",sig,review_id=sig.get("city_review_id"),
                         verdict=d["verdict"],score=sc,support=d["support"],
                         reasons=list(review.get("reasons") or []),votes=[{k:v.get(k) for k in ("agent","dir","conf","reason","veto")} for v in votes],
-                        state="council assessment only; final publication gate separate")
+                        state="council assessment only; final publication gate separate",advisory=research_snapshot is not None)
     S.mark("head", "ok" if d["verdict"] == "TAKE" else "running" if d["verdict"] == "WAIT" else "failed",
            f"{sig['side']} @ {sig['entry']} · {d['headline']}")
     if d["verdict"] != "TAKE":
@@ -1525,6 +1525,22 @@ async def run(S):
                     for x in viable: SD.record(S,x,"rejected","conflicting fresh BUY and SELL setups")
                 viable=[]
             fresh=viable
+            if SD.enabled(S.SIGNAL_MODE):
+                # Freeze baseline risk/entry evidence before any new ledger entries.
+                # All direct publication precedes council analysis.
+                from desk_accountability import calendar_block
+                direct_reviews=[]
+                for candidate in fresh:
+                    stamp=time.time()
+                    minutes=list(LAST.get("c1") or [])
+                    quote=dict(S.shared_quote())
+                    sig={**candidate,"symbol":"XAUUSD","setup":f"SNIPER · {candidate['strat']}"}
+                    rb=hedge(S,sig,st) or calendar_block(NEWS,stamp) or timing_block(sig,minutes,stamp,quote,S.ZONE_PCT)
+                    direct_reviews.append((candidate,sig,{"at":stamp,"risk":rb,"minutes":minutes,"quote":quote}))
+                published=[]
+                for candidate,sig,snapshot in direct_reviews:
+                    sid=await S.publish_strategy_candidate(candidate,{**st,"dropped":dropped})
+                    published.append((candidate,sig,snapshot,sid))
             if fresh:
                 # Technical votes must use the same completed spot snapshot as the scanner.
                 import smc as SM
@@ -1545,25 +1561,10 @@ async def run(S):
                     S.record_transfer(name, "analyst", f"{component} used in diagnostic market score; not a signal approval", "score_input")
             S.mark("analyst", "ok", f"market read: a BUY now would score {sb}/10, a SELL {ss}/10 (minimum {st['min_score']})", feed=False)
             if SD.enabled(S.SIGNAL_MODE):
-                # Freeze baseline risk/entry evidence before any new ledger entries.
-                # All direct publication precedes council analysis.
-                from desk_accountability import calendar_block
-                direct_reviews=[]
-                for candidate in fresh:
-                    stamp=time.time()
-                    minutes=list(LAST.get("c1") or [])
-                    quote=dict(S.shared_quote())
-                    sig={**candidate,"symbol":"XAUUSD","setup":f"SNIPER · {candidate['strat']}"}
-                    rb=hedge(S,sig,st) or calendar_block(NEWS,stamp) or timing_block(sig,minutes,stamp,quote,S.ZONE_PCT)
-                    direct_reviews.append((candidate,sig,{"at":stamp,"risk":rb,"minutes":minutes,"quote":quote}))
-                published=[]
-                for candidate,sig,snapshot in direct_reviews:
-                    sid=await S.publish_strategy_candidate(candidate,{**st,"dropped":dropped})
-                    published.append((candidate,sig,snapshot,sid))
                 # Council remains active as research. It cannot modify the publication verdict.
                 approved=[]
                 for candidate,sig,snapshot,sid in published:
-                    sig["city_review_id"]=S.record_city_event("council_started",sig,state="Strategy Direct advisory review")
+                    sig["city_review_id"]=S.record_city_event("council_started",sig,state="Strategy Direct advisory review",advisory=True)
                     try:
                         case=await council_round(S,sig,candidate["strat"],c,daily_above,st,assess_only=True,research_snapshot=snapshot)
                         if case is not None: approved.append(case)
