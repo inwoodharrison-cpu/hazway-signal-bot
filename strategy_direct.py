@@ -83,8 +83,9 @@ def record(S, sig, state, reason=None, signal_id=None, **extra):
             schema(con)
             row=con.execute("SELECT evidence,signal_id FROM strategy_direct_cases WHERE case_id=?",(key,)).fetchone()
             data=json.loads(row[0]) if row else {}
-            data.update({"version":VERSION,"signal":{k:sig.get(k) for k in ("strat","tf","side","time","entry","sl","tp1","tp2","risk_pips")},"mandatory":sig.get("strategy_direct"),"updated_at":time.time()})
-            if state is not None: data.update(state=state,reason=reason)
+            data.update({"version":VERSION,"signal":{k:sig.get(k) for k in ("strat","tf","side","time","entry","sl","tp1","tp2","risk_pips")},"updated_at":time.time()})
+            if sig.get("strategy_direct") is not None: data["mandatory"]=sig["strategy_direct"]
+            if state is not None and not (row and row[1] is not None and state!="published"): data.update(state=state,reason=reason)
             data.update(extra)
             con.execute("INSERT OR REPLACE INTO strategy_direct_cases VALUES(?,?,?,?)",
                         (key,confirmed_at(sig),json.dumps(data,default=str),signal_id if signal_id is not None else row[1] if row else None))
