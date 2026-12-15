@@ -457,6 +457,7 @@ const blossom=[mat(0xeaa5be),mat(0xf8c687),mat(0x86c6a0),mat(0xb6a4dd)];
 const parkTreeGeo=new T.IcosahedronGeometry(1,1);
 const parkTowerMaterials=[mat(0xa9c3d2),mat(0x9eb9dd),mat(0xd7c3b5),mat(0xa4c9c5),mat(0xb7b4ce)];
 const skylineGlass=mat(0x81b3d0);
+const horizonGround=new T.Mesh(new T.CylinderGeometry(170,174,.5,64),mat(0x9fbfb7));horizonGround.position.y=-1.55;campusBackdrop.add(horizonGround);
 for(let i=0;i<8;i++){
  const a=(i+.5)*Math.PI/4,x=Math.sin(a)*89,z=Math.cos(a)*89;
  const tr=departments[8]?.g.position;
@@ -1687,6 +1688,18 @@ compactMedia.addEventListener('change',()=>{mobileInputReset();compactMode();arr
 const v2CampusModels=new Map();
 const v2CampusState={loaded:0,failed:0,lod:compactMedia.matches?'mobile':'desktop'};
 const v2CampusNames=['executive_hq','trading_tower','intelligence','research_lab','risk_command','operations','treasury'];
+// Consistent wayfinding across buildings and destination controls.
+departments.forEach((d,i)=>{d.b.dataset.district=keys[i];d.b.style.setProperty('--district-color','#'+palette[i].toString(16).padStart(6,'0'))});
+function districtSign(parent,i,y,z){
+ const canvas=document.createElement('canvas');canvas.width=768;canvas.height=128;
+ const ctx=canvas.getContext('2d');ctx.fillStyle='#17334b';ctx.fillRect(0,0,768,128);
+ ctx.fillStyle='#'+palette[i].toString(16).padStart(6,'0');ctx.fillRect(0,0,14,128);
+ ctx.font='600 19px system-ui';ctx.fillStyle='#c7dbe7';ctx.fillText('HAZWAY  /  '+String(i+1).padStart(2,'0'),38,35);
+ ctx.font='700 45px system-ui';ctx.fillStyle='#ffffff';ctx.fillText(names[i].toUpperCase(),38,92,700);
+ const tex=new T.CanvasTexture(canvas);tex.colorSpace=T.SRGBColorSpace;
+ const sign=new T.Mesh(new T.PlaneGeometry(i===0?12:10.5,1.75),new T.MeshBasicMaterial({map:tex,toneMapped:false,side:T.DoubleSide}));
+ sign.position.set(0,y,z);sign.visible=false;parent.add(sign);return sign;
+}
 async function loadV2Campus(){
  let loader;
  try{const {GLTFLoader}=await import('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js');loader=new GLTFLoader()}
@@ -1713,7 +1726,7 @@ async function loadV2Campus(){
     recolored.set(original,m);return m;
    }
    model.traverse(o=>{if(o.isMesh)o.material=Array.isArray(o.material)?o.material.map(colorfulMaterial):colorfulMaterial(o.material)});
-   model.visible=false;d.g.add(model);v2CampusModels.set(i,{model,fallback,saved:null});v2CampusState.loaded++;dirty=true;
+   model.visible=false;d.g.add(model);const sign=districtSign(d.g,i,Math.min(size.y*scale*.68,17),size.z*scale/2+.16);v2CampusModels.set(i,{model,sign,fallback,saved:null});v2CampusState.loaded++;dirty=true;
   }catch(e){v2CampusState.failed++;console.warn('V2 campus asset fallback:',v2CampusNames[i],e);dirty=true}
  }
 }
@@ -1724,8 +1737,8 @@ function updateV2Campus(){
   const d=departments[i],distance=Math.hypot(camera.position.x-d.g.position.x,camera.position.z-d.g.position.z);
   const protectedPortal=(i===selected&&(inside||busy||!!move))||portalVisible===i;
   const useAsset=!protectedPortal&&(!streetMode&&!driving&&!inside||distance>(rec.saved?22:28));
-  if(useAsset&&!rec.saved){rec.saved=rec.fallback.map(o=>[o,o.visible]);for(const [o] of rec.saved)o.visible=false;rec.model.visible=true;dirty=true}
-  else if(!useAsset&&rec.saved){for(const [o,visible] of rec.saved)o.visible=visible;rec.saved=null;rec.model.visible=false;dirty=true}
+  if(useAsset&&!rec.saved){rec.saved=rec.fallback.map(o=>[o,o.visible]);for(const [o] of rec.saved)o.visible=false;rec.model.visible=true;rec.sign.visible=true;dirty=true}
+  else if(!useAsset&&rec.saved){for(const [o,visible] of rec.saved)o.visible=visible;rec.saved=null;rec.model.visible=false;rec.sign.visible=false;dirty=true}
  }
 }
 const v2StreetLife=new T.Group();scene.add(v2StreetLife);
