@@ -84,7 +84,9 @@ def record(S, sig, state, reason=None, signal_id=None, **extra):
             row=con.execute("SELECT evidence,signal_id FROM strategy_direct_cases WHERE case_id=?",(key,)).fetchone()
             data=json.loads(row[0]) if row else {}
             data.update({"version":VERSION,"updated_at":time.time()})
-            if not (row and row[1] is not None and state is None):
+            # Subsequent advisory reviews must not overwrite the final geometry
+            # or mandatory evidence of a held/published structural decision.
+            if not (row and (row[1] is not None or data.get("mandatory")) and state is None):
                 data["signal"]={k:sig.get(k) for k in ("strat","tf","side","time","entry","sl","tp1","tp2","risk_pips")}
             if sig.get("quality_policy") is not None: data["quality_policy"]=sig["quality_policy"]
             if sig.get("strategy_direct") is not None: data["mandatory"]=sig["strategy_direct"]
@@ -170,11 +172,20 @@ def report(S):
                 if risk and not risk.get("veto"):
                     past.append((x,json.loads(result)))
     all_valid=[]; direct=[]; council=[]; rejected=[]; pending=0; published_count=0
+    structure_groups={"passed":[],"held":[]}; structure_counts={"passed":0,"held":0}
+    structure_reasons={}
     for key,raw,sid in rows:
         d=json.loads(raw); proof=d.get("mandatory") or {}
         if not proof.get("verified") or not proof.get("risk_checks"): continue
         all_valid.append(d)
         if sid: published_count+=1
+        gate=proof.get("structure_gate") or {}
+        state=gate.get("state")
+        if state in structure_counts:
+            structure_counts[state]+=1
+            for reason in gate.get("failed",[]):
+                structure_reasons[reason]=structure_reasons.get(reason,0)+1
+            if key in outcomes: structure_groups[state].append(json.loads(outcomes[key]))
         if key not in outcomes: pending+=1; continue
         outcome=json.loads(outcomes[key])
         if sid: direct.append(outcome)
@@ -183,6 +194,9 @@ def report(S):
     return {"version":VERSION,"scope":"Matched candidate shadow outcomes at the same recorded direct decision time; fixed research cost and conservative full-minute fills. Not independent portfolio returns; no extra main ledger trades.",
             "verified_risk_clear":len(all_valid),"direct_published":published_count,"pending":pending,
             "direct":metrics(direct),"council_selected":metrics(council),
+            "structure_gate":{"scope":"Prospective matched candidate paper outcomes at the same decision time; held setups never enter the official ledger.",
+                "counts":structure_counts,"reasons":structure_reasons,
+                "cohorts":{k:{"candidates":structure_counts[k],**metrics(v)} for k,v in structure_groups.items()}},
             "profitable_council_rejects":sum(x.get("R",0)>0 for x in rejected),
             "losing_council_rejects":sum(x.get("R",0)<0 for x in rejected),
             "historical":{"scope":"Existing original forward cases, risk vote clear; retrospective candidate comparison, not a full chronological Strategy Direct backtest.",

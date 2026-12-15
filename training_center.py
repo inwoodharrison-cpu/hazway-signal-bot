@@ -46,16 +46,24 @@ def readiness(S):
     age=age_of(scan.get("at"),now)
     calendar=calendar_block(S.agents.NEWS,now)
     market,why=S.agents.market_status()
+    from strategy_direct import enabled as direct_enabled
+    direct=direct_enabled(getattr(S,"SIGNAL_MODE",None))
     checks=[
       {"name":"Market","ok":market,"detail":why or "Market hours open"},
       {"name":"Live spot","ok":quote.get("status")=="STREAMING" and quote.get("streaming") is True and (quote.get("age_s") if quote.get("age_s") is not None else 999)<=15,"detail":quote.get("status","Unknown")},
       {"name":"Confirmed scanner","ok":age is not None and age<=180,"detail":f"Last scan age {age:.1f}s" if age is not None else "Not measured"},
       {"name":"Calendar","ok":calendar is None,"detail":calendar or "Calendar gate clear"},
       {"name":"Telegram","ok":(roster["roles"]["notifier"].get("evidence") or {}).get("state")=="connection verified","detail":"Connection health, not proof of alert delivery"},
-      {"name":"Strong signal policy","ok":st["min_score"]>=8,"detail":f"Quant floor {st['min_score']}/10; council and risk gates unchanged"},
+      {"name":"Strong signal policy","ok":direct or st["min_score"]>=8,"detail":"Strategy Direct: mandatory strategy, structure and safety checks; council score advisory" if direct else f"Quant floor {st['min_score']}/10; council and risk gates unchanged"},
       {"name":"Workers","ok":all(x["worker_state"]=="running" for x in roster["roles"].values()),"detail":"Worker task state; not proof of profitable decisions"}
     ]
-    return {"at":now,"checks":checks,"ready":all(x["ok"] for x in checks),"scope":"Operational readiness, not a trade recommendation","roles":roster["roles"]}
+    result={"at":now,"checks":checks,"ready":all(x["ok"] for x in checks),"scope":"Operational readiness, not a trade recommendation","roles":roster["roles"]}
+    if getattr(S,"SIGNAL_MODE",None)=="paper":
+        from structure_gate import config as structure_config
+        from trade_quality import config as quality_config
+        result.update(structure_policy=structure_config(),stop_policy=quality_config(),
+                      last_structure_gate=(getattr(S.agents,"INTEL",{}) or {}).get("structure_gate"))
+    return result
 
 def freeze_briefing(S,day):
     # Record the real configuration at capture time, never claim a retroactive freeze.
@@ -64,7 +72,7 @@ def freeze_briefing(S,day):
         if con.execute("SELECT 1 FROM training_briefings WHERE day=?",(day,)).fetchone(): return
     st=S.agents.get_settings(S); at=time.time(); start,end=bounds(day)
     data={"day":day,"captured_at":at,"before_session":at<=start,"settings":{k:st.get(k) for k in ("by_session","entry_mode","dropped","min_score","max_per_day")},
-          "max_stop_pips":S.MAX_SL_PIPS,"agent_accuracy":st.get("agent_accuracy") or {},"readiness":readiness(S),"scope":"Configuration snapshot; live changes are not disabled by this record"}
+          "max_stop_pips":S.MAX_SL_PIPS,"legacy_replay_stop_cap":S.MAX_SL_PIPS,"agent_accuracy":st.get("agent_accuracy") or {},"readiness":readiness(S),"scope":"Configuration snapshot; live changes are not disabled by this record"}
     with S.db() as con:
         schema(con); con.execute("INSERT OR IGNORE INTO training_briefings VALUES(?,?)",(day,json.dumps(data,default=str)))
 

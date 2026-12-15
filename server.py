@@ -219,7 +219,7 @@ def desk_transfers():
 @app.get("/api/desk/terminal")
 def desk_terminal():
     # Light workstation snapshot: only existing worker evidence, no new market requests.
-    keys=("structure","liquidity","smc","atlas","macro","etf","tide","crowd","regime","strong_review","execution_review","timeframe_review")
+    keys=("structure","liquidity","smc","atlas","macro","etf","tide","crowd","regime","strong_review","execution_review","timeframe_review","structure_gate")
     return JSONResponse({"server_time":now(),"build":BUILD,"agents":{k:dict(v) for k,v in AGENTS.items()},
         "intel":{k:agents.INTEL[k] for k in keys if k in agents.INTEL},
         "agent_log":{k:list(v)[:4] for k,v in AGENT_LOG.items()},
@@ -443,7 +443,9 @@ def group_msg(sig, ai, sid=None):
         lines.extend("• "+escape(str(x)) for x in sig["strategy_direct"]["satisfied"])
         mtf=sig["strategy_direct"].get("timeframe_review")
         if mtf:
-            lines.append("MTF advisory (not a gate): "+str(mtf["aligned"])+"/4 aligned · "+escape(" / ".join(mtf[k]["direction"] for k in ("4h_direction","1h_structure","15m_setup","5m_entry"))))
+            gate=sig["strategy_direct"].get("structure_gate") or {}
+            prefix="Market structure: PASSED · " if gate.get("state")=="passed" else "MTF advisory: "
+            lines.append(prefix+str(mtf["aligned"])+"/4 aligned · "+escape(" / ".join(mtf[k]["direction"] for k in ("4h_direction","1h_structure","15m_setup","5m_entry"))))
     q=sig.get("quality_policy") or {}
     if q.get("state")=="passed":
         lines.extend([f"Stop distance: {sig['risk_pips']:g} pips · R:R {q['rr1']:g} / {q['rr2']:g}","Stop basis: "+escape(q["reason"])])
@@ -603,15 +605,8 @@ async def publish_strategy_candidate(candidate, st):
         if not proof["verified"]:
             SD.record(sys.modules[__name__],sig,"rejected",proof["reason"])
             return False
-        # Advisory research cannot delay publication with network requests or veto it.
-        try:
-            import timeframe_review as MTF
-            history={tf:list(BROKER.history.get(tf) or []) for tf in (60,240)} if agents.LAST.get("provider")=="oanda" else {}
-            mtf=MTF.review(sig,list(agents.LAST.get("c1") or []),history)
-            proof["timeframe_review"]=mtf
-            print("HAZWAY_MTF_CANDIDATE",json.dumps({"strategy":sig["strat"],"side":sig["side"],"review":mtf}),flush=True)
-        except Exception as exc:
-            print("HAZWAY_MTF_REVIEW_ERROR",type(exc).__name__,flush=True)
+        # Structure is computed from the same confirmed snapshot inside the
+        # common publication boundary after final SL/TP geometry is known.
         return await process(sig,json.dumps(sig),_direct_token=SD.TOKEN)
     except Exception as exc:
         SD.record(sys.modules[__name__],sig,"error",type(exc).__name__)
@@ -677,7 +672,31 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
         if rb: return reject(rb)
         sig["strategy_direct"]["risk_checks"]={"calendar":"clear","market":"open","spot":"fresh","timing":"clear","geometry":"valid","stop_cap":"clear","hedge":"clear"}
         sig["strategy_direct"]["decision_at"]=_time.time()
-        ai={"score":None,"verdict":"STRATEGY DIRECT","review":"Mandatory strategy rules verified; council research pending"}
+    if SIGNAL_MODE == "paper":
+        import structure_gate as SGATE
+        minutes=list(agents.LAST.get("c1") or [])
+        history={tf:list(BROKER.history.get(tf) or []) for tf in (60,240)} if agents.LAST.get("provider")=="oanda" else {}
+        try:
+            gate=SGATE.evaluate(sig,minutes,history,shared_quote())
+        except Exception as exc:
+            gate={"version":SGATE.VERSION,"state":"held","reason":"structural evidence unavailable: "+type(exc).__name__}
+        sig["structure_gate"]=gate
+        agents.INTEL["structure_gate"]=gate
+        if direct:
+            sig["strategy_direct"]["structure_gate"]=gate
+            if gate.get("context"):
+                sig["strategy_direct"]["timeframe_review"]=gate["context"]
+                print("HAZWAY_MTF_CANDIDATE",json.dumps({"strategy":sig.get("strat"),"side":sig["side"],"review":gate["context"]}),flush=True)
+        print("HAZWAY_STRUCTURE_GATE",json.dumps({"strategy":sig.get("strat") or sig.get("setup"),
+            "side":sig["side"],"state":gate["state"],"reason":gate["reason"],"checks":gate.get("checks",[])}),flush=True)
+        record_transfer("risk","head","Mandatory market structure: "+gate["state"]+" · "+gate["reason"],"structure_gate")
+        if gate["state"]!="passed":
+            mark("risk","ok","NO TRADE · "+gate["reason"],feed=False)
+            return reject("market structure: "+gate["reason"])
+        raw=json.dumps(sig)
+    if direct:
+        sig["strategy_direct"]["risk_checks"]["market_structure"]="clear"
+        ai={"score":None,"verdict":"STRATEGY DIRECT","review":"Mandatory strategy and market-structure checks passed; council research pending"}
         raw=json.dumps(sig)
     elif quant is not None:
         ai = quant_review(*quant)
@@ -1621,9 +1640,10 @@ def desk_roles_api():
 def strategy_direct_api():
     S=sys.modules[__name__]
     import trade_quality as TQ
+    from structure_gate import config as structure_config
     with db() as con: quality=TQ.report(con)
     return JSONResponse({"enabled":SD.enabled(SIGNAL_MODE),"mode":SIGNAL_MODE,
-        "recent":SD.recent(S),"comparison":SD.report(S),"quality":quality},headers={"Cache-Control":"no-store"})
+        "recent":SD.recent(S),"comparison":SD.report(S),"quality":quality,"structure_policy":structure_config()},headers={"Cache-Control":"no-store"})
 
 @app.get("/static/timeframe-review.js")
 def timeframe_review_script():
@@ -1633,7 +1653,9 @@ def timeframe_review_script():
 def timeframe_api():
     import timeframe_review as MTF
     with db() as con: comparison=MTF.report(con)
-    return JSONResponse({"current":agents.INTEL.get("timeframe_review"),"comparison":comparison},headers={"Cache-Control":"no-store"})
+    from structure_gate import config as structure_config
+    return JSONResponse({"current":agents.INTEL.get("timeframe_review"),"comparison":comparison,
+        "structure_policy":structure_config(),"last_structure_gate":agents.INTEL.get("structure_gate")},headers={"Cache-Control":"no-store"})
 
 @app.get("/api/desk/quality")
 def trade_quality_api():
@@ -2316,12 +2338,14 @@ def lab_api():
     v = agents.VAULT.get("strategies", {})
     from paper_lineup import effective_armed
     armed=effective_armed(st,SG.LINEUP)
+    from trade_quality import MAX_PIPS as PAPER_CAP, MIN_PIPS as PAPER_FLOOR
+    cap=PAPER_CAP if SIGNAL_MODE=="paper" else MAX_SL_PIPS
     return {"lab": agents.lab_read(S_, "lab.json", {}), "cloud": agents.lab_read(S_, "sweep_cloud.json"),
             "curves": agents.lab_read(S_, "curves.json", {}), "rows": lb.get("rows") or [], "tested_at": lb.get("at"), "days": lb.get("days", 60),
             "vault": {n: {k: x.get(k) for k in ("trades", "total_R", "avg_R", "years_up", "years_active", "pass", "years", "sessions")} for n, x in v.items()},
             "vault_meta": agents.VAULT.get("meta"), "lineup": {n: SG.tf_of(n) for n in SG.LINEUP}, "by_session": armed,"paper_lineup":st.get("paper_lineup"),"signal_mode":SIGNAL_MODE,
             "session": SG.session_of(time.time()), "sessions": list(SG.SESSIONS), "entry_mode": st.get("entry_mode") or {},
-            "rules": {"risk_pct": [0.5, 1.0], "max_stop_pips": MAX_SL_PIPS, "max_stop_pips_1h": MAX_SL_PIPS * 2.5, "max_calls_day": st.get("max_per_day"),
+            "rules": {"risk_pct": [0.5, 1.0], "min_stop_pips": PAPER_FLOOR if SIGNAL_MODE=="paper" else None, "max_stop_pips": cap, "max_stop_pips_1h": cap if SIGNAL_MODE=="paper" else cap * 2.5, "max_calls_day": st.get("max_per_day"),
                       "min_score": st.get("min_score"), "entry_zone_pct": ZONE_PCT, "pause_after_stops": 3, "pause_hours": 2, "news_before_min": 30, "news_after_min": 15,
                       "qualify": "8+ trades, profitable over 60 days, and still profitable over the last 20", "tp": "TP1 at 2R (half off, stop to entry), TP2 at 3R"},
             "market": dict(zip(("open", "note"), agents.market_status()))}

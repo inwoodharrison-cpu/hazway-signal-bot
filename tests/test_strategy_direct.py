@@ -20,7 +20,12 @@ STAMP=1800000030
 T=STAMP//300*300
 
 def rows():
-    return [dict(time=t,open=2000,high=2001,low=1999,close=2000) for t in range(T-4500,T,60)]
+    return [dict(time=t,open=2000-(T-t)/6000,high=2000-(T-t-60)/6000+.3,
+                 low=2000-(T-t)/6000-.3,close=2000-(T-t-60)/6000) for t in range(T-7200,T,60)]
+
+def native_history():
+    return {tf:[dict(time=t,open=1900+i,high=1901.2+i,low=1899.8+i,close=1901+i,complete=True)
+                for i,t in enumerate(range(T-60*tf*60,T,tf*60))] for tf in (60,240)}
 
 def candidate():
     return dict(strat="EMA pullback 5m (21/55)",symbol="XAUUSD",tf="5",side="BUY",
@@ -42,16 +47,16 @@ class Publication(unittest.IsolatedAsyncioTestCase):
         self.ledger_events=[]; self.rejected=[]; self.fail_notify=False
         self.quote=dict(status="STREAMING",streaming=True,timestamp=T+25,price=1999.5)
         news=dict(at=dt.datetime.fromtimestamp(STAMP,dt.timezone.utc).isoformat(),sources=["Forex Factory"],calendar_valid=True,risk_calendar=[])
-        agents=types.SimpleNamespace(NEWS=news,LAST={"source":"spot","c1":rows()},market_status=lambda:(True,"open"),get_settings=lambda s:{"max_per_day":10},hedge=lambda *a:None)
+        agents=types.SimpleNamespace(NEWS=news,INTEL={},LAST={"source":"spot","provider":"oanda","c1":rows()},market_status=lambda:(True,"open"),get_settings=lambda s:{"max_per_day":10},hedge=lambda *a:None)
         async def notify(*args):
             self.ledger_events.append("notify")
             if self.fail_notify: raise RuntimeError("mock outage")
         self.env=extracted("server.py",{"process","validate_signal","quant_review"},dict(
-            SD=SD,SIGNAL_MODE="paper",agents=agents,sys=sys,__name__=__name__,math=math,dt=dt,json=json,
+            SD=SD,SIGNAL_MODE="paper",agents=agents,BROKER=types.SimpleNamespace(history=native_history()),sys=sys,__name__=__name__,math=math,dt=dt,json=json,
             _time=types.SimpleNamespace(time=lambda:STAMP),shared_quote=lambda:self.quote,ZONE_PCT=.25,
             LEDGER_RESET_AT=None,PIP=.1,MAX_SL_PIPS=80,GROUP_SKIP={"SKIP"},db=lambda:self.con,
             now=lambda:dt.datetime.fromtimestamp(STAMP,dt.timezone.utc).isoformat(),
-            mark=lambda *a,**k:None,record_city_event=lambda *a,**k:self.ledger_events.append("city"),notify=notify))
+            mark=lambda *a,**k:None,record_transfer=lambda *a,**k:None,record_city_event=lambda *a,**k:self.ledger_events.append("city"),notify=notify))
         self.p=patch.object(SD,"record",side_effect=lambda *a,**k:self.rejected.append((a,k)))
         self.p.start(); self.addCleanup(self.p.stop)
         self.addCleanup(self.con.close)
@@ -81,13 +86,32 @@ class Publication(unittest.IsolatedAsyncioTestCase):
         s=candidate(); s["sl"]=2001
         self.assertFalse(await self.call(s)); self.assertEqual(self.count(),0)
     async def test_excessive_stop(self):
-        s=candidate(); s.update(sl=1991.9,tp1=2016.2,tp2=2024.3,risk_pips=81)
+        s=candidate(); s.update(sl=1989.9,tp1=2020.2,tp2=2030.3,risk_pips=101)
         self.assertFalse(await self.call(s)); self.assertEqual(self.count(),0)
     async def test_exact_80_pip_stop(self):
         s=candidate(); s.update(sl=1992,tp1=2016,tp2=2024,risk_pips=80)
         self.assertTrue(await self.call(s)); self.assertEqual(self.count(),1)
         row=self.con.execute("SELECT risk_pips,sl,tp1,tp2 FROM signals").fetchone()
         self.assertEqual(tuple(row),(80,1992,2016,2024))
+    async def test_exact_100_pip_stop(self):
+        s=candidate(); s.update(sl=1990,tp1=2020,tp2=2030,risk_pips=100)
+        self.assertTrue(await self.call(s)); self.assertEqual(self.count(),1)
+        row=self.con.execute("SELECT risk_pips,sl,tp1,tp2 FROM signals").fetchone()
+        self.assertEqual(tuple(row),(100,1990,2020,2030))
+    async def test_market_structure_missing_is_held_before_notification(self):
+        self.env["BROKER"].history={}
+        self.assertFalse(await self.call())
+        self.assertEqual(self.count(),0)
+        self.assertNotIn("notify",self.ledger_events)
+        self.assertEqual(self.rejected[-1][0][2],"rejected")
+        self.assertIn("market structure",self.rejected[-1][0][3])
+    async def test_opposing_confirmation_held_before_notification(self):
+        c=self.env["agents"].LAST["c1"]
+        for x in c[-5:]:
+            x.update(open=2000.1,high=2000.2,low=1999.8,close=1999.9)
+        self.assertFalse(await self.call())
+        self.assertEqual(self.count(),0)
+        self.assertNotIn("notify",self.ledger_events)
     async def test_expired(self):
         s=candidate(); s["time"]-=300
         self.assertFalse(await self.call(s)); self.assertEqual(self.count(),0)

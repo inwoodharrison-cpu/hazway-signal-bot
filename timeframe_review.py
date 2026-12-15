@@ -12,7 +12,7 @@ def native_closed(history, tf, cutoff):
             if b.get("complete") is not True: continue
             t=int(b["time"])
             o,h,l,c=(float(b[k]) for k in ("open","high","low","close"))
-            if t+tf*60>cutoff or not all(math.isfinite(x) and x>0 for x in (o,h,l,c)) or not l<=min(o,c)<=max(o,c)<=h: continue
+            if t%(tf*60) or t+tf*60>cutoff or not all(math.isfinite(x) and x>0 for x in (o,h,l,c)) or not l<=min(o,c)<=max(o,c)<=h: continue
             out[t]=dict(time=t,open=o,high=h,low=l,close=c)
         except (KeyError,ValueError,TypeError,OverflowError): continue
     return [out[t] for t in sorted(out)]
@@ -44,16 +44,30 @@ def context(minutes,history,cutoff):
         d="BUY" if c[-1]>fast>slow else "SELL" if c[-1]<fast<slow else "NEUTRAL"
     four=stage(d,b,240,cutoff,rule="close / EMA20 / EMA50 alignment")
     b=bars[60]; d="UNAVAILABLE"
+    event=None; prior=None; highs=[]; lows=[]
     if usable(b,60,cutoff,12):
-        piv=swings(b,60); highs=[x["price"] for x in piv if x["kind"]=="swing high"]; lows=[x["price"] for x in piv if x["kind"]=="swing low"]
+        # Confirm each fractal only on two subsequent CLOSED candles; do not
+        # treat a weekend/history gap as a pivot confirmation.
+        ix={x["time"]:i for i,x in enumerate(b)}
+        piv=[]
+        for x in swings(b,60):
+            i=ix[x["time"]]; near=b[i-2:i+3]
+            if len(near)==5 and all(y["time"]-z["time"]==3600 for z,y in zip(near,near[1:])):
+                piv.append(x)
+        highs=[x["price"] for x in piv if x["kind"]=="swing high"]; lows=[x["price"] for x in piv if x["kind"]=="swing low"]
         d="NEUTRAL"
         if len(highs)>=2 and len(lows)>=2:
             if highs[-1]>highs[-2] and lows[-1]>lows[-2]: d="BUY"
             elif highs[-1]<highs[-2] and lows[-1]<lows[-2]: d="SELL"
+        prior=d
         if highs and lows:
-            if b[-1]["close"]>highs[-1]: d="BUY"
-            elif b[-1]["close"]<lows[-1]: d="SELL"
-    one=stage(d,b,60,cutoff,rule="confirmed swing structure / close beyond last swing")
+            if b[-1]["close"]>highs[-1]:
+                d="BUY"; event="CHoCH UP" if prior=="SELL" else "BOS UP"
+            elif b[-1]["close"]<lows[-1]:
+                d="SELL"; event="CHoCH DOWN" if prior=="BUY" else "BOS DOWN"
+    one=stage(d,b,60,cutoff,rule="confirmed swing HH/HL, LH/LL, BOS or CHoCH",
+              structure_event=event,trend_before_break=prior,
+              swing_high=highs[-1] if highs else None,swing_low=lows[-1] if lows else None)
     b=bars[15]; d="UNAVAILABLE"; kind=None
     if usable(b,15,cutoff,4) and all(y["time"]-x["time"]==900 for x,y in zip(b[-4:-1],b[-3:])):
         z=b[-1]; hi=max(x["high"] for x in b[-4:-1]); lo=min(x["low"] for x in b[-4:-1]); d="NEUTRAL"
@@ -69,7 +83,7 @@ def context(minutes,history,cutoff):
             elif z["high"]>=mid>z["close"] and z["close"]<z["open"] and prior["close"]<prior["open"]: d,kind="SELL","pullback rejection"
     fifteen=stage(d,b,15,cutoff,rule="range breakout, sweep or pullback rejection",setup=kind)
     b=bars[5]; d="UNAVAILABLE"
-    if usable(b,5,cutoff,2):
+    if usable(b,5,cutoff,2) and b[-1]["time"]-b[-2]["time"]==300:
         z,p=b[-1],b[-2]
         d="BUY" if z["close"]>z["open"] and z["close"]>p["close"] else "SELL" if z["close"]<z["open"] and z["close"]<p["close"] else "NEUTRAL"
     five=stage(d,b,5,cutoff,rule="closed directional candle with follow-through")

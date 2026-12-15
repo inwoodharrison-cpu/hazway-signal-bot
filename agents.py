@@ -1212,8 +1212,9 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
     # Execution specialist: original geometry is preserved; alternative levels are
     # recorded as research evidence, not silently substituted into a tested setup.
     from execution_plan import review as execution_review
-    plan=execution_review(sig,minutes,quote,snapshots.get(str(sig["tf"])),
-                          S.MAX_SL_PIPS*(2.5 if str(sig["tf"])=="60" else 1),S.PIP)
+    from trade_quality import MAX_PIPS as PAPER_CAP
+    execution_cap=PAPER_CAP if getattr(S,"SIGNAL_MODE",None)=="paper" else S.MAX_SL_PIPS*(2.5 if str(sig["tf"])=="60" else 1)
+    plan=execution_review(sig,minutes,quote,snapshots.get(str(sig["tf"])),execution_cap,S.PIP)
     sig["execution_review"]=plan
     INTEL["execution_review"]=plan
     if plan.get("state")!="reviewed":
@@ -1431,7 +1432,7 @@ async def run(S):
     seen = set()   # (strategy, signal time) already handled
     daily_above, daily_at, daily_task = None, 0, None
     import strategy_direct as SD
-    S.mark("listener", "running", "STRATEGY DIRECT · PAPER · confirmed strategy rules + independent safety" if SD.enabled(S.SIGNAL_MODE) else "STRONG ONLY · wait for confirmed price action")
+    S.mark("listener", "running", "STRATEGY DIRECT · PAPER · confirmed strategy rules + mandatory structure + independent safety" if SD.enabled(S.SIGNAL_MODE) else "STRONG ONLY · wait for confirmed price action")
     while True:
         is_open, why = market_status()
         if not is_open:   # nothing to trade: stand down, check again in 5 minutes
