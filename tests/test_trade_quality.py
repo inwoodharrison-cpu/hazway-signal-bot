@@ -23,28 +23,29 @@ class Quality(unittest.TestCase):
         self.assertEqual(r["risk_pips"],75)
     def test_wider_stops_both_sides(self):
         for side in ("BUY","SELL"):
-            for distance in (8.1,9,10):
+            for distance in (6,7,8):
                 r,p=Q.plan(Q.reprice(sig(side),distance),candles())
                 self.assertEqual(p["state"],"passed")
                 self.assertAlmostEqual(r["risk_pips"],distance*10)
                 self.assertIsNone(Q.boundary(r))
                 self.assertAlmostEqual(p["ounces_per_usd_risk"]*abs(r["entry"]-r["sl"]),1)
-            self.assertIsNone(Q.plan(Q.reprice(sig(side),10.01),candles())[0])
+            for distance in (8.01,9,10):
+                self.assertIsNone(Q.plan(Q.reprice(sig(side),distance),candles())[0])
     def test_structural_reject(self):
         c=candles()
         c[-1]["low"]=1990
         r,p=Q.plan(sig(),c)
         self.assertIsNone(r)
-        self.assertIn("more than 100",p["reason"])
+        self.assertIn("more than 80",p["reason"])
     def test_incomplete_and_future(self):
         self.assertIsNone(Q.plan(sig(),candles()[:-1])[0])
         future=dict(time=T,open=2000,high=2001,low=1980,close=2000)
         self.assertEqual(Q.plan(sig(),candles()+[future])[0],Q.plan(sig(),candles())[0])
     def test_bad_band(self):
         self.assertIsNotNone(Q.boundary(sig()))
-        self.assertIsNotNone(Q.boundary(Q.reprice(sig(),10.1)))
-        self.assertIsNone(Q.boundary(Q.reprice(sig(),10)))
-        self.assertIsNone(Q.boundary(Q.reprice(sig(),9)))
+        self.assertIsNotNone(Q.boundary(Q.reprice(sig(),8.1)))
+        self.assertIsNone(Q.boundary(Q.reprice(sig(),8)))
+        self.assertIsNone(Q.boundary(Q.reprice(sig(),7)))
     def test_post_stop_is_read_only_and_no_lookahead(self):
         import datetime as dt
         from signal_tracking import VERSION

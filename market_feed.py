@@ -118,6 +118,8 @@ class FeedManager:
                 self.reasons[name] = why
         if chosen:
             self._switch(chosen["provider"], now, None)
+        elif "twelve_data" not in self.order:
+            self._switch(None, now, "configured provider unavailable")
         return chosen
 
     def note_twelve_data(self, ok, why=None, now=None):
@@ -140,7 +142,7 @@ class FeedManager:
     # ── Twelve Data credit governor ────────────────────────────
     def td_allowed(self, now=None):
         now = time.time() if now is None else now
-        return now >= self.td_blocked_until
+        return "twelve_data" in self.order and now >= self.td_blocked_until
 
     def td_refused(self, message, now=None):
         """Stop hammering Twelve Data after it refuses; daily credits reset 00:00 UTC."""

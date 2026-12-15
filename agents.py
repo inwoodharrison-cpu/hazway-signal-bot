@@ -115,6 +115,7 @@ async def wait_for_next_scan(S,cycle_start,provider,closed_minute):
     while time.monotonic()<deadline:
         if not market_status()[0]: return
         for name,obj in (("oanda",getattr(S,"BROKER",None)),("dukascopy",getattr(S,"DUKAS",None))):
+            if name not in getattr(getattr(S,"FEED",None),"order",("oanda","dukascopy")): continue
             if obj is None or (name=="oanda" and not getattr(obj,"environment",None)): continue
             q=getattr(obj,"quote",None)
             if not q or not -3<=time.time()-q.get("timestamp",0)<=15: continue
@@ -155,6 +156,8 @@ def get_settings(S):
     try: out["min_score"] = max(8, min(10, int(out["min_score"])))
     except (ValueError, TypeError, OverflowError): out["min_score"] = 8
     if getattr(S,"SIGNAL_MODE",None)=="paper":
+        # Paper only: no arbitrary daily count cap; independent safety remains.
+        out["max_per_day"]=None
         import strategies as SG
         from paper_lineup import expand
         out=expand(out,SG.LINEUP,"paper",vault_ok if VAULT_MODE=="veto" else None)
@@ -230,7 +233,7 @@ def hedge(S, sig, st):
         last_time = con.execute("SELECT received FROM signals WHERE status='SL' ORDER BY id DESC LIMIT 1").fetchone()
     if open_same:
         return f"this strategy is already in a {sig['side']} trade"
-    if today >= st["max_per_day"]:
+    if getattr(S,"SIGNAL_MODE",None)!="paper" and today >= st["max_per_day"]:
         return f"daily cap of {st['max_per_day']} calls reached"
     if len(last) == 3 and all(s == "SL" for s in last) and last_time:
         since = (now - dt.datetime.fromisoformat(last_time[0])).total_seconds()
@@ -1432,7 +1435,7 @@ async def run(S):
     while True:
         is_open, why = market_status()
         if not is_open:   # nothing to trade: stand down, check again in 5 minutes
-            for k in ("listener", "analyst", "risk"):
+            for k in ("listener", "analyst", "risk", "head"):
                 S.mark(k, "idle", why, feed=False)
             await market_aware_sleep(15); continue
         cycle_start=time.monotonic()
@@ -1445,6 +1448,7 @@ async def run(S):
             if LAST.get("source") != "spot":
                 WAITING.clear()
                 S.mark("listener","failed","Spot candles unavailable · no new calls")
+                S.mark("head","idle","NO TRADE · waiting for authoritative spot candles",feed=False)
                 await asyncio.sleep(3)   # quick recovery; REST is independently rate limited
                 continue
             if daily_task is not None and daily_task.done():
@@ -1593,6 +1597,8 @@ async def run(S):
                     SD.record(S,candidate,None,baseline_selected=bool(selected and selected["case_id"]==SD.case_key(candidate)))
                 if published:
                     S.mark("head","ok",f"STRATEGY DIRECT · {sum(bool(x[3]) for x in published)}/{len(published)} paper setups published; council advisory",feed=False)
+                elif not audit["conflict"]:
+                    S.mark("head","idle",f"NO TRADE · {len(audit['detected'])} detected, {len(fresh)} timing-eligible; monitoring",feed=False)
             else:
                 approved=[]
                 for s in fresh:

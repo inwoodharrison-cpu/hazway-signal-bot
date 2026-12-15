@@ -6,10 +6,10 @@ from decimal import Decimal, ROUND_CEILING
 from strong_policy import confirmed_at, closed_minutes
 from execution_plan import aggregate, swings
 
-VERSION = "quality-v2"
+VERSION = "quality-v3-60-80"
 PIP = .10
 MIN_PIPS = 60
-MAX_PIPS = 100
+MAX_PIPS = 80
 MODEL_SPREAD = .25
 HORIZONS = {1: 2*3600, 5: 6*3600, 15: 12*3600, 60: 24*3600}
 

@@ -1699,6 +1699,8 @@ def shared_quote():
     stamp=_time.time()
     open_=agents.market_status()[0]
     prov=cache.get("provider")
+    if getattr(FEED,"order",[])==["oanda"] and (prov!="oanda" or cache.get("source")!="spot"):
+        return {"price":None,"status":"UNAVAILABLE" if open_ else "MARKET CLOSED","source":"OANDA XAU_USD","streaming":False,"provider":"oanda"}
     if prov in ("oanda","dukascopy") and cache.get("source")=="spot":
         label=cache.get("provider_label") or prov
         q=FEED.quote(prov,stamp) if open_ else None

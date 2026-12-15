@@ -81,13 +81,13 @@ class Publication(unittest.IsolatedAsyncioTestCase):
         s=candidate(); s["sl"]=2001
         self.assertFalse(await self.call(s)); self.assertEqual(self.count(),0)
     async def test_excessive_stop(self):
-        s=candidate(); s.update(sl=1989.9,tp1=2020.2,tp2=2030.3,risk_pips=101)
+        s=candidate(); s.update(sl=1991.9,tp1=2016.2,tp2=2024.3,risk_pips=81)
         self.assertFalse(await self.call(s)); self.assertEqual(self.count(),0)
-    async def test_exact_100_pip_stop(self):
-        s=candidate(); s.update(sl=1990,tp1=2020,tp2=2030,risk_pips=100)
+    async def test_exact_80_pip_stop(self):
+        s=candidate(); s.update(sl=1992,tp1=2016,tp2=2024,risk_pips=80)
         self.assertTrue(await self.call(s)); self.assertEqual(self.count(),1)
         row=self.con.execute("SELECT risk_pips,sl,tp1,tp2 FROM signals").fetchone()
-        self.assertEqual(tuple(row),(100,1990,2020,2030))
+        self.assertEqual(tuple(row),(80,1992,2016,2024))
     async def test_expired(self):
         s=candidate(); s["time"]-=300
         self.assertFalse(await self.call(s)); self.assertEqual(self.count(),0)
