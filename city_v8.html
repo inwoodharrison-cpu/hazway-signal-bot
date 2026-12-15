@@ -1944,11 +1944,25 @@ function finishNativeLandmarks(){
 finishNativeLandmarks();
 // Permanent street-level architecture with physically aligned portal openings.
 // The GLB is an upper architectural mass, not a solid block across the entrance.
+// Shared high-resolution material maps, generated once (no new texture downloads).
+function architectureTexture(kind){
+ const c=document.createElement('canvas');c.width=c.height=512;const x=c.getContext('2d');
+ if(kind==='stone'){
+  x.fillStyle='#e6e4df';x.fillRect(0,0,512,512);
+  let seed=61;for(let i=0;i<2400;i++){seed=(Math.imul(seed,1664525)+1013904223)>>>0;const px=seed%512;seed=(Math.imul(seed,1664525)+1013904223)>>>0;const py=seed%512;x.fillStyle=i%2?'rgba(90,100,110,.04)':'rgba(255,255,255,.09)';x.fillRect(px,py,2,2)}
+  x.strokeStyle='#c6c7c5';x.lineWidth=2;for(const y of [0,256,512]){x.beginPath();x.moveTo(0,y);x.lineTo(512,y);x.stroke()}for(const [xx,y] of [[256,0],[128,256],[384,256]]){x.beginPath();x.moveTo(xx,y);x.lineTo(xx,y+256);x.stroke()}
+ }else{
+  const grad=x.createLinearGradient(0,0,512,512);grad.addColorStop(0,'#d7edf9');grad.addColorStop(.43,'#9ac4df');grad.addColorStop(.65,'#668fb3');grad.addColorStop(1,'#a9cce1');x.fillStyle=grad;x.fillRect(0,0,512,512);
+  x.fillStyle='rgba(255,255,255,.18)';x.beginPath();x.moveTo(0,80);x.lineTo(512,300);x.lineTo(512,365);x.lineTo(0,145);x.closePath();x.fill();
+ }
+ const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());return t;
+}
+const architectureStoneMap=architectureTexture('stone'),architectureGlassMap=architectureTexture('glass');
 function makeDistrictPodium(d,i,profile,baseH){
  const g=new T.Group(),w=i===0?21:15,depth=i===0?20:19,front=doorFront(i);
  const tint=new T.Color(palette[i]);
- const stone=new T.MeshStandardMaterial({color:new T.Color(i===6?0xf3e1bc:0xe8edf1).lerp(tint,.12),roughness:.55,metalness:.08});
- const glass=new T.MeshStandardMaterial({color:new T.Color(0x87bbd5).lerp(tint,.32),roughness:.24,metalness:.28,envMapIntensity:.8});
+ const stone=new T.MeshStandardMaterial({color:new T.Color(i===6?0xf3e1bc:0xe8edf1).lerp(tint,.12),roughness:.55,metalness:.08,map:architectureStoneMap});
+ const glass=new T.MeshStandardMaterial({color:new T.Color(0x87bbd5).lerp(tint,.32),roughness:.24,metalness:.28,envMapIntensity:.8,map:architectureGlassMap});
  const frame=new T.MeshStandardMaterial({color:new T.Color(0x29445a).lerp(tint,.25),roughness:.45,metalness:.28});
  const band=new T.MeshBasicMaterial({color:tint,toneMapped:false});
  const floorH=i===0?16:7+i*.65,doorXs=i===0?[-6,6]:[0],edge=w/2;
@@ -1971,11 +1985,11 @@ function makeDistrictPodium(d,i,profile,baseH){
  box(g,w,wallH,.28,0,wallH/2,-depth/2,glass);
  for(let x=-edge+.9;x<edge;x+=2.1){if(doorXs.every(k=>Math.abs(x-k)>2.05))box(g,.13,wallH-.2,.4,x,wallH/2,front,frame);box(g,.13,wallH-.2,.4,x,wallH/2,-depth/2,frame)}
  // Material-rich canopy and distinct department-colour cornice.
- box(g,w+.6,.34,depth+.6,0,baseH-.15,0,stone);
+ for(const side of [-1,1]){box(g,.58,.34,depth+.6,side*(edge+.01),baseH-.15,0,stone);box(g,w+.6,.34,.58,0,baseH-.15,side*(depth/2+.01),stone)}
  for(const side of [-1,1]){box(g,.09,.12,depth+.62,side*(edge+.32),baseH+.04,0,band);box(g,w+.62,.12,.09,0,baseH+.04,side*(depth/2+.32),band)}
  for(const x of doorXs){box(g,4.6,.22,1.50,x,3.55,front+.65,stone);box(g,4.65,.10,.09,x,3.55,front+1.43,band)}
  // The existing interior uses a higher room ceiling; do not put a solid slab across that room.
- if(i!==0){box(g,w,.13,depth,0,floorH,0,materials.dark);for(const side of [-1,1])box(g,.20,Math.max(.1,floorH-wallH),depth,side*edge,wallH+(floorH-wallH)/2,0,glass)}
+ if(i!==0){box(g,w,.13,depth,0,floorH,0,materials.dark);for(const side of [-1,1]){box(g,.20,Math.max(.1,floorH-wallH),depth,side*edge,wallH+(floorH-wallH)/2,0,glass);box(g,w,Math.max(.1,floorH-wallH),.24,0,wallH+(floorH-wallH)/2,side*depth/2,glass)}}
  addDistrictDetail(g,i,w,depth,baseH,true);
  batch(g);return g;
 }
