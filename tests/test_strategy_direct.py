@@ -37,6 +37,7 @@ def extracted(path,names,env):
 class Publication(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.con=sqlite3.connect(":memory:")
+        self.con.row_factory=sqlite3.Row
         self.con.execute("""CREATE TABLE signals(id INTEGER PRIMARY KEY,received TEXT,symbol TEXT,tf TEXT,side TEXT,entry REAL,sl REAL,tp1 REAL,tp2 REAL,risk_pips REAL,setup TEXT,score REAL,verdict TEXT,review TEXT,raw TEXT,status TEXT)""")
         self.ledger_events=[]; self.rejected=[]; self.fail_notify=False
         self.quote=dict(status="STREAMING",streaming=True,timestamp=T+25,price=1999.5)
