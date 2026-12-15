@@ -2016,21 +2016,33 @@ async function loadV2Campus(){
    const podium=makeDistrictPodium(d,i,profile,baseH);
    // Apply a distinct department identity to the actual imported GLB, not just its fallback.
    const tint=new T.Color(palette[i]),recolored=new Map();
+   // Imported architectural GLBs can contain baked dark maps, vertex colours,
+   // alpha masks and material extensions. Do not carry those into the city shader.
+   // A fresh opaque material gives every building a stable district colour,
+   // including on iOS and when the adaptive lighting tier changes.
    function colorfulMaterial(original){
-    if(!original?.color)return original;
     if(recolored.has(original))return recolored.get(original);
-    const m=original.clone(),hsl=m.color.getHSL({});
-    const isGlow=(m.emissive?.getHex()||0)!==0&&m.emissiveIntensity>.1;
-    if(isGlow){m.color.copy(tint);m.emissive.copy(tint);m.emissiveIntensity=Math.max(m.emissiveIntensity,.75)}
-    else if(hsl.l<.17){m.color.lerp(new T.Color(0x8ba4b8).lerp(tint,.35),.62)} // avoid black massing on opaque structural surfaces
-    else if(hsl.l>.78&&hsl.s<.13){m.color.lerp(tint,.22)} // pale structural trim
-    else{m.color.copy(tint).lerp(original.color,.18);if(m.emissive){m.emissive.copy(tint);m.emissiveIntensity=.12}}
-    if(m.isMeshStandardMaterial){m.roughness=Math.min(.72,Math.max(.38,m.roughness));m.metalness=Math.min(.25,m.metalness);m.envMapIntensity=.9;if(!isGlow){m.emissive.copy(m.color);m.emissiveIntensity=Math.max(.06,m.emissiveIntensity||0)}}
-    // GPU-friendly opaque facade materials with stable district color.
+    const source=original?.color?.isColor?original.color:new T.Color(0x9fb3c3);
+    const hsl=source.getHSL({}),name=String(original?.name||'').toLowerCase();
+    const glow=/glow|neon|emissive|light strip/.test(name)||((original?.emissive?.getHex()||0)!==0&&original.emissiveIntensity>.5);
+    const glass=/glass|window|glaz/.test(name);
+    const trim=/stone|concrete|trim|limestone|marble/.test(name)||(hsl.l>.78&&hsl.s<.13);
+    const color=glow?tint.clone():trim?new T.Color(0xe0e6ec).lerp(tint,.20):glass?new T.Color(0x9cc5e0).lerp(tint,.40):new T.Color(0x86a9c2).lerp(tint,.52);
+    // No inherited maps or vertex colours: these can multiply the facade to black.
+    // Emissive fill also protects unlit faces and low-quality mobile rendering.
+    const m=new T.MeshPhongMaterial({color,emissive:color.clone(),emissiveIntensity:glow?.85:.30,
+      specular:new T.Color(glass?0x8daec4:0x405568),shininess:glass?48:18,
+      side:T.DoubleSide,transparent:false,opacity:1,depthWrite:true,vertexColors:false});
+    m.name='Hazway facade '+name;m.userData.hazwayFacade=true;
     recolored.set(original,m);return m;
    }
-   model.traverse(o=>{if(o.isMesh)o.material=Array.isArray(o.material)?o.material.map(colorfulMaterial):colorfulMaterial(o.material)});
-   batch(model);
+   model.traverse(o=>{
+    if(!o.isMesh)return;
+    if(!o.geometry.getAttribute('normal'))o.geometry.computeVertexNormals();
+    o.material=Array.isArray(o.material)?o.material.map(colorfulMaterial):colorfulMaterial(o.material);
+   });
+   // Keep original GLB geometry/UV groups intact. Shared materials are already cheap;
+   // do not bake imported building meshes into a buffer with dropped attributes.
    // Normalize model and architectural kit together in city metres.
    const landmark=new T.Group();landmark.add(model);
    addDistrictDetail(landmark,i,profile.w,profile.d,profile.h,false);
