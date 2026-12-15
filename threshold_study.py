@@ -7,6 +7,8 @@ from strong_policy import TECHNICAL,LOCATION
 VERSION="paper-threshold-v1"
 CONFIGS={"strict_8_80":(8,80),"balanced_7_75":(7,75),"score8_support70":(8,70),"score7_support70":(7,70),"score6_support70":(6,70),"score6_support75":(6,75),"score9_support80":(9,80)}
 
+OPPOSITION_CONFIGS={"majority_8_80":(8,80),"majority_7_75":(7,75),"majority_7_70":(7,70)}
+
 def compare(sig,votes,reg,accuracy,score,plan,baseline_min=8):
     import council
     results={}
@@ -16,10 +18,13 @@ def compare(sig,votes,reg,accuracy,score,plan,baseline_min=8):
     if any(v.get("veto") for v in votes) or not any(v["agent"]=="risk" and not v.get("veto") for v in votes): common.append("risk/news veto or missing approval")
     if plan.get("state")!="reviewed": common.append("execution evidence unavailable")
     if len(technical)<2 or not technical&LOCATION: common.append("technical/location confirmation")
-    if opposing: common.append("opposing technical evidence")
-    for label,(minimum,support) in {**CONFIGS,"configured_baseline":(baseline_min,80)}.items():
+    # Research only: require a technical majority and no high-confidence opposition.
+    strong_against=any(v["agent"] in opposing and v["conf"]>=75 for v in votes)
+    for label,(minimum,support) in {**CONFIGS,**OPPOSITION_CONFIGS,"configured_baseline":(baseline_min,80)}.items():
         d=council.decide(sig,votes,reg,accuracy,th={"full":support,"half":support})
         reasons=common.copy()
+        if opposing and (label not in OPPOSITION_CONFIGS or strong_against or len(technical)<=len(opposing)):
+            reasons.append("opposing technical evidence")
         if score<minimum: reasons.append("quant floor")
         if d["verdict"]!="TAKE" or d["support"]<support: reasons.append("council support")
         results[label]={"eligible":not reasons,"reasons":reasons,"score":score,"support":d["support"]}
@@ -29,17 +34,19 @@ def report(rows):
     from collections import Counter
     groups=defaultdict(list); blocked=defaultdict(Counter); extra=defaultdict(list)
     observed=0
+    coverage=defaultdict(int)
     for study,result in rows:
         if study.get("version")!=VERSION: continue
         observed+=1
         configs=study.get("configs",{})
         baseline=configs.get("configured_baseline",{}).get("eligible")
         for k,c in configs.items():
+            coverage[k]+=1
             if c["eligible"]:
                 groups[k].append(result)
                 if not baseline: extra[k].append(result)
             else: blocked[k].update(c["reasons"])
-    return {"version":VERSION,"observed":observed,"groups":{k:{"eligible":len(groups[k]),**metrics(groups[k]),"tp2_rate":sum(r["status"]=="TP2" for r in groups[k])/sum("R" in r for r in groups[k]) if any("R" in r for r in groups[k]) else None,"additional_vs_configured":metrics(extra[k]),"blocked":dict(blocked[k])} for k in [*CONFIGS,"configured_baseline"]},"scope":"Same observed candidates and fixed original paper entry; overlapping cohorts, not portfolio returns. Safety vetoes and technical rules retained. No automatic promotion."}
+    return {"version":VERSION,"observed":observed,"groups":{k:{"observed":coverage[k],"eligible":len(groups[k]),**metrics(groups[k]),"tp2_rate":sum(r["status"]=="TP2" for r in groups[k])/sum("R" in r for r in groups[k]) if any("R" in r for r in groups[k]) else None,"additional_vs_configured":metrics(extra[k]),"blocked":dict(blocked[k])} for k in [*CONFIGS,*OPPOSITION_CONFIGS,"configured_baseline"]},"scope":"Same observed candidates and fixed original paper entry; overlapping cohorts, not portfolio returns. Safety vetoes and entry-location requirements retained; majority variants test moderate technical disagreement. No automatic promotion."}
 
 def official_report(con):
     from desk_forward import VERSION as FORWARD
