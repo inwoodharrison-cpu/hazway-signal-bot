@@ -25,7 +25,7 @@ def complete_fives(minutes):
         groups.setdefault(b['time']//300*300,[]).append(b)
     return [dict(time=t,open=xs[0]['open'],high=max(b['high'] for b in xs),low=min(b['low'] for b in xs),close=xs[-1]['close']) for t,xs in sorted(groups.items()) if [b['time'] for b in xs]==list(range(t,t+300,60))]
 
-def timing_block(sig, minutes, now, quote, zone_pct):
+def timing_block(sig, minutes, now, quote, zone_pct, *, max_signal_age=MAX_SIGNAL_AGE):
     # Signal timestamps use the start of the final constituent bar (1m or 5m).
     # Do not confuse a higher-timeframe bucket start with this timestamp.
     try:
@@ -45,7 +45,7 @@ def timing_block(sig, minutes, now, quote, zone_pct):
             return 'invalid stop or target geometry'
     except (KeyError, TypeError, ValueError, OverflowError):
         return 'invalid candidate or clock'
-    if not 0<=now-t<=MAX_SIGNAL_AGE: return 'confirmation unclosed or expired'
+    if not 0<=now-t<=max_signal_age: return 'confirmation unclosed or expired'
     if not isinstance(quote, dict) or quote.get('status')!='STREAMING' or not quote.get('streaming'):
         return 'live spot quote unavailable'
     try:
@@ -78,3 +78,8 @@ def strong_review(sig,votes,decision,score,min_score):
     if len(technical)<2 or not technical & LOCATION: reasons.append('need two agreeing technical specialists, including entry location')
     if against: reasons.append('opposing technical evidence: '+', '.join(sorted(against)))
     return {'approved':not reasons,'reasons':reasons,'technical':sorted(technical),'opposition':sorted(against),'support':decision.get('support',0),'score':score}
+
+
+def timing_study(sig, minutes, now, quote, zone_pct):
+    """Advisory timing-only comparison; never authorizes publication."""
+    return {str(age): {"block": timing_block(sig, minutes, now, quote, zone_pct, max_signal_age=age)} for age in (150, 180, 300)}
