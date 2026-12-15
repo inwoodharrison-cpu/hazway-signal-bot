@@ -101,3 +101,80 @@ def recent(S, limit=50):
             ORDER BY d.confirmed_at DESC LIMIT ?""",(limit,)).fetchall()
     return [{**json.loads(r[0]),"signal_id":r[1],"trade_outcome":r[2],
              "telegram_group_id":r[3],"telegram_private_id":r[4]} for r in rows]
+
+def advance(con, minutes, now):
+    """Separate, chronological shadow outcomes; never inserts into signals."""
+    from desk_forward import paper_result
+    schema(con)
+    con.execute("""CREATE TABLE IF NOT EXISTS strategy_direct_outcomes(
+        case_id TEXT PRIMARY KEY, result TEXT NOT NULL)""")
+    for key,raw in con.execute("""SELECT d.case_id,d.evidence FROM strategy_direct_cases d
+        LEFT JOIN strategy_direct_outcomes o ON o.case_id=d.case_id
+        WHERE o.case_id IS NULL AND d.confirmed_at>=?""",(int(now)-3*86400,)).fetchall():
+        case=json.loads(raw)
+        proof=case.get("mandatory") or {}
+        if not proof.get("verified") or not proof.get("risk_checks") or case.get("council") in (None,"pending","error","unavailable"): continue
+        decision=proof.get("decision_at")
+        if not decision: continue
+        sig=case["signal"]
+        outcome=paper_result(sig,sig,minutes,decision,now)
+        if outcome is not None:
+            con.execute("INSERT OR IGNORE INTO strategy_direct_outcomes VALUES(?,?)",(key,json.dumps(outcome)))
+
+def metrics(cases):
+    resolved=[x for x in cases if "R" in x]
+    values=[x["R"] for x in resolved]
+    n=len(values)
+    win=sum(x for x in values if x>0); loss=-sum(x for x in values if x<0)
+    balance=peak=drawdown=0
+    for value in values:
+        balance+=value; peak=max(peak,balance); drawdown=max(drawdown,peak-balance)
+    rate=lambda status: round(sum(x.get("status")==status for x in resolved)/n,4) if n else None
+    return {"setups":len(cases),"resolved":n,"tp1_rate":round(sum(bool(x.get("tp1")) for x in resolved)/n,4) if n else None,
+            "tp2_rate":rate("TP2"),"sl_rate":rate("SL"),"be_rate":rate("BE"),
+            "expectancy_R":round(sum(values)/n,4) if n else None,
+            "profit_factor":round(win/loss,4) if loss else None,
+            "drawdown_R":round(drawdown,4) if n else None,
+            "unfilled":sum(x.get("status")=="unfilled" for x in cases)}
+
+def report(S):
+    """Matched candidate evidence, not a simulation of independent portfolios."""
+    with S.db() as con:
+        schema(con)
+        exists=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='strategy_direct_outcomes'").fetchone()
+        rows=con.execute("SELECT case_id,evidence,signal_id FROM strategy_direct_cases ORDER BY confirmed_at,case_id").fetchall()
+        outcomes=dict(con.execute("SELECT case_id,result FROM strategy_direct_outcomes")) if exists else {}
+        # Historical cohort: the original desk already stored actual prospective
+        # council decisions and modeled outcomes; do not fabricate missing votes.
+        past=[]
+        historical=con.execute("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('desk_cases','desk_forward')").fetchone()[0]==2
+        if historical:
+            from desk_forward import VERSION as FWD
+            for raw,result in con.execute("""SELECT c.evidence,f.result FROM desk_cases c
+                JOIN desk_forward f ON f.case_id=c.case_id
+                LEFT JOIN strategy_direct_cases d ON d.case_id=c.case_id
+                WHERE f.version=? AND f.variant='original' AND d.case_id IS NULL
+                ORDER BY c.confirmed_at,c.case_id""",(FWD,)):
+                x=json.loads(raw); risk=next((v for v in x.get("votes",[]) if v.get("agent")=="risk"),None)
+                if risk and not risk.get("veto"):
+                    past.append((x,json.loads(result)))
+    all_valid=[]; direct=[]; council=[]; rejected=[]; pending=0; published_count=0
+    for key,raw,sid in rows:
+        d=json.loads(raw); proof=d.get("mandatory") or {}
+        if not proof.get("verified") or not proof.get("risk_checks"): continue
+        all_valid.append(d)
+        if sid: published_count+=1
+        if key not in outcomes: pending+=1; continue
+        outcome=json.loads(outcomes[key])
+        if sid: direct.append(outcome)
+        if d.get("baseline_selected"): council.append(outcome)
+        if d.get("council") in ("SKIP","WAIT"): rejected.append(outcome)
+    return {"version":VERSION,"scope":"Matched candidate shadow outcomes at the same recorded direct decision time; fixed research cost and conservative full-minute fills. Not independent portfolio returns; no extra main ledger trades.",
+            "verified_risk_clear":len(all_valid),"direct_published":published_count,"pending":pending,
+            "direct":metrics(direct),"council_selected":metrics(council),
+            "profitable_council_rejects":sum(x.get("R",0)>0 for x in rejected),
+            "losing_council_rejects":sum(x.get("R",0)<0 for x in rejected),
+            "historical":{"scope":"Existing original forward cases, risk vote clear; retrospective candidate comparison, not a full chronological Strategy Direct backtest.",
+                          "all":metrics([v for x,v in past]),"council_take":metrics([v for x,v in past if x.get("decision")=="TAKE"]),
+                          "profitable_council_rejects":sum(v.get("R",0)>0 for x,v in past if x.get("decision")!="TAKE"),
+                          "losing_council_rejects":sum(v.get("R",0)<0 for x,v in past if x.get("decision")!="TAKE")}}
