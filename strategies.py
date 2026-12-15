@@ -8,7 +8,8 @@ import sdp
 
 PIP = 0.10
 MIN_PIPS, MAX_PIPS = 15, 400
-STOP_CAP = {1: 80, 5: 80, 15: 80, 60: 200}   # max stop in pips per timeframe (1h bars need room)
+from trade_quality import MAX_PIPS as PAPER_STOP_CAP
+STOP_CAP = {tf: PAPER_STOP_CAP for tf in (1, 5, 15, 60)}  # raw detector ceiling; final structural policy runs at publication
 
 SESSIONS = ["ASIA", "LONDON", "OVERLAP", "NEW YORK"]
 
