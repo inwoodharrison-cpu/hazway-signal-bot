@@ -1,0 +1,139 @@
+"""Offline tests against the actual publication function; no provider or Telegram calls."""
+import ast
+import asyncio
+import datetime as dt
+import json
+import math
+import os
+from pathlib import Path
+import sqlite3
+import sys
+import types
+import unittest
+from unittest.mock import patch
+
+import strategy_direct as SD
+import strong_policy as SP
+
+ROOT=Path(__file__).resolve().parent.parent
+STAMP=1800000030
+T=STAMP//300*300
+
+def rows():
+    return [dict(time=t,open=2000,high=2001,low=1999,close=2000) for t in range(T-300,T,60)]
+
+def candidate():
+    return dict(strat="EMA pullback 5m (21/55)",symbol="XAUUSD",tf="5",side="BUY",
+                time=T-300,entry=2000,sl=1996,tp1=2008,tp2=2012,risk_pips=40,
+                setup="STRATEGY DIRECT · EMA pullback 5m (21/55)",
+                strategy_direct={"verified":True,"required":["a"],"satisfied":["a"]})
+
+def extracted(path,names,env):
+    tree=ast.parse((ROOT/path).read_text())
+    code=ast.Module(body=[x for x in tree.body if isinstance(x,(ast.FunctionDef,ast.AsyncFunctionDef)) and x.name in names],type_ignores=[])
+    exec(compile(code,str(path),"exec"),env)
+    return env
+
+class Publication(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.con=sqlite3.connect(":memory:")
+        self.con.execute("""CREATE TABLE signals(id INTEGER PRIMARY KEY,received TEXT,symbol TEXT,tf TEXT,side TEXT,entry REAL,sl REAL,tp1 REAL,tp2 REAL,risk_pips REAL,setup TEXT,score REAL,verdict TEXT,review TEXT,raw TEXT,status TEXT)""")
+        self.ledger_events=[]; self.rejected=[]; self.fail_notify=False
+        self.quote=dict(status="STREAMING",streaming=True,timestamp=T+25,price=1999.5)
+        news=dict(at=dt.datetime.fromtimestamp(STAMP,dt.timezone.utc).isoformat(),sources=["Forex Factory"],calendar_valid=True,risk_calendar=[])
+        agents=types.SimpleNamespace(NEWS=news,LAST={"source":"spot","c1":rows()},market_status=lambda:(True,"open"),get_settings=lambda s:{"max_per_day":10},hedge=lambda *a:None)
+        async def notify(*args):
+            self.ledger_events.append("notify")
+            if self.fail_notify: raise RuntimeError("mock outage")
+        self.env=extracted("server.py",{"process","validate_signal","quant_review"},dict(
+            SD=SD,SIGNAL_MODE="paper",agents=agents,sys=sys,__name__=__name__,math=math,dt=dt,json=json,
+            _time=types.SimpleNamespace(time=lambda:STAMP),shared_quote=lambda:self.quote,ZONE_PCT=.25,
+            LEDGER_RESET_AT=None,PIP=.1,MAX_SL_PIPS=80,GROUP_SKIP={"SKIP"},db=lambda:self.con,
+            now=lambda:dt.datetime.fromtimestamp(STAMP,dt.timezone.utc).isoformat(),
+            mark=lambda *a,**k:None,record_city_event=lambda *a,**k:self.ledger_events.append("city"),notify=notify))
+        self.p=patch.object(SD,"record",side_effect=lambda *a,**k:self.rejected.append((a,k)))
+        self.p.start(); self.addCleanup(self.p.stop)
+        self.addCleanup(self.con.close)
+        self.addCleanup(patch.stopall)
+        patch.dict(os.environ,{"HAZWAY_STRATEGY_DIRECT":"1"}).start()
+    async def call(self,s=None,token=SD.TOKEN,quant=None):
+        s=candidate() if s is None else s
+        return await self.env["process"](s,json.dumps(s),quant=quant,_direct_token=token)
+    def count(self): return self.con.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
+    async def test_low_quant(self):
+        self.assertTrue(await self.call(quant=(3,{}))); self.assertEqual(self.count(),1)
+    async def test_council_skip(self):
+        s=candidate(); s.update(council={"verdict":"SKIP"},strong_review={"approved":False})
+        self.assertTrue(await self.call(s)); self.assertEqual(self.count(),1)
+    async def test_missing_mandatory(self):
+        s=candidate(); s["strategy_direct"]["verified"]=False
+        self.assertFalse(await self.call(s)); self.assertEqual(self.count(),0)
+    async def test_stale(self):
+        self.quote["timestamp"]=T-30
+        self.assertFalse(await self.call()); self.assertEqual(self.count(),0)
+    async def test_news(self):
+        self.env["agents"].NEWS["risk_calendar"]=[{"country":"USD","impact":"High","time":dt.datetime.fromtimestamp(STAMP,dt.timezone.utc).isoformat()}]
+        self.assertFalse(await self.call()); self.assertEqual(self.count(),0)
+    async def test_geometry(self):
+        s=candidate(); s["sl"]=2001
+        self.assertFalse(await self.call(s)); self.assertEqual(self.count(),0)
+    async def test_excessive_stop(self):
+        s=candidate(); s.update(sl=1990,risk_pips=100)
+        self.assertFalse(await self.call(s)); self.assertEqual(self.count(),0)
+    async def test_expired(self):
+        s=candidate(); s["time"]-=300
+        self.assertFalse(await self.call(s)); self.assertEqual(self.count(),0)
+    async def test_chased(self):
+        self.quote["price"]=2002
+        self.assertFalse(await self.call()); self.assertEqual(self.count(),0)
+    async def test_duplicate(self):
+        self.assertTrue(await self.call()); self.assertFalse(await self.call()); self.assertEqual(self.count(),1)
+    async def test_external_forged_proof(self):
+        self.assertFalse(await self.call(token=None)); self.assertEqual(self.count(),0)
+    async def test_live_mode(self):
+        self.env["SIGNAL_MODE"]="live"
+        self.assertFalse(await self.call()); self.assertEqual(self.count(),0)
+        s=candidate(); s.update(council={"verdict":"TAKE"},strong_review={"approved":True})
+        self.assertTrue(await self.call(s,token=None,quant=(9,{})))
+    async def test_notification_failure(self):
+        self.fail_notify=True
+        self.assertTrue(await self.call()); self.assertEqual(self.count(),1)
+    async def test_independent_risk(self):
+        self.env["agents"].hedge=lambda *a:"3 stops in a row"
+        self.assertFalse(await self.call()); self.assertEqual(self.count(),0)
+    async def test_market_closed(self):
+        self.env["agents"].market_status=lambda:(False,"closed")
+        self.assertFalse(await self.call()); self.assertEqual(self.count(),0)
+
+class Provenance(unittest.TestCase):
+    def test_actual_donchian_prefix(self):
+        import strategies as SG
+        minutes=[]
+        for i in range(50):
+            t=T-(50-i)*300
+            close=2003 if i==49 else 2000
+            for j in range(5):
+                minutes.append(dict(time=t+j*60,open=2000,high=2004 if i==49 else 2002,low=1998,close=close))
+        name="Donchian breakout 5m (20)"
+        found=SG.signals(name,SP.complete_fives(minutes),"market",minutes)
+        s={**found[-1],"strat":name,"tf":"5"}
+        armed={SG.session_of(s["time"]):[name]}
+        proof=SD.verify(s,SG.LINEUP,armed,{}, {},minutes,STAMP,SG.signals,SG.session_of)
+        self.assertTrue(proof["verified"],proof)
+        forged={**s,"entry":s["entry"]+.1}
+        self.assertFalse(SD.verify(forged,SG.LINEUP,armed,{}, {},minutes,STAMP,SG.signals,SG.session_of)["verified"])
+    def test_council_after_publication(self):
+        tree=ast.parse((ROOT/"agents.py").read_text())
+        run=next(x for x in tree.body if isinstance(x,ast.AsyncFunctionDef) and x.name=="run")
+        body=ast.unparse(run)
+        self.assertLess(body.index("await S.publish_strategy_candidate"),body.index("await council_round"))
+        self.assertIn("research_snapshot=snapshot",body)
+    def test_capability_and_mode(self):
+        with patch.dict(os.environ,{"HAZWAY_STRATEGY_DIRECT":"1"}):
+            self.assertTrue(SD.authorized("paper",SD.TOKEN))
+            self.assertFalse(SD.authorized("live",SD.TOKEN))
+            self.assertFalse(SD.authorized("paper",object()))
+        with patch.dict(os.environ,{"HAZWAY_STRATEGY_DIRECT":"0"}):
+            self.assertFalse(SD.authorized("paper",SD.TOKEN))
+
+if __name__=="__main__": unittest.main()
