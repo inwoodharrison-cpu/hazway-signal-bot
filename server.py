@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 import time as _time
 import sdp, sys
 import agents
+import strategy_direct as SD
 from spot_stream import STREAM
 from broker_feed import BROKER
 from dukascopy_feed import DUKAS
@@ -437,6 +438,9 @@ def group_msg(sig, ai, sid=None):
         lines.extend(["", "Setup: "+escape(str(w["strategy"])[:100])])
     if w.get("against"):
         lines.append("Caution: "+escape(str(w["against"][0])[:100]))
+    if sig.get("strategy_direct",{}).get("verified") and SIGNAL_MODE=="paper":
+        lines.extend(["", "<b>Strategy:</b> "+escape(str(sig.get("strat"))), "<b>Mandatory confirmations:</b> "+str(len(sig["strategy_direct"]["satisfied"]))+"/"+str(len(sig["strategy_direct"]["required"]))])
+        lines.extend("• "+escape(str(x)) for x in sig["strategy_direct"]["satisfied"])
     lines.append("After TP1: stop to entry.")
     return "\n".join(lines)
 
@@ -531,9 +535,10 @@ async def _telegram_notify(sig: dict, ai: dict, sid: int):
         # privately; nothing goes to the group until HAZWAY_SIGNAL_MODE=live is set.
         paper_group=os.getenv("HAZWAY_PAPER_GROUP_ALERTS","0")=="1"
         mark("notifier","ok",f"PAPER call #{sid} logged · group alerts "+("enabled" if paper_group else "disabled"))
+        paper_title="🧪 <b>STRATEGY DIRECT — PAPER SIGNAL</b>\n" if sig.get("strategy_direct",{}).get("verified") else "🧪 <b>PAPER SIGNAL — NOT A LIVE TRADE</b>\n"
         if paper_group and TG_GROUP:
             try:
-                mid=await timed_signal_send(sig,sid,"group",TG_GROUP,"🧪 <b>PAPER SIGNAL — NOT A LIVE TRADE</b>\n"+group_msg(sig,ai,sid))
+                mid=await timed_signal_send(sig,sid,"group",TG_GROUP,paper_title+group_msg(sig,ai,sid))
                 with db() as con:
                     con.execute("UPDATE signals SET tg_msg_id=? WHERE id=?",(mid,sid))
                 mark("notifier","ok",f"paper group alert #{sid} accepted")
@@ -541,7 +546,7 @@ async def _telegram_notify(sig: dict, ai: dict, sid: int):
                 mark("notifier","failed",f"paper group alert failed: {type(e).__name__}")
         if TG_CHAT and str(TG_CHAT)!=str(TG_GROUP):
             try:
-                pid=await timed_signal_send(sig,sid,"private",TG_CHAT,"🧪 <b>PAPER SIGNAL</b>\n"+group_msg(sig,ai,sid))
+                pid=await timed_signal_send(sig,sid,"private",TG_CHAT,paper_title+group_msg(sig,ai,sid))
                 with db() as con:
                     con.execute("UPDATE signals SET tg_private_id=? WHERE id=?",(pid,sid))
             except Exception as e:
@@ -573,10 +578,37 @@ async def _telegram_notify(sig: dict, ai: dict, sid: int):
             mark("notifier", "failed", f"private alert failed: {e}")
 
 # ── pipeline ──────────────────────────────────────────────────
-async def process(sig: dict, raw: str, quant=None):
+async def publish_strategy_candidate(candidate, st):
+    """Only the authoritative internal scanner calls this. Verify again before granting the capability."""
+    if not SD.enabled(SIGNAL_MODE):
+        return False
+    import strategies as SG
+    sig={**candidate,"symbol":"XAUUSD","setup":f"STRATEGY DIRECT · {candidate['strat']}"}
+    sig["why"]={"strategy":candidate["strat"],"how":SG.describe(candidate["strat"])}
+    try:
+        if agents.LAST.get("source")!="spot":
+            SD.record(sys.modules[__name__],sig,"rejected","live spot market unavailable")
+            return False
+        proof=await asyncio.to_thread(SD.verify,candidate,SG.LINEUP,st.get("by_session") or {},
+            st.get("entry_mode") or {},st.get("dropped") or {},list(agents.LAST.get("c1") or []),
+            _time.time(),SG.signals,SG.session_of)
+        sig["strategy_direct"]=proof
+        if not proof["verified"]:
+            SD.record(sys.modules[__name__],sig,"rejected",proof["reason"])
+            return False
+        return await process(sig,json.dumps(sig),_direct_token=SD.TOKEN)
+    except Exception as exc:
+        SD.record(sys.modules[__name__],sig,"error",type(exc).__name__)
+        return False
+
+async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     # Single publication route: external webhooks and copy signals are evidence,
     # never direct trade calls. The scanner must produce its own approved case.
-    if quant is None or not (sig.get("strong_review") or {}).get("approved") or (sig.get("council") or {}).get("verdict")!="TAKE":
+    direct=SD.authorized(SIGNAL_MODE,_direct_token) and bool((sig.get("strategy_direct") or {}).get("verified"))
+    def reject(reason):
+        if direct: SD.record(sys.modules[__name__],sig,"rejected",reason)
+        return False
+    if not direct and (quant is None or not (sig.get("strong_review") or {}).get("approved") or (sig.get("council") or {}).get("verdict")!="TAKE"):
         mark("head","ok","NO TRADE · independent strong council approval required",feed=False)
         return False
     from strong_policy import timing_block
@@ -584,14 +616,14 @@ async def process(sig: dict, raw: str, quant=None):
     calendar_reason=calendar_block(agents.NEWS,_time.time())
     if calendar_reason:
         mark("risk","ok","NO TRADE · "+calendar_reason,feed=False)
-        return False
+        return reject(calendar_reason)
     if agents.LAST.get("source")!="spot" or not agents.market_status()[0]:
         mark("risk","ok","NO TRADE · live spot market unavailable",feed=False)
-        return False
+        return reject("live spot market unavailable")
     block=timing_block(sig,agents.LAST.get("c1") or [],_time.time(),shared_quote(),ZONE_PCT)
     if block:
         mark("risk","ok","NO TRADE · "+block,feed=False)
-        return False
+        return reject(block)
     # Do not re-import a pre-reset signal after the clean-start cutover.
     if LEDGER_RESET_AT is not None and sig.get("time") is not None:
         try:
@@ -600,19 +632,27 @@ async def process(sig: dict, raw: str, quant=None):
                 signal_time /= 1000
             if math.isfinite(signal_time) and signal_time < LEDGER_RESET_AT:
                 mark("listener", "ok", "pre-reset signal ignored", feed=False)
-                return
+                return reject("pre-reset signal ignored")
         except (ValueError, TypeError, OverflowError):
             pass
     try: validate_signal(sig)
     except (ValueError, TypeError, KeyError, OverflowError) as exc:
-        mark("risk","failed",f"invalid candidate: {exc}"); return
+        mark("risk","failed",f"invalid candidate: {exc}"); return reject(str(exc))
     mark("risk", "running", f"checking stop {sig['risk_pips']}p")
     cap = MAX_SL_PIPS * (2.5 if str(sig.get("tf")) == "60" else 1)
     if float(sig["risk_pips"]) > cap:
         mark("risk", "failed", f"blocked: stop {sig['risk_pips']}p > {cap:g}p cap")
-        return
+        return reject("stop exceeds configured cap")
     mark("risk", "ok", f"stop {sig['risk_pips']}p within {cap:g}p cap")
-    if quant is not None:
+    if direct:
+        st=agents.get_settings(sys.modules[__name__])
+        rb=agents.hedge(sys.modules[__name__],sig,st) or agents.hedge(sys.modules[__name__],{**sig,"setup":f"SNIPER · {sig['strat']}"},st)
+        if rb: return reject(rb)
+        sig["strategy_direct"]["risk_checks"]={"calendar":"clear","market":"open","spot":"fresh","timing":"clear","geometry":"valid","stop_cap":"clear","hedge":"clear"}
+        sig["strategy_direct"]["decision_at"]=_time.time()
+        ai={"score":None,"verdict":"STRATEGY DIRECT","review":"Mandatory strategy rules verified; council research pending"}
+        raw=json.dumps(sig)
+    elif quant is not None:
         ai = quant_review(*quant)
     else:
         try:
@@ -623,7 +663,7 @@ async def process(sig: dict, raw: str, quant=None):
             mark("analyst", "failed", f"TradingView held: {block}")
             # A rejected candidate is not a trade alert. Keep it on the dashboard only.
             return
-    if (ai.get("verdict") or "").upper() in GROUP_SKIP:
+    if not direct and (ai.get("verdict") or "").upper() in GROUP_SKIP:
         mark("analyst","ok","candidate held by Quant; no trade logged"); return
     mark("analyst", "ok", f"{ai['verdict']} · Quant score {ai['score']}/10")
     with db() as con:
@@ -637,6 +677,9 @@ async def process(sig: dict, raw: str, quant=None):
                                (sig["symbol"], cutoff)).fetchone()
         if previous:
             mark("listener", "ok", f"duplicate/overlap held: {sig['side']} {sig['symbol']} · call #{previous['id']} already logged within 60s", feed=False)
+            if direct:
+                con.rollback()
+                return reject("duplicate/overlap: call within 60 seconds")
             return
         cur = con.execute("""INSERT INTO signals(received,symbol,tf,side,entry,sl,tp1,tp2,risk_pips,setup,score,verdict,review,raw,status)
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'OPEN')""",
@@ -644,12 +687,17 @@ async def process(sig: dict, raw: str, quant=None):
                      sig["tp2"], sig["risk_pips"], sig.get("setup", ""), ai.get("score"),
                      ai.get("verdict"), ai.get("review"), raw))
         sid = cur.lastrowid
+    if direct:
+        SD.record(sys.modules[__name__],sig,"published",signal_id=sid,council="pending")
     mark("archive", "ok", f"logged {sig['side']} {sig['symbol']} @ {sig['entry']}")
     record_city_event("trade_called",sig,signal_id=sid,score=ai.get("score"),
                       support=(sig.get("council") or {}).get("support"),review_id=sig.get("city_review_id"),
-                      state="ledger accepted; notification delivery separate")
-    await notify(sig, ai, sid)
-    return True
+                      state="ledger accepted; notification delivery separate",strategy_direct=sig.get("strategy_direct") if direct else None)
+    try:
+        await notify(sig, ai, sid)
+    except Exception as exc:
+        print("HAZWAY_NOTIFICATION_ERROR",type(exc).__name__,flush=True)
+    return sid if direct else True
 
 # ── trade tracker: replies in the group when TP1 / TP2 / SL is hit ──
 async def check_trades(candles):
@@ -1530,7 +1578,7 @@ def state():
         try: x["raw_council"] = {k: v for k, v in (json.loads(x.get("raw") or "{}").get("council") or {}).items() if k != "votes"} or None
         except Exception: x["raw_council"] = None
     scored = [s for s in sigs if s["score"] is not None]
-    return {"agents": AGENTS, "desk_roles":desk_roster(), "quote": shared_quote(), "sdp_v4": sdp_snapshots(), "tick_probe":dict(TICK_PROBE), "signals": sigs, "events": list(EVENTS), "transfers": list(DESK_TRANSFERS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "telegram": {**TG_HEALTH, "queued": len(OUTBOX)}, "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "scanner_status": dict(agents.SCAN_TIMING["last"]) if agents.SCAN_TIMING.get("last") else None, "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
+    return {"strategy_direct":{"enabled":SD.enabled(SIGNAL_MODE),"recent":SD.recent(sys.modules[__name__])}, "agents": AGENTS, "desk_roles":desk_roster(), "quote": shared_quote(), "sdp_v4": sdp_snapshots(), "tick_probe":dict(TICK_PROBE), "signals": sigs, "events": list(EVENTS), "transfers": list(DESK_TRANSFERS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "telegram": {**TG_HEALTH, "queued": len(OUTBOX)}, "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "scanner_status": dict(agents.SCAN_TIMING["last"]) if agents.SCAN_TIMING.get("last") else None, "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
         "waiting": [{"side": w["sig"]["side"], "entry": w["sig"]["entry"], "strat": w["strat"], "until": w["until"]} for w in agents.WAITING.values()], "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()}, "market": dict(zip(("open", "note"), agents.market_status())), "server_time": now(), "copy_board": _settings_get("copy_board"),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
@@ -2474,7 +2522,7 @@ async def publish_city_bmw(request: Request):
 
 @app.get("/health")
 def health():
-    return JSONResponse({"ok": True, "build": BUILD, "signal_mode": SIGNAL_MODE})
+    return JSONResponse({"ok": True, "build": BUILD, "signal_mode": SIGNAL_MODE,"strategy_direct":SD.enabled(SIGNAL_MODE)})
 
 @app.get("/api/desk/feed")
 async def desk_feed():
