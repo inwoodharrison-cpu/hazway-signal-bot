@@ -88,7 +88,9 @@ def plan(sig, minutes, quote=None, pip=PIP):
 def review_loss(row, minutes, now):
     """Full closed minutes after publication; never changes official outcome."""
     from signal_tracking import VERSION as TRACKING
-    start=(int(dt.datetime.fromisoformat(row["received"]).replace(tzinfo=dt.timezone.utc).timestamp())//60+1)*60
+    received=dt.datetime.fromisoformat(row["received"])
+    if received.tzinfo is None: received=received.replace(tzinfo=dt.timezone.utc)
+    start=(int(received.timestamp())//60+1)*60
     end=start+HORIZONS.get(int(row["tf"]),6*3600)
     out=dict(version=VERSION,signal_id=row["id"],official_status=row["status"],start=start,end=end,
              original={k:row[k] for k in ("entry","sl","tp1","tp2","risk_pips","tf","side","setup")})
@@ -97,7 +99,7 @@ def review_loss(row, minutes, now):
     bars={b["time"]:b for b in closed_minutes(minutes,now)}
     upto=min(end,int(now)//60*60)
     if upto<=start: return dict(out,state="pending")
-    if any(t not in bars for t in range(start,upto,60)): return dict(out,state="data_gap")
+    if any(t not in bars for t in range(start,upto,60)): return dict(out,state="data_gap_expired" if now>=end else "data_gap")
     seq=[bars[t] for t in range(start,upto,60)]
     e=row["entry"]; sign=1 if row["side"]=="BUY" else -1
     def favorable(b): return sign*((b["high"] if sign==1 else b["low"])-e)
@@ -130,7 +132,7 @@ def advance(con,minutes,now):
     for raw in rows:
         row=dict(raw)
         prev=con.execute("SELECT evidence FROM quality_loss_research WHERE signal_id=?",(row["id"],)).fetchone()
-        if prev and json.loads(prev[0]).get("state") in ("complete","unverified_official_stop"): continue
+        if prev and json.loads(prev[0]).get("state") in ("complete","unverified_official_stop","data_gap_expired"): continue
         result=review_loss(row,minutes,now)
         con.execute("INSERT OR REPLACE INTO quality_loss_research VALUES(?,?)",(row["id"],json.dumps(result)))
 

@@ -643,6 +643,7 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     try: validate_signal(sig)
     except (ValueError, TypeError, KeyError, OverflowError) as exc:
         mark("risk","failed",f"invalid candidate: {exc}"); return reject(str(exc))
+    import trade_quality as TQ
     if SIGNAL_MODE == "paper":
         revised,quality=TQ.plan(sig,agents.LAST.get("c1") or [],shared_quote(),PIP)
         sig["quality_policy"]=quality
@@ -736,8 +737,11 @@ async def check_trades(candles):
     with db() as con:
         rows=[dict(r) for r in con.execute("SELECT * FROM signals WHERE status IN ('OPEN','TP1') ORDER BY id")]
     import trade_quality as TQ
-    with db() as con:
-        TQ.advance(con,minutes,stamp)
+    try:
+        with db() as con:
+            TQ.advance(con,minutes,stamp)
+    except Exception as exc:
+        print('QUALITY_RESEARCH_ERROR',type(exc).__name__,flush=True)
     for row in rows:
         outcome=evaluate(row,minutes,stamp)
         new=outcome.get("status")

@@ -210,7 +210,7 @@ def quant_score(sig, c, daily_above_200, intel_override=None, news_override=None
 def hedge(S, sig, st):
     now = dt.datetime.now(dt.timezone.utc)
     from trade_quality import MAX_PIPS, boundary
-    cap = MAX_PIPS if S.SIGNAL_MODE=="paper" else S.MAX_SL_PIPS * (2.5 if str(sig.get("tf")) == "60" else 1)
+    cap = MAX_PIPS if getattr(S,"SIGNAL_MODE","paper")=="paper" else S.MAX_SL_PIPS * (2.5 if str(sig.get("tf")) == "60" else 1)
     if sig.get("quality_policy",{}).get("state")=="passed":
         reason=boundary(sig)
         if reason: return reason

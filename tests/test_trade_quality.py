@@ -35,6 +35,20 @@ class Quality(unittest.TestCase):
         self.assertIsNotNone(Q.boundary(sig()))
         self.assertIsNotNone(Q.boundary(Q.reprice(sig(),8.1)))
         self.assertIsNone(Q.boundary(Q.reprice(sig(),8)))
+    def test_post_stop_is_read_only_and_no_lookahead(self):
+        import datetime as dt
+        from signal_tracking import VERSION
+        row=dict(sig(),id=4,received=dt.datetime.fromtimestamp(T-30,dt.timezone.utc).isoformat(),status="SL",setup="test",tracking_version=VERSION,upd_bar=T)
+        bars=[dict(time=T,open=2000,high=2001,low=1995,close=1999),dict(time=T+60,open=1999,high=2013,low=1998,close=2012)]
+        before=dict(row)
+        a=Q.review_loss(row,bars,T+60)
+        self.assertIsNone(a["original_tp1_after_stop"])
+        b=Q.review_loss(row,bars,T+120)
+        self.assertIsNotNone(b["original_tp1_after_stop"])
+        self.assertEqual(row,before)
+        self.assertEqual(b["official_status"],"SL")
+        self.assertEqual(b["alternatives"]["40"]["status"],"SL")
+        self.assertEqual(b["alternatives"]["60"]["status"],"pending")
     def test_pip(self):
         self.assertIsNone(Q.plan(sig(),candles(),pip=.01)[0])
 if __name__=="__main__": unittest.main()
