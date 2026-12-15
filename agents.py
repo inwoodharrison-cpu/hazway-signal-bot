@@ -1647,6 +1647,7 @@ async def run(S):
                 from desk_forward import advance
                 with S.db() as con:
                     advance(con,LAST.get("c1") or [],time.time())
+                    if SD.enabled(S.SIGNAL_MODE): SD.advance(con,LAST.get("c1") or [],time.time())
             except Exception as e:
                 S.mark("researcher","failed","forward study: "+str(e)[:100],feed=False)
         except Exception as e:
