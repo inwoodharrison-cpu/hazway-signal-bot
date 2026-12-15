@@ -1333,7 +1333,7 @@ def scan_candidates(c, c1, bys, dropped, entry_mode, seen, scan_now, diagnostics
     from strong_policy import confirmed_at, MAX_SIGNAL_AGE
     fresh=[]
     for n in sorted({m for lst in bys.values() for m in lst if m in SG.LINEUP}):
-        counts={"raw":0,"duplicate":0,"expired":0,"future":0,"session_excluded":0,"eligible":0}
+        counts={"raw":0,"duplicate":0,"expired":0,"future":0,"session_excluded":0,"eligible":0,"expiry_180_candidates":0,"expiry_300_candidates":0,"recent_expired":[] }
         if diagnostics is not None: diagnostics[n]=counts
         if n in dropped or entry_mode.get(n,"market")!="market":
             counts["excluded"]="benched" if n in dropped else "entry_mode"
@@ -1345,7 +1345,13 @@ def scan_candidates(c, c1, bys, dropped, entry_mode, seen, scan_now, diagnostics
             age=scan_now-confirmed_at(sig0)
             if (n,x["time"]) in seen: counts["duplicate"]+=1
             elif age<0: counts["future"]+=1
-            elif age>MAX_SIGNAL_AGE: counts["expired"]+=1
+            elif age>MAX_SIGNAL_AGE:
+                counts["expired"]+=1
+                if age<=300 and n in (bys.get(SG.session_of(x["time"])) or []):
+                    counts["expiry_300_candidates"]+=1
+                    if age<=180: counts["expiry_180_candidates"]+=1
+                    if len(counts["recent_expired"])<10:
+                        counts["recent_expired"].append({"side":x["side"],"tf":tf,"confirmed_at":confirmed_at(sig0),"age_s":round(age,2),"entry":x.get("entry"),"sl":x.get("sl"),"tp1":x.get("tp1"),"tp2":x.get("tp2")})
             elif n not in (bys.get(SG.session_of(x["time"])) or []): counts["session_excluded"]+=1
             else:
                 counts["eligible"]+=1
