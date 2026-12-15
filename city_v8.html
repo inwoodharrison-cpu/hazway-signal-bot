@@ -171,7 +171,7 @@ import {makeReplay} from '/city-v8/replay.js?v=16.3.2';
 import {buildInterior,layouts,interiorStatic} from '/city-v8/interiors.js?v=17.1';
 const $=s=>document.getElementById(s), status=$('status'), nav=$('nav'), entry=$('enter'), panel=$('panel');
 const scene=new T.Scene();scene.background=new T.Color(0x779cc9);scene.fog=new T.FogExp2(0x95accf,.0013);
-const sky=document.createElement('canvas');sky.width=8;sky.height=512;const skyCtx=sky.getContext('2d'),skyGrad=skyCtx.createLinearGradient(0,0,0,256);skyGrad.addColorStop(0,'#4b8ee1');skyGrad.addColorStop(.43,'#a6ddf6');skyGrad.addColorStop(.76,'#f7d5c1');skyGrad.addColorStop(1,'#f9bd8d');skyCtx.fillStyle=skyGrad;skyCtx.fillRect(0,0,8,256);const skyTex=new T.CanvasTexture(sky);skyTex.colorSpace=T.SRGBColorSpace;scene.background=skyTex;
+const sky=document.createElement('canvas');sky.width=8;sky.height=512;const skyCtx=sky.getContext('2d'),skyGrad=skyCtx.createLinearGradient(0,0,0,sky.height);skyGrad.addColorStop(0,'#4b8ee1');skyGrad.addColorStop(.43,'#a6ddf6');skyGrad.addColorStop(.76,'#f7d5c1');skyGrad.addColorStop(1,'#f9bd8d');skyCtx.fillStyle=skyGrad;skyCtx.fillRect(0,0,sky.width,sky.height);const skyTex=new T.CanvasTexture(sky);skyTex.colorSpace=T.SRGBColorSpace;scene.background=skyTex;
 let renderer;try{renderer=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'});}catch(e){status.textContent='WebGL unavailable';throw e}
 renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.20;renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.75));renderer.setSize(innerWidth,innerHeight,false);renderer.domElement.classList.add("hz-city-canvas");document.body.prepend(renderer.domElement);
 const camera=new T.PerspectiveCamera(48,innerWidth/innerHeight,.12,450);
@@ -1957,13 +1957,15 @@ function architectureTexture(kind){
  }
  const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());return t;
 }
-const architectureStoneMap=architectureTexture('stone'),architectureGlassMap=architectureTexture('glass');
+// Stone texture is shared; glazing uses a stable untextured colour across all lighting tiers.
+const architectureStoneMap=architectureTexture('stone');
 function makeDistrictPodium(d,i,profile,baseH){
  const g=new T.Group(),w=i===0?21:15,depth=i===0?20:19,front=doorFront(i);
  const tint=new T.Color(palette[i]);
  const stone=new T.MeshStandardMaterial({color:new T.Color(i===6?0xf3e1bc:0xe8edf1).lerp(tint,.12),roughness:.55,metalness:.08,map:architectureStoneMap});
- const glass=new T.MeshStandardMaterial({color:new T.Color(0x87bbd5).lerp(tint,.32),roughness:.24,metalness:.28,envMapIntensity:.8,map:architectureGlassMap});
- const frame=new T.MeshStandardMaterial({color:new T.Color(0x29445a).lerp(tint,.25),roughness:.45,metalness:.28});
+ const glassColor=new T.Color(0xa8d4e8).lerp(tint,.24);
+ const glass=new T.MeshStandardMaterial({color:glassColor,emissive:glassColor,emissiveIntensity:.12,roughness:.44,metalness:.10,envMapIntensity:.8});
+ const frame=new T.MeshStandardMaterial({color:new T.Color(0x687e8e).lerp(tint,.18),roughness:.55,metalness:.12});
  const band=new T.MeshBasicMaterial({color:tint,toneMapped:false});
  const floorH=i===0?16:7+i*.65,doorXs=i===0?[-6,6]:[0],edge=w/2;
  // Floor and visible base shell. Entrance openings align with live sliding door coordinates.
@@ -1989,7 +1991,7 @@ function makeDistrictPodium(d,i,profile,baseH){
  for(const side of [-1,1]){box(g,.09,.12,depth+.62,side*(edge+.32),baseH+.04,0,band);box(g,w+.62,.12,.09,0,baseH+.04,side*(depth/2+.32),band)}
  for(const x of doorXs){box(g,4.6,.22,1.50,x,3.55,front+.65,stone);box(g,4.65,.10,.09,x,3.55,front+1.43,band)}
  // The existing interior uses a higher room ceiling; do not put a solid slab across that room.
- if(i!==0){box(g,w,.13,depth,0,floorH,0,materials.dark);for(const side of [-1,1]){box(g,.20,Math.max(.1,floorH-wallH),depth,side*edge,wallH+(floorH-wallH)/2,0,glass);box(g,w,Math.max(.1,floorH-wallH),.24,0,wallH+(floorH-wallH)/2,side*depth/2,glass)}}
+ if(i!==0){box(g,w,.13,depth,0,floorH,0,stone);for(const side of [-1,1]){box(g,.20,Math.max(.1,floorH-wallH),depth,side*edge,wallH+(floorH-wallH)/2,0,glass);box(g,w,Math.max(.1,floorH-wallH),.24,0,wallH+(floorH-wallH)/2,side*depth/2,glass)}}
  addDistrictDetail(g,i,w,depth,baseH,true);
  batch(g);return g;
 }
@@ -2020,10 +2022,10 @@ async function loadV2Campus(){
     const m=original.clone(),hsl=m.color.getHSL({});
     const isGlow=(m.emissive?.getHex()||0)!==0&&m.emissiveIntensity>.1;
     if(isGlow){m.color.copy(tint);m.emissive.copy(tint);m.emissiveIntensity=Math.max(m.emissiveIntensity,.75)}
-    else if(hsl.l<.17){m.color.lerp(tint,.28)} // retain a dark base for contrast
+    else if(hsl.l<.17){m.color.lerp(new T.Color(0x8ba4b8).lerp(tint,.35),.62)} // avoid black massing on opaque structural surfaces
     else if(hsl.l>.78&&hsl.s<.13){m.color.lerp(tint,.22)} // pale structural trim
     else{m.color.copy(tint).lerp(original.color,.18);if(m.emissive){m.emissive.copy(tint);m.emissiveIntensity=.12}}
-    if(m.isMeshStandardMaterial){m.roughness=Math.min(.65,Math.max(.24,m.roughness));m.metalness=Math.min(.42,m.metalness);m.envMapIntensity=.9}
+    if(m.isMeshStandardMaterial){m.roughness=Math.min(.72,Math.max(.38,m.roughness));m.metalness=Math.min(.25,m.metalness);m.envMapIntensity=.9;if(!isGlow){m.emissive.copy(m.color);m.emissiveIntensity=Math.max(.06,m.emissiveIntensity||0)}}
     // GPU-friendly opaque facade materials with stable district color.
     recolored.set(original,m);return m;
    }
@@ -2034,9 +2036,10 @@ async function loadV2Campus(){
    addDistrictDetail(landmark,i,profile.w,profile.d,profile.h,false);
    d.g.add(podium);d.g.add(landmark);
    const sign=districtSign(d.g,i,Math.min(profile.h*.63,23),profile.d/2+.40);
+   // Register the new materials before hiding the working native exterior.
+   registerNewArchitecture(landmark);registerNewArchitecture(podium);
    const saved=fallback.map(o=>[o,o.visible]);for(const [o] of saved)o.visible=false;
    sign.visible=true;landmark.visible=true;podium.visible=true;
-   registerNewArchitecture(landmark);registerNewArchitecture(podium);
    v2CampusModels.set(i,{model:landmark,podium,sign,fallback,saved,interiorMode:false});v2CampusState.loaded++;dirty=true;
   }catch(e){v2CampusState.failed++;console.warn('V2 campus asset fallback:',v2CampusNames[i],e);dirty=true}
  }
