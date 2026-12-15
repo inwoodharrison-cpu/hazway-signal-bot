@@ -978,7 +978,7 @@ function showCouncilNotice(e){
 }
 function showTradeNotice(e){
  if(document.hidden||replayMode||live?.replay)return;if(!inside&&!streetMode&&!driving&&!busy&&!e.preview)focusCityEvent();
- const mode=e.preview?'VISUAL TEST':e.mode==='paper'?'PAPER CALL':e.mode==='live'?'LIVE SIGNAL':'RECORDED CALL';
+ const mode=e.preview?'VISUAL TEST':e.strategy_direct?.verified?'STRATEGY DIRECT — PAPER SIGNAL':e.mode==='paper'?'PAPER CALL':e.mode==='live'?'LIVE SIGNAL':'RECORDED CALL';
  cityTradeNotice.style.setProperty('--event-accent',e.side==='BUY'?'#69e5b3':'#ff8c9e');
  cityEventHeader(cityTradeNotice,'HAZWAY  /  '+mode+'  /  #'+(e.signal_id??'—'));
  cityEventText(cityTradeNotice,'div',(e.side||'')+' '+(e.symbol||'XAUUSD'),'hz-event-title');
@@ -1430,6 +1430,13 @@ function opsData(k){const p=opsPayload[k];return p?.data&&Date.now()-p.at<30000?
 function renderOperations(){if(!operations.open)return;for(const [k,b] of Object.entries(opsButtons))b.classList.toggle('active',k===opsPage);opsBody.replaceChildren();
  if(replayMode&&opsPage!=='Trades'&&opsPage!=='Audio'){opsNode(opsBody,'p','Live operations are unavailable during historical replay. Return to the live city to inspect current workers.');return}
  if(opsPage==='Live activity'){
+ const direct=opsSection('STRATEGY DIRECT · PAPER');
+ const sd=live?.strategy_direct;opsLine(direct,'Publication policy',sd?.enabled?'Mandatory strategy rules + independent safety; council advisory':'Disabled / council policy');
+ if(!sd?.recent?.length)opsNode(direct,'p','No recorded Strategy Direct candidates yet.');
+ for(const c of sd?.recent||[]){const x=c.signal||{},p=c.mandatory||{},req=p.required||[],got=p.satisfied||[],box=opsNode(direct,'section','','hz-ops-section');opsNode(box,'h3',(x.strat||'Candidate')+' · '+x.tf+'m · '+x.side+' · '+c.state);
+ opsLine(box,'Mandatory',got.length+'/'+req.length);for(const rule of req)opsLine(box,rule,got.includes(rule)?'PASS':'Not verified');opsLine(box,'Optional research',Object.entries(c.optional||{}).map(([k,v])=>k+' '+v).join(' · ')||'Pending / none');
+ opsLine(box,'Independent risk',Object.entries(p.risk_checks||{}).map(([k,v])=>k+': '+v).join(' · ')||'Not cleared');opsLine(box,'Council advisory',(c.council||'not assessed')+' · score '+(c.score??'—')+'/10');opsLine(box,'Reason',c.reason||'—');
+ opsLine(box,'Entry / SL',x.entry+' / '+x.sl);opsLine(box,'TP1 / TP2',x.tp1+' / '+x.tp2);opsLine(box,'Publication',c.signal_id?'#'+c.signal_id:'Not published');opsLine(box,'Outcome',c.trade_outcome||'—');opsLine(box,'Telegram',c.telegram_group_id||c.telegram_private_id?'Acknowledged':c.delivery?.map(v=>v.channel+': '+v.state).join(' · ')||'Not acknowledged')}
  const cityLifecycle=opsSection('Recent council and trade lifecycle events');if(!cityEventHistory.length)opsNode(cityLifecycle,'p','No newly observed lifecycle events in this City session.');for(const e of cityEventHistory.slice(0,12))opsLine(cityLifecycle,cityEventTime(e.at)+' · '+e.kind.replace(/_/g,' '),(e.side||'')+' · '+(e.strategy||'')+' · '+(e.verdict||e.state||e.mode||''));
  const previewSection=opsSection('Visual test · local demo only');const previewButton=opsNode(previewSection,'button','Test council → BUY → SELL animations');previewButton.onclick=()=>{operations.close();runCityPreview()};opsNode(previewSection,'p','Runs in this browser only. No ledger, scanner, orders or Telegram changes.');
  const d=paperResearch(),stamp=t=>Number.isFinite(t)?new Date(t*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'}):'Unavailable';
