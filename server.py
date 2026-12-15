@@ -665,12 +665,18 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
             return
     if not direct and (ai.get("verdict") or "").upper() in GROUP_SKIP:
         mark("analyst","ok","candidate held by Quant; no trade logged"); return
-    mark("analyst", "ok", f"{ai['verdict']} · Quant score {ai['score']}/10")
+    mark("analyst", "ok", "STRATEGY DIRECT · council score advisory, pending" if direct else f"{ai['verdict']} · Quant score {ai['score']}/10")
     with db() as con:
         # Global rolling one-minute call guard across scanner, copy and TradingView.
         # Lock before checking and inserting so simultaneous producers cannot race.
         # No delay for the first eligible call; no daily cap added here.
         con.execute("BEGIN IMMEDIATE")
+        if direct:
+            SD.schema(con)
+            prior=con.execute("SELECT signal_id FROM strategy_direct_cases WHERE case_id=? AND signal_id IS NOT NULL",(SD.case_key(sig),)).fetchone()
+            if prior:
+                con.rollback()
+                return reject("duplicate confirmed strategy setup")
         received = now()
         cutoff = (dt.datetime.fromisoformat(received) - dt.timedelta(seconds=60)).isoformat(timespec="seconds")
         previous = con.execute("SELECT id, side, setup FROM signals WHERE symbol=? AND julianday(received) > julianday(?) ORDER BY id DESC LIMIT 1",
@@ -687,6 +693,13 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
                      sig["tp2"], sig["risk_pips"], sig.get("setup", ""), ai.get("score"),
                      ai.get("verdict"), ai.get("review"), raw))
         sid = cur.lastrowid
+        if direct:
+            # Persist stable identity atomically with the trade, including across restart.
+            evidence={"version":SD.VERSION,"signal":{k:sig.get(k) for k in ("strat","tf","side","time","entry","sl","tp1","tp2","risk_pips")},
+                      "mandatory":sig["strategy_direct"],"state":"published","reason":None,"council":"pending","updated_at":_time.time()}
+            from strong_policy import confirmed_at
+            con.execute("INSERT OR REPLACE INTO strategy_direct_cases VALUES(?,?,?,?)",
+                        (SD.case_key(sig),confirmed_at(sig),json.dumps(evidence),sid))
     if direct:
         SD.record(sys.modules[__name__],sig,"published",signal_id=sid,council="pending")
     mark("archive", "ok", f"logged {sig['side']} {sig['symbol']} @ {sig['entry']}")
@@ -1571,6 +1584,12 @@ def desk_forward_api():
 def desk_roles_api():
     return JSONResponse(desk_roster(),headers={"Cache-Control":"no-store"})
 
+@app.get("/api/desk/strategy-direct")
+def strategy_direct_api():
+    S=sys.modules[__name__]
+    return JSONResponse({"enabled":SD.enabled(SIGNAL_MODE),"mode":SIGNAL_MODE,
+        "recent":SD.recent(S),"comparison":SD.report(S)},headers={"Cache-Control":"no-store"})
+
 @app.get("/api/state")
 def state():
     sigs = recent(30)
@@ -1578,7 +1597,7 @@ def state():
         try: x["raw_council"] = {k: v for k, v in (json.loads(x.get("raw") or "{}").get("council") or {}).items() if k != "votes"} or None
         except Exception: x["raw_council"] = None
     scored = [s for s in sigs if s["score"] is not None]
-    return {"strategy_direct":{"enabled":SD.enabled(SIGNAL_MODE),"recent":SD.recent(sys.modules[__name__])}, "agents": AGENTS, "desk_roles":desk_roster(), "quote": shared_quote(), "sdp_v4": sdp_snapshots(), "tick_probe":dict(TICK_PROBE), "signals": sigs, "events": list(EVENTS), "transfers": list(DESK_TRANSFERS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "telegram": {**TG_HEALTH, "queued": len(OUTBOX)}, "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "scanner_status": dict(agents.SCAN_TIMING["last"]) if agents.SCAN_TIMING.get("last") else None, "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
+    return {"strategy_direct":{"enabled":SD.enabled(SIGNAL_MODE),"recent":SD.recent(sys.modules[__name__],20)}, "agents": AGENTS, "desk_roles":desk_roster(), "quote": shared_quote(), "sdp_v4": sdp_snapshots(), "tick_probe":dict(TICK_PROBE), "signals": sigs, "events": list(EVENTS), "transfers": list(DESK_TRANSFERS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "telegram": {**TG_HEALTH, "queued": len(OUTBOX)}, "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "scanner_status": dict(agents.SCAN_TIMING["last"]) if agents.SCAN_TIMING.get("last") else None, "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
         "waiting": [{"side": w["sig"]["side"], "entry": w["sig"]["entry"], "strat": w["strat"], "until": w["until"]} for w in agents.WAITING.values()], "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()}, "market": dict(zip(("open", "note"), agents.market_status())), "server_time": now(), "copy_board": _settings_get("copy_board"),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
