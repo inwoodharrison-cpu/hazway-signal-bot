@@ -49,6 +49,7 @@ export function buildInterior(T,g,i,{box,group,materials,accents}){
   for(const x of [-1.6,1.6])for(const z of [-2.5,-1,.5])chair(r,x,0,z,x<0?-Math.PI/2:Math.PI/2);
   for(const x of [-.65,.65]){round(r,.35,.045,.75,x,1.07,-1,k.black);line(r,.11,.018,.47,x,1.095,-1)}
   screenFrame(r,7.35,2.75,0,2.72,-8.58);
+  for(const x of [-3.7,3.7]){line(r,.055,.045,15,x,4.17,0,k.warm);round(r,.12,2.8,2.1,x,2.3,6.7,k.wood)}
   for(const x of [-3.6,3.6]){round(r,.6,1.9,.70,x,1.02,-7.5,k.graphite);line(r,.065,1.65,.06,x,1.02,-7.1)}
   return;
  }
@@ -69,6 +70,20 @@ export function buildInterior(T,g,i,{box,group,materials,accents}){
  line(g,13.7,.055,.09,0,.45,-9.04);line(g,13.65,.07,.08,0,4.56,-9.02,k.warm);
  // Each room uses its own desk arrangement, not six empty duplicate workstations.
  layouts[i].forEach(([x,y,z,rot])=>{const p=group(g,x,y,z);p.rotation.y=rot;workstation(p)});
+ // Department-specific finishes and recessed accent lighting, outside the walkable aisle.
+ const finishColors=[0x293743,0x183c55,0x26364b,0x304338,0x48323a,0x283d49,0x58462e,0x344359];
+ const finish=new T.MeshStandardMaterial({color:finishColors[i]||0x26364b,metalness:.42,roughness:.48});
+ const roomLight=new T.MeshBasicMaterial({color:i===6?0xffd597:i===3?0xc5ffe5:i===4?0xffb0a0:0xc1e9ff,toneMapped:false});
+ for(const side of [-1,1]){
+  for(const z of [-7.1,-1.1,4.9]){
+   round(g,.12,2.2,2.1,side*7.08,2.65,z,finish);
+   line(g,.055,1.9,.06,side*6.99,2.65,z-1,roomLight);
+  }
+  line(g,.08,.06,13.2,side*4.6,4.64,0,roomLight);
+ }
+ // Floating trim across the video-wall surround; never overlay live monitor surfaces.
+ round(g,10.8,.16,.19,0,4.63,-8.95,finish);
+ line(g,10.6,.035,.06,0,4.53,-8.82,roomLight);
  const tower=(x,z,h=3.2)=>{round(g,.92,h,.65,x,h/2,z,k.graphite);for(let y=.4;y<h-.1;y+=.28){round(g,.75,.12,.055,x,y,z+.36,k.black);line(g,.09,.037,.06,x+.24,y,z+.40,ac)}};
  if(i===1){for(const x of [-6.3,6.3]){round(g,.55,3.6,6.8,x,2.25,-1,k.graphite);line(g,.06,.10,6.6,x+(x<0?.31:-.31),3.89,-1)}}
  if(i===2){for(const x of [-6.25,6.25]){const r=add(g,k.ring,ac,x,3.6,-6.7,1.2,1.2,1.2);r.rotation.y=Math.PI/2;cyl(g,.5,1.6,x,.85,-6.7,k.graphite)}}
