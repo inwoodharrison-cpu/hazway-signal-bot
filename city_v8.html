@@ -1701,46 +1701,69 @@ const v2Profiles=[
 ];
 const districtLimestone=mat(0xe8dac3),districtBronze=mat(0xb69050),districtFrame=mat(0x4a647a);
 const districtGlazing=mat(0x65a7c8,.05);districtGlazing.metalness=.25;districtGlazing.roughness=.35;
+// Bespoke architectural families: no shared facade template between departments.
+// The existing GLBs remain the main structures; accents sit outside their envelope.
 function addDistrictDetail(root,i,w,d,h,near=false){
- const g=group(root),accent=accents[i],mobile=v2CampusState.lod==='mobile',face=d/2+.13;
- // Emphasize bay rhythm and expressed structure, not full-wall noise.
- if(i===6){
-  const top=near?Math.min(h-.4,7.0):h*.71,base=near?.16:.25,columns=mobile?[-.34,.34]:[-.38,-.22,.22,.38];
-  for(const f of columns){const x=f*w,cy=(top+base)/2,ht=top-base;
-   box(g,.48,ht,.48,x,cy,face,districtLimestone);
-   box(g,.73,.22,.72,x,base+.15,face,districtBronze);
-   box(g,.76,.24,.72,x,top-.10,face,districtLimestone);
-  }
-  box(g,w*.86,.32,.72,0,top+.16,face,districtLimestone);
-  box(g,w*.84,.12,.75,0,top+.40,face,accent);
-  if(!near){profileMesh(g,[[-w*.42,0],[w*.42,0],[0,h*.16]],.45,0,top+.43,face,districtLimestone);
-   box(g,w*.60,.15,.26,0,h*.92,0,districtBronze);
-   for(const x of [-w*.33,w*.33])box(g,w*.22,h*.19,.08,x,h*.36,face+.03,districtGlazing)}
- }else{
-  const sides=[-1,1],top=near?h-.22:h*.86,low=near?3.7:Math.max(3.8,h*.15);
-  const span=Math.max(.1,top-low),rows=near?1:Math.max(2,Math.min(mobile?5:9,Math.floor(span/3.5)));
-  for(const side of sides){
-   // Corner pilasters and slender vertical fins.
-   for(const f of (mobile?[-.42,.42]:[-.43,-.27,.27,.43])){
-    const x=w*f;box(g,.15,span,.18,x,low+span/2,side*face,i===4?districtLimestone:districtFrame);
-    if(Math.abs(f)>.4)box(g,.11,span,.045,x,low+span/2,side*(face+.10),accent);
-   }
-   // Horizontal slab edges reflect the actual vertical hierarchy.
-   for(let j=1;j<=rows;j++){const y=low+span*j/(rows+1);
-    box(g,w*.81,.12,.19,0,y,side*face,districtLimestone);
-    if(j%3===1)box(g,w*.55,.075,.035,0,y-.16,side*(face+.11),accent);
-   }
-  }
+ const g=group(root),ac=accents[i],mobile=v2CampusState.lod==='mobile',face=d/2+.16;
+ const pale=districtLimestone,metal=districtFrame,glass=districtGlazing,bronze=districtBronze;
+ const slab=(W,H,D,x,y,z,m=pale)=>box(g,W,H,D,x,y,z,m);
+ const crown=(points,depth,x,y,z,m,rot=0)=>profileMesh(g,points,depth,x,y,z,m,rot);
+ const roof=near?h+.50:h+.10;
+ const front=(W,H,x,y,m)=>slab(W,H,.20,x,y,face,m);
+ if(i===0){ // Executive: monumental art-deco portal and stepped crown.
+  for(const x of [-w*.43,w*.43]){front(.65,h*.62,x,h*.51,bronze);front(.18,h*.62,x,h*.51,ac)}
   if(!near){
-   for(const side of sides)box(g,.19,.30,d*.86,side*(w/2+.08),h*.89,0,districtLimestone);
-   if(i===0||i===1||i===2){
-    const crownH=i===1?1.15:.65;
-    for(const side of sides){box(g,w*.55,.18,.20,0,h*.91,side*d*.32,accent);box(g,.18,crownH,.18,side*w*.30,h*.93,0,districtBronze)}
-   }
-   if(i===3||i===5){
-    for(const side of sides){box(g,w*.23,.28,d*.30,side*w*.26,h*.72,0,districtLimestone);box(g,w*.20,.10,d*.27,side*w*.26,h*.74,0,accent)}
-   }
+   slab(w*.72,.42,d*.66,0,roof+.21,0);
+   slab(w*.55,2.8,d*.53,0,roof+1.82,0,metal);
+   slab(w*.39,2.2,d*.40,0,roof+4.32,0,glass);
+   slab(w*.24,1.1,d*.28,0,roof+5.97,0,bronze);
+   slab(.22,2.7,.22,0,roof+7.8,0,ac);
+   for(const x of [-w*.28,w*.28])front(.18,h*.57,x,h*.55,ac);
   }
+ }else if(i===1){ // Trading: angular exchange skyscraper, asymmetric blue glass sails.
+  for(const x of [-w*.43,-w*.32,w*.32,w*.43])front(.13,h*.63,x,h*.55,ac);
+  if(!near){
+   crown([[-w*.39,0],[w*.12,0],[w*.02,9],[-w*.33,12]],d*.58,-w*.10,roof,0,glass);
+   crown([[-w*.10,0],[w*.29,0],[w*.23,5],[-w*.04,8]],d*.36,w*.06,roof,0,metal);
+   for(let j=1;j<=(mobile?5:10);j++)front(w*.64,.105,0,h*.16+j*h*.065,pale);
+  }
+ }else if(i===2){ // Intelligence: sculptural ring, paired tapered supports.
+  const ringMesh=new T.Mesh(new T.TorusGeometry(w*.27,.24,6,mobile?24:48),ac);
+  if(!near){ringMesh.position.set(0,roof+3.9,0);g.add(ringMesh);
+   for(const x of [-w*.36,w*.36])crown([[-.45,0],[.45,0],[.15,7],[-.25,8]],d*.35,x,roof,0,metal);
+   slab(w*.36,.18,d*.28,0,roof+.10,0,glass);
+  }else{ringMesh.geometry.dispose()}
+  for(const x of [-w*.34,w*.34]){const m=front(.18,h*.58,x,h*.53,ac);m.rotation.z=x<0?-.16:.16}
+ }else if(i===3){ // Research: botanical observatory with a glazed dome and ribs.
+  if(!near){
+   const dome=new T.Mesh(new T.SphereGeometry(w*.39,mobile?16:32,mobile?8:16,0,Math.PI*2,0,Math.PI/2),glass);dome.position.y=roof;dome.scale.y=.70;g.add(dome);
+   for(let j=0;j<(mobile?2:4);j++){const rib=new T.Mesh(new T.TorusGeometry(w*.394,.12,5,mobile?16:32,Math.PI),ac);rib.rotation.y=j*Math.PI/4;rib.scale.y=.70;rib.position.y=roof;g.add(rib)}
+  }
+  for(const x of [-w*.36,w*.36]){front(w*.19,.18,x,h*.54,pale);front(w*.19,.10,x,h*.50,ac)}
+ }else if(i===4){ // Risk: a fortified citadel, sloped buttresses and castellated parapet.
+  for(const x of [-w*.43,w*.43])crown([[-.52,0],[.52,0],[.34,h*.65],[-.23,h*.65]],.55,x,h*.20,face,pale);
+  if(!near){
+   slab(w*.88,.60,d*.88,0,roof+.30,0,metal);
+   for(const x of [-w*.36,w*.36])for(const z of [-d*.36,d*.36]){slab(w*.19,2.9,d*.19,x,roof+1.95,z,pale);slab(w*.19,.22,d*.19,x,roof+3.50,z,ac)}
+   for(const x of [-w*.2,0,w*.2])slab(w*.10,1.05,.58,x,roof+1.05,d*.40,metal);
+  }
+ }else if(i===5){ // Operations: low modern campus with a distinctive sawtooth roof.
+  for(const x of [-w*.35,w*.35]){front(w*.22,.35,x,h*.43,ac);front(w*.22,.14,x,h*.48,pale)}
+  if(!near){
+   for(let j=0;j<3;j++){const x=(j-1)*w*.26;crown([[-w*.12,0],[w*.12,0],[w*.12,2.9]],d*.68,x,roof,0,j%2?metal:glass)}
+   slab(w*.83,.20,d*.78,0,roof+.1,0,ac);
+  }
+ }else if(i===6){ // Treasury: classical private mansion, pitched roof, columns and gold.
+  const top=near?Math.min(h-.4,7.0):h*.71,base=.20;
+  for(const f of (mobile?[-.34,.34]:[-.38,-.22,.22,.38])){const x=f*w;
+   const col=new T.Mesh(new T.CylinderGeometry(.24,.30,top-base,mobile?8:14),pale);col.position.set(x,(top+base)/2,face);g.add(col);
+   slab(.72,.24,.72,x,base+.15,face,bronze);slab(.76,.24,.72,x,top-.10,face,pale);
+  }
+  slab(w*.86,.32,.72,0,top+.16,face,pale);slab(w*.84,.12,.75,0,top+.40,face,ac);
+  crown([[-w*.42,0],[w*.42,0],[0,1.55]],.52,0,top+.45,face,pale);
+  if(!near){crown([[-w*.45,0],[w*.45,0],[0,3.2]],d*.76,0,roof,0,bronze);
+   for(const x of [-w*.28,w*.28])slab(.9,1.55,.9,x,roof+1.25,-d*.23,pale);
+   for(const x of [-w*.33,w*.33])front(w*.16,h*.18,x,h*.39,glass)}
  }
  batch(g);return g;
 }
@@ -1756,6 +1779,20 @@ function districtSign(parent,i,y,z){
  const sign=new T.Mesh(new T.PlaneGeometry(i===0?12:10.5,1.75),new T.MeshBasicMaterial({map:tex,toneMapped:false,side:T.DoubleSide}));
  sign.position.set(0,y,z);sign.visible=false;parent.add(sign);return sign;
 }
+// News and the five-floor training centre are native city geometry, not part of the seven-GLB pack.
+function finishNativeLandmarks(){
+ const news=group(departments[7].g),training=group(departments[8].g);
+ // News: broadcast landmark with a slender antenna and distinct concentric transmission rings.
+ const h=7+7*.65;
+ box(news,.24,4.6,.24,0,h+9.1,0,districtBronze);
+ for(const y of [h+8.2,h+9.7])ring(news,1.65,.13,y,accents[7]);
+ // Training: stepped academy terraces and a signature teal roof pergola above the fifth floor.
+ for(const y of [10.1,20.1]){box(training,15.8,.16,.32,0,y,-9.8,districtLimestone);for(const x of [-7.7,7.7])box(training,.23,.16,19.4,x,y,0,accents[8])}
+ for(const x of [-5.6,5.6])for(const z of [-5.5,5.5])box(training,.25,2.1,.25,x,26.55,z,districtLimestone);
+ for(const z of [-5.5,-2.75,0,2.75,5.5])box(training,11.6,.19,.38,0,27.65,z,accents[8]);
+ batch(news);batch(training);
+}
+finishNativeLandmarks();
 async function loadV2Campus(){
  let loader;
  try{const {GLTFLoader}=await import('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js');loader=new GLTFLoader()}
