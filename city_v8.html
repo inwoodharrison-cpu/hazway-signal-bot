@@ -1668,14 +1668,14 @@ function makeV2Pedestrians(){
  for(let i=0;i<count;i++){
   const p=group(v2StreetLife),coat=mat([0x263b50,0x665344,0x344d46,0x6c3949][i%4]),trousers=mat(0x202a36);
   box(p,.48,.64,.28,0,1.15,0,coat);
-  const head=new T.Mesh(new T.SphereGeometry(.15,10,8),skin);head.position.y=1.67;p.add(head);
+  const head=new T.Mesh(new T.SphereGeometry(.15,10,8),skin);head.position.y=1.67;p.add(head);const hair=new T.Mesh(new T.SphereGeometry(.155,10,6,0,Math.PI*2,0,Math.PI*.48),mat([0x211b18,0x594332,0x1b2025][i%3]));hair.position.y=1.70;p.add(hair);box(p,.16,.045,.035,0,1.36,.15,materials.white);
   const limbs=[];
   for(const side of [-1,1]){
    const leg=group(p,side*.13,.83,0);box(leg,.17,.61,.19,0,-.31,0,trousers);box(leg,.18,.13,.29,0,-.64,.05,shoe);
    const arm=group(p,side*.32,1.42,0);box(arm,.14,.5,.16,0,-.25,0,coat);box(arm,.13,.13,.13,0,-.51,0,skin);
    limbs.push({leg,arm,side});
   }
-  v2Pedestrians.push({p,limbs,a:i*Math.PI*2/count,r:79.2+(i%2)*.6,pace:.012+(i%3)*.002});
+  const a=i*Math.PI*2/count,r=79.2+(i%2)*.6;p.position.set(Math.sin(a)*r,.05,Math.cos(a)*r);p.rotation.y=a+Math.PI/2;v2Pedestrians.push({p,limbs,a,r,pace:.012+(i%3)*.002});
  }
 }
 async function loadV2StreetLife(){
@@ -1691,8 +1691,22 @@ async function loadV2StreetLife(){
     for(let i=0;i<count;i++){
      const pivot=group(v2StreetLife),model=source.clone(true),scale=4.35/size.z;
      model.scale.setScalar(scale);model.position.set(-center.x*scale,-b.min.y*scale,-center.z*scale);model.rotation.y=Math.PI;
-     model.traverse(o=>{if(o.isMesh&&/vehicle body|roof/i.test(o.name)){o.material=o.material.clone();o.material.color.setHex(colors[i]);o.material.metalness=.65;o.material.roughness=.27}});
-     pivot.add(model);v2TrafficCars.push({p:pivot,a:i*Math.PI*2/count,r:70,speed:.10});
+     // Four fictional luxury silhouettes using the supplied mesh kit, not brand replicas.
+     const variant=i%4,paint=new T.MeshStandardMaterial({color:colors[i],metalness:.75,roughness:.23});
+     model.traverse(o=>{if(!o.isMesh)return;const name=o.name.toLowerCase();
+      if(/vehicle.?body|roof/.test(name)){o.material=paint;}
+      if(/vehicle.?body/.test(name)){o.scale.x*=variant===2?1.12:variant===3?1.03:1.08;o.scale.y*=variant===0?.72:variant===1?.86:variant===2?1.18:.94;}
+      if(/roof|cabin/.test(name)){o.position.y*=variant===0?.76:variant===1?.87:variant===2?1.18:1.03;o.scale.y*=variant===0?.72:variant===2?1.12:1;}
+     });
+     // Details in metre-scale vehicle coordinates; shared materials and simple meshes.
+     const trim=carTrim,led=new T.MeshBasicMaterial({color:0xc8f3ff}),rear=new T.MeshBasicMaterial({color:0xff273b});
+     if(variant===0||variant===1){box(pivot,1.84,.08,.35,0,.30,2.02,trim);box(pivot,1.65,.09,.28,0,.31,-2.06,trim);
+      for(const side of [-1,1]){box(pivot,.12,.10,2.65,side*.96,.31,0,trim);box(pivot,.16,.07,.65,side*.72,.68,1.58,led);}
+      if(variant===0){box(pivot,1.72,.095,.33,0,1.04,-1.80,paint);for(const side of [-1,1])box(pivot,.09,.33,.12,side*.55,.84,-1.8,trim)}
+     }else if(variant===2){box(pivot,1.62,.12,.13,0,.81,2.12,trim);for(const side of [-1,1])box(pivot,.08,.075,2.25,side*.66,1.72,0,trim);}
+     else{box(pivot,1.45,.08,.10,0,.71,-2.15,rear);box(pivot,1.2,.20,.10,0,.52,2.11,trim);}
+     pivot.userData.vehicleStyle=['low-wing supercar','GT coupe','luxury SUV','sport saloon'][variant];
+     pivot.add(model);const a=i*Math.PI*2/count;pivot.position.set(Math.sin(a)*70,.07,Math.cos(a)*70);pivot.rotation.y=a+Math.PI/2;v2TrafficCars.push({p:pivot,a,r:70,speed:.10});
     }
    }
   }
@@ -1704,21 +1718,24 @@ async function loadV2StreetLife(){
    props.traverse(o=>{if(o.isMesh&&/^(Steel cabinet|Cabinet inset|Shelf|Decorative gold bullion)/i.test(o.name)){
     const m=o.clone();o.matrixWorld.decompose(m.position,m.quaternion,m.scale);display.add(m)
    }});
-   display.scale.setScalar(.62);display.position.set(0,.15,4.1);departments[6].interior.add(display);v2CampusState.treasuryProps=display.children.length;
+   display.scale.setScalar(.80);display.position.set(0,.15,2.7);departments[6].interior.add(display);v2CampusState.treasuryProps=display.children.length;
   }
  }catch(e){console.warn('V2 street assets unavailable',e)}
  makeV2Pedestrians();dirty=true;
 }
 function updateV2StreetLife(t){
  const visible=!inside&&!busy&&!move&&!document.hidden;
+ // Ambient motion is intentionally paused in the distant overview and under heavy GPU load.
+ const animateStreet=visible&&(streetMode||!!driving)&&frameMs<65;
  if(v2StreetLife.visible!==visible){v2StreetLife.visible=visible;dirty=true}
  if(!visible){v2LastStreet=t;return false}
+ if(!animateStreet&&v2LastStreet>0){v2LastStreet=t;return false}
  if(t-v2LastStreet<(compactMedia.matches?66:42))return false;
  const dt=Math.min(.1,Math.max(0,(t-v2LastStreet)/1000));v2LastStreet=t;
  const hero=cars.find(c=>c.hero);
  for(const c of v2TrafficCars){
   const next=c.a+c.speed*dt,x=Math.sin(next)*c.r,z=Math.cos(next)*c.r;
-  if(!hero||Math.hypot(x-hero.g.position.x,z-hero.g.position.z)>6)c.a=next;
+  const blocked=v2TrafficCars.some(other=>other!==c&&Math.hypot(x-other.p.position.x,z-other.p.position.z)<6);if(!blocked&&(!hero||Math.hypot(x-hero.g.position.x,z-hero.g.position.z)>6))c.a=next;
   c.p.position.set(Math.sin(c.a)*c.r,.07,Math.cos(c.a)*c.r);c.p.rotation.y=c.a+Math.PI/2;
  }
  for(const q of v2Pedestrians){
