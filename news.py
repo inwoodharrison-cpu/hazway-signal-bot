@@ -6,6 +6,7 @@ a running bias that QUANT uses for scoring and HEDGE uses to stand aside around 
 import re, json, asyncio, datetime as dt, html
 import xml.etree.ElementTree as ET
 import httpx
+import logging
 
 FF_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 FEEDS = {
@@ -73,7 +74,21 @@ def calendar_bias(ev):
     return 0
 
 async def fetch_calendar(client):
-    r = await client.get(FF_URL, headers=UA, timeout=20); r.raise_for_status()
+    for attempt in range(3):
+        try:
+            return await _fetch_calendar_once(client)
+        except (httpx.HTTPError, ValueError) as exc:
+            status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+            retryable = status is None or status in (408, 429) or status >= 500
+            logging.getLogger(__name__).warning(
+                "HAZWAY_CALENDAR_FAILURE attempt=%s status=%s error=%s",
+                attempt + 1, status, type(exc).__name__)
+            if not retryable or attempt == 2:
+                raise
+            await asyncio.sleep(2 ** attempt)
+
+async def _fetch_calendar_once(client):
+    r = await client.get(FF_URL, headers=UA, timeout=10, follow_redirects=True); r.raise_for_status()
     out = []
     for e in r.json():
         try: t = dt.datetime.fromisoformat(e["date"]).astimezone(dt.timezone.utc)
