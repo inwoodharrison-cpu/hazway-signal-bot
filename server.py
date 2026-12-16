@@ -1374,6 +1374,8 @@ async def _start():
     app.state.telegram_delivery_test_task=asyncio.create_task(telegram_delivery_test())
     app.state.verification_task=asyncio.create_task(deploy_verification())
     app.state.notification_test_task=asyncio.create_task(group_notification_test())
+    import news_briefing as NB
+    app.state.news_briefing_task=asyncio.create_task(NB.loop(sys.modules[__name__]))
 
 def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")
