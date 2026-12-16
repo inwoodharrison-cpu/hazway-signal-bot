@@ -811,6 +811,8 @@ async def herald_loop(S):
         try:
             S.mark("news", "running", "scanning Forex Factory + gold headlines", feed=False)
             n = await news.scan(S)
+            from official_calendar import attach as attach_official_calendar
+            n = attach_official_calendar(n)
             NEWS.clear(); NEWS.update(n); set_setting(S, "news", n)
             nxt = f" · next: {n['next_high']['title']} in {n['mins_to_next']} min" if n.get("next_high") else ""
             note = f"{n['bias']} for gold ({n['score']:+}) · {n['why']}{nxt}"

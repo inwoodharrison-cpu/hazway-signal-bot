@@ -73,7 +73,8 @@ def calendar_block(news, now):
         except (KeyError,TypeError,ValueError,OverflowError): continue
         if -1800<=now-stamp<=900:
             return "high-impact USD release window: "+str(event.get("title","release"))[:80]
-    return None
+    from official_calendar import official_block
+    return official_block(news,now)
 
 def roster(agents, stamps, tasks, news, quote, market_open, now, telegram_ok=None):
     rows={}

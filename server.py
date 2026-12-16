@@ -2693,3 +2693,6 @@ execution_review.install(sys.modules[__name__])
 import data_reliability, agent_evidence
 data_reliability.install(sys.modules[__name__])
 agent_evidence.install(sys.modules[__name__])
+
+import official_calendar
+official_calendar.install(sys.modules[__name__])
