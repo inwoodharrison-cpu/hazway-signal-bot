@@ -1601,9 +1601,9 @@ function goGarage(){
  if(busy||move||switching){announceHero('Finish the current transition before visiting the garage');return false}
  if(driving&&!exitVehicle()){announceHero('Stop in a clear space and exit the car first');return false}
  let p=null;
- for(const z of [3.9,4.8,5.8,6.8,8,9,10,12]){for(const x of [0,-1.5,1.5,-3,3,-4.5,4.5,-6,6]){const q=new T.Vector3(x,EYE,z).applyAxisAngle(new T.Vector3(0,1,0),garageAngle).add(garage.position);if(outdoorAllowed(q.x,q.z,EYE)){p=q;break}}if(p)break}
+ for(const z of [6.8,8,9,10,12,5.8,4.8,3.9]){for(const x of [0,-1.5,1.5,-3,3,-4.5,4.5,-6,6]){const q=new T.Vector3(x,EYE,z).applyAxisAngle(new T.Vector3(0,1,0),garageAngle).add(garage.position);if(outdoorAllowed(q.x,q.z,EYE)){p=q;break}}if(p)break}
  if(!p){announceHero('Garage arrival blocked · clear a vehicle or retry');return false}
- releaseLook();if(following)setFollowing(false);inside=false;streetMode=true;walkEnabled=true;coreFocus=false;coreButton.textContent='Command centre';panel.hidden=true;newsToggle.hidden=true;activeMonitor=null;newsBoardHidden=true;camera.position.copy(p);camera.lookAt(new T.Vector3(garage.position.x,EYE,garage.position.z));syncFreeLook();waypoint=-1;setOtherDepartments(true);portalUntil=performance.now()+800;refreshInteriorControls();dirty=true;return true
+ releaseLook();if(following)setFollowing(false);inside=false;streetMode=true;walkEnabled=true;coreFocus=false;coreButton.textContent='Command centre';panel.hidden=true;newsToggle.hidden=true;activeMonitor=null;newsBoardHidden=true;camera.position.copy(p);camera.lookAt(new T.Vector3(garage.position.x,1.15,garage.position.z));syncFreeLook();waypoint=-1;setOtherDepartments(true);portalUntil=performance.now()+800;refreshInteriorControls();dirty=true;return true
 }
 const garageButton=toolButton('Go to garage',goGarage);
 const garageNav=document.createElement('button');garageNav.textContent='Garage';garageNav.style.borderColor='#c58cda';garageNav.title='Visit Hazway\'s Garage';garageNav.onclick=goGarage;nav.append(garageNav);
