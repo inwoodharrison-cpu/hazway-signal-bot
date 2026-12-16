@@ -1539,6 +1539,12 @@ async def run(S):
                 # All direct publication precedes council analysis.
                 from desk_accountability import calendar_block
                 direct_reviews=[]
+                if len(fresh)>1:
+                    try:
+                        with S.db() as con:
+                            fresh=SD.prioritize(con,fresh,time.time())
+                    except Exception as exc:
+                        print("HAZWAY_STRATEGY_ORDER_ERROR",type(exc).__name__,flush=True)
                 for candidate in fresh:
                     stamp=time.time()
                     minutes=list(LAST.get("c1") or [])

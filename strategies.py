@@ -358,7 +358,7 @@ def swing_sweep(c, look=40, zone_tf=None, tf=15):
 def key_zone(c, tf=15):
     """Key zones: where 2+ levels cluster (previous day high/low, previous week high/low, $25 round numbers).
     Trade a rejection candle: it pokes into the zone and closes back on the side it came from."""
-    d = frame(c); a = atr(d).values; day = d.index.normalize(); wk = d.index.to_period("W")
+    d = frame(c); a = atr(d).values; day = d.index.normalize(); wk = d.index.tz_localize(None).to_period("W")
     dd = d.groupby(day).agg(h=("high", "max"), l=("low", "min")); ww = d.groupby(wk).agg(h=("high", "max"), l=("low", "min"))
     pdh = pd.Series(day, index=d.index).map(dd.h.shift()).values; pdl = pd.Series(day, index=d.index).map(dd.l.shift()).values
     pwh = pd.Series(wk, index=d.index).map(ww.h.shift()).values; pwl = pd.Series(wk, index=d.index).map(ww.l.shift()).values

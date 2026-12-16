@@ -9,7 +9,7 @@ from execution_plan import aggregate, swings
 from strong_policy import closed_minutes, confirmed_at
 import timeframe_review as mtf
 
-VERSION = "structure-gate-v1"
+VERSION = "structure-gate-v2-range-entry"
 LOOKBACK = {5: 60, 15: 48, 60: 48, 240: 30}
 REVERSALS = ("rsi", "reversion", "sweep", "rejection", "bounce", "sdp")
 
@@ -19,6 +19,7 @@ def config():
             "reversal": "1H not opposed; 15M not opposed; 4H opposition requires aligned 1H and 15M; directional 5M confirmation",
             "room": "Unbroken 5M pivots inside 1R, and 15M/1H/4H pivots before TP1 or TP2, hold the setup",
             "liquidity": "Recent opposing confirmed pivot sweep must be reclaimed",
+            "entry_range": "Closed setup follow-through; compact sideways range requires decisive breakout, retest or directional edge rejection",
             "missing_evidence": "hold", "council_score": "advisory only"}
 
 def is_reversal(sig):
@@ -97,6 +98,42 @@ def opposing_sweeps(rows, tf, side):
                     out.append({"tf":tf,"price":price,"time":b["time"],"pivot_confirmed_at":p["confirmed_at"]})
     return out
 
+def entry_range(sig, bars):
+    """Frozen setup-timeframe confirmation; distinguish range edges from the middle."""
+    from statistics import median
+    tf=int(sig["tf"]); step=tf*60; sign=1 if sig["side"]=="BUY" else -1
+    seq=bars[-15:]
+    if len(seq)<15 or any(b["time"]-a["time"]!=step for a,b in zip(seq,seq[1:])):
+        return {"passed":False,"reason":"missing consecutive setup candles"}
+    b,prev=seq[-1],seq[-2]
+    prior=seq[-13:-1]
+    scale=median(max(x["high"]-x["low"],abs(x["high"]-a["close"]),abs(x["low"]-a["close"])) for a,x in zip(seq[-14:-2],prior))
+    if scale<=0: return {"passed":False,"reason":"flat reference candles"}
+    hi=max(x["high"] for x in prior); lo=min(x["low"] for x in prior)
+    width=hi-lo
+    travel=sum(abs(x["close"]-a["close"]) for a,x in zip(prior,prior[1:]))
+    efficiency=abs(prior[-1]["close"]-prior[0]["close"])/travel if travel else 0
+    compact=width<=3.5*scale and efficiency<=.30
+    close_position=(b["close"]-b["low"])/(b["high"]-b["low"]) if b["high"]>b["low"] else .5
+    strength=close_position if sign==1 else 1-close_position
+    edge=hi if sign==1 else lo
+    opposite=lo if sign==1 else hi
+    follow=sign*(b["close"]-prev["close"])>0 and sign*(b["close"]-b["open"])>0
+    decisive=follow and strength>=.60 and sign*(b["close"]-edge)>=.10*scale
+    # Retest uses a range frozen BEFORE the previous breakout candle.
+    older=seq[-14:-2]
+    old_edge=max(x["high"] for x in older) if sign==1 else min(x["low"] for x in older)
+    touched=(b["low"]<=old_edge+.15*scale if sign==1 else b["high"]>=old_edge-.15*scale)
+    retest=sign*(prev["close"]-old_edge)>=.10*scale and touched and follow and strength>=.60 and sign*(b["close"]-old_edge)>0
+    extreme=b["low"] if sign==1 else b["high"]
+    edge_rejection=is_reversal(sig) and follow and strength>=.60 and sign*(extreme-opposite)<=.15*scale and sign*(b["close"]-opposite)>=.15*scale
+    # Outside consolidation a directional follow-through is sufficient; do not impose a universal body/ATR score.
+    passed=follow and (not compact or decisive or retest or edge_rejection)
+    reason=("directional follow-through absent" if not follow else "inside compact range without confirmed breakout, retest or edge rejection" if not passed else "confirmed breakout" if decisive else "confirmed retest" if retest else "directional edge rejection" if edge_rejection else "directional follow-through outside compact range")
+    return {"passed":passed,"reason":reason,"compact":compact,"range_high":hi,"range_low":lo,
+            "efficiency":round(efficiency,4),"range_to_median_tr":round(width/scale,4),"close_strength":round(strength,4),
+            "breakout":decisive,"retest":retest,"edge_rejection":edge_rejection}
+
 def evaluate(sig, minutes, history, quote=None, *, context=None):
     cutoff = confirmed_at(sig)
     # context is passed only by deterministic offline callers/tests. Runtime
@@ -136,6 +173,9 @@ def evaluate(sig, minutes, history, quote=None, *, context=None):
         candle=bars[-1]
         add("confirmed setup candle",sign*(candle["close"]-candle["open"])>0,
             "Final completed setup timeframe candle must close in entry direction")
+        entry_check=entry_range(sig,bars)
+        proof["entry_range"]=entry_check
+        add("entry follow-through and consolidation",entry_check["passed"],entry_check["reason"])
         levels=[]
         for f,bs in rows.items(): levels.extend(active_pivots(bs,f,side))
         # Evaluate final revised stop/TPs, with a conservative execution buffer.

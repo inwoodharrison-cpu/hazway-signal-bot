@@ -2,6 +2,10 @@
 import os
 import json
 import time
+import math
+from collections import defaultdict
+from datetime import datetime, timezone
+from statistics import mean, stdev
 from strong_policy import confirmed_at, closed_minutes, complete_fives
 
 VERSION = "strategy-direct-v1"
@@ -86,10 +90,11 @@ def record(S, sig, state, reason=None, signal_id=None, **extra):
             data.update({"version":VERSION,"updated_at":time.time()})
             # Subsequent advisory reviews must not overwrite the final geometry
             # or mandatory evidence of a held/published structural decision.
-            if not (row and (row[1] is not None or data.get("mandatory")) and state is None):
+            frozen=bool(row and (row[1] is not None or (data.get("mandatory") and state is None)))
+            if not frozen:
                 data["signal"]={k:sig.get(k) for k in ("strat","tf","side","time","entry","sl","tp1","tp2","risk_pips")}
-            if sig.get("quality_policy") is not None: data["quality_policy"]=sig["quality_policy"]
-            if sig.get("strategy_direct") is not None: data["mandatory"]=sig["strategy_direct"]
+            if not frozen and sig.get("quality_policy") is not None: data["quality_policy"]=sig["quality_policy"]
+            if not frozen and sig.get("strategy_direct") is not None: data["mandatory"]=sig["strategy_direct"]
             if state is not None and not (row and row[1] is not None and state!="published"): data.update(state=state,reason=reason)
             data.update(extra)
             con.execute("INSERT OR REPLACE INTO strategy_direct_cases VALUES(?,?,?,?)",
@@ -126,7 +131,7 @@ def advance(con, minutes, now):
         proof=case.get("mandatory") or {}
         if not proof.get("verified") or not proof.get("risk_checks"): continue
         # MTF cohort tracks published decisions independently of advisory council completion.
-        if not proof.get("timeframe_review") and case.get("council") in (None,"pending","error","unavailable"): continue
+        if not proof.get("structure_gate") and not proof.get("timeframe_review") and case.get("council") in (None,"pending","error","unavailable"): continue
         decision=proof.get("decision_at")
         if not decision: continue
         sig=case["signal"]
@@ -150,6 +155,43 @@ def metrics(cases):
             "drawdown_R":round(drawdown,4) if n else None,
             "unfilled":sum(x.get("status")=="unfilled" for x in cases)}
 
+def selection_evidence(con, now=None):
+    """Comparable prospective results for the current entry/range policy only."""
+    from structure_gate import VERSION as GATE_VERSION
+    now=time.time() if now is None else now
+    schema(con)
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE name='strategy_direct_outcomes'").fetchone(): return {}
+    groups=defaultdict(list)
+    for raw,outcome,t in con.execute("""SELECT d.evidence,o.result,d.confirmed_at
+        FROM strategy_direct_cases d JOIN strategy_direct_outcomes o ON o.case_id=d.case_id
+        WHERE d.confirmed_at>=? AND d.confirmed_at<? ORDER BY d.confirmed_at""",(now-60*86400,now)):
+        d=json.loads(raw); g=(d.get("mandatory") or {}).get("structure_gate") or {}
+        result=json.loads(outcome); name=(d.get("signal") or {}).get("strat")
+        if not name or g.get("version")!=GATE_VERSION or g.get("state")!="passed": continue
+        if "R" not in result and result.get("status")!="unfilled": continue
+        day=datetime.fromtimestamp(t,timezone.utc).date().isoformat()
+        groups[name].append((day,result))
+    out={}
+    for name,items in groups.items():
+        # Use day-level means to avoid treating clusters of correlated calls as independent.
+        daily=defaultdict(list)
+        for day,result in items: daily[day].append(result.get("R",0.0))
+        values=[mean(v) for v in daily.values()]
+        resolved=sum("R" in r for _,r in items)
+        eligible=resolved>=30 and len(values)>=10
+        lower=mean(values)-2*stdev(values)/math.sqrt(len(values)) if eligible else None
+        out[name]={"resolved":resolved,"days":len(values),"classifiable":len(items),
+                   "mean_daily_candidate_R":round(mean(values),4),"conservative_order_score":round(lower,4) if lower is not None else None,
+                   "eligible_for_ordering":eligible,**metrics([r for _,r in items])}
+    return out
+
+def prioritize(con, candidates, now=None):
+    """Only order competing same-side cases; never suppress an armed strategy."""
+    if len(candidates)<2 or len({x["side"] for x in candidates})!=1: return candidates
+    evidence=selection_evidence(con,now)
+    if not all(evidence.get(x["strat"],{}).get("eligible_for_ordering") for x in candidates): return candidates
+    return sorted(candidates,key=lambda x:-evidence[x["strat"]]["conservative_order_score"])
+
 def report(S):
     """Matched candidate evidence, not a simulation of independent portfolios."""
     with S.db() as con:
@@ -157,6 +199,7 @@ def report(S):
         exists=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='strategy_direct_outcomes'").fetchone()
         rows=con.execute("SELECT case_id,evidence,signal_id FROM strategy_direct_cases ORDER BY confirmed_at,case_id").fetchall()
         outcomes=dict(con.execute("SELECT case_id,result FROM strategy_direct_outcomes")) if exists else {}
+        selection=selection_evidence(con)
         # Historical cohort: the original desk already stored actual prospective
         # council decisions and modeled outcomes; do not fabricate missing votes.
         past=[]
@@ -174,11 +217,23 @@ def report(S):
     all_valid=[]; direct=[]; council=[]; rejected=[]; pending=0; published_count=0
     structure_groups={"passed":[],"held":[]}; structure_counts={"passed":0,"held":0}
     structure_reasons={}
+    rejection_groups=defaultdict(list); rejected_counts=defaultdict(int); next_trade_audits=[]
     for key,raw,sid in rows:
         d=json.loads(raw); proof=d.get("mandatory") or {}
+        if d.get("state")=="rejected" and not sid:
+            reason=d.get("reason") or "unspecified"
+            rejected_counts[reason]+=1
+            if key in outcomes: rejection_groups[reason].append(json.loads(outcomes[key]))
         if not proof.get("verified") or not proof.get("risk_checks"): continue
         all_valid.append(d)
-        if sid: published_count+=1
+        if sid:
+            published_count+=1
+            q=proof.get("quality_policy") or d.get("quality_policy") or {}
+            if q.get("version")=="quality-v5-60-100-wick-clearance" and (proof.get("structure_gate") or {}).get("version")=="structure-gate-v2-range-entry":
+                next_trade_audits.append({"signal_id":sid,"strategy":d["signal"].get("strat"),"side":d["signal"].get("side"),
+                    "entry":d["signal"].get("entry"),"sl":d["signal"].get("sl"),"risk_pips":d["signal"].get("risk_pips"),
+                    "clearance_pips":q.get("actual_clearance_pips"),"spread_source":q.get("spread_source"),
+                    "entry_range":(proof.get("structure_gate") or {}).get("entry_range"),"outcome":json.loads(outcomes[key]) if key in outcomes else None})
         gate=proof.get("structure_gate") or {}
         state=gate.get("state")
         if state in structure_counts:
@@ -192,6 +247,10 @@ def report(S):
         if d.get("baseline_selected"): council.append(outcome)
         if d.get("council") in ("SKIP","WAIT"): rejected.append(outcome)
     return {"version":VERSION,"scope":"Matched candidate shadow outcomes at the same recorded direct decision time; fixed research cost and conservative full-minute fills. Not independent portfolio returns; no extra main ledger trades.",
+            "strategy_selection":{"scope":"Current-policy prospective spot shadow results; minimum 30 resolved across 10 UTC days; same-side order only; no auto-promotion or extra veto", "strategies":selection},
+            "rejection_benchmark":{"scope":"All recorded direct holds by reason; shadow outcomes only for frozen verified risk-clear cases, after actual decision, stop first, fixed modeled cost; no broker fills or inferred missed trades",
+                "groups":{k:{"recorded_holds":n,"classified":len(rejection_groups[k]),"possible_missed_winners":sum(x.get("R",0)>0 for x in rejection_groups[k]),"possible_avoided_losses":sum(x.get("R",0)<0 for x in rejection_groups[k]),**metrics(rejection_groups[k])} for k,n in rejected_counts.items()}},
+            "post_upgrade_trade_audit":next_trade_audits[-20:],
             "verified_risk_clear":len(all_valid),"direct_published":published_count,"pending":pending,
             "direct":metrics(direct),"council_selected":metrics(council),
             "structure_gate":{"scope":"Prospective matched candidate paper outcomes at the same decision time; held setups never enter the official ledger.",
