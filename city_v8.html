@@ -459,7 +459,7 @@ function buildCar(name,color,x,z,yaw){const g=group(fleet,x,.08,z);g.rotation.y=
 buildCar('M340i hero · placeholder',0x174f9d,garage.position.x,garage.position.z,garageAngle+Math.PI);
 function propCollision(x,z,y,r=0){return streetObstacles.some(o=>y<o.h+1.2&&Math.hypot(x-o.x,z-o.z)<o.r+r)}
 function carCollision(x,z,y,ignore=null,r=.55){return y<2.4&&cars.some(c=>c!==ignore&&Math.hypot(x-c.g.position.x,z-c.g.position.z)<1.9+r)}
-function vehiclePointClear(x,z,car){if(Math.hypot(x,z)>80.0||Math.hypot(x,z)<13.3||propCollision(x,z,1.1,.62))return false;for(let i=0;i<departments.length;i++){const p=doorLocal(i,x,z);if(Math.abs(p.x)<(i===0?12:9.1)&&Math.abs(p.z)<(i===0?14:i===TRAINING?10.3:13.6))return false}return true}
+function vehiclePointClear(x,z,car){const gx=x-garage.position.x,gz=z-garage.position.z,ga=garage.rotation.y,lx=gx*Math.cos(ga)-gz*Math.sin(ga),lz=gx*Math.sin(ga)+gz*Math.cos(ga);const garageLane=Math.abs(lx)<4.7&&lz>-2.8&&lz<12; if((Math.hypot(x,z)>80.0&&!garageLane)||Math.hypot(x,z)<13.3||propCollision(x,z,1.1,.62))return false;for(let i=0;i<departments.length;i++){const p=doorLocal(i,x,z);if(Math.abs(p.x)<(i===0?12:9.1)&&Math.abs(p.z)<(i===0?14:i===TRAINING?10.3:13.6))return false}return true}
 function vehicleClear(x,z,yaw,car){
  const dx=Math.sin(yaw)*1.65,dz=Math.cos(yaw)*1.65;
  if(!vehiclePointClear(x,z,car)||!vehiclePointClear(x+dx,z+dz,car)||!vehiclePointClear(x-dx,z-dz,car))return false;
