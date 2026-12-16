@@ -421,6 +421,9 @@ for(let i=0;i<8;i++){
  for(const x of [-5.2,5.2])box(p,.11,.014,30,x,.062,0,marking);
 }
 const garageAngle=Math.PI/8,garage=group(streets,Math.sin(garageAngle)*88,0,Math.cos(garageAngle)*88);garage.rotation.y=garageAngle+Math.PI;
+// Connect inward-facing garage to outer carriageway with a flush paved apron.
+box(garage,10.8,.055,8,0,.055,6.4,asphalt);for(const x of [-5.25,5.25])box(garage,.12,.025,7.8,x,.095,6.4,marking);
+
 const garageAccent=new T.MeshBasicMaterial({color:0xc58cda,toneMapped:false});const garageHighlight=ring(garage,7.4,.42,.14,garageAccent);garageHighlight.userData.dynamic=true;garageHighlight.visible=false;garageHighlight.position.y=.24;const garageSelectedRing=ring(garage,7.8,.35,.25,garageAccent);garageSelectedRing.userData.dynamic=true;garageSelectedRing.visible=false;
 box(garage,11.4,.05,9,0,.025,1.2,asphalt);box(garage,11.4,.22,6.5,0,3.35,0,lampBody);box(garage,11.6,.10,.18,0,3.28,3.2,garageAccent);for(const x of [-5.5,5.5])for(const z of [-3.1,3.1]){box(garage,.23,3.3,.23,x,1.65,z,lampBody);const p=new T.Vector3(x,0,z).applyAxisAngle(new T.Vector3(0,1,0),garageAngle+Math.PI).add(garage.position);streetObstacles.push({x:p.x,z:p.z,r:.4,h:3.5})}
 for(const x of [-1.6,1.6])box(garage,.075,.012,5.8,x,.06,0,marking);
@@ -1601,7 +1604,7 @@ function goGarage(){
  if(busy||move||switching){announceHero('Finish the current transition before visiting the garage');return false}
  if(driving&&!exitVehicle()){announceHero('Stop in a clear space and exit the car first');return false}
  let p=null;
- for(const z of [6.8,8,9,10,12,5.8,4.8,3.9]){for(const x of [0,-1.5,1.5,-3,3,-4.5,4.5,-6,6]){const q=new T.Vector3(x,EYE,z).applyAxisAngle(new T.Vector3(0,1,0),garageAngle).add(garage.position);if(outdoorAllowed(q.x,q.z,EYE)){p=q;break}}if(p)break}
+ for(const z of [6.8,8,9,10,12,5.8,4.8,3.9]){for(const x of [0,-1.5,1.5,-3,3,-4.5,4.5,-6,6]){const q=new T.Vector3(x,EYE,z).applyAxisAngle(new T.Vector3(0,1,0),garage.rotation.y).add(garage.position);if(outdoorAllowed(q.x,q.z,EYE)){p=q;break}}if(p)break}
  if(!p){announceHero('Garage arrival blocked · clear a vehicle or retry');return false}
  releaseLook();if(following)setFollowing(false);inside=false;streetMode=true;walkEnabled=true;coreFocus=false;coreButton.textContent='Command centre';panel.hidden=true;newsToggle.hidden=true;activeMonitor=null;newsBoardHidden=true;camera.position.copy(p);camera.lookAt(new T.Vector3(garage.position.x,1.15,garage.position.z));syncFreeLook();waypoint=-1;setOtherDepartments(true);portalUntil=performance.now()+800;refreshInteriorControls();dirty=true;return true
 }
