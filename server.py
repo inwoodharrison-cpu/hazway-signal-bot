@@ -2686,3 +2686,6 @@ hazway_notifications.install(sys.modules[__name__])
 import hazway_brand, city_scanner_chart
 hazway_brand.install(sys.modules[__name__])
 city_scanner_chart.install(sys.modules[__name__])
+
+import execution_review
+execution_review.install(sys.modules[__name__])
