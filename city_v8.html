@@ -583,6 +583,8 @@ const skylineGlass=mat(0x81b3d0);
 const horizonGround=new T.Mesh(new T.CylinderGeometry(170,174,.5,64),mat(0x9fbfb7));horizonGround.position.y=-1.55;campusBackdrop.add(horizonGround);
 for(let i=0;i<8;i++){
  const a=(i+.5)*Math.PI/4,x=Math.sin(a)*89,z=Math.cos(a)*89;
+ // Reserve the garage plot: no park lawn, trees, furniture or collision obstacles.
+ if(Math.hypot(x-garage.position.x,z-garage.position.z)<18)continue;
  const tr=departments[8]?.g.position;
  if(tr&&Math.hypot(x-tr.x,z-tr.z)<21)continue;
  const p=group(campusLandscape,x,.04,z);p.rotation.y=a;
