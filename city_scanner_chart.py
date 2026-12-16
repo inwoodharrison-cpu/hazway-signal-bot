@@ -1,4 +1,4 @@
-"""Read-only chart: exact scanner candles, separate fresh quote, no fallback provider."""
+"""Read-only chart: exact authorized scanner candles or independent public display."""
 import math,time,json
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -31,6 +31,23 @@ def snapshot(cache,quote,forming,scan,now,private_ok=False,market_open=True):
             result["bars"]["5"]={k:b[k] for k in ("time","open","high","low","close")}
     return result
 
+def public_snapshot(S, now, market_open):
+    """Public viewing only: independently sourced spot candles; no scanner evidence."""
+    from strong_policy import closed_minutes, complete_fives
+    label="Dukascopy spot XAU/USD (display)"
+    minutes=closed_minutes([b for b in (S.DUKAS.history.get(1) or []) if b.get("complete")],now)
+    cache={"provider":"dukascopy","provider_label":label,"source":"spot",
+           "c":complete_fives(minutes),"at":S.DUKAS.history_at.get(1,0)}
+    q=S.FEED.quote("dukascopy",now) if market_open else None
+    quote={**q,"provider":"dukascopy","source":label,"status":"STREAMING","streaming":True} if q else {}
+    data=snapshot(cache,quote,S.FEED.bars("dukascopy",now) if q else {},{},now,True,market_open)
+    data.update(scanner=False,display_only=True,feed_id="dukascopy_display",
+                state=("PUBLIC DISPLAY WAITING FOR DATA" if not data["ok"] else
+                       "MARKET CLOSED — PUBLIC DISPLAY" if not market_open else
+                       "LIVE PUBLIC DISPLAY" if data["quote"] else
+                       "STALE PUBLIC DISPLAY — LAST VERIFIED CANDLES"))
+    return data
+
 # Last verified chart history is display-only, never a trading input.
 CACHE_KEY="city_scanner_last_verified_v1"
 LAST_CHART=None
@@ -56,7 +73,11 @@ def install(S):
         # No network/provider calls per viewer. Read the in-process scanner state.
         cache=dict(S.agents.LAST)
         provider=cache.get("provider")
-        private_ok=provider!="oanda" or (S.broker_display_enabled() and S.broker_authorized(request))
+        authorized=S.broker_display_enabled() and S.broker_authorized(request)
+        if not authorized and (provider=="oanda" or (provider is None and "oanda" in S.FEED.order)):
+            data=public_snapshot(S,time.time(),S.agents.market_status()[0])
+            return JSONResponse(data,headers={"Cache-Control":"private, no-store","Vary":"Cookie"})
+        private_ok=provider!="oanda" or authorized
         quote=S.shared_quote() if private_ok else {}
         forming=(S.STREAM.snapshot()["bars"] if provider=="twelve_data" else S.FEED.bars(provider)) if private_ok and quote.get("streaming") else {}
         data=snapshot(cache,quote,forming,S.agents.SCAN_TIMING.get("last") or {},time.time(),private_ok,S.agents.market_status()[0])
