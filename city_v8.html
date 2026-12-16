@@ -218,14 +218,15 @@ const crown=group(core,0,8.8,0);for(let j=0;j<8;j++){const p=group(crown);p.rota
 for(let j=0;j<8;j++){const p=group(core);p.rotation.y=j*Math.PI/4;box(p,.55,.55,3.8,0,1.75,8.4,materials.metal);box(p,.18,.055,3.5,0,2.06,8.4,accents[j])}
 const coreLabel=label(core,'HAZWAY • AI COMMAND CORE',0,17.5,0,18);
 // DOM typography remains at native display resolution even when WebGL is downscaled.
-const coreAnchor=new T.Vector3(0,21,0),coreProjected=new T.Vector3();
-const coreHUD=document.createElement('section');coreHUD.id='core-pnl';coreHUD.setAttribute('aria-label','Hazway live paper-trading performance');
-coreHUD.innerHTML='<div class="pnl-kicker">HAZWAY / PAPER ACCOUNT</div><div class="pnl-main">—</div><div class="pnl-caption">TOTAL P&L</div><div class="pnl-stats"><div><span>24H P&L</span><strong>—</strong></div><div><span>WIN RATE</span><strong>—</strong></div><div><span>OPEN CALLS</span><strong>—</strong></div></div><div class="pnl-market">CONNECTING TO BOT</div>';
-const pnlStyle=document.createElement('style');pnlStyle.textContent='#core-pnl{position:fixed;z-index:4;left:50%;top:25%;width:max-content;max-width:90vw;padding:0;background:none;border:0;box-shadow:none;color:#ecfaff;pointer-events:none;text-align:center;font-variant-numeric:tabular-nums}#core-pnl[hidden]{display:none!important}#core-pnl .pnl-main{font:800 clamp(32px,4vw,64px)/1.12 system-ui;letter-spacing:-.045em;white-space:nowrap;text-shadow:0 0 8px currentColor,0 0 23px currentColor,0 2px 9px #07101d;margin:0}#core-pnl .pnl-caption{font:600 10px system-ui;letter-spacing:.22em;text-shadow:0 1px 5px #07101d;color:#bde9f6;margin-top:5px}#core-pnl .pnl-kicker,#core-pnl .pnl-stats,#core-pnl .pnl-market{display:none}body.mobile-ui #core-pnl .pnl-main{font-size:clamp(26px,7vw,43px)}body.mobile-ui #core-pnl .pnl-caption{font-size:9px}';
-document.head.append(pnlStyle);document.body.append(coreHUD);
-const coreMain=coreHUD.querySelector('.pnl-main'),coreStats=coreHUD.querySelectorAll('.pnl-stats strong'),coreMarket=coreHUD.querySelector('.pnl-market');
-let coreHudX=-1,coreHudY=-1;
-function placeCoreHUD(){coreHUD.hidden=inside||streetMode||busy;if(coreHUD.hidden)return;camera.updateMatrixWorld();coreProjected.copy(coreAnchor).project(camera);if(coreProjected.z>1||coreProjected.z< -1||Math.abs(coreProjected.x)>1.2){coreHUD.hidden=true;return}const w=coreHUD.offsetWidth,h=coreHUD.offsetHeight;const vw=renderer.domElement.clientWidth||innerWidth,vh=renderer.domElement.clientHeight||innerHeight;const x=Math.round(Math.max(8,Math.min(vw-w-8,(coreProjected.x*.5+.5)*vw-w/2)));const y=Math.round(Math.max(vw<600?110:82,Math.min(vh-h-100,(-coreProjected.y*.5+.5)*vh-h/2)));if(x!==coreHudX){coreHUD.style.left=x+'px';coreHudX=x}if(y!==coreHudY){coreHUD.style.top=y+'px';coreHudY=y}}
+const pnlCanvas=document.createElement('canvas');pnlCanvas.width=1024;pnlCanvas.height=256;
+const pnlCtx=pnlCanvas.getContext('2d'),pnlTexture=new T.CanvasTexture(pnlCanvas);pnlTexture.colorSpace=T.SRGBColorSpace;
+const pnlWorld=new T.Sprite(new T.SpriteMaterial({map:pnlTexture,transparent:true,depthWrite:false,toneMapped:false}));
+pnlWorld.position.set(0,21,0);pnlWorld.scale.set(22,5.5,1);scene.add(pnlWorld);
+let pnlLast='';
+function paintWorldPnl(value,color){const key=value+'|'+color;if(key===pnlLast)return;pnlLast=key;pnlCtx.clearRect(0,0,1024,256);pnlCtx.font='800 150px system-ui';pnlCtx.textAlign='center';pnlCtx.textBaseline='middle';pnlCtx.fillStyle=color;pnlCtx.shadowColor=color;pnlCtx.shadowBlur=26;pnlCtx.fillText(value,512,128,940);pnlCtx.shadowBlur=0;pnlCtx.fillText(value,512,128,940);pnlTexture.needsUpdate=true;}
+paintWorldPnl('—','#e1f6ff');
+function placeCoreHUD(){pnlWorld.visible=!inside&&!busy&&coreLabel.visible;}
+
 
 const dataLinks=[];for(let i=0;i<8;i++){const a=i*Math.PI*2/8,p=group(scene);p.rotation.y=a;const track=box(p,.34,.09,19.5,0,.19,21.6,coreGlow);const dot=box(p,.55,.12,1.5,0,.22,12,coreGlow);dot.visible=false;dataLinks.push({track,dot,until:0,at:0,material:new T.MeshBasicMaterial({color:0x22546a})});track.material=dataLinks[i].material}
 
@@ -1020,7 +1021,7 @@ function cityPaperPnl(snapshot){
  return Math.round(amounts.reduce((sum,[id,v])=>sum+(cityPnlResetIds.has(id)?0:v),0)*100)/100;
 }
 function coreMetrics(){const a=Object.values(live?.agents||{}),sig=live?.signals||[],rec=live?.record||{};return {pnl:money(cityPaperPnl(live)),day:money(live?.paper?.today),balance:money(live?.paper?.balance),open:typeof rec.open==='number'?rec.open:'—',win:typeof rec.win_rate==='number'?(rec.win_rate*100).toFixed(1)+'%':'—',running:a.filter(x=>x.status==='running').length,total:a.length,market:live?.replay?'HISTORICAL REPLAY':live?.market?.open===true?'MARKET OPEN':live?.market?.open===false?'MARKET CLOSED':'MARKET UNKNOWN',bias:live?.bias?.bias||'UNKNOWN'}}
-function drawCore(){const m=coreMetrics(),isReplay=!!live?.replay;const value=isReplay?live.record?.total_R:cityPaperPnl(live);coreHUD.querySelector('.pnl-kicker').textContent=isReplay?'HAZWAY / HISTORICAL REPLAY':'HAZWAY / PAPER ACCOUNT';coreHUD.querySelector('.pnl-caption').textContent=isReplay?'REPLAY · P&L (R)':'PAPER P&L SINCE RESET';coreHUD.querySelector('.pnl-stats span').textContent=isReplay?'GOLD PRICE':'LEDGER 24H P&L';coreMain.textContent=isReplay?(typeof value==='number'?value.toFixed(2)+'R':'—'):m.pnl;coreMain.style.color=typeof value!=='number'?'#d6edf5':value<0?'#ff999c':value>0?'#71efbf':'#e1f6ff';coreStats[0].textContent=isReplay?(typeof live.replayPrice==='number'?live.replayPrice.toFixed(2):'—'):m.day;coreStats[1].textContent=m.win;coreStats[2].textContent=live?String(m.open):'—';coreMarket.textContent=live?m.market+' · '+String(live.server_time||'').slice(11,19)+' UTC':'LIVE FEED UNAVAILABLE'}
+function drawCore(){const isReplay=!!live?.replay,value=isReplay?live.record?.total_R:cityPaperPnl(live);paintWorldPnl(isReplay?(typeof value==='number'?value.toFixed(2)+'R':'—'):money(value),typeof value!=='number'?'#d6edf5':value<0?'#ff999c':value>0?'#71efbf':'#e1f6ff');}
 function showCore(){renderCommand(panel,live,roles,{getLive:()=>live,isActive:()=>coreFocus&&!inside,onAgent:visitAgent,onCouncil:visitCouncil})}
 async function visitAgent(key){const i=roles.findIndex(r=>r.includes(key));if(i<0||busy||switching)return;await switchBuilding(i);if(inside&&selected===i){activeMonitor={key};newsBoardHidden=false;showPanel();await focusAgent(key)}}
 async function focusAgent(key){if(!inside||busy||move)return;releaseLook();const a=agentViewer.anchors(selected).find(v=>v.key===key);if(!a)return;a.slot.updateWorldMatrix(true,false);const p=new T.Vector3(0,Math.min(a.height,1.3),0).applyMatrix4(a.slot.matrixWorld),q=departments[selected].g.worldToLocal(p.clone()),room=selected,d=departments[room];const candidates=room===0?[[3.05,9.65,3.0],[8.95,9.65,3.0],[6,9.65,5.6]]:[[0,1.65,Math.max(-7,Math.min(7,q.z+1.9))],[0,1.65,Math.max(-7,Math.min(7,q.z-1.9))]];const pos=candidates.filter(v=>walkable(room,v[0],v[2],layouts)).sort((a,b)=>(a[0]-q.x)**2+(a[2]-q.z)**2-((b[0]-q.x)**2+(b[2]-q.z)**2))[0];if(!pos)return;busy=true;try{await fly(local(d,pos),p,480);syncFreeLook()}finally{busy=false;dirty=true}}
@@ -2161,7 +2162,7 @@ async function loadV2Campus(){
    const landmark=new T.Group();landmark.add(model);
    addDistrictDetail(landmark,i,profile.w,profile.d,profile.h,false);
    d.g.add(podium);d.g.add(landmark);
-   const sign=districtSign(d.g,i,baseH-(i===0?.62:.48),doorFront(i)+.15);
+   const sign=makeArchitecturalSign(d.g,i,{y:baseH-.65,z:Math.max(doorFront(i)+1.65,profile.d/2+1.65),rearZ:-profile.d/2-.75,maxWidth:profile.w*.88,height:1.05});
    // Register the new materials before hiding the working native exterior.
    registerNewArchitecture(landmark);registerNewArchitecture(podium);
    const saved=fallback.map(o=>[o,o.visible]);for(const [o] of saved)o.visible=false;
