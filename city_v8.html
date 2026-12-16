@@ -389,7 +389,7 @@ for(let floor=0;floor<5;floor++){
  for(const x of [-5.2,5.2]){box(roomGroup,2.3,2.85,.16,x,1.6,8.85,materials.metal);box(roomGroup,.07,2.7,.075,x,1.6,8.7,trainingAccent)}
  roomGroup.visible=floor===0;
 }
-const trainingNavButton=document.createElement('button');trainingNavButton.textContent='Training Centre';trainingNavButton.style.borderColor='#9ccdc6';trainingNavButton.onclick=()=>switchBuilding(TRAINING);nav.append(trainingNavButton);
+const trainingNavButton=document.createElement('button');trainingNavButton.textContent='Training Centre';trainingNavButton.style.borderColor='#24c9b8';trainingNavButton.onclick=()=>switchBuilding(TRAINING);nav.append(trainingNavButton);
 departments.push({g:trainingTower,interior:trainingInterior,a:trainingTowerAngle,d:trainingDoor,highlight:trainingHighlight,b:trainingNavButton,waypoints:[[0,1.65,15],[0,1.65,11],[0,1.65,5]],look:[0,2,-8],lift:null});
 function visualRoom(i){return i===TRAINING?TRAINING+trainingFloor:i}
 function setTrainingFloor(n){trainingFloor=n;trainingFloors.forEach((g,i)=>g.visible=i===n);dirty=true}
@@ -421,10 +421,10 @@ for(let i=0;i<8;i++){
  for(const x of [-5.2,5.2])box(p,.11,.014,30,x,.062,0,marking);
 }
 const garageAngle=Math.PI/8,garage=group(streets,Math.sin(garageAngle)*48,0,Math.cos(garageAngle)*48);garage.rotation.y=garageAngle;
-box(garage,11.4,.05,9,0,.025,1.2,asphalt);box(garage,11.4,.22,6.5,0,3.35,0,lampBody);box(garage,11.6,.10,.18,0,3.28,3.2,accents[1]);for(const x of [-5.5,5.5])for(const z of [-3.1,3.1]){box(garage,.23,3.3,.23,x,1.65,z,lampBody);const p=new T.Vector3(x,0,z).applyAxisAngle(new T.Vector3(0,1,0),garageAngle).add(garage.position);streetObstacles.push({x:p.x,z:p.z,r:.4,h:3.5})}label(garage,'HAZWAY / MOTOR CLUB',0,3.55,3.25,9.6);
+box(garage,11.4,.05,9,0,.025,1.2,asphalt);box(garage,11.4,.22,6.5,0,3.35,0,lampBody);box(garage,11.6,.10,.18,0,3.28,3.2,accents[1]);for(const x of [-5.5,5.5])for(const z of [-3.1,3.1]){box(garage,.23,3.3,.23,x,1.65,z,lampBody);const p=new T.Vector3(x,0,z).applyAxisAngle(new T.Vector3(0,1,0),garageAngle).add(garage.position);streetObstacles.push({x:p.x,z:p.z,r:.4,h:3.5})}
 for(const x of [-1.6,1.6])box(garage,.075,.012,5.8,x,.06,0,marking);
 // Motor Club: premium open-front showroom, static geometry batched with streets.
-{const graphite=mat(0x242a32),stone=mat(0x8c9299),bronze=mat(0x9d7950),glow=new T.MeshBasicMaterial({color:0xffe3ba}),blueGlow=new T.MeshBasicMaterial({color:0x68baff});
+{const graphite=mat(0x30263a),stone=mat(0x69486e),bronze=mat(0xc58cda),glow=new T.MeshBasicMaterial({color:0xffe3ba}),blueGlow=new T.MeshBasicMaterial({color:0x68baff});
 box(garage,11.35,.07,6.3,0,.045,0,graphite);box(garage,11.35,.32,6.6,0,3.52,0,graphite);
 box(garage,11.1,2.95,.18,0,1.52,-3.12,graphite);box(garage,10.6,.12,.20,0,2.88,-2.99,glow);
 for(const x of [-5.38,5.38]){box(garage,.30,3.15,6.3,x,1.58,0,stone);box(garage,.06,.08,5.8,x*.96,2.85,0,glow);}
@@ -438,7 +438,8 @@ for(const [cx,cz] of [[-3.3,-1.3],[-1.65,-1.3],[0,-1.3],[1.65,-1.3],[3.3,-1.3],[
  for(let j=0;j<6;j++){const a=j*Math.PI/3,b=(j+1)*Math.PI/3,x1=cx+Math.cos(a)*hexRadius,z1=cz+Math.sin(a)*hexRadius,x2=cx+Math.cos(b)*hexRadius,z2=cz+Math.sin(b)*hexRadius;const strip=box(garage,Math.hypot(x2-x1,z2-z1),.045,.055,(x1+x2)/2,3.10,(z1+z2)/2,ice);if(strip?.rotation)strip.rotation.y=-Math.atan2(z2-z1,x2-x1);}
 }
 for(const x of [-5.17,5.17])for(const z of [-2.1,-.7,.7,2.1])box(garage,.055,1.95,.07,x,1.55,z,cyan);
-label(garage,'MOTOR CLUB  /  PERFORMANCE',0,2.48,-2.94,7.6);
+{const geo=citySignGeometry('HAZWAY MOTOR CLUB'),bounds=geo.boundingBox,scale=Math.min(8.6/(bounds.max.x-bounds.min.x),.48/(bounds.max.y-bounds.min.y));const sign=new T.Mesh(geo,[new T.MeshBasicMaterial({color:0xffeaff,toneMapped:false}),graphite]);sign.scale.setScalar(scale);sign.position.set(0,3.58,3.53);garage.add(sign);}
+box(garage,11.4,.28,.14,0,3.52,3.35,bronze);
 }
 function setupVehicleLights(car,model=null){
  car.lights=[];
@@ -1413,7 +1414,7 @@ renderer.domElement.addEventListener('pointercancel',cancelSceneTouch);renderer.
 renderer.domElement.addEventListener('dblclick',e=>{if(inside&&!busy&&!mouseLocked()){e.preventDefault();turnInside(0)}});
 
 renderer.domElement.addEventListener('pointerup',e=>{if(!touch||touch.id!==e.pointerId)return;const locked=touch.locked,delta=locked?0:touch.x-e.clientX,dy=locked?0:touch.y-e.clientY,dragged=touch.dragged;touch=null;renderer.domElement.style.cursor=inside?'grab':'default';if(busy||coreFocus)return;if(inside){if(dragged||Math.hypot(delta,dy)>8)return;const rect=renderer.domElement.getBoundingClientRect();if(locked)pickPoint.set(0,0);else pickPoint.set((e.clientX-rect.left)/rect.width*2-1,1-(e.clientY-rect.top)/rect.height*2);camera.updateMatrixWorld();scene.updateMatrixWorld(true);pickRay.setFromCamera(pickPoint,camera);const candidates=[selected===TRAINING?trainingScreens[trainingFloor]:displays[selected],...stations.filter(m=>m.i===visualRoom(selected)),...(selected===7?newsScreens:[]),...detailScreens.filter(m=>m.i===selected)];const hit=pickRay.intersectObjects(candidates.map(m=>m.mesh),false)[0],actor=agentViewer.pick(pickRay.ray,visualRoom(selected));if(actor&&(!hit||actor.distance<hit.distance)){releaseLook();activeMonitor={key:actor.key};newsBoardHidden=false;showPanel();return}if(hit){releaseLook();const m=candidates.find(m=>m.mesh===hit.object);activeMonitor=m===(selected===TRAINING?trainingScreens[trainingFloor]:displays[selected])?null:m;newsBoardHidden=false;showPanel()}return}if(streetMode)return;if(Math.hypot(delta,dy)>15){pinned=null;goal+=delta*.008;dirty=true;return}
- const rect=renderer.domElement.getBoundingClientRect();pickPoint.set((e.clientX-rect.left)/rect.width*2-1,1-(e.clientY-rect.top)/rect.height*2);camera.updateMatrixWorld();scene.updateMatrixWorld(true);pickRay.setFromCamera(pickPoint,camera);const routeHit=pickRay.intersectObjects([...routeLines.values()].filter(r=>r.line.visible).map(r=>r.line),false)[0];if(routeHit){const r=[...routeLines.values()].find(v=>v.line===routeHit.object);if(r){openTransferRoute(r.key);return}}const hits=pickRay.intersectObjects(departments.map(d=>d.g),true);for(const hit of hits){if(!hit.object.visible)continue;let o=hit.object;while(o){const idx=departments.findIndex(d=>d.g===o);if(idx>=0){pinned=idx;choose(idx);enter();return}o=o.parent}}
+ const rect=renderer.domElement.getBoundingClientRect();pickPoint.set((e.clientX-rect.left)/rect.width*2-1,1-(e.clientY-rect.top)/rect.height*2);camera.updateMatrixWorld();scene.updateMatrixWorld(true);pickRay.setFromCamera(pickPoint,camera);const routeHit=pickRay.intersectObjects([...routeLines.values()].filter(r=>r.line.visible).map(r=>r.line),false)[0];if(routeHit){const r=[...routeLines.values()].find(v=>v.line===routeHit.object);if(r){openTransferRoute(r.key);return}}const hits=pickRay.intersectObjects([...departments.map(d=>d.g),garage],true);for(const hit of hits){if(!hit.object.visible)continue;let o=hit.object;while(o){if(o===garage){goGarage();return}const idx=departments.findIndex(d=>d.g===o);if(idx>=0){pinned=idx;choose(idx);enter();return}o=o.parent}}
 });
 function enterNearby(){if(!streetMode||inside||busy||move||camera.position.y>2.6)return;let best=-1,dist=5;for(let i=0;i<departments.length;i++){const d=departments[i],q=local(d,[i===0?-6:0,EYE,14.5]),n=camera.position.distanceTo(q);if(n<dist){best=i;dist=n}}if(best>=0){releaseLook();switchBuilding(best)}}
 addEventListener('keydown',e=>{if(e.defaultPrevented||busy||typingTarget(e.target)||e.ctrlKey||e.metaKey||e.altKey)return;if(e.code==='KeyG'&&!e.repeat){e.preventDefault();goGarage();return}if((e.code==='KeyE'||e.key?.toLowerCase()==='e')&&streetMode&&!inside){e.preventDefault();if(driving)exitVehicle();else if(!enterVehicle())enterNearby();return}if(e.code==='KeyL'&&driving&&!e.repeat){e.preventDefault();driving.lightsOn=!driving.lightsOn;updateVehicleLights(driving,false,vehicleSpeed<-.1);dirty=true;return}if(e.code==='KeyC'&&driving&&!e.repeat){e.preventDefault();cycleVehicleCamera();return}if(e.key==='Escape'){if(driving){e.preventDefault();exitVehicle();return}if(mouseLocked()||performance.now()-unlockedAt<450){e.preventDefault();releaseLook();return}if(inside){e.preventDefault();exit();return}if(streetMode){e.preventDefault();releaseLook();streetMode=false;orbit();refreshInteriorControls();return}}if(inside&&!walkEnabled&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();if(e.key==='ArrowLeft')turnInside(-1);else if(e.key==='ArrowRight')turnInside(1);else visitSpot(e.key==='ArrowUp'?1:-1)}});
@@ -1453,7 +1454,7 @@ function batch(root,exclude=null){
  for(const o of objects){const k=o.geometry.uuid+'|'+m.uuid;const a=inst.get(k)||[];a.push(o);inst.set(k,a)}}
  for(const objects of inst.values()){if(objects.length<2)continue;const im=new T.InstancedMesh(objects[0].geometry,objects[0].material,objects.length);objects.forEach((o,i)=>{dummy.multiplyMatrices(inv,o.matrixWorld);im.setMatrixAt(i,dummy);o.removeFromParent()});im.instanceMatrix.needsUpdate=true;im.computeBoundingSphere();root.add(im);batchStats.before+=objects.length;batchStats.after++}
 }
-batch(streets);batch(campusLandscape);batch(campusBackdrop);batch(civicPlazas);for(const d of departments){d.d.a.userData.dynamic=d.d.b.userData.dynamic=true;if(d===departments[TRAINING]){for(const g of trainingFloors)batch(g,fallbackAvatars)}else batch(d.interior,fallbackAvatars);batch(d.g,d.interior);attachInterior(d,false)}
+batch(garage);batch(streets,garage);batch(campusLandscape);batch(campusBackdrop);batch(civicPlazas);for(const d of departments){d.d.a.userData.dynamic=d.d.b.userData.dynamic=true;if(d===departments[TRAINING]){for(const g of trainingFloors)batch(g,fallbackAvatars)}else batch(d.interior,fallbackAvatars);batch(d.g,d.interior);attachInterior(d,false)}
 // Batch stationary core structure separately from the actual animated data links.
 const coreExcluded=new Set([reactor,...orbitals,coreLabel]);batch(core,coreExcluded);
 for(const o of orbitals)batch(o);
@@ -1577,7 +1578,7 @@ function goGarage(){
  releaseLook();if(following)setFollowing(false);inside=false;streetMode=true;walkEnabled=true;coreFocus=false;coreButton.textContent='Command centre';panel.hidden=true;newsToggle.hidden=true;activeMonitor=null;newsBoardHidden=true;camera.position.copy(p);camera.lookAt(new T.Vector3(garage.position.x,EYE,garage.position.z));syncFreeLook();waypoint=-1;setOtherDepartments(true);portalUntil=performance.now()+800;refreshInteriorControls();dirty=true;return true
 }
 const garageButton=toolButton('Go to garage',goGarage);
-const garageNav=document.createElement('button');garageNav.textContent='Garage';garageNav.style.borderColor='#f2cc80';garageNav.title='Visit the Hazway Motor Club';garageNav.onclick=goGarage;nav.append(garageNav);
+const garageNav=document.createElement('button');garageNav.textContent='Garage';garageNav.style.borderColor='#c58cda';garageNav.title='Visit the Hazway Motor Club';garageNav.onclick=goGarage;nav.append(garageNav);
 const garageShortcut=document.createElement('button');garageShortcut.textContent='Garage [G]';garageShortcut.style.cssText='position:fixed;right:20px;bottom:50px;z-index:29;border-color:#79b8f3';document.body.append(garageShortcut);garageShortcut.onclick=goGarage;
 const vehicleButton=toolButton('Enter car',()=>{if(driving)exitVehicle();else enterVehicle()});
 const desktopCam=toolButton('Camera [C]',()=>{if(driving){cycleVehicleCamera()}});const desktopLights=toolButton('Lights [L]',()=>{if(driving){driving.lightsOn=!driving.lightsOn;updateVehicleLights(driving,false,vehicleSpeed<-.1);dirty=true}});desktopCam.hidden=desktopLights.hidden=true;
