@@ -431,6 +431,13 @@ for(const x of [-5.38,5.38]){box(garage,.30,3.15,6.3,x,1.58,0,stone);box(garage,
 for(const x of [-4,-2,0,2,4]){box(garage,.055,.045,5.7,x,3.19,0,glow);box(garage,.12,2.25,.10,x,1.42,-2.99,bronze);}
 for(const x of [-2.05,2.05])box(garage,.045,.016,5.7,x,.09,0,blueGlow);
 box(garage,10.8,.11,.12,0,3.14,3.22,glow);box(garage,10.8,.09,.12,0,.12,-2.95,blueGlow);
+// Honeycomb ceiling fixtures, illuminated wall panels and low-cost local fill.
+const ice=new T.MeshBasicMaterial({color:0xdaf4ff}),cyan=new T.MeshBasicMaterial({color:0x309dff});
+const hexRadius=.77;
+for(const [cx,cz] of [[-3.3,-1.3],[-1.65,-1.3],[0,-1.3],[1.65,-1.3],[3.3,-1.3],[-2.48,.15],[-.83,.15],[.83,.15],[2.48,.15],[-1.65,1.6],[0,1.6],[1.65,1.6]]){
+ for(let j=0;j<6;j++){const a=j*Math.PI/3,b=(j+1)*Math.PI/3,x1=cx+Math.cos(a)*hexRadius,z1=cz+Math.sin(a)*hexRadius,x2=cx+Math.cos(b)*hexRadius,z2=cz+Math.sin(b)*hexRadius;const strip=box(garage,Math.hypot(x2-x1,z2-z1),.045,.055,(x1+x2)/2,3.10,(z1+z2)/2,ice);if(strip?.rotation)strip.rotation.y=-Math.atan2(z2-z1,x2-x1);}
+}
+for(const x of [-5.17,5.17])for(const z of [-2.1,-.7,.7,2.1])box(garage,.055,1.95,.07,x,1.55,z,cyan);
 label(garage,'MOTOR CLUB  /  PERFORMANCE',0,2.48,-2.94,7.6);
 }
 function setupVehicleLights(car,model=null){
