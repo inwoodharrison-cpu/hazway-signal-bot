@@ -2209,8 +2209,10 @@ async function loadV2Campus(){
 // HQ retains its special lift/bridge shell exclusively behind the doorway.
 function updateV2Campus(){
  for(const [i,rec] of v2CampusModels){
-  const d=departments[i],p=d.g.worldToLocal(camera.position.clone());
-  const inRoom=i===selected&&(inside||busy||!!move||portalVisible===i)&&p.z<doorFront(i)-.20&&p.z>-10.3&&Math.abs(p.x)<(i===0?11.5:8.0)&&p.y<(i===0?16.0:7+i*.65);
+  const d=departments[i],eligible=i===selected&&(inside||busy||!!move||portalVisible===i);
+  if(!eligible&&!rec.interiorMode)continue;
+  const p=eligible?d.g.worldToLocal(camera.position.clone()):null;
+  const inRoom=eligible&&p.z<doorFront(i)-.20&&p.z>-10.3&&Math.abs(p.x)<(i===0?11.5:8.0)&&p.y<(i===0?16.0:7+i*.65);
   if(inRoom===rec.interiorMode)continue;
   rec.interiorMode=inRoom;rec.model.visible=!inRoom;rec.sign.visible=!inRoom;
   rec.podium.visible=i!==0||!inRoom;
@@ -2285,7 +2287,7 @@ async function loadV2StreetLife(){
 function updateV2StreetLife(t){
  const visible=!inside&&!busy&&!move&&!document.hidden;
  // Ambient motion is intentionally paused in the distant overview and under heavy GPU load.
- const animateStreet=visible&&(streetMode||!!driving)&&frameMs<65;
+ const animateStreet=visible&&(streetMode||!!driving)&&frameMs<(driving?30:45);
  if(v2StreetLife.visible!==visible){v2StreetLife.visible=visible;dirty=true}
  if(!visible){v2LastStreet=t;return false}
  if(!animateStreet){v2LastStreet=t;return false}
