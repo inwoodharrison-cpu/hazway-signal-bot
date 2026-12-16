@@ -2689,3 +2689,7 @@ city_scanner_chart.install(sys.modules[__name__])
 
 import execution_review
 execution_review.install(sys.modules[__name__])
+
+import data_reliability, agent_evidence
+data_reliability.install(sys.modules[__name__])
+agent_evidence.install(sys.modules[__name__])

@@ -129,11 +129,19 @@ async def claude_read(S, items, events):
 
 async def scan(S):
     now = dt.datetime.now(dt.timezone.utc)
+    from calendar_reliability import previous_news
+    prior=previous_news(S,now)
+    # A quick redeployment must not immediately request a recently verified feed again.
+    if prior and (now-dt.datetime.fromisoformat(prior["calendar_at"])).total_seconds()<300:
+        return prior
     async with httpx.AsyncClient() as client:
-        res = await asyncio.gather(fetch_calendar(client), *[fetch_feed(client, n, u) for n, u in FEEDS.items()],
+        from calendar_reliability import fetch
+        res = await asyncio.gather(fetch(S,client,FF_URL,UA,now), *[fetch_feed(client, n, u) for n, u in FEEDS.items()],
                                    return_exceptions=True)
-    cal = res[0] if not isinstance(res[0], Exception) else []
-    sources_ok = (["Forex Factory"] if not isinstance(res[0], Exception) else []) + \
+    cal,calendar_source,calendar_at,calendar_health = res[0] if not isinstance(res[0], Exception) else ([],None,None,{"state":"unavailable"})
+    if not calendar_source and prior:
+        return {**prior,"calendar_health":calendar_health}
+    sources_ok = ([calendar_source] if calendar_source else []) + \
                  [n for n, r in zip(FEEDS, res[1:]) if not isinstance(r, Exception)]
     heads, seen = [], set()
     for r in res[1:]:
@@ -187,13 +195,13 @@ async def scan(S):
         e["above_forecast"] = above
         e["below_forecast"] = ("BEARISH" if above == "BULLISH" else "BULLISH") if above else None
         city_calendar.append(e)
-    calendar_valid = bool("Forex Factory" in sources_ok and cal and any(
+    calendar_valid = bool(calendar_source and cal and any(
         abs((dt.datetime.fromisoformat(e["time"])-now).total_seconds()) <= 7*86400 for e in cal))
     return {"at": now.isoformat(timespec="seconds"), "bias": bias, "score": round(raw, 1), "why": why,
-            "calendar_valid":calendar_valid,
+            "calendar_valid":calendar_valid, "calendar_source":calendar_source, "calendar_at":calendar_at, "calendar_health":calendar_health,
             "risk_calendar":[{"time":e["time"],"title":e["title"],"country":e["country"],"impact":e["impact"]}
                              for e in cal if e["country"]=="USD" and e["impact"]=="High"],
-            "city_calendar": city_calendar, "calendar_horizon": "Forex Factory current-week feed",
+            "city_calendar": city_calendar, "calendar_horizon": (calendar_source or "Unavailable")+" validated calendar",
             "sources": sources_ok, "headlines": sorted(heads, key=lambda i: -abs(i["score"]))[:12],
             "released": released[:8], "upcoming": upcoming, "red_folder": red[:10],
             "next_high": nxt, "mins_to_next": round(mins_to_next) if mins_to_next is not None else None,

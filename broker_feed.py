@@ -77,6 +77,11 @@ class BrokerFeed:
                 self.bars[str(tf)]={"time":bucket,"open":px,"high":px,"low":px,"close":px}
             elif b["time"]==bucket:
                 b.update(high=max(b["high"],px),low=min(b["low"],px),close=px)
+        # Optional research observer: bounded enqueue only; never affect acceptance.
+        capture=getattr(self,"audit_capture",None)
+        if capture is not None:
+            try: capture(self.quote,self.received)
+            except Exception: pass
         return True
 
     def chart_snapshot(self,tf,now=None):

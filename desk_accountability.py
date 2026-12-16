@@ -60,8 +60,9 @@ def usable_intel(intel, stamps, now):
     return {k:v for k,v in intel.items() if k in TTL and evidence_state(k,stamps,now)["state"]=="fresh"}
 
 def calendar_block(news, now):
-    age=age_of(news.get("at"),now)
-    if age is None or age>900 or "Forex Factory" not in (news.get("sources") or []) or news.get("calendar_valid") is not True:
+    source=news.get("calendar_source") if "calendar_source" in news else "Forex Factory"
+    age=age_of(news.get("calendar_at") if "calendar_at" in news else news.get("at"),now)
+    if age is None or age>900 or source not in ("Forex Factory","Trading Economics") or source not in (news.get("sources") or []) or news.get("calendar_valid") is not True:
         return "economic calendar unavailable or stale"
     for event in news.get("risk_calendar",[]):
         if event.get("impact")!="High" or event.get("country")!="USD": continue
