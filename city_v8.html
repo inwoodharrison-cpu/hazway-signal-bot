@@ -174,9 +174,9 @@ const $=s=>document.getElementById(s), status=$('status'), nav=$('nav'), entry=$
 const scene=new T.Scene();scene.background=new T.Color(0x779cc9);scene.fog=new T.FogExp2(0x95accf,.0013);
 const sky=document.createElement('canvas');sky.width=8;sky.height=512;const skyCtx=sky.getContext('2d'),skyGrad=skyCtx.createLinearGradient(0,0,0,sky.height);skyGrad.addColorStop(0,'#4b8ee1');skyGrad.addColorStop(.43,'#a6ddf6');skyGrad.addColorStop(.76,'#f7d5c1');skyGrad.addColorStop(1,'#f9bd8d');skyCtx.fillStyle=skyGrad;skyCtx.fillRect(0,0,sky.width,sky.height);const skyTex=new T.CanvasTexture(sky);skyTex.colorSpace=T.SRGBColorSpace;scene.background=skyTex;
 let renderer;try{renderer=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'});}catch(e){status.textContent='WebGL unavailable';throw e}
-renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.20;renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.75));renderer.setSize(innerWidth,innerHeight,false);renderer.domElement.classList.add("hz-city-canvas");document.body.prepend(renderer.domElement);
+renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.08;renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.75));renderer.setSize(innerWidth,innerHeight,false);renderer.domElement.classList.add("hz-city-canvas");document.body.prepend(renderer.domElement);
 const camera=new T.PerspectiveCamera(48,innerWidth/innerHeight,.12,450);
-const ambient=new T.HemisphereLight(0xe5f6ff,0xc5b69e,2.8);scene.add(ambient);const sun=new T.DirectionalLight(0xffe7c4,2.35);sun.position.set(45,75,30);scene.add(sun);
+const ambient=new T.HemisphereLight(0xe3efff,0x797063,1.65);scene.add(ambient);const sun=new T.DirectionalLight(0xffe7c4,3.05);sun.position.set(45,75,30);scene.add(sun);
 // A baked, reflection-only studio environment; no network textures or realtime reflection pass.
 const reflectionScene=new T.Scene();reflectionScene.background=new T.Color(0x384967);
 for(const [color,x,y,z,sx,sy,sz] of [[0xabcfff,0,14,0,22,1,22],[0x65d5ff,-12,6,0,1,8,22],[0xe8adff,12,5,0,1,6,15],[0xc4d4f2,0,8,12,20,7,1]]){const o=new T.Mesh(new T.BoxGeometry(sx,sy,sz),new T.MeshBasicMaterial({color,toneMapped:false}));o.position.set(x,y,z);reflectionScene.add(o)}
@@ -1333,10 +1333,10 @@ for(const d of departments){d.d.a.userData.dynamic=true;d.d.b.userData.dynamic=t
 const fastMaterials=new Map(),surfaceMeshes=[];
 function registerSurface(root){root.traverse(o=>{if(!o.isMesh||!o.material?.isMeshStandardMaterial)return;const original=o.material;let pair=fastMaterials.get(original);if(!pair){const common={color:original.color,map:original.map,emissive:original.emissive,emissiveIntensity:original.emissiveIntensity,side:original.side,transparent:original.transparent,opacity:original.opacity,depthWrite:original.depthWrite,depthTest:original.depthTest,toneMapped:original.toneMapped};const fast=new T.MeshLambertMaterial(common),polished=new T.MeshPhongMaterial({...common,specular:new T.Color(0x57697e).multiplyScalar(.40+original.metalness*.75),shininess:Math.max(12,Math.round(100*(1-original.roughness)))});pair={fast,polished};fastMaterials.set(original,pair)}surfaceMeshes.push({o,original,...pair})})}
 registerSurface(scene);for(const d of departments)registerSurface(d.interior);
-let lightingTier=-1;function setLightingTier(v){if(lightingTier===v)return;lightingTier=v;for(const m of surfaceMeshes)m.o.material=v===1?m.original:v===2?m.fast:m.polished;dirty=true}
+let lightingTier=-1;function setLightingTier(v){if(lightingTier===v)return;lightingTier=v;for(const m of surfaceMeshes)m.o.material=v===1||v===0&&m.original.userData.hazwayFacade?m.original:v===2?m.fast:m.polished;dirty=true}
 const quality=document.createElement('button');quality.textContent='Quality: Balanced';quality.title='Balanced HD: adaptive frame-rate target. Ultra HD: prioritise detail. Fast: lower GPU cost.';quality.style.cssText='position:fixed;top:55px;right:20px';document.body.append(quality);
 let mode=0;try{const saved=localStorage.getItem('hazway.city.quality.v14.4');if(['0','1','2'].includes(saved))mode=Number(saved)}catch(e){};quality.textContent='Quality: '+['Balanced HD','Ultra HD','Mobile / Fast'][mode];const baseRatio=()=>Math.min(devicePixelRatio||1,3);let motionRatio=mode===2?.85:mode===1?2:1.5,lastMotion=0,lastRatioChange=0,frameMs=22.2,motionActive=false,motionDraws=0,motionTime=0,lastMotionFPS=null,measureMotion=false;
-function pixelCap(){return Math.sqrt((mode===1?4200000:mode===2?1000000:1800000)/Math.max(1,viewportDimensions().w*viewportDimensions().h))}
+function pixelCap(){return Math.sqrt((mode===1?8300000:mode===2?1000000:matchMedia('(max-width: 860px), (pointer: coarse)').matches?1800000:2600000)/Math.max(1,viewportDimensions().w*viewportDimensions().h))}
 function changeRatio(value,t){const cap=Math.min(baseRatio(),pixelCap());value=Math.max(Math.min(cap,mode===1?.75:.5),Math.min(cap,value));if(Math.abs(renderer.getPixelRatio()-value)>.045){renderer.setPixelRatio(value);dirty=true;lastRatioChange=t}}
 function stationaryRatio(){return Math.min(baseRatio(),pixelCap(),mode===1?2:mode===2?1:1.5)}
 function motionFloor(){return Math.min(stationaryRatio(),mode===1?1:mode===2?.5:.62)}
@@ -1962,6 +1962,22 @@ function architectureTexture(kind){
 }
 // Stone texture is shared; glazing uses a stable untextured colour across all lighting tiers.
 const architectureStoneMap=architectureTexture('stone');
+// V15 visual materials: neutral, locally generated maps only. Never reintroduce
+// unvalidated GLB textures or vertex colors that previously caused black facades.
+function microSurface(kind){
+ const canvas=document.createElement('canvas');canvas.width=canvas.height=256;
+ const ctx=canvas.getContext('2d'),img=ctx.createImageData(256,256);let seed=819;
+ const base=kind==='asphalt'?133:kind==='stone'?224:202;
+ for(let j=0;j<img.data.length;j+=4){seed=(Math.imul(seed,1664525)+1013904223)>>>0;const x=(j/4)%256,y=Math.floor(j/1024);const n=(seed>>>24)/255-.5;const grain=kind==='metal'?Math.sin(y*1.7)*5:Math.sin(x*.09)*Math.sin(y*.08)*4;const v=Math.max(0,Math.min(255,base+n*(kind==='asphalt'?46:18)+grain));img.data[j]=v;img.data[j+1]=v;img.data[j+2]=v;img.data[j+3]=255}
+ ctx.putImageData(img,0,0);const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.wrapS=map.wrapT=T.RepeatWrapping;map.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());return map;
+}
+const facadeMicro={stone:microSurface('stone'),metal:microSurface('metal')};
+const asphaltMicro=microSurface('asphalt');asphaltMicro.repeat.set(6,6);materials.road.map=asphaltMicro;materials.road.color.set(0x586674);materials.road.roughness=.95;materials.road.metalness=0;materials.road.needsUpdate=true;for(const m of Object.values(fastMaterials.get(materials.road)||{})){if(m?.isMaterial){m.map=asphaltMicro;m.color.set(0x586674);m.needsUpdate=true}}
+// Soft, baked-looking contact shadows under each static building, no extra shadow render passes.
+const contactCanvas=document.createElement('canvas');contactCanvas.width=contactCanvas.height=128;const contactCtx=contactCanvas.getContext('2d');const contactGrad=contactCtx.createRadialGradient(64,64,24,64,64,62);contactGrad.addColorStop(0,'rgba(20,29,36,.35)');contactGrad.addColorStop(.55,'rgba(20,29,36,.25)');contactGrad.addColorStop(1,'rgba(20,29,36,0)');contactCtx.fillStyle=contactGrad;contactCtx.fillRect(0,0,128,128);const contactTexture=new T.CanvasTexture(contactCanvas);
+const contactMat=new T.MeshBasicMaterial({map:contactTexture,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1});
+for(let i=0;i<7;i++){const p=v2Profiles[i],shadow=new T.Mesh(new T.PlaneGeometry(p.w*1.66,p.d*1.66),contactMat);shadow.rotation.x=-Math.PI/2;shadow.position.set(1.5,.018,1.2);departments[i].g.add(shadow);shadow.userData.hazwayContactShadow=true}
+
 function makeDistrictPodium(d,i,profile,baseH){
  const g=new T.Group(),w=i===0?21:15,depth=i===0?20:19,front=doorFront(i);
  const tint=new T.Color(palette[i]);
@@ -2000,7 +2016,7 @@ function makeDistrictPodium(d,i,profile,baseH){
 }
 function registerNewArchitecture(root){
  const start=surfaceMeshes.length;registerSurface(root);
- for(let j=start;j<surfaceMeshes.length;j++){const m=surfaceMeshes[j];m.o.material=lightingTier===1?m.original:lightingTier===2?m.fast:m.polished}
+ for(let j=start;j<surfaceMeshes.length;j++){const m=surfaceMeshes[j];m.o.material=lightingTier===1||lightingTier===0&&m.original.userData.hazwayFacade?m.original:lightingTier===2?m.fast:m.polished}
 }
 async function loadV2Campus(){
  let loader;
@@ -2015,7 +2031,7 @@ async function loadV2Campus(){
    const profile=v2Profiles[i],baseH=i===0?6.1:i===6?4.5:4.8,scaleX=profile.w/size.x,scaleY=(profile.h-baseH)/size.y,scaleZ=profile.d/size.z;
    model.scale.set(scaleX,scaleY,scaleZ);model.position.set(-center.x*scaleX,baseH-bounds.min.y*scaleY,-center.z*scaleZ);
    const d=departments[i];
-   const fallback=d.g.children.filter(o=>o!==d.highlight&&o!==d.interior&&o!==d.d.a&&o!==d.d.b&&o!==d.lift);
+   const fallback=d.g.children.filter(o=>o!==d.highlight&&o!==d.interior&&o!==d.d.a&&o!==d.d.b&&o!==d.lift&&!o.userData.hazwayContactShadow);
    const podium=makeDistrictPodium(d,i,profile,baseH);
    // Apply a distinct department identity to the actual imported GLB, not just its fallback.
    const tint=new T.Color(palette[i]),recolored=new Map();
@@ -2033,8 +2049,9 @@ async function loadV2Campus(){
     const color=glow?tint.clone():trim?new T.Color(0xe0e6ec).lerp(tint,.20):glass?new T.Color(0x9cc5e0).lerp(tint,.40):new T.Color(0x86a9c2).lerp(tint,.52);
     // No inherited maps or vertex colours: these can multiply the facade to black.
     // Emissive fill also protects unlit faces and low-quality mobile rendering.
-    const m=new T.MeshPhongMaterial({color,emissive:color.clone(),emissiveIntensity:glow?.85:.30,
-      specular:new T.Color(glass?0x8daec4:0x405568),shininess:glass?48:18,
+    const m=new T.MeshStandardMaterial({color,emissive:color.clone(),emissiveIntensity:glow?.85:.055,
+      roughness:glass?.22:trim?.78:.39,metalness:glass?.48:trim?.02:.55,envMapIntensity:glass?1.15:.68,
+      map:glow||glass?null:trim?facadeMicro.stone:facadeMicro.metal,
       side:T.DoubleSide,transparent:false,opacity:1,depthWrite:true,vertexColors:false});
     m.name='Hazway facade '+name;m.userData.hazwayFacade=true;
     recolored.set(original,m);return m;
