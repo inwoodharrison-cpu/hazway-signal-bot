@@ -40,16 +40,23 @@ def _key_levels(daily, price):
 
 def macro_scan():
     out = {"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "markets": []}
-    gold_h = _yf("GC=F", "1mo", "1h").Close.pct_change()
+    # Existing intermarket correlation is a futures proxy, not the authoritative spot feed.
+    try: gold_h = _yf("GC=F", "1mo", "1h").Close.pct_change()
+    except Exception: gold_h = pd.Series(dtype=float)
+    out["correlation_reference"]="GC=F gold futures proxy; advisory context only, not spot XAUUSD"
     score, notes = 0, []
     for key, tick, name in INVERSE:
         try:
             d = _yf(tick, "5d", "15m").Close; daily = _yf(tick, "3mo", "1d")
         except Exception:
             continue
-        if len(d) < 10 or len(daily) < 10:
+        d=d[d.index+pd.Timedelta(minutes=15)<=pd.Timestamp.now(tz="UTC")]
+        if len(d) < 17 or len(daily) < 10:
             continue
-        last = float(d.iloc[-1]); h4 = float(d.iloc[-17]) if len(d) > 17 else float(d.iloc[0])
+        closed_at=(d.index[-1]+pd.Timedelta(minutes=15)).timestamp()
+        if (d.index[-1]-d.index[-17]).total_seconds()!=4*3600: continue
+        if not 0<=dt.datetime.now(dt.timezone.utc).timestamp()-closed_at<=45*60: continue
+        last = float(d.iloc[-1]); h4 = float(d.iloc[-17])
         ch4 = (last - h4) / h4 * 100
         # how inverse is it right now? hourly returns, last month
         try:
@@ -72,14 +79,26 @@ def macro_scan():
         if inverse:
             score += max(-1, min(1, push))
             if push: notes.append(f"{name} {state.lower() if state != 'mid-range' else ('falling' if mom < 0 else 'rising')}")
-        out["markets"].append({"key": key, "name": name, "last": round(last, 3), "chg_4h_pct": round(ch4, 2),
+        out["markets"].append({"key": key, "name": name, "source":"Yahoo Finance "+tick+"; closed 15m external context", "closed_at":closed_at, "last": round(last, 3), "chg_4h_pct": round(ch4, 2),
                                "corr_gold": None if math.isnan(corr) else round(corr, 2), "inverse_now": inverse,
                                "level_state": state, "level": lvl_txt,
                                "for_gold": "BULLISH" if push > 0 else "BEARISH" if push < 0 else "NEUTRAL"})
+    # Silver is an explicit futures proxy for cross-market context only. It
+    # does not modify the existing macro vote or authorize any gold entry.
+    try:
+        d=_yf("SI=F","5d","15m").Close
+        d=d[d.index+pd.Timedelta(minutes=15)<=pd.Timestamp.now(tz="UTC")]
+        if len(d)>=17 and (d.index[-1]-d.index[-17]).total_seconds()==4*3600:
+            t=(d.index[-1]+pd.Timedelta(minutes=15)).timestamp()
+            if 0<=dt.datetime.now(dt.timezone.utc).timestamp()-t<=45*60:
+                change=(float(d.iloc[-1])/float(d.iloc[-17])-1)*100
+                out["markets"].append({"key":"silver","name":"Silver futures proxy","source":"Yahoo Finance SI=F; closed 15m futures context, not spot", "closed_at":t,
+                    "last":round(float(d.iloc[-1]),3),"chg_4h_pct":round(change,3),"corr_gold":None,"inverse_now":False,"level_state":"context only","level":"","for_gold":"BULLISH" if change>.15 else "BEARISH" if change<-.15 else "NEUTRAL"})
+    except Exception: pass
     out["score"] = score
     out["bias"] = "BULLISH" if score >= 1 else "BEARISH" if score <= -1 else "NEUTRAL"
     out["why"] = (" · ".join(notes) + (" → tailwind for gold" if score > 0 else " → headwind for gold" if score < 0 else " → mixed"))\
-        if notes else "inverse markets quiet and mid-range: no push either way"
+        if notes else "no verified directional inverse-market push; data may be unavailable"
     return out
 
 
@@ -182,3 +201,4 @@ def etf_scan():
     out["bias"] = "BULLISH" if avg > 0.1 else "BEARISH" if avg < -0.1 else "NEUTRAL"
     out["why"] = " · ".join(f"{f['ticker']} {f['read'].lower()} (flow {f['money_flow_5d']:+.2f}, volume {f['volume_vs_avg']:.1f}x avg)" for f in out["funds"]) or "no ETF data"
     return out
+

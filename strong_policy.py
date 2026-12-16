@@ -12,6 +12,7 @@ def closed_minutes(candles, now):
     out = {}
     for b in candles or []:
         try:
+            if b.get('complete') is False: continue
             t = int(b['time'])
             o,h,l,c = (float(b[k]) for k in ('open','high','low','close'))
             if t % 60 or t+60 > now or not all(math.isfinite(x) and x>0 for x in (o,h,l,c)) or not l<=min(o,c)<=max(o,c)<=h: continue

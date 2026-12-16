@@ -687,12 +687,34 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
             if gate.get("context"):
                 sig["strategy_direct"]["timeframe_review"]=gate["context"]
                 print("HAZWAY_MTF_CANDIDATE",json.dumps({"strategy":sig.get("strat"),"side":sig["side"],"review":gate["context"]}),flush=True)
+        if direct:
+            import precision_engine as PE
+            stamp=_time.time()
+            precision=PE.evidence(sig,minutes,gate,shared_quote(include_spread=True),agents.INTEL.get("macro"),stamp)
+            sig["strategy_direct"]["precision"]=precision
+            agents.INTEL["precision_entry"]=precision
+            print("HAZWAY_PRECISION",json.dumps({"strategy":sig.get("strat"),"execution":precision["execution"],
+                "regime":precision["regime"],"entry_stage":precision["entry_stage"],"structure_state":gate["state"]}),flush=True)
+            if precision["execution"]["state"]!="passed":
+                return reject("precision execution: "+precision["execution"]["reason"])
+            if (sig.get("precision_entry") or {}).get("state")=="retest confirmed":
+                stage=PE.retest({**sig,**quality["original"]},minutes,stamp,shared_quote(),ZONE_PCT,True)
+                if stage["state"]!="retest confirmed":
+                    return reject("precision retest no longer valid: "+stage["reason"])
         print("HAZWAY_STRUCTURE_GATE",json.dumps({"strategy":sig.get("strat") or sig.get("setup"),
             "side":sig["side"],"state":gate["state"],"reason":gate["reason"],"checks":gate.get("checks",[])}),flush=True)
         record_transfer("risk","head","Mandatory market structure: "+gate["state"]+" · "+gate["reason"],"structure_gate")
         if gate["state"]!="passed":
             mark("risk","ok","NO TRADE · "+gate["reason"],feed=False)
             return reject("market structure: "+gate["reason"])
+        if direct:
+            final_quote=shared_quote(include_spread=True)
+            final_stamp=_time.time()
+            final_block=timing_block({**sig,**quality["original"]},agents.LAST.get("c1") or [],final_stamp,final_quote,ZONE_PCT)
+            final_execution=PE.execution(sig,final_quote,final_stamp)
+            precision["execution"]=final_execution
+            if final_block or final_execution["state"]!="passed":
+                return reject("precision final timing: "+(final_block or final_execution["reason"]))
         raw=json.dumps(sig)
     if direct:
         sig["strategy_direct"]["risk_checks"]["market_structure"]="clear"
@@ -1641,8 +1663,11 @@ def strategy_direct_api():
     S=sys.modules[__name__]
     import trade_quality as TQ
     from structure_gate import config as structure_config
-    with db() as con: quality=TQ.report(con)
-    return JSONResponse({"enabled":SD.enabled(SIGNAL_MODE),"mode":SIGNAL_MODE,
+    from precision_engine import report as precision_report
+    with db() as con:
+        quality=TQ.report(con)
+        precision=precision_report(con)
+    return JSONResponse({"precision":precision,"enabled":SD.enabled(SIGNAL_MODE),"mode":SIGNAL_MODE,
         "recent":SD.recent(S),"comparison":SD.report(S),"quality":quality,"structure_policy":structure_config()},headers={"Cache-Control":"no-store"})
 
 @app.get("/static/timeframe-review.js")
@@ -1656,6 +1681,12 @@ def timeframe_api():
     from structure_gate import config as structure_config
     return JSONResponse({"current":agents.INTEL.get("timeframe_review"),"comparison":comparison,
         "structure_policy":structure_config(),"last_structure_gate":agents.INTEL.get("structure_gate")},headers={"Cache-Control":"no-store"})
+
+@app.get("/api/desk/precision")
+def precision_api():
+    from precision_engine import report
+    with db() as con: data=report(con)
+    return JSONResponse({"current":agents.INTEL.get("precision_entry"),**data},headers={"Cache-Control":"no-store"})
 
 @app.get("/api/desk/quality")
 def trade_quality_api():

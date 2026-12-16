@@ -155,7 +155,7 @@ def metrics(cases):
             "drawdown_R":round(drawdown,4) if n else None,
             "unfilled":sum(x.get("status")=="unfilled" for x in cases)}
 
-def selection_evidence(con, now=None):
+def selection_evidence(con, now=None, regime=None):
     """Comparable prospective results for the current entry/range policy only."""
     from structure_gate import VERSION as GATE_VERSION
     now=time.time() if now is None else now
@@ -167,6 +167,9 @@ def selection_evidence(con, now=None):
         WHERE d.confirmed_at>=? AND d.confirmed_at<? ORDER BY d.confirmed_at""",(now-60*86400,now)):
         d=json.loads(raw); g=(d.get("mandatory") or {}).get("structure_gate") or {}
         result=json.loads(outcome); name=(d.get("signal") or {}).get("strat")
+        precision=(d.get("mandatory") or {}).get("precision") or {}
+        if precision and precision.get("execution",{}).get("state")!="passed": continue
+        if regime is not None and precision.get("regime",{}).get("state")!=regime: continue
         if not name or g.get("version")!=GATE_VERSION or g.get("state")!="passed": continue
         if "R" not in result and result.get("status")!="unfilled": continue
         day=datetime.fromtimestamp(t,timezone.utc).date().isoformat()
@@ -185,10 +188,10 @@ def selection_evidence(con, now=None):
                    "eligible_for_ordering":eligible,**metrics([r for _,r in items])}
     return out
 
-def prioritize(con, candidates, now=None):
+def prioritize(con, candidates, now=None, regime=None):
     """Only order competing same-side cases; never suppress an armed strategy."""
     if len(candidates)<2 or len({x["side"] for x in candidates})!=1: return candidates
-    evidence=selection_evidence(con,now)
+    evidence=selection_evidence(con,now,regime)
     if not all(evidence.get(x["strat"],{}).get("eligible_for_ordering") for x in candidates): return candidates
     return sorted(candidates,key=lambda x:-evidence[x["strat"]]["conservative_order_score"])
 

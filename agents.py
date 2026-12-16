@@ -1430,6 +1430,7 @@ async def stream_scan_loop(S):
 
 async def run(S):
     seen = set()   # (strategy, signal time) already handled
+    precision_waits={}  # bounded to original confirmation window; never deferred old calls
     daily_above, daily_at, daily_task = None, 0, None
     import strategy_direct as SD
     S.mark("listener", "running", "STRATEGY DIRECT · PAPER · confirmed strategy rules + mandatory structure + independent safety" if SD.enabled(S.SIGNAL_MODE) else "STRONG ONLY · wait for confirmed price action")
@@ -1472,6 +1473,11 @@ async def run(S):
             import council as CO
             INTEL["regime"] = {**CO.regime(c), "gvz": (INTEL.get("gold_vol") or {}).get("state")}
             stamp_evidence("regime","spot",bar_close=c[-1]["time"]+300)
+            from precision_engine import regime as precision_regime
+            cutoff=LAST["c1"][-1]["time"]+60
+            prior=INTEL.get("precision_regime") or {}
+            if prior.get("checkpoint")!=cutoff//300*300:
+                INTEL["precision_regime"]={**precision_regime(LAST["c1"],cutoff),"checkpoint":cutoff//300*300}
             S.record_transfer("listener", "regime", f"Spot candle snapshot consumed: {len(c)} five-minute bars", "market_data")
             S.mark("regime", "ok", f"{INTEL['regime']['regime']} · {INTEL['regime']['why']}", feed=False)
             try: review_trades(S)
@@ -1516,12 +1522,26 @@ async def run(S):
             audit["quote_at_detection"]={k:v for k,v in S.shared_quote().items() if k in ("status","timestamp","age_s","price")}
             # Do not choose a side just because it appeared first.
             viable=[]
+            from precision_engine import retest
+            precision_waits={k:v for k,v in precision_waits.items() if scan_now<=v}
             for x in fresh:
                 reason=timing_block(x,LAST.get("c1") or [],time.time(),S.shared_quote(),S.ZONE_PCT)
                 # Reassess only transient feed failures while the original candidate is still fresh.
                 # No retry of council vetoes, expiry, invalidation or chased entries.
                 transient=reason in ("live spot quote unavailable","live spot quote stale or predates confirmation","confirmed spot history unavailable","post-confirmation candle data incomplete")
-                if not transient: seen.add((x["strat"],x["time"]))
+                key=(x["strat"],x["time"])
+                if SD.enabled(S.SIGNAL_MODE) and (reason=="price outside original entry zone" or key in precision_waits):
+                    stage=retest(x,LAST.get("c1") or [],time.time(),S.shared_quote(),S.ZONE_PCT,key in precision_waits)
+                    if stage["state"]=="watch":
+                        precision_waits[key]=stage["expires_at"]
+                        reason=stage["reason"]; transient=True
+                    elif stage["state"]=="retest confirmed":
+                        x["precision_entry"]=stage; reason=None; transient=False
+                        precision_waits.pop(key,None)
+                    elif not transient:
+                        precision_waits.pop(key,None)
+                        reason=stage["reason"]
+                if not transient: seen.add(key)
                 if not reason: viable.append(x)
                 else:
                     audit["rejected"].append({"strategy":x["strat"],"time":x["time"],"tf":x["tf"],"side":x["side"],"entry":x["entry"],"reason":reason})
@@ -1542,7 +1562,7 @@ async def run(S):
                 if len(fresh)>1:
                     try:
                         with S.db() as con:
-                            fresh=SD.prioritize(con,fresh,time.time())
+                            fresh=SD.prioritize(con,fresh,time.time(),regime=(INTEL.get("precision_regime") or {}).get("state"))
                     except Exception as exc:
                         print("HAZWAY_STRATEGY_ORDER_ERROR",type(exc).__name__,flush=True)
                 for candidate in fresh:
@@ -1683,7 +1703,10 @@ async def run(S):
                 from desk_forward import advance
                 with S.db() as con:
                     advance(con,LAST.get("c1") or [],time.time())
-                    if SD.enabled(S.SIGNAL_MODE): SD.advance(con,LAST.get("c1") or [],time.time())
+                    if SD.enabled(S.SIGNAL_MODE):
+                        SD.advance(con,LAST.get("c1") or [],time.time())
+                        from precision_engine import advance as precision_advance
+                        precision_advance(con,LAST.get("c1") or [],time.time())
             except Exception as e:
                 S.mark("researcher","failed","forward study: "+str(e)[:100],feed=False)
         except Exception as e:
