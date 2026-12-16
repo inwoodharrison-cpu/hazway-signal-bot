@@ -438,7 +438,7 @@ for(const [cx,cz] of [[-3.3,-1.3],[-1.65,-1.3],[0,-1.3],[1.65,-1.3],[3.3,-1.3],[
  for(let j=0;j<6;j++){const a=j*Math.PI/3,b=(j+1)*Math.PI/3,x1=cx+Math.cos(a)*hexRadius,z1=cz+Math.sin(a)*hexRadius,x2=cx+Math.cos(b)*hexRadius,z2=cz+Math.sin(b)*hexRadius;const strip=box(garage,Math.hypot(x2-x1,z2-z1),.045,.055,(x1+x2)/2,3.10,(z1+z2)/2,ice);if(strip?.rotation)strip.rotation.y=-Math.atan2(z2-z1,x2-x1);}
 }
 for(const x of [-5.17,5.17])for(const z of [-2.1,-.7,.7,2.1])box(garage,.055,1.95,.07,x,1.55,z,cyan);
-{const geo=citySignGeometry('HAZWAY MOTOR CLUB'),bounds=geo.boundingBox,scale=Math.min(8.6/(bounds.max.x-bounds.min.x),.48/(bounds.max.y-bounds.min.y));const sign=new T.Mesh(geo,[new T.MeshBasicMaterial({color:0xffeaff,toneMapped:false}),graphite]);sign.scale.setScalar(scale);sign.position.set(0,3.58,3.53);garage.add(sign);}
+{const sign=label(garage,'HAZWAY MOTOR CLUB',0,4.05,3.55,7.8);sign.material.side=T.FrontSide;}
 box(garage,11.4,.28,.14,0,3.52,3.35,bronze);
 }
 function setupVehicleLights(car,model=null){
