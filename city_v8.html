@@ -953,6 +953,10 @@ let cityQuote=null,cityQuoteBusy=false;
 const bigChart=document.createElement('dialog');bigChart.id='scannerChartDialog';bigChart.setAttribute('aria-label','Live scanner gold chart');bigChart.innerHTML='<div class="scanner-head"><div><strong>XAUUSD · Live gold</strong><small id="scannerChartMeta">Waiting for scanner…</small></div><button type="button" id="scannerClose">Close</button></div><canvas id="scannerLarge" aria-label="Live gold candlestick chart"></canvas><div id="scannerChartFoot">Confirmed 5m scanner candles · live price from the same provider</div>';document.body.append(bigChart);
 const largeCanvas=bigChart.querySelector('canvas'),largeMeta=bigChart.querySelector('#scannerChartMeta'),largeFoot=bigChart.querySelector('#scannerChartFoot');
 const bigButton=document.createElement('button');bigButton.id='scannerOpen';bigButton.textContent='Live gold chart';bigButton.setAttribute('aria-haspopup','dialog');document.body.append(bigButton);
+const mobileQuickButtonStyle=document.createElement('style');mobileQuickButtonStyle.textContent='body.mobile-ui #scannerOpen,body.mobile-ui .hazway-mobile-hide{display:none!important}@media(max-width:760px),(pointer:coarse){#scannerOpen,.hazway-mobile-hide{display:none!important}}';document.head.append(mobileQuickButtonStyle);
+function markMobileQuickButtons(){for(const b of document.querySelectorAll('button'))if(/^rejected setups$/i.test(b.textContent.trim()))b.classList.add('hazway-mobile-hide');}
+markMobileQuickButtons();new MutationObserver(markMobileQuickButtons).observe(document.body,{childList:true,subtree:true});
+
 bigButton.onclick=()=>{if(replayMode){return}releaseLook();bigChart.showModal();renderLargeScanner();refreshCityQuote()};
 bigChart.querySelector('#scannerClose').onclick=()=>bigChart.close();
 function renderLargeScanner(){
