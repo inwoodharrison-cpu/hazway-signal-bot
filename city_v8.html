@@ -656,51 +656,76 @@ function monitor(g,x,y,z,w,h,rot=0){const c=document.createElement('canvas');c.w
 const avatarGeo={sphere:new T.SphereGeometry(1,16,12),capsule:new T.CapsuleGeometry(1,1,5,12),torso:new T.LatheGeometry([new T.Vector2(.04,-.5),new T.Vector2(.69,-.5),new T.Vector2(.82,-.35),new T.Vector2(.76,-.10),new T.Vector2(.99,.27),new T.Vector2(.92,.43),new T.Vector2(.58,.5),new T.Vector2(0,.5)],20),visor:new T.SphereGeometry(1,20,12,0,Math.PI*2),boot:new T.SphereGeometry(1,12,10)};
 const avatarStatic=new Set(Object.values(avatarGeo)),avatarShells=palette.map(c=>new T.MeshStandardMaterial({color:new T.Color(c).lerp(new T.Color(0x59687d),.67),metalness:.55,roughness:.32})),avatarCloth=new T.MeshStandardMaterial({color:0x263449,metalness:.12,roughness:.82}),avatarJoint=new T.MeshStandardMaterial({color:0x0e1928,metalness:.55,roughness:.45}),avatarSilver=new T.MeshStandardMaterial({color:0xa6b5c8,metalness:.63,roughness:.27}),avatarFace=new T.MeshStandardMaterial({color:0x111c32,metalness:.72,roughness:.19}),avatarWhite=new T.MeshBasicMaterial({color:0xcceeff,toneMapped:false});
 const avatarLamps=[];
+const humanSkin=[0xdfac88,0xad7655,0x80503b,0xeac2a4].map(color=>new T.MeshStandardMaterial({color,roughness:.84}));
+const humanHair=[0x33241c,0x171417,0x734b32].map(color=>new T.MeshStandardMaterial({color,roughness:.9}));
+const humanSuits=[0x223044,0x34404b,0x292d37,0x48505b].map(color=>new T.MeshStandardMaterial({color,roughness:.81}));
+const humanShirt=new T.MeshStandardMaterial({color:0xf0eee9,roughness:.8});
+const humanEye=new T.MeshBasicMaterial({color:0x20212a});
+const humanShoe=new T.MeshStandardMaterial({color:0x171a20,roughness:.42});
 function avMesh(p,geo,m,pos,scale){const o=new T.Mesh(geo,m);o.position.set(...pos);o.scale.set(...scale);p.add(o);return o}
 function avOval(p,m,x,y,z,sx,sy,sz){return avMesh(p,avatarGeo.sphere,m,[x,y,z],[sx,sy,sz])}
 function avLink(p,m,a,b,r1,r2=r1){const A=new T.Vector3(...a),B=new T.Vector3(...b),v=B.clone().sub(A),o=avMesh(p,avatarGeo.capsule,m,A.clone().lerp(B,.5).toArray(),[r1,v.length()/3,r2]);o.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),v.normalize());return o}
 function seated(g,x,y,z,i,key,small=false){
- const a=group(g,x,y,z),shell=avatarShells[i],ac=accents[i];a.scale.setScalar(small?.68:1);let hash=0;for(const c of key)hash=(hash*31+c.charCodeAt(0))>>>0;const variant=hash%3;
+ const a=group(g,x,y,z),ac=accents[i];a.scale.setScalar(small?.68:1);let hash=0;for(const c of key)hash=(hash*31+c.charCodeAt(0))>>>0;const variant=hash%3,shell=humanSuits[hash%4],skin=humanSkin[(hash>>>3)%4],hair=humanHair[variant];
  // Pelvis, shaped torso and layered armor over a dark undersuit.
  avOval(a,avatarCloth,0,.66,0,.235,.16,.18);
  avMesh(a,avatarGeo.torso,avatarCloth,[0,.96,0],[.30,.59,.195]);
  avMesh(a,avatarGeo.torso,shell,[0,1.015,-.028],[.307,.44,.18]);
- avOval(a,avatarSilver,0,1.145,-.142,.18,.07,.05);
+ avOval(a,humanShirt,0,1.12,-.177,.085,.12,.025);avOval(a,ac,0,1.085,-.201,.023,.12,.01);
  avOval(a,ac,0,1.07,-.189,.075,.034,.019);
  avOval(a,avatarJoint,0,.76,.005,.213,.068,.19);
  avLink(a,avatarJoint,[0,1.20,0],[0,1.36,0],.085);
- // Rounded helmet, jawline, distinct faceplates, lit eyes and temple hardware.
- avOval(a,shell,0,1.49,0,.196+(variant===1?.012:0),.225,.18);
- avOval(a,avatarSilver,0,1.395,-.048,.156,.10,.143);
- avOval(a,avatarFace,0,1.50,-.124,.17,variant===2?.10:.12,.079);
- if(variant===0){avOval(a,ac,-.073,1.525,-.193,.047,.018,.012);avOval(a,ac,.073,1.525,-.193,.047,.018,.012)}
- else if(variant===1){avOval(a,ac,0,1.524,-.199,.139,.021,.012);avOval(a,avatarWhite,0,1.524,-.207,.056,.006,.006)}
- else{avOval(a,avatarWhite,-.065,1.526,-.199,.029,.022,.012);avOval(a,avatarWhite,.065,1.526,-.199,.029,.022,.012);avOval(a,ac,0,1.566,-.186,.023,.012,.01)}
- avOval(a,avatarJoint,0,1.423,-.17,.08,.012,.012);
- avOval(a,avatarSilver,0,1.665,.015,.115,.031,.095);
+ // Human-styled fallback; original role anchors and pose remain intact.
+ avOval(a,skin,0,1.49,0,.162,.222,.164);
+ avOval(a,hair,0,1.635,.015,.169,.092,.17);
+ avOval(a,skin,0,1.455,-.153,.032,.05,.04);
+ avOval(a,humanEye,0,1.405,-.156,.053,.008,.009);
  for(const side of [-1,1]){
-   avOval(a,avatarJoint,side*.193,1.49,0,.04,.086,.066);
-   avOval(a,ac,side*.218,1.49,0,.013,.038,.037);
+   avOval(a,skin,side*.164,1.49,0,.031,.06,.04);
+   avOval(a,humanShirt,side*.063,1.532,-.15,.034,.015,.015);
+   avOval(a,humanEye,side*.063,1.532,-.164,.014,.013,.008);
    // Shoulders, elbows, wrists and hands reach the actual desktop.
    const shoulder=[side*.27,1.17,0],elbow=[side*.32,.91,-.20],wrist=[side*.235,1.015,-.57];
    avOval(a,shell,...shoulder,.136,.127,.139);avLink(a,avatarCloth,shoulder,elbow,.087,.087);
    avOval(a,avatarJoint,...elbow,.073,.075,.073);avLink(a,shell,elbow,wrist,.077,.072);
-   avOval(a,avatarSilver,...wrist,.064,.047,.087);
-   avOval(a,avatarJoint,side*.235,.985,-.656,.057,.035,.085);
-   for(let k=0;k<3;k++)avOval(a,avatarSilver,side*.235+(k-1)*.028,.984,-.722,.012,.016,.047);
+   avOval(a,skin,...wrist,.064,.047,.087);
+   avOval(a,skin,side*.235,.985,-.656,.057,.035,.085);
+   for(let k=0;k<3;k++)avOval(a,skin,side*.235+(k-1)*.028,.984,-.722,.012,.016,.047);
    // Anatomical seated legs, visible knee pads, lower legs and sculpted shoes.
    const hip=[side*.133,.64,-.01],knee=[side*.15,.54,-.43],ankle=[side*.16,.15,-.47];
    avLink(a,avatarCloth,hip,knee,.112,.115);avOval(a,shell,...knee,.104,.108,.109);
    avLink(a,avatarCloth,knee,ankle,.082,.086);avOval(a,avatarJoint,...ankle,.081,.07,.08);
-   avMesh(a,avatarGeo.boot,avatarSilver,[side*.16,.09,-.53],[.10,.074,.17]);
+   avMesh(a,avatarGeo.boot,humanShoe,[side*.16,.09,-.53],[.10,.074,.17]);
  }
  // Real state indicator on back of helmet visible from the aisle.
  const lampMat=new T.MeshBasicMaterial({color:0x8393ad,toneMapped:false});
- const lamp=avOval(a,lampMat,0,1.51,.176,.09,.021,.014);lamp.userData.dynamic=true;avatarLamps.push({key,i,mat:lampMat});
+ const lamp=avOval(a,lampMat,0,1.16,.183,.052,.014,.012);lamp.userData.dynamic=true;avatarLamps.push({key,i,mat:lampMat});
  avOval(a,shell,0,1.01,.187,.13,.16,.035);avOval(a,ac,0,1.04,.22,.075,.019,.009);
  label(a,key==='news'?'HERALD':key.toUpperCase(),0,1.87,.10,1.28);
  return a
 }
+// V16 interior fit-out: trim and overhead fittings only; desk and collision anchors are unchanged.
+const interiorWalnut=new T.MeshStandardMaterial({color:0x62402c,roughness:.64});
+const interiorBrass=new T.MeshStandardMaterial({color:0xc4a66a,roughness:.35,metalness:.65});
+const interiorCeiling=new T.MeshStandardMaterial({color:0xe4e8eb,roughness:.88});
+const interiorLight=new T.MeshBasicMaterial({color:0xffe9c9,toneMapped:false});
+function furnishCeiling(root,w,length,h,cx=0,style=0){
+ const g=group(root),warm=style===0||style===6,trim=warm?interiorBrass:materials.metal;
+ for(const side of [-1,1]){
+  box(g,.09,.10,length,cx+side*(w/2-.18),.21,0,trim);
+  box(g,.26,.13,length-1,cx+side*(w/2-.55),h-.23,0,interiorCeiling);
+  box(g,.10,.035,length-1,cx+side*(w/2-.55),h-.31,0,interiorLight);
+ }
+ for(const z of [-length*.32,0,length*.32]){
+  box(g,w-1.20,.16,.34,cx,h-.18,z,trim);
+  box(g,w-1.42,.028,.13,cx,h-.28,z,interiorLight);
+ }
+ box(g,w-.55,.13,.08,cx,.23,-length/2+.2,warm?interiorWalnut:trim);
+}
+for(let i=1;i<8;i++)furnishCeiling(departments[i].interior,14.5,18.0,7+i*.65,0,i);
+furnishCeiling(departments[0].interior,8.5,18.0,15.65,-6,0);
+furnishCeiling(departments[0].interior,8.5,18.0,15.65,6,0);
+trainingFloors.forEach((root,i)=>furnishCeiling(root,14.5,17.2,4.65,0,i+1));
 const stations=[],fallbackAvatars=new Set();departments.slice(0,8).forEach((d,i)=>roles[i].forEach((key,j)=>{const [x,y,z,rot]=layouts[i][j];const work=group(d.interior,x,y,z);work.rotation.y=rot;let m,fallback;if(i===0){fallback=seated(work,0,0,0,i,key);m=monitor(work,0,1.23,-.70,.85,.425)}else{fallback=seated(work,0,0,.9,i,key);m=monitor(work,0,1.55,-.286,1.78,.86)}fallbackAvatars.add(fallback);stations.push({key,i,x,work,fallback,...m})}));
 trainingRoles.forEach((keys,floor)=>keys.forEach((key,j)=>{const [x,y,z,rot]=trainingLayouts[floor][j];const work=group(trainingFloors[floor],x,y+.15,z);work.rotation.y=rot;const fallback=seated(work,0,0,.9,TRAINING,key);fallbackAvatars.add(fallback);const m=monitor(work,0,1.50,-.286,1.78,.86);stations.push({id:'training:'+floor+':'+key,key,i:TRAINING+floor,x,work,fallback,training:true,...m})}));
 const newsScreens=[-1,1].map(side=>({side,...monitor(departments[7].interior,side*6.99,3.2,-2,7.8,3.0,-side*Math.PI/2)}));
@@ -1376,13 +1401,25 @@ nav.addEventListener('pointerdown',()=>{if(following)setFollowing(false)});
 const activityLayer=document.createElement('div');activityLayer.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:14;overflow:hidden';document.body.append(activityLayer);
 const bubbleEls=new Map(),bubblePoint=new T.Vector3();let lastBubbleTick=0,bubbleSnapshot=null,bubbleMode=null,bubbleClock=0;const bubbleSeen=new Set(),bubbleEvents=new Map();
 const sessionBadge=document.createElement('div');sessionBadge.style.cssText='position:fixed;top:72px;left:20px;z-index:8;color:#c8deef;font:600 11px system-ui;pointer-events:none';document.body.append(sessionBadge);
-let lastSession='';const cityHourFormatter=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',hour:'2-digit',hourCycle:'h23'});
+let lastSession='';let visualLighting='auto',cityVisualHour=12;try{const saved=localStorage.getItem('hazway.city.lighting.v15');if(['auto','day','dusk','night'].includes(saved))visualLighting=saved}catch(e){}
+const roomFill=new T.HemisphereLight(0xe6f2ff,0xb6a58b,.95);roomFill.visible=false;scene.add(roomFill);
+function cityLightingForHour(hour){return hour>=7&&hour<17?'day':hour>=17&&hour<21?'dusk':'night'}
+const cityLightStyles={day:{sky:['#457fc0','#9bc9e6','#e6e5d8'],fog:0xb9c8d9,ambient:1.65,sun:3.05,color:0xffe7c4,pos:[45,75,30]},dusk:{sky:['#303e69','#ae7894','#f2b080'],fog:0x9e8591,ambient:1.35,sun:2.2,color:0xffb875,pos:[-72,22,45]},night:{sky:['#071227','#172849','#3e4b68'],fog:0x293b53,ambient:.90,sun:.85,color:0x9bc5f5,pos:[-35,58,-62]}};
+function applyCityLighting(){
+ const lighting=visualLighting==='auto'?cityLightingForHour(cityVisualHour):visualLighting;
+ if(lighting===lastSession){if(roomFill.visible!==inside){roomFill.visible=inside;dirty=true}return}
+ lastSession=lighting;const look=cityLightStyles[lighting],gradient=skyCtx.createLinearGradient(0,0,0,sky.height);look.sky.forEach((v,j)=>gradient.addColorStop(j*.5,v));skyCtx.fillStyle=gradient;skyCtx.fillRect(0,0,sky.width,sky.height);skyTex.needsUpdate=true;
+ scene.fog.color.set(look.fog);ambient.intensity=look.ambient;sun.intensity=look.sun;sun.color.set(look.color);sun.position.set(...look.pos);roomFill.visible=inside;
+ facadeWhite.color.set(lighting==='day'?0xb0bfcd:0xe9f3ff);facadeWarm.color.set(lighting==='day'?0xd8b990:0xffcf8d);dirty=true;
+}
+function cycleCityLighting(){const modes=['auto','day','dusk','night'];visualLighting=modes[(modes.indexOf(visualLighting)+1)%modes.length];try{localStorage.setItem('hazway.city.lighting.v15',visualLighting)}catch(e){}cityLightButton.textContent='Lighting: '+visualLighting;applyCityLighting()}
+const cityHourFormatter=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',hour:'2-digit',hourCycle:'h23'});
 function updateAgentOverlays(t){
  if(t-lastBubbleTick<250)return;lastBubbleTick=t;const snapshot=agentVisualSnapshot(),clock=Date.parse(snapshot?.server_time),mode=!!snapshot?.replay;
  if(snapshot&&Number.isFinite(clock)){const hour=Number(cityHourFormatter.format(new Date(clock))),session=hour>=7&&hour<12?'LONDON':hour>=12&&hour<16?'OVERLAP':hour>=16&&hour<21?'NEW YORK':'ASIA';
  const name=(mode?'REPLAY · ':'')+(snapshot.market?.open===false?'MARKET CLOSED':snapshot.market?.open===true?session+' SESSION':'MARKET UNKNOWN');sessionBadge.textContent=name+' · '+ukTime(snapshot.server_time)+' UK';
- const lighting=hour>=7&&hour<17?'day':hour>=17&&hour<21?'dusk':'night';if(lighting!==lastSession){lastSession=lighting;const colors=lighting==='day'?['#334b71','#7796b7','#b4c6da']:lighting==='dusk'?['#171f3d','#695574','#bb846e']:['#10152e','#29395b','#382d50'];const gradient=skyCtx.createLinearGradient(0,0,0,256);colors.forEach((v,j)=>gradient.addColorStop(j*.5,v));skyCtx.fillStyle=gradient;skyCtx.fillRect(0,0,8,256);skyTex.needsUpdate=true;ambient.intensity=lighting==='day'?2.9:lighting==='dusk'?2.65:2.35;sun.intensity=lighting==='day'?2.6:lighting==='dusk'?2.0:1.7;sun.color.set(lighting==='day'?0xdceaff:lighting==='dusk'?0xffc6a1:0xa6d6ff);facadeWhite.color.set(lighting==='day'?0xb0bfcd:0xe9f3ff);facadeWarm.color.set(lighting==='day'?0xd8b990:0xffcf8d);dirty=true}}
- else sessionBadge.textContent='MARKET FEED UNAVAILABLE';
+ cityVisualHour=hour}
+ else {sessionBadge.textContent='MARKET FEED UNAVAILABLE';cityVisualHour=Number(cityHourFormatter.format(new Date()))}applyCityLighting();
  if(snapshot!==bubbleSnapshot){const reset=bubbleMode!==mode||(mode&&clock<bubbleClock);if(reset){bubbleSeen.clear();bubbleEvents.clear()}const initial=reset||!bubbleSnapshot;bubbleSnapshot=snapshot;bubbleMode=mode;bubbleClock=clock;
  if(snapshot){const events=[...(snapshot.chat||[]),...(snapshot.events||[]),...(snapshot.transfers||[])].filter(e=>e?.agent&&e.note&&Number.isFinite(Date.parse(e.t))).sort((a,b)=>Date.parse(a.t)-Date.parse(b.t));for(const e of events){const id=[e.agent,e.t,e.note].join('|');if(bubbleSeen.has(id))continue;bubbleSeen.add(id);if(!initial)bubbleEvents.set(e.agent,{note:e.note,t:e.t,until:t+10000})}if(bubbleSeen.size>2000){const keep=[...bubbleSeen].slice(-1000);bubbleSeen.clear();keep.forEach(k=>bubbleSeen.add(k))}}}
  const visible=new Set();if(inside&&selected!==TRAINING&&!busy&&!move&&snapshot){camera.updateMatrixWorld();for(const a of agentViewer.anchors(selected)){const e=bubbleEvents.get(a.key);if(!e||t>e.until)continue;a.slot.updateWorldMatrix(true,false);bubblePoint.set(0,a.height,0).applyMatrix4(a.slot.matrixWorld).project(camera);if(Math.abs(bubblePoint.x)>1||Math.abs(bubblePoint.y)>1||bubblePoint.z< -1||bubblePoint.z>1)continue;let el=bubbleEls.get(a.key);if(!el){el=document.createElement('div');el.style.cssText='position:absolute;max-width:210px;padding:7px 9px;background:#081a2bec;border:1px solid #4a849e;border-radius:8px;color:#e7f5ff;font:11px system-ui;transform:translate(-50%,-100%);box-shadow:0 2px 10px #0008';activityLayer.append(el);bubbleEls.set(a.key,el)}el.textContent=(mode?'REPLAY · ':'')+(snapshot.agents?.[a.key]?.name||a.key).split(' · ')[0]+': '+String(e.note).slice(0,145);el.style.left=((bubblePoint.x+1)*(renderer.domElement.clientWidth||innerWidth)/2)+'px';el.style.top=((1-bubblePoint.y)*(renderer.domElement.clientHeight||innerHeight)/2)+'px';el.hidden=false;visible.add(a.key)}}
@@ -1397,6 +1434,7 @@ const mapToggle=document.createElement('button');mapToggle.textContent='Map';map
 const mapMeta=document.createElement('div');mapMeta.className='map-meta';toolsPanel.append(mapMeta);
 const mapBtns=document.createElement('div');mapBtns.className='tools-buttons';toolsPanel.append(mapBtns);
 function toolButton(name,fn){const b=document.createElement('button');b.textContent=name;b.onclick=fn;mapBtns.append(b);return b}
+const cityLightButton=toolButton('Lighting: '+visualLighting,cycleCityLighting);cityLightButton.title='Change visual lighting only; market time and replay unchanged';
 let waypoint=-1,voiceEnabled=false,voiceSeen=new Set(),voiceSeeded=false,lastMap=0,lastSave=0,lastDiagnostic=0,lastGoodState=0,feedFailureCount=0,cityFaults=[],lastVoiceAt=0;
 const saveKey='hazway-city-player-v11';
 const resumeButton=toolButton('Resume',()=>restorePlayer());
@@ -1698,7 +1736,7 @@ let mobileMapWasHidden=true;toolsPanel.hidden=true;mapToggle.textContent='Show m
 function compactMode(){document.body.classList.toggle('mobile-ui',compactMedia.matches);if(compactMedia.matches){mobileMapWasHidden=toolsPanel.hidden;toolsPanel.hidden=true;diagnostics.hidden=true;panel.hidden=true;newsBoardHidden=true;mapToggle.textContent='Show map'}else{if(menu.open)menu.close();toolsPanel.hidden=mobileMapWasHidden} }
 function menuItem(dst,title,fn,disabled=false){const b=document.createElement('button');b.textContent=title;b.disabled=disabled;b.onclick=()=>{menu.close();fn()};dst.append(b)}
 function menuGroup(title){const h=document.createElement('h3');h.textContent=title;const d=document.createElement('div');d.className='mm-grid';menu.append(h,d);return d}
-function openMobileMenu(){walkKeys.clear();releaseLook();menu.replaceChildren();const titleBar=document.createElement('div');titleBar.className='hz-menu-heading';const title=document.createElement('strong');title.textContent='Hazway City';const close=document.createElement('button');close.textContent='Close';close.onclick=()=>menu.close();titleBar.append(title,close);menu.append(titleBar);const top=menuGroup('Workspace');menuItem(top,immersive||nativeFullscreen()?'Exit fullscreen':'Fullscreen',toggleCityFullscreen);menuItem(top,'Clear screen',()=>{toolsPanel.hidden=true;diagnostics.hidden=true;panel.hidden=true;newsBoardHidden=true;document.getElementById('replay-control').style.display='none'});const navs=menuGroup('Explore');menuItem(navs,'City overview',goCityOverview,busy||!!move||!!driving&&Math.abs(vehicleSpeed)>.2);menuItem(navs,'Resume saved position',restorePlayer,resumeButton.disabled||!!driving||busy);menuItem(navs,'Garage · Motor Club',goGarage,busy||!!move||!!driving);for(let i=0;i<names.length;i++)menuItem(navs,names[i],()=>switchBuilding(i),!!driving||busy);menuItem(navs,streetButton.textContent,()=>streetButton.click(),streetButton.disabled);menuItem(navs,'Find BMW',()=>quickBMW.click(),quickBMW.disabled);menuItem(navs,vehicleButton.textContent,()=>vehicleButton.click(),vehicleButton.disabled);const boards=menuGroup('Trading and tools');menuItem(boards,'Live desk activity',()=>opsOpen('Live activity'));menuItem(boards,'Strategy board',()=>document.getElementById('strategyOpen').click());menuItem(boards,coreFocus?'Return to city':'AI command core',()=>coreButton.click(),inside||streetMode||busy);menuItem(boards,'Live room board',()=>{newsBoardHidden=false;activeMonitor=null;showPanel()},!inside);menuItem(boards,'Map and vehicle settings',()=>{toolsPanel.hidden=!toolsPanel.hidden});menuItem(boards,'Music',()=>{musicPanel.hidden=false});menuItem(boards,'Enter Training Centre',()=>trainingButton.click(),!!driving||busy);menuItem(boards,'Training report',()=>window.open('/training','_blank','noopener'));if(inside&&selected===TRAINING)for(let j=0;j<trainingNames.length;j++)menuItem(boards,trainingNames[j],()=>switchTrainingFloor(j),j===trainingFloor||busy);menuItem(boards,'Opportunity radar',()=>opsOpen('Radar'));menuItem(boards,'Trading operations',()=>opsOpen());menuItem(boards,'Trade levels',()=>opsOpen('Trades'));menuItem(boards,'Desk communication',()=>openCommunication());menuItem(boards,'Diagnostics',()=>{diagnostics.hidden=false;renderDiagnostics()});menuItem(boards,'Dashboard',()=>location.assign('/'));menuItem(boards,'Import BMW GLB',()=>heroInput.click(),!!driving||heroLoading);menuItem(boards,spectator.textContent,()=>spectator.click());menuItem(boards,quality.textContent,()=>quality.click());menuItem(boards,'Historical replay',()=>{const x=document.getElementById('replay-control');x.style.display=x.style.display==='none'?'block':'none'});if(inside){const extra=menuGroup('Room controls');for(const b of interiorControls.querySelectorAll('button'))if(b!==lookButton)menuItem(extra,b.textContent,()=>b.click(),b.disabled)}if(driving){const extra=menuGroup('Vehicle controls');menuItem(extra,'Switch camera',()=>{vehicleCamera=1-vehicleCamera});menuItem(extra,'Lights',()=>{driving.lightsOn=!driving.lightsOn;updateVehicleLights(driving,false,vehicleSpeed<-.1)})}const admin=menuGroup('Agent tools');for(const b of agentUI.filter(e=>e.tagName==='BUTTON'&&!e.hidden))menuItem(admin,b.textContent,()=>b.click(),b.disabled);menu.showModal()}
+function openMobileMenu(){walkKeys.clear();releaseLook();menu.replaceChildren();const titleBar=document.createElement('div');titleBar.className='hz-menu-heading';const title=document.createElement('strong');title.textContent='Hazway City';const close=document.createElement('button');close.textContent='Close';close.onclick=()=>menu.close();titleBar.append(title,close);menu.append(titleBar);const top=menuGroup('Workspace');menuItem(top,immersive||nativeFullscreen()?'Exit fullscreen':'Fullscreen',toggleCityFullscreen);menuItem(top,'Clear screen',()=>{toolsPanel.hidden=true;diagnostics.hidden=true;panel.hidden=true;newsBoardHidden=true;document.getElementById('replay-control').style.display='none'});const navs=menuGroup('Explore');menuItem(navs,'City overview',goCityOverview,busy||!!move||!!driving&&Math.abs(vehicleSpeed)>.2);menuItem(navs,'Resume saved position',restorePlayer,resumeButton.disabled||!!driving||busy);menuItem(navs,'Garage · Motor Club',goGarage,busy||!!move||!!driving);for(let i=0;i<names.length;i++)menuItem(navs,names[i],()=>switchBuilding(i),!!driving||busy);menuItem(navs,streetButton.textContent,()=>streetButton.click(),streetButton.disabled);menuItem(navs,'Find BMW',()=>quickBMW.click(),quickBMW.disabled);menuItem(navs,vehicleButton.textContent,()=>vehicleButton.click(),vehicleButton.disabled);const boards=menuGroup('Trading and tools');menuItem(boards,'Live desk activity',()=>opsOpen('Live activity'));menuItem(boards,'Strategy board',()=>document.getElementById('strategyOpen').click());menuItem(boards,coreFocus?'Return to city':'AI command core',()=>coreButton.click(),inside||streetMode||busy);menuItem(boards,'Live room board',()=>{newsBoardHidden=false;activeMonitor=null;showPanel()},!inside);menuItem(boards,'Map and vehicle settings',()=>{toolsPanel.hidden=!toolsPanel.hidden});menuItem(boards,'Music',()=>{musicPanel.hidden=false});menuItem(boards,'Enter Training Centre',()=>trainingButton.click(),!!driving||busy);menuItem(boards,'Training report',()=>window.open('/training','_blank','noopener'));if(inside&&selected===TRAINING)for(let j=0;j<trainingNames.length;j++)menuItem(boards,trainingNames[j],()=>switchTrainingFloor(j),j===trainingFloor||busy);menuItem(boards,'Opportunity radar',()=>opsOpen('Radar'));menuItem(boards,'Trading operations',()=>opsOpen());menuItem(boards,'Trade levels',()=>opsOpen('Trades'));menuItem(boards,'Desk communication',()=>openCommunication());menuItem(boards,'Diagnostics',()=>{diagnostics.hidden=false;renderDiagnostics()});menuItem(boards,'Dashboard',()=>location.assign('/'));menuItem(boards,'Import BMW GLB',()=>heroInput.click(),!!driving||heroLoading);menuItem(boards,spectator.textContent,()=>spectator.click());menuItem(boards,quality.textContent,()=>quality.click());menuItem(boards,cityLightButton.textContent,cycleCityLighting);menuItem(boards,'Historical replay',()=>{const x=document.getElementById('replay-control');x.style.display=x.style.display==='none'?'block':'none'});if(inside){const extra=menuGroup('Room controls');for(const b of interiorControls.querySelectorAll('button'))if(b!==lookButton)menuItem(extra,b.textContent,()=>b.click(),b.disabled)}if(driving){const extra=menuGroup('Vehicle controls');menuItem(extra,'Switch camera',()=>{vehicleCamera=1-vehicleCamera});menuItem(extra,'Lights',()=>{driving.lightsOn=!driving.lightsOn;updateVehicleLights(driving,false,vehicleSpeed<-.1)})}const admin=menuGroup('Agent tools');for(const b of agentUI.filter(e=>e.tagName==='BUTTON'&&!e.hidden))menuItem(admin,b.textContent,()=>b.click(),b.disabled);menu.showModal()}
 // Spotify is the default City music source. The embed owns licensed playback.
 const musicToggle=document.createElement('button');musicToggle.id='room-music-toggle';musicToggle.textContent='Spotify';document.body.append(musicToggle);
 const musicPanel=document.createElement('aside');musicPanel.id='room-music';musicPanel.hidden=true;document.body.append(musicPanel);
@@ -2011,6 +2049,17 @@ function makeDistrictPodium(d,i,profile,baseH){
  for(const x of doorXs){box(g,4.6,.22,1.50,x,3.55,front+.65,stone);box(g,4.65,.10,.09,x,3.55,front+1.43,band)}
  // The existing interior uses a higher room ceiling; do not put a solid slab across that room.
  if(i!==0){box(g,w,.13,depth,0,floorH,0,stone);for(const side of [-1,1]){box(g,.20,Math.max(.1,floorH-wallH),depth,side*edge,wallH+(floorH-wallH)/2,0,glass);box(g,w,Math.max(.1,floorH-wallH),.24,0,wallH+(floorH-wallH)/2,side*depth/2,glass)}}
+ // Refined individual side and rear cladding, clear of the original doors.
+ const facadeFinish=[0x9d8c70,0x728ea8,0x675a80,0x79998d,0x5b6979,0x72867f,0xe1d3b1][i];
+ const finish=new T.MeshStandardMaterial({color:facadeFinish,roughness:i===0||i===6?.64:.42,metalness:i===1||i===2?.50:.12});
+ for(const side of [-1,1]){
+   const x=side*(edge+.20);
+   if(i===0||i===6){for(const z of [-depth*.32,0,depth*.32])box(g,.30,baseH-.25,.40,x,baseH/2,z,finish)}
+   else if(i===1||i===2){for(let j=0;j<5;j++)box(g,.20,baseH-.30,.11,x,baseH/2,(j-2)*depth*.15,finish)}
+   else if(i===3||i===5){for(const y of [baseH*.34,baseH*.69])box(g,.20,.12,depth*.88,x,y,0,finish)}
+   else {for(const z of [-depth*.30,depth*.30])box(g,.36,baseH-.2,.66,x,baseH/2,z,finish)}
+ }
+ box(g,w*.88,.18,.18,0,baseH*.31,-depth/2-.20,finish);
  addDistrictDetail(g,i,w,depth,baseH,true);
  batch(g);return g;
 }
@@ -2095,15 +2144,15 @@ const v2StreetLife=new T.Group();scene.add(v2StreetLife);
 const v2TrafficCars=[],v2Pedestrians=[];
 let v2LastStreet=0;
 function makeV2Pedestrians(){
- const count=compactMedia.matches?6:12,skin=mat(0xbb947e),shoe=mat(0x19202c);
+ const count=compactMedia.matches?6:12,shoe=humanShoe;const pedestrianTorso=new T.CapsuleGeometry(.5,1,4,10),pedestrianLimb=new T.CapsuleGeometry(.5,1,3,8);
  for(let i=0;i<count;i++){
-  const p=group(v2StreetLife),coat=mat([0x263b50,0x665344,0x344d46,0x6c3949][i%4]),trousers=mat(0x202a36);
-  box(p,.48,.64,.28,0,1.15,0,coat);
+  const p=group(v2StreetLife),coat=humanSuits[i%4],trousers=avatarCloth,skin=humanSkin[(i+1)%4];
+  avMesh(p,pedestrianTorso,coat,[0,1.15,0],[.48,.32,.27]);avOval(p,skin,0,1.44,0,.079,.09,.08);
   const head=new T.Mesh(new T.SphereGeometry(.15,10,8),skin);head.position.y=1.67;p.add(head);const hair=new T.Mesh(new T.SphereGeometry(.155,10,6,0,Math.PI*2,0,Math.PI*.48),mat([0x211b18,0x594332,0x1b2025][i%3]));hair.position.y=1.70;p.add(hair);box(p,.16,.045,.035,0,1.36,.15,materials.white);
   const limbs=[];
   for(const side of [-1,1]){
-   const leg=group(p,side*.13,.83,0);box(leg,.17,.61,.19,0,-.31,0,trousers);box(leg,.18,.13,.29,0,-.64,.05,shoe);
-   const arm=group(p,side*.32,1.42,0);box(arm,.14,.5,.16,0,-.25,0,coat);box(arm,.13,.13,.13,0,-.51,0,skin);
+   const leg=group(p,side*.13,.83,0);avMesh(leg,pedestrianLimb,trousers,[0,-.31,0],[.17,.30,.19]);avOval(leg,shoe,0,-.64,.05,.10,.075,.15);
+   const arm=group(p,side*.32,1.42,0);avMesh(arm,pedestrianLimb,coat,[0,-.25,0],[.14,.25,.16]);avOval(arm,skin,0,-.51,0,.065,.08,.065);
    limbs.push({leg,arm,side});
   }
   const a=i*Math.PI*2/count,r=80.4+(i%2)*.8;p.position.set(Math.sin(a)*r,.05,Math.cos(a)*r);p.rotation.y=a+Math.PI/2;v2Pedestrians.push({p,limbs,a,r,pace:.012+(i%3)*.002});
