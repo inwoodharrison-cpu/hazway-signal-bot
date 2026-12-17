@@ -2562,6 +2562,17 @@ def city_v8_replay():
     return FileResponse(HERE / "city_v8_replay.js", media_type="text/javascript",
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
+@app.get("/city-v8/desk.js")
+def city_v8_desk():
+    from fastapi.responses import FileResponse
+    return FileResponse(HERE / "city_v8_desk.js", media_type="text/javascript",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+@app.get("/api/city/desk")
+def city_desk_summary():
+    import city_desk
+    return city_desk.summary(sys.modules[__name__], agents.NEWS)
+
 @app.get("/city-v9/agents.js")
 def city_v9_agents():
     return FileResponse(HERE / "city_v9_agents.js", media_type="text/javascript",

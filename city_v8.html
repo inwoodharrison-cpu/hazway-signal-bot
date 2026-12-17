@@ -169,7 +169,8 @@ import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.modul
 import {createAgentViewer,agentBehavior,agentTask} from '/city-v9/agents.js?v=17';
 import {renderCommand,commandTab,labReport} from '/city-v8/command.js?v=12';
 import {makeReplay} from '/city-v8/replay.js?v=16.3.2';
-import {buildInterior,layouts,interiorStatic} from '/city-v8/interiors.js?v=17.1';
+import {initCityDesk} from '/city-v8/desk.js?v=1';
+import {buildInterior,buildTrainingFloor,layouts,trainingLayouts,obstacles,interiorStatic} from '/city-v8/interiors.js?v=20';
 const $=s=>document.getElementById(s), status=$('status'), nav=$('nav'), entry=$('enter'), panel=$('panel');
 const scene=new T.Scene();scene.background=new T.Color(0x779cc9);scene.fog=new T.FogExp2(0x95accf,.0013);
 const sky=document.createElement('canvas');sky.width=8;sky.height=512;const skyCtx=sky.getContext('2d'),skyGrad=skyCtx.createLinearGradient(0,0,0,sky.height);skyGrad.addColorStop(0,'#4b8ee1');skyGrad.addColorStop(.43,'#a6ddf6');skyGrad.addColorStop(.76,'#f7d5c1');skyGrad.addColorStop(1,'#f9bd8d');skyCtx.fillStyle=skyGrad;skyCtx.fillRect(0,0,sky.width,sky.height);const skyTex=new T.CanvasTexture(sky);skyTex.colorSpace=T.SRGBColorSpace;scene.background=skyTex;
@@ -279,7 +280,7 @@ function makeArchitecturalSign(parent,i,{x=0,y,z,maxWidth=11,height=.8,rearZ=nul
 }
 function districtSign(parent,i,y,z){return makeArchitecturalSign(parent,i,{y,z,maxWidth:i===0?15:11,height:i===0?.94:.67,rearZ:-(i===0?10:9.5)-.18})}
 const names=['Executive HQ','Trading','Signals','Research','Risk','Operations','Treasury','News & Macro','Training Centre'];const keys=['executive','trading','signals','research','risk','operations','treasury','news','training'];
-const TRAINING=8,FLOOR_HEIGHT=5,trainingNames=['Briefing Room','Simulation Room','Performance Room','Review Room','Strategy Lab'],trainingRoles=[['head','health'],['listener','liquidity','structure','smc'],['analyst','archive'],['coach','risk'],['researcher','optimizer','vault']],trainingFloors=[];let trainingFloor=0,trainingData=null,trainingFetched=0,trainingRequest=false;const trainingLayouts=[[[-4.4,0,-2,0],[4.4,0,-2,0]],[[-4.4,0,-3.7,0],[4.4,0,-3.7,0],[-4.4,0,2.5,0],[4.4,0,2.5,0]],[[-4.4,0,-3,0],[4.4,0,-3,0]],[[-4.4,0,-1,0],[4.4,0,-1,0]],[[-4.4,0,-3.7,0],[4.4,0,-3.7,0],[-4.4,0,2.5,0]]];layouts.push(...trainingLayouts);const departments=[];let pinned=null,selected=0,angle=0,goal=0,inside=false,busy=false,dirty=true,move=null,last=performance.now(),doorState=null,frames=0,elapsed=0,draws=0,live=null;const target=new T.Vector3(0,3,0);
+const TRAINING=8,FLOOR_HEIGHT=5,trainingNames=['Briefing Room','Simulation Room','Performance Room','Review Room','Strategy Lab'],trainingRoles=[['head','health'],['listener','liquidity','structure','smc'],['analyst','archive'],['coach','risk'],['researcher','optimizer','vault']],trainingFloors=[];let trainingFloor=0,trainingData=null,trainingFetched=0,trainingRequest=false;layouts.push(...trainingLayouts);const departments=[];let pinned=null,selected=0,angle=0,goal=0,inside=false,busy=false,dirty=true,move=null,last=performance.now(),doorState=null,frames=0,elapsed=0,draws=0,live=null;const target=new T.Vector3(0,3,0);
 // Facade trim sits outside the real portal, never across the entry path.
 // New sculpted roof meshes: varied tapered polygons, beveled panels and non-identical silhouettes.
 const sculptureGeometries=new Map();
@@ -377,16 +378,11 @@ for(let floor=0;floor<5;floor++){
  box(roomGroup,14,.20,.15,0,4.55,-9.0,trainingAccent);
  for(const z of [-6,-2,2,6])box(roomGroup,5.8,.055,.16,0,4.72,z,facadeWhite);
  // Open aisle down the centre, different wall equipment per floor.
- for(const [x,,z] of trainingLayouts[floor])desk(roomGroup,x,.15,z);
- const sideX=6.72;
- if(floor===0){for(const x of [-sideX,sideX]){box(roomGroup,.5,1.8,4.5,x,.99,3,materials.metal);for(const z of [1.2,3,4.8])box(roomGroup,.12,.36,.75,x*.958,1.8,z,trainingAccent)}}
- if(floor===1){for(const x of [-sideX,sideX])for(const z of [-5.5,0,5.5]){box(roomGroup,.52,2.8,1.9,x,1.58,z,materials.dark);box(roomGroup,.06,.14,1.6,x*.955,2.6,z,trainingAccent)}}
- if(floor===2){for(const x of [-sideX,sideX])for(let j=0;j<5;j++)box(roomGroup,.1,.16,1.15,x,2.1+j*.34,-5+j*2.2,trainingAccent)}
- if(floor===3){for(const x of [-sideX,sideX]){box(roomGroup,.3,2.7,5.6,x,2.1,2.8,materials.metal);box(roomGroup,.08,2.45,5.2,x*.96,2.1,2.8,materials.dark)}}
- if(floor===4){for(const x of [-sideX,sideX])for(const z of [-5.5,5.5]){box(roomGroup,.7,2.9,2.0,x,1.6,z,materials.metal);for(let j=0;j<5;j++)box(roomGroup,.07,.065,1.6,x*.945,.65+j*.42,z,trainingAccent)}}
+ for(const [x,,z,rot] of trainingLayouts[floor]){const dg=group(roomGroup,x,.15,z);dg.rotation.y=rot;desk(dg,0,0,0)}
  label(roomGroup,trainingNames[floor].toUpperCase(),0,4.15,-8.8,9.5);
  // The elevator is selected by the room directory, not an inaccessible decorative prop.
  for(const x of [-5.2,5.2]){box(roomGroup,2.3,2.85,.16,x,1.6,8.85,materials.metal);box(roomGroup,.07,2.7,.075,x,1.6,8.7,trainingAccent)}
+ buildTrainingFloor(T,roomGroup,floor,{box,group});
  roomGroup.visible=floor===0;
 }
 const trainingNavButton=document.createElement('button');trainingNavButton.textContent='Training Centre';trainingNavButton.style.borderColor='#24c9b8';trainingNavButton.onclick=()=>switchBuilding(TRAINING);nav.append(trainingNavButton);
@@ -512,6 +508,7 @@ function walkable(room,x,z,deskLayouts,floor=trainingFloor){
  if(room===0)return x>=2.1&&x<=9.9&&z>=-7.6&&z<=7.6&&!(x>3.58&&x<8.42&&z> -3.95&&z<2.2);
  if(z>7.65)return Math.abs(x)<=1.15&&z<=9.8&&(z<9.23||departments[room].d.t>=.90);
  if(Math.abs(x)>5.9||z< -7.65)return false;
+ for(const [ox,oz,hw,hd] of obstacles[room===TRAINING?8+floor:room]||[])if(Math.abs(x-ox)<hw&&Math.abs(z-oz)<hd)return false;
  for(const [dx,dy,dz,rot] of (room===TRAINING?trainingLayouts[floor]:deskLayouts[room])||[]){const X=x-dx,Z=z-dz,c=Math.cos(rot),s=Math.sin(rot),lx=X*c-Z*s,lz=X*s+Z*c;if(Math.abs(lx)<1.68&&lz>-.96&&lz<1.62)return false}
  // Restrict side paths to the open circulation area; edge equipment remains outside it.
  return Math.abs(x)<2.02||Math.abs(z)>5.85||Math.abs(x)<5.65;
@@ -1161,7 +1158,7 @@ function coreMetrics(){const a=Object.values(live?.agents||{}),sig=live?.signals
 function drawCore(){const isReplay=!!live?.replay,value=isReplay?live.record?.total_R:cityPaperPnl(live);paintWorldPnl(isReplay?(typeof value==='number'?value.toFixed(2)+'R':'—'):money(value),typeof value!=='number'?'#d6edf5':value<0?'#ff999c':value>0?'#71efbf':'#e1f6ff');}
 function showCore(){renderCommand(panel,live,roles,{getLive:()=>live,isActive:()=>coreFocus&&!inside,onAgent:visitAgent,onCouncil:visitCouncil})}
 async function visitAgent(key){const i=roles.findIndex(r=>r.includes(key));if(i<0||busy||switching)return;await switchBuilding(i);if(inside&&selected===i){activeMonitor={key};newsBoardHidden=false;showPanel();await focusAgent(key)}}
-async function focusAgent(key){if(!inside||busy||move)return;releaseLook();const a=agentViewer.anchors(selected).find(v=>v.key===key);if(!a)return;a.slot.updateWorldMatrix(true,false);const p=new T.Vector3(0,Math.min(a.height,1.3),0).applyMatrix4(a.slot.matrixWorld),q=departments[selected].g.worldToLocal(p.clone()),room=selected,d=departments[room];const candidates=room===0?[[3.05,9.65,3.0],[8.95,9.65,3.0],[6,9.65,5.6]]:[[0,1.65,Math.max(-7,Math.min(7,q.z+1.9))],[0,1.65,Math.max(-7,Math.min(7,q.z-1.9))]];const pos=candidates.filter(v=>walkable(room,v[0],v[2],layouts)).sort((a,b)=>(a[0]-q.x)**2+(a[2]-q.z)**2-((b[0]-q.x)**2+(b[2]-q.z)**2))[0];if(!pos)return;busy=true;try{await fly(local(d,pos),p,480);syncFreeLook()}finally{busy=false;dirty=true}}
+async function focusAgent(key){if(!inside||busy||move)return;releaseLook();const a=agentViewer.anchors(selected).find(v=>v.key===key);if(!a)return;a.slot.updateWorldMatrix(true,false);const p=new T.Vector3(0,Math.min(a.height,1.3),0).applyMatrix4(a.slot.matrixWorld),q=departments[selected].g.worldToLocal(p.clone()),room=selected,d=departments[room];const candidates=room===0?[[3.05,9.65,3.0],[8.95,9.65,3.0],[6,9.65,5.6]]:[0,-2.3,2.3].flatMap(x=>[1.9,-1.9,3.2].map(o=>[x,1.65,Math.max(-7,Math.min(7,q.z+o))]));const pos=candidates.filter(v=>walkable(room,v[0],v[2],layouts)).sort((a,b)=>(a[0]-q.x)**2+(a[2]-q.z)**2-((b[0]-q.x)**2+(b[2]-q.z)**2))[0];if(!pos)return;busy=true;try{await fly(local(d,pos),p,480);syncFreeLook()}finally{busy=false;dirty=true}}
 async function visitCouncil(c){if(busy||switching||!c)return;await switchBuilding(0);if(inside&&selected===0)startCouncilStage(c)}
 function showSystemBoard(tab){commandTab(tab);activeMonitor={command:true};newsBoardHidden=false;showPanel()}
 function showIntegratedBoard(){renderCommand(panel,live,roles,{getLive:()=>live,isActive:()=>inside&&!newsBoardHidden&&!!activeMonitor?.command,onAgent:visitAgent,onCouncil:visitCouncil,onBack:()=>{activeMonitor=null;showPanel()}})}
@@ -1578,7 +1575,25 @@ for(const d of departments){d.d.a.userData.dynamic=true;d.d.b.userData.dynamic=t
 const fastMaterials=new Map(),surfaceMeshes=[];
 function registerSurface(root){root.traverse(o=>{if(!o.isMesh||!o.material?.isMeshStandardMaterial)return;const original=o.material;let pair=fastMaterials.get(original);if(!pair){const common={color:original.color,map:original.map,emissive:original.emissive,emissiveMap:original.emissiveMap,emissiveIntensity:original.emissiveIntensity,side:original.side,transparent:original.transparent,opacity:original.opacity,depthWrite:original.depthWrite,depthTest:original.depthTest,toneMapped:original.toneMapped};const fast=new T.MeshLambertMaterial(common),polished=new T.MeshPhongMaterial({...common,specular:new T.Color(0x57697e).multiplyScalar(.40+original.metalness*.75),shininess:Math.max(12,Math.round(100*(1-original.roughness)))});pair={fast,polished};fastMaterials.set(original,pair)}surfaceMeshes.push({o,original,...pair})})}
 registerSurface(scene);for(const d of departments)registerSurface(d.interior);
-let lightingTier=-1;function setLightingTier(v){if(lightingTier===v)return;lightingTier=v;for(const m of surfaceMeshes)m.o.material=v===1||v===0&&m.original.userData.hazwayFacade?m.original:v===2?m.fast:m.polished;dirty=true}
+// Realism pass: grain and relief on the shared outdoor materials, plus baked-on-demand sun shadows.
+function grainMap(kind,repeat){const N=512,c=document.createElement('canvas');c.width=c.height=N;const x=c.getContext('2d');let seed=kind.length*131;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);x.fillStyle='#a8a8a8';x.fillRect(0,0,N,N);
+ for(let n=0;n<70;n++){const px=rnd()*N,py=rnd()*N,r=40+rnd()*150,g=x.createRadialGradient(px,py,0,px,py,r),v=rnd()>.5?'255,255,255':'0,0,0';g.addColorStop(0,'rgba('+v+',.13)');g.addColorStop(1,'rgba('+v+',0)');x.fillStyle=g;x.fillRect(px-r,py-r,r*2,r*2)}
+ if(kind==='brushed')for(let n=0;n<2400;n++){x.globalAlpha=.08+rnd()*.25;x.fillStyle=rnd()>.5?'#fff':'#444';x.fillRect(rnd()*N,rnd()*N,40+rnd()*200,1)}
+ else for(let n=0;n<30000;n++){x.globalAlpha=.15+rnd()*.45;x.fillStyle=rnd()>.5?'#fff':'#333';const d=.8+rnd()*2.2;x.fillRect(rnd()*N,rnd()*N,d,d)}
+ const t=new T.CanvasTexture(c);t.wrapS=t.wrapT=T.RepeatWrapping;t.repeat.set(repeat,repeat);t.anisotropy=4;return t}
+{const asphalt=grainMap('asphalt',7),brushed=grainMap('brushed',2);
+ Object.assign(materials.road,{bumpMap:asphalt,bumpScale:2.2,roughnessMap:asphalt,roughness:.9,metalness:.08});
+ Object.assign(materials.ground,{bumpMap:asphalt,bumpScale:1.6,roughnessMap:asphalt,roughness:.72,metalness:.2});
+ Object.assign(materials.dark,{bumpMap:asphalt,bumpScale:.8,roughness:.5,metalness:.35});
+ Object.assign(materials.metal,{roughnessMap:brushed,roughness:.42,metalness:.88,envMapIntensity:1.6});
+ Object.assign(materials.seat,{bumpMap:asphalt,bumpScale:1.2,roughness:.6});
+ materials.floor.roughness=.16;materials.floor.metalness=.3;materials.floor.envMapIntensity=1.5;
+ for(const m of Object.values(materials))m.needsUpdate=true}
+renderer.shadowMap.type=T.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false;
+{const small=matchMedia('(max-width: 860px), (pointer: coarse)').matches,c=sun.shadow.camera;sun.shadow.mapSize.setScalar(small?1024:2048);c.left=c.bottom=-115;c.right=c.top=115;c.near=5;c.far=260;c.updateProjectionMatrix();sun.shadow.bias=-.0006;sun.shadow.normalBias=.06}
+function applyShadows(){scene.traverse(o=>{if(!o.isMesh)return;const m=Array.isArray(o.material)?o.material[0]:o.material;if(!m||m.isMeshBasicMaterial||m.transparent)return;o.castShadow=o.receiveShadow=true});renderer.shadowMap.needsUpdate=true;dirty=true}
+for(const ms of [1500,6000,15000,30000])setTimeout(applyShadows,ms);setInterval(()=>{if(!document.hidden&&!inside&&sun.castShadow){renderer.shadowMap.needsUpdate=true;dirty=true}},20000);
+let lightingTier=-1;function setLightingTier(v){if(lightingTier===v)return;lightingTier=v;for(const m of surfaceMeshes)m.o.material=v===2?m.fast:m.original;renderer.shadowMap.enabled=v!==2;sun.castShadow=v!==2;renderer.shadowMap.needsUpdate=true;dirty=true}
 const quality=document.createElement('button');quality.textContent='Quality: Balanced';quality.title='Balanced HD: adaptive frame-rate target. Ultra HD: prioritise detail. Fast: lower GPU cost.';quality.style.cssText='position:fixed;top:55px;right:20px';document.body.append(quality);
 let mode=0;try{const saved=localStorage.getItem('hazway.city.quality.v14.4');if(['0','1','2'].includes(saved))mode=Number(saved)}catch(e){};quality.textContent='Quality: '+['Balanced HD','Ultra HD','Mobile / Fast'][mode];const baseRatio=()=>Math.min(devicePixelRatio||1,3);let motionRatio=mode===2?.85:mode===1?2:1.5,lastMotion=0,lastRatioChange=0,frameMs=22.2,motionActive=false,motionDraws=0,motionTime=0,lastMotionFPS=null,measureMotion=false;
 function pixelCap(){return Math.sqrt((mode===1?8300000:mode===2?1000000:matchMedia('(max-width: 860px), (pointer: coarse)').matches?1800000:2600000)/Math.max(1,viewportDimensions().w*viewportDimensions().h))}
@@ -1586,7 +1601,7 @@ function changeRatio(value,t){const cap=Math.min(baseRatio(),pixelCap());value=M
 function stationaryRatio(){return Math.min(baseRatio(),pixelCap(),mode===1?2:mode===2?1:1.5)}
 function motionFloor(){return Math.min(stationaryRatio(),mode===1?1:mode===2?.5:.62)}
 function motionCeiling(){return Math.min(stationaryRatio(),mode===1?1.75:mode===2?1:driving?1:1.3)}
-let lastBudgetCheck=0,fastUntil=0,slowSamples=0;function renderBudget(t,active,realDt){measureMotion=active;if(active){lastMotion=t;if(!motionActive){motionActive=true;frameMs=22.2;motionDraws=0;motionTime=0;changeRatio(Math.min(baseRatio(),motionRatio,motionCeiling()),t)}else{frameMs=frameMs*.9+Math.min(realDt*1000,150)*.1}if(t-lastBudgetCheck>350){lastBudgetCheck=t;const current=renderer.getPixelRatio();let next=current;if(frameMs>23)next=Math.max(motionFloor(),current*(frameMs>70?.67:frameMs>38?.85:.92));else if(frameMs<17.2)next=Math.min(motionCeiling(),current+.04);motionRatio=next;changeRatio(next,t);if(mode===0&&frameMs>23)fastUntil=t+12000;setLightingTier(mode===2||mode===0&&(driving||t<fastUntil)?2:mode)}}else if(motionActive&&!busy&&t-lastMotion>450){motionActive=false;if(motionTime>.15)lastMotionFPS=Math.round(motionDraws/motionTime);if(frameMs<25){setLightingTier(mode);changeRatio(stationaryRatio(),t)}else if(mode===0){setLightingTier(2)}}}
+let lastBudgetCheck=0,fastUntil=0,slowSamples=0;function renderBudget(t,active,realDt){measureMotion=active;if(active){lastMotion=t;if(!motionActive){motionActive=true;frameMs=22.2;motionDraws=0;motionTime=0;changeRatio(Math.min(baseRatio(),motionRatio,motionCeiling()),t)}else{frameMs=frameMs*.9+Math.min(realDt*1000,150)*.1}if(t-lastBudgetCheck>350){lastBudgetCheck=t;const current=renderer.getPixelRatio();let next=current;if(frameMs>23)next=Math.max(motionFloor(),current*(frameMs>70?.67:frameMs>38?.85:.92));else if(frameMs<17.2)next=Math.min(motionCeiling(),current+.04);motionRatio=next;changeRatio(next,t);if(mode===0&&frameMs>23)fastUntil=t+12000;setLightingTier(mode===2||mode===0&&(driving||t<fastUntil)?2:mode)}}else if(motionActive&&!busy&&t-lastMotion>450){motionActive=false;if(motionTime>.15)lastMotionFPS=Math.round(motionDraws/motionTime);if(frameMs<25){setLightingTier(mode);changeRatio(stationaryRatio(),t)}else if(mode===0){setLightingTier(frameMs>80?2:0)}}}
 quality.onclick=()=>{mode=(mode+1)%3;try{localStorage.setItem('hazway.city.quality.v14.4',String(mode))}catch(e){}quality.textContent='Quality: '+['Balanced HD','Ultra HD','Mobile / Fast'][mode];motionRatio=mode===2?.85:mode===1?2:1.5;setLightingTier(mode);changeRatio(stationaryRatio(),performance.now())};
 renderer.setPixelRatio(stationaryRatio());setLightingTier(mode);
 // Read the hardware renderer locally, so software rendering is visible without transmitting device identifiers.
@@ -2275,7 +2290,7 @@ function makeDistrictPodium(d,i,profile,baseH){
 }
 function registerNewArchitecture(root){
  const start=surfaceMeshes.length;registerSurface(root);
- for(let j=start;j<surfaceMeshes.length;j++){const m=surfaceMeshes[j];m.o.material=lightingTier===1||lightingTier===0&&m.original.userData.hazwayFacade?m.original:lightingTier===2?m.fast:m.polished}
+ for(let j=start;j<surfaceMeshes.length;j++){const m=surfaceMeshes[j];m.o.material=lightingTier===2?m.fast:m.original}
 }
 async function loadV2Campus(){
  for(let i=0;i<v2CampusNames.length;i++){
@@ -2404,5 +2419,5 @@ if(t-lastFlowRender>=(frameMs>40?66:33)){lastFlowRender=t;if(animateFlow(t,camer
 const agentMotion=inside?agentViewer.tick(t):false;if(agentMotion)dirty=true;
 updateAgentOverlays(t);followEvents(t);updateCouncilStage(t);if(t-lastToolsUpdate>200){lastToolsUpdate=t;const vp=viewportDimensions();if(vp.w!==viewportSize.w||vp.h!==viewportSize.h)scheduleViewportResize();updateHeroLOD();updateCityTools(t);updateMobilePrimary();refreshMobileControls();updateRoomRadio()}
 if((busy||inside)&&departments[0].lift){const d=departments[0],p=d.g.worldToLocal(camera.position.clone());if(Math.abs(p.x+6)<1.5&&Math.abs(p.z)<1.5){const liftY=Math.max(.2,Math.min(8,p.y-1.45));if(Math.abs(d.lift.position.y-liftY)>.001){d.lift.position.y=liftY;dirty=true}}}updateV2Campus();if(tickSmoke(dt))dirty=true;const streetMotion=updateV2StreetLife(t);if(streetMotion)dirty=true;renderBudget(t,cameraMoving||agentMotion||flowActive.length>0||!!driving||streetMotion,realDt);if(dirty&&(!document.hidden)&&(!compactMedia.matches||t-lastCityDraw>=14.5)){lastCityDraw=t;coreLabel.quaternion.copy(camera.quaternion);placeCoreHUD();const far=cityEventWorld?.root.visible?650:driving&&mode!==1?100:450;if(camera.far!==far){camera.far=far;camera.updateProjectionMatrix()}const renderStart=performance.now();renderer.render(scene,camera);renderCpuMs=renderCpuMs*.8+(performance.now()-renderStart)*.2;dirty=false;draws++;if(measureMotion)motionDraws++}if(measureMotion)motionTime+=realDt;frames++;elapsed+=realDt;if(elapsed>=1){const fps=draws/elapsed,loopFps=frames/elapsed;lastMeasuredFps=Math.round(loopFps);status.textContent=(measureMotion?Math.round(fps)+' motion FPS':draws>10?Math.round(fps)+' rendered FPS':'Idle · '+lastMeasuredFps+' loop FPS')+' · '+renderer.info.render.calls+' draws'+gpuLabel;status.textContent+=(motionActive?' · motion '+Math.round(renderer.getPixelRatio()*100)+'%':' · detail '+Math.round(renderer.getPixelRatio()*100)+'%')+' · '+Math.round(renderer.info.render.triangles/1000)+'k tris';frames=draws=elapsed=0}}
-resize();refreshCityQuote();requestAnimationFrame(frame);void loadV2Campus();void loadV2StreetLife();
+resize();refreshCityQuote();initCityDesk({T,scene,camera,departments,isInside:()=>inside,markDirty:()=>{dirty=true}});requestAnimationFrame(frame);void loadV2Campus();void loadV2StreetLife();
 </script></body></html>
