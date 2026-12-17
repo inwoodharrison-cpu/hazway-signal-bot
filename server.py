@@ -1107,7 +1107,7 @@ async def doctor_loop():
 
 # Owner-requested one-time clean paper ledger. Idempotent across restarts.
 # No public reset endpoint; keep trade IDs monotonic and preserve historical research.
-LEDGER_RESET_KEY = "ledger_reset_20261215_v2"
+LEDGER_RESET_KEY = "ledger_reset_20261217_v3"
 LEDGER_RESET_AT = None
 
 def reset_paper_ledger_once():
@@ -1126,7 +1126,7 @@ def reset_paper_ledger_once():
         if count:
             folder = Path(DB_PATH).resolve().parent / "backups"
             folder.mkdir(parents=True, exist_ok=True)
-            path = folder / "pre_ledger_reset_20261215_v2.sqlite"
+            path = folder / "pre_ledger_reset_20261217_v3.sqlite"
             backup = sqlite3.connect(str(path))
             try:
                 con.backup(backup)
@@ -1139,7 +1139,10 @@ def reset_paper_ledger_once():
             return reset_paper_ledger_once()
         stamp = dt.datetime.now(dt.timezone.utc).isoformat()
         cleared = con.execute("DELETE FROM signals").rowcount
-        keys = ("reviewed", "dropped", "mgr_sent", "recent_setups")
+        keys = ("reviewed", "dropped", "bench_since", "mgr_sent", "recent_setups",
+                "agent_votes_raw", "agent_accuracy", "research_agent_accuracy")
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='skipped_setups'").fetchone():
+            con.execute("DELETE FROM skipped_setups")
         con.executemany("DELETE FROM settings WHERE k=?", [(k,) for k in keys])
         con.execute("INSERT INTO settings(k,v) VALUES(?,?)", (LEDGER_RESET_KEY, json.dumps(stamp)))
         remaining = con.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
