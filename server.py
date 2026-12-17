@@ -571,6 +571,15 @@ def api_competition():
 def competition_page():
     return HTMLResponse((Path(__file__).parent / "competition.html").read_text())
 
+@app.get("/api/review")
+def api_review():
+    import review
+    with db() as con: return JSONResponse(review.build(con))
+
+@app.get("/review")
+def review_page():
+    return HTMLResponse((Path(__file__).parent / "review.html").read_text())
+
 async def notify(sig: dict, ai: dict, sid: int):
     # Independent attempts: a Telegram outage must not block phone push.
     results=await asyncio.gather(_telegram_notify(sig,ai,sid),push_signal(sig,ai,sid),return_exceptions=True)
@@ -2024,7 +2033,8 @@ async def chart(request: Request, tf: int = 5, display: bool = False):
         R_OF = {"TP2": 2.5, "BE": 1.0, "SL": -1.0, "TP1": 1.0}
         for x in called:
             risk_p = abs(x["entry"] - x["sl"]) / PIP if x["entry"] and x["sl"] else 0
-            r = R_OF.get(x["status"])
+            import paper_lineup as PL
+            r = PL.r_of(x["status"], x["setup"]) if x["status"] in R_OF else None
             txt = f"CALLED {x['side']}" if r is None else f"{x['status']} {r:+.1f}R ({r * risk_p:+.0f} pips)" + (" so far" if x["status"] == "TP1" else "")
             col = "#ffd166" if r is None else ("#3dffa2" if r > 0 else "#ff4d6d")
             res["markers"].append({"time": floor_t(x["time"]), "position": "belowBar" if x["side"] == "BUY" else "aboveBar",

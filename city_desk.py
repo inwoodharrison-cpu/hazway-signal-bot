@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 UK = ZoneInfo("Europe/London")
 R_OF = {"TP2": 2.5, "BE": 1.0, "SL": -1.0}
+import paper_lineup as PL
 
 
 def _utc(value):
@@ -30,12 +31,12 @@ def risk(rows, now):
             at = (dt.datetime.fromtimestamp(r["upd_bar"] + 60, dt.timezone.utc) if r["upd_bar"] else _utc(r["received"]))
         except (ValueError, TypeError, OverflowError, OSError):
             continue
-        closed.append((at, r["id"], r["status"]))
+        closed.append((at, r["id"], r["status"], r.get("setup")))
     closed.sort(reverse=True)
     today = now.astimezone(UK).date()
-    today_r = sum(R_OF[s] for at, _, s in closed if at.astimezone(UK).date() == today)
+    today_r = sum(PL.r_of(s, u) for at, _, s, u in closed if at.astimezone(UK).date() == today)
     pause_until = None
-    if len(closed) >= 3 and all(s == "SL" for _, _, s in closed[:3]):
+    if len(closed) >= 3 and all(s == "SL" for _, _, s, _ in closed[:3]):
         until = closed[0][0] + dt.timedelta(hours=2)
         if until > now:
             pause_until = until.isoformat(timespec="seconds")
@@ -78,7 +79,7 @@ def leaderboard(rows):
             a = board.setdefault(name, {"agent": name, "trades": 0, "wins": 0, "r": 0.0})
             a["trades"] += 1
             a["wins"] += R_OF[r["status"]] > 0
-            a["r"] += R_OF[r["status"]]
+            a["r"] += PL.r_of(r["status"], r.get("setup"))
     out = [{**a, "r": round(a["r"], 2), "win_rate": round(a["wins"] / a["trades"], 3)} for a in board.values()]
     return sorted(out, key=lambda a: (-a["r"], -a["trades"], a["agent"]))
 
@@ -105,7 +106,7 @@ def decisions(con, limit=40):
 def summary(S, news, now=None):
     now = now or dt.datetime.now(dt.timezone.utc)
     with S.db() as con:
-        cur = con.execute("SELECT id, received, side, status, raw, upd_bar, entry, sl, tp1, tp2 FROM signals ORDER BY id DESC LIMIT 2000")
+        cur = con.execute("SELECT * FROM signals ORDER BY id DESC LIMIT 2000")
         names = [c[0] for c in cur.description]
         rows = [dict(zip(names, r)) for r in cur.fetchall()]
         cases = decisions(con)

@@ -287,7 +287,7 @@ def ledger_drop(S):
     for setup, st_, received in rows:
         k = base_strategy(setup)
         if k in since and utc(received) < utc(since[k]): continue
-        b = by.setdefault(k, [0, 0.0]); b[0] += 1; b[1] += R_OF[st_]
+        b = by.setdefault(k, [0, 0.0]); import paper_lineup as PL; b[0] += 1; b[1] += PL.r_of(st_, setup)
     dropped = {k: v for k, v in dropped.items() if dt.datetime.fromisoformat(v) > now}
     set_setting(S, "bench_since", since)
     new = []
@@ -571,7 +571,8 @@ def track_record(S):
     closed = [r for r in rows if r[0] in R_OF]
     def net(r):
         dist = abs((r[3] or 0) - (r[4] or 0))
-        return R_OF[r[0]] - (SPREAD_PER_OZ / dist if dist else 0)
+        import paper_lineup as PL
+        return PL.r_of(r[0], r[1]) - (SPREAD_PER_OZ / dist if dist else 0)
     by = {}
     for r in closed:
         k = (r[1] or "").replace("SNIPER · ", "") or "TradingView"
@@ -591,10 +592,11 @@ def paper_account(S, fx=1.27):
     """Every call, in order: risk 1% of the current balance; half off at TP1 (2R), stop to entry, rest at TP2 (3R).
     TP2 = +2.5R, breakeven after TP1 = +1R, stop = -1R, minus the spread. Balances compound."""
     with S.db() as con:
-        rows = con.execute("SELECT id, received, entry, sl, status, raw FROM signals ORDER BY id").fetchall()
+        rows = con.execute("SELECT id, received, entry, sl, status, raw, setup FROM signals ORDER BY id").fetchall()
     bal = PAPER_START; peak = bal; dd = 0.0; trades = []; now = dt.datetime.now(dt.timezone.utc)
-    for sid, rec, e, sl, st_, raw in rows:
-        r = R_OF.get(st_)
+    for sid, rec, e, sl, st_, raw, setup in rows:
+        import paper_lineup as PL
+        r = PL.r_of(st_, setup) if st_ in R_OF else None
         try: rp = float(json.loads(raw or "{}").get("risk_pct") or 1) / 100
         except Exception: rp = PAPER_RISK
         dist = abs((e or 0) - (sl or 0))
@@ -617,7 +619,7 @@ def week_report(S):
     since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=7)).isoformat()
     with S.db() as con:
         rows = con.execute("SELECT status, setup, side FROM signals WHERE received >= ?", (since,)).fetchall()
-    closed = [r for r in rows if r[0] in R_OF]; tot = sum(R_OF[r[0]] for r in closed)
+    closed = [r for r in rows if r[0] in R_OF]; tot = sum(__import__("paper_lineup").r_of(r[0], r[1]) for r in closed)
     lines = ["📊 <b>Here's how the week went</b>", ""]
     if not rows:
         lines += ["No calls this week. Nothing lined up well enough, and I'd rather sit out than force a trade."]

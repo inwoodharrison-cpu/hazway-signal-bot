@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hazway review</title>
+<style>
+body{margin:0;background:#07070a;color:#f3efe6;font:16px/1.45 system-ui,-apple-system,sans-serif}
+main{max-width:520px;margin:auto;padding:28px 18px 60px}
+a{color:#c9a45c;text-decoration:none}
+h1{font-weight:600;font-size:26px;margin:18px 0 4px}h2{font-size:14px;font-weight:600;color:#c9a45c;margin:34px 0 4px}p.sub{color:#8d877b;margin:0 0 24px}
+.row{padding:16px 0;border-top:1px solid #201e1a}.top{display:flex;justify-content:space-between}
+.meta{color:#8d877b;font-size:13px;margin-top:4px}.v{font-size:14px;margin-top:6px}.flag{color:#e06c64}.ok{color:#4fc38a}.wait{color:#b9b1a2}
+</style>
+<main><a href="/city-v8">‹ City</a><h1>Weekly review</h1><p class="sub">Real paper trades against the 9-month backtest, after spread. It only suggests. Nothing changes until you say.</p><div id="t">Loading…</div></main>
+<script>
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e};
+const R=n=>(n>0?'+':'')+n.toFixed(1)+'R';
+async function load(){try{const d=await (await fetch('/api/review',{cache:'no-store'})).json();const t=document.getElementById('t');t.replaceChildren();
+for(const b of d.rows){const r=el('div','row'),top=el('div','top');top.append(el('span','',b.name),el('span','',R(b.R)));
+r.append(top,el('div','meta','This week: '+b.week_trades+' closed, '+R(b.week_R)),el('div','v '+b.state,b.verdict));t.append(r)}
+t.append(el('h2','',"This week's losses"));
+if(!d.losses.length)t.append(el('div','meta','None so far.'));
+for(const x of d.losses){const r=el('div','row');r.append(el('div','',x.name+' · '+x.side),el('div','meta',new Date(x.at).toLocaleString('en-GB',{weekday:'short',hour:'2-digit',minute:'2-digit',timeZone:'Europe/London'})+(x.minutes!==null?' · stopped after '+(x.minutes<90?x.minutes+' min':Math.round(x.minutes/60)+' hours'):'')+(x.rating?' · rated '+x.rating+'/10':'')));t.append(r)}
+}catch(e){document.getElementById('t').textContent='Could not load the review. Try again in a moment.'}}
+load();
+</script></html>
