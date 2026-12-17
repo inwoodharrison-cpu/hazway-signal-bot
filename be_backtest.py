@@ -134,6 +134,6 @@ with mp.get_context("fork").Pool(4) as p:
     for name,res,secs in p.imap_unordered(job,names):
         allres[name]=res
         print(f"done {len(allres)}/{len(names)} {secs:6.0f}s {name}",flush=True)
-blob=base64.b64encode(gzip.compress(json.dumps(allres,separators=(",",":")).encode(),9)).decode()
+blob=base64.b64encode(gzip.compress(json.dumps(allres,separators=(",",":"),default=lambda o:o.item()).encode(),9)).decode()
 for i in range(0,len(blob),8000): print("DATA|"+blob[i:i+8000],flush=True)
 print("DATA_END",len(blob))
