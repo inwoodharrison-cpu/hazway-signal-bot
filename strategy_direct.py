@@ -12,7 +12,7 @@ VERSION = "strategy-direct-v1"
 TOKEN = object()  # process-local capability, never accepted from JSON
 
 def enabled(mode):
-    return mode == "paper" and os.getenv("HAZWAY_STRATEGY_DIRECT", "1") == "1"
+    return mode == "paper" and os.getenv("HAZWAY_STRATEGY_DIRECT", "0") == "1"
 
 def authorized(mode, token):
     return enabled(mode) and token is TOKEN

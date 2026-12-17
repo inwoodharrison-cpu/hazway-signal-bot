@@ -18,6 +18,7 @@ import asyncio, datetime as dt, json, time, os
 import numpy as np, pandas as pd
 import sdp
 
+import math, re
 LDN = dt.timezone.utc
 PIP = 0.10
 DEFAULTS = {"piv": 5, "sweep_lookback": 30, "min_score": 8, "max_per_day": 10, "strategy": None, "active": [], "by_session": {}, "entry_mode": {}, "dropped": {}, "leaderboard": None}
@@ -152,6 +153,9 @@ def get_settings(S):
         rows = dict(con.execute("SELECT k, v FROM settings").fetchall())
     out = dict(DEFAULTS)
     out.update({k: json.loads(v) for k, v in rows.items()})
+    # The Head Trader weights votes by each agent's graded record (see review_trades).
+    if os.getenv("HAZWAY_AGENT_LEARNING", "1") == "1":
+        out["agent_accuracy"] = {**(out.get("agent_accuracy") or {}), **(out.get("research_agent_accuracy") or {})}
     # Provisional strong-only floor; promotion needs separate held-out research.
     try: out["min_score"] = max(8, min(10, int(out["min_score"])))
     except (ValueError, TypeError, OverflowError): out["min_score"] = 8
@@ -178,7 +182,8 @@ def quant_score(sig, c, daily_above_200, intel_override=None, news_override=None
     e50 = h1.ewm(span=50, adjust=False).mean()
     parts["1H trend"] = 2 if ((h1.iloc[-1] > e50.iloc[-1]) == up) else 0
     parts["Daily trend"] = 0 if daily_above_200 is None else (2 if daily_above_200 == up else 0)
-    ny_hour = dt.datetime.fromtimestamp(sig["time"], dt.timezone.utc).astimezone(dt.timezone(dt.timedelta(hours=-5))).hour
+    from zoneinfo import ZoneInfo
+    ny_hour = dt.datetime.fromtimestamp(sig["time"], ZoneInfo("America/New_York")).hour
     parts["Session"] = 2 if (ny_hour >= 18 or ny_hour < 3) else 1 if ny_hour < 8 else 0   # Asia best in 10-yr test
     parts["Stop size"] = 2 if 30 <= sig["risk_pips"] <= 70 else 1 if sig["risk_pips"] <= 80 else 0
     rng = pd.Series([x["high"] - x["low"] for x in c[-1200:]])
@@ -229,14 +234,16 @@ def hedge(S, sig, st):
         open_same = con.execute("SELECT COUNT(*) FROM signals WHERE status IN ('OPEN','TP1') AND side=? AND setup=?",
                                 (sig["side"], sig.get("setup", ""))).fetchone()[0]
         today = con.execute("SELECT COUNT(*) FROM signals WHERE received >= ?", (now.strftime("%Y-%m-%d"),)).fetchone()[0]
-        last = [r[0] for r in con.execute("SELECT status FROM signals WHERE status IN ('SL','TP1','TP2','BE') ORDER BY id DESC LIMIT 3")]
-        last_time = con.execute("SELECT received FROM signals WHERE status='SL' ORDER BY id DESC LIMIT 1").fetchone()
+        has_close = any(r[1] == "upd_bar" for r in con.execute("PRAGMA table_info(signals)"))
+        closed_at = "COALESCE(upd_bar + 60, CAST(strftime('%s', received) AS INTEGER))" if has_close else "CAST(strftime('%s', received) AS INTEGER)"
+        last = [r[0] for r in con.execute(f"SELECT status FROM signals WHERE status IN ('SL','TP1','TP2','BE') ORDER BY {closed_at} DESC, id DESC LIMIT 3")]
+        last_time = con.execute(f"SELECT {closed_at} FROM signals WHERE status='SL' ORDER BY 1 DESC LIMIT 1").fetchone()
     if open_same:
         return f"this strategy is already in a {sig['side']} trade"
     if getattr(S,"SIGNAL_MODE",None)!="paper" and today >= st["max_per_day"]:
         return f"daily cap of {st['max_per_day']} calls reached"
     if len(last) == 3 and all(s == "SL" for s in last) and last_time:
-        since = (now - dt.datetime.fromisoformat(last_time[0])).total_seconds()
+        since = now.timestamp() - last_time[0]
         if since < 2 * 3600:
             return "3 stops in a row: pausing 2 hours"
     return None
@@ -257,17 +264,26 @@ def ledger_calibrate(S, st):
     return f"{len(df)} closed · {win:.0%} win · avg {df.R.mean():+.2f}R · QUANT minimum {best}/10"
 
 def base_strategy(setup):
-    return (setup or "").replace("SNIPER · ", "").split(" · ")[0]
+    return (setup or "").replace("SNIPER · ", "").replace("STRATEGY DIRECT · ", "").split(" · ")[0]
 
 def ledger_drop(S):
     """Bench any strategy that keeps losing on REAL calls: 5+ closed calls and -3R or worse -> benched 14 days."""
     with S.db() as con:
-        rows = con.execute("SELECT setup, status FROM signals WHERE status IN ('TP2','BE','SL')").fetchall()
+        rows = con.execute("SELECT setup, status, received FROM signals WHERE status IN ('TP2','BE','SL')").fetchall()
+    st = get_settings(S); now = dt.datetime.now(dt.timezone.utc)
+    dropped = dict(st.get("dropped") or {}); since = dict(st.get("bench_since") or {})
+    for k, v in dropped.items():   # a served bench wipes the slate: only calls after it can bench again
+        if dt.datetime.fromisoformat(v) <= now: since[k] = v
+    def utc(x):
+        t = dt.datetime.fromisoformat(x)
+        return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
     by = {}
-    for setup, st_ in rows:
-        k = base_strategy(setup); b = by.setdefault(k, [0, 0.0]); b[0] += 1; b[1] += R_OF[st_]
-    dropped = dict(get_settings(S).get("dropped") or {}); now = dt.datetime.now(dt.timezone.utc)
+    for setup, st_, received in rows:
+        k = base_strategy(setup)
+        if k in since and utc(received) < utc(since[k]): continue
+        b = by.setdefault(k, [0, 0.0]); b[0] += 1; b[1] += R_OF[st_]
     dropped = {k: v for k, v in dropped.items() if dt.datetime.fromisoformat(v) > now}
+    set_setting(S, "bench_since", since)
     new = []
     for k, (n, r) in by.items():
         if n >= 5 and r <= -3 and k not in dropped:
@@ -1063,10 +1079,17 @@ async def health_loop(S):
 # ── TELEGRAM: /lot, /stats and welcomes ─────────────────────
 def _lots(bal_gbp, sig, fx):
     dist = abs(sig["entry"] - sig["sl"]); rp = float(sig.get("risk_pct") or 1)
-    return max(0.01, round(bal_gbp * rp / 100 * fx / (dist * 100), 2)), rp
+    # Round DOWN so the stated risk is never exceeded. 0 means even 0.01 lots would risk too much.
+    return math.floor(bal_gbp * rp / 100 * fx / (dist * 100) * 100 + 1e-9) / 100, rp
+
+def _balance(txt):
+    nums = re.findall(r"[\d,.]+", txt.replace("£", ""))
+    try: bal = float(nums[0].replace(",", ""))
+    except (IndexError, ValueError): return None
+    return bal if math.isfinite(bal) and bal > 0 else None
 
 async def telegram_loop(S):
-    import httpx, sqlite3, re as _re
+    import httpx, sqlite3
     await asyncio.sleep(20)
     offset = None
     while True:
@@ -1097,19 +1120,20 @@ async def telegram_loop(S):
                 txt = (m.get("text") or "").strip()
                 cmd = txt.split()[0].split("@")[0].lower() if txt.startswith("/") else ""
                 if cmd == "/lot":
-                    nums = _re.findall(r"[\d,.]+", txt.replace("£", ""))
+                    bal = _balance(txt)
                     with S.db() as con:
                         con.row_factory = sqlite3.Row
-                        row = con.execute("SELECT * FROM signals WHERE status IN ('OPEN','TP1') ORDER BY id DESC LIMIT 1").fetchone()
-                    if not nums:
+                        row = con.execute("SELECT * FROM signals WHERE status='OPEN' ORDER BY id DESC LIMIT 1").fetchone()
+                    if bal is None:
                         await S.tg_send(chat, "Send your account size in £ after it, like /lot 5000", reply_to=mid); continue
-                    bal = float(nums[0].replace(",", ""))
                     if not row:
-                        await S.tg_send(chat, f"No trade open right now. For £{bal:,.0f} at 1% risk you'd risk £{bal * .01:,.0f}. Send /lot {bal:,.0f} again when the next call comes in and I'll give you the exact size.", reply_to=mid); continue
+                        await S.tg_send(chat, f"No trade open for entry right now. For £{bal:,.0f} at 1% risk you'd risk £{bal * .01:,.0f}. Send /lot {bal:,.0f} again when the next call comes in and I'll give you the exact size.", reply_to=mid); continue
                     sig = dict(row)
                     try: sig["risk_pct"] = json.loads(sig.get("raw") or "{}").get("risk_pct") or 1
                     except Exception: sig["risk_pct"] = 1
                     lots, rp = _lots(bal, sig, S.gbpusd())
+                    if not lots:
+                        await S.tg_send(chat, f"For £{bal:,.0f}, even the smallest size (0.01 lots) would risk more than {rp:g}% on this stop. I'd sit this one out.", reply_to=mid); continue
                     await S.tg_send(chat, f"For £{bal:,.0f} on the {sig['side'].lower()} at {sig['entry']}: <b>{lots} lots</b> ({rp:g}% risk, about £{bal * rp / 100:,.0f} if it stops out).", reply_to=mid)
                 elif cmd == "/stats":
                     pa = paper_account(S, S.gbpusd()); rec = track_record(S)
