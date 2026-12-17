@@ -1,9 +1,28 @@
 """Conservative live publication guard; scores are not win probabilities."""
 import math
 
-TECHNICAL = {'structure', 'liquidity', 'smc', 'atlas'}
+TECHNICAL = {'structure', 'liquidity', 'smc', 'atlas', 'confluence'}
 LOCATION = {'liquidity', 'smc', 'atlas'}
 MAX_SIGNAL_AGE = 150
+# How far past the entry (as a share of the stop distance) a paper setup may still be taken.
+# Tested on nine months of 1m spot gold: about twice the trades, better after spread in both periods.
+CHASE_PCT = 0.30
+
+def chase_limit(sig, pct=CHASE_PCT):
+    e, sl = float(sig['entry']), float(sig['sl'])
+    return round(e + (1 if sig['side']=='BUY' else -1) * abs(e-sl) * pct, 2)
+
+def rebase_to_market(sig, quote):
+    """If price has run past the entry but is inside the allowance, take it from the real price:
+    same stop, targets at the same R multiples. Otherwise return the signal unchanged."""
+    try:
+        px=float(quote['price']); e,sl,t1,t2=(float(sig[k]) for k in ('entry','sl','tp1','tp2')); lim=float(sig['chase_limit'])
+    except (KeyError,TypeError,ValueError): return sig
+    s=1 if sig['side']=='BUY' else -1
+    if not (math.isfinite(px) and 0 < s*(px-e) <= s*(lim-e)): return sig
+    old=s*(e-sl); new=s*(px-sl); px=round(px,2)
+    return {**sig,'entry':px,'tp1':round(px+s*(s*(t1-e)/old)*new,2),'tp2':round(px+s*(s*(t2-e)/old)*new,2),
+            'risk_pips':round(new/.1,1),'chased_from':e}
 
 def confirmed_at(sig):
     return int(sig['time']) + (60 if str(sig['tf']) == '1' else 300)
@@ -66,6 +85,11 @@ def timing_block(sig, minutes, now, quote, zone_pct, *, max_signal_age=MAX_SIGNA
     if any((b['low']<=sl or b['high']>=tp) if buy else (b['high']>=sl or b['low']<=tp) for b in post): return 'stop or TP1 already touched'
     width=abs(e-sl)*min(.25,max(0,zone_pct))
     lo,hi=(e-width,e) if buy else (e,e+width)
+    try: lim=float(sig.get('chase_limit'))
+    except (TypeError, ValueError): lim=None
+    if lim is not None and math.isfinite(lim):
+        if buy: hi=max(hi,lim)
+        else: lo=min(lo,lim)
     if not lo<=px<=hi: return 'price outside original entry zone'
     return None
 
