@@ -1702,7 +1702,7 @@ def state():
         try: x["raw_council"] = {k: v for k, v in (json.loads(x.get("raw") or "{}").get("council") or {}).items() if k != "votes"} or None
         except Exception: x["raw_council"] = None
     scored = [s for s in sigs if s["score"] is not None]
-    return {"strategy_direct":{"enabled":SD.enabled(SIGNAL_MODE),"recent":SD.recent(sys.modules[__name__],20)}, "agents": AGENTS, "desk_roles":desk_roster(), "quote": shared_quote(), "sdp_v4": sdp_snapshots(), "tick_probe":dict(TICK_PROBE), "signals": sigs, "events": list(EVENTS), "transfers": list(DESK_TRANSFERS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "telegram": {**TG_HEALTH, "queued": len(OUTBOX)}, "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "scanner_status": dict(agents.SCAN_TIMING["last"]) if agents.SCAN_TIMING.get("last") else None, "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": _settings_get("agent_accuracy") or {},
+    return {"strategy_direct":{"enabled":SD.enabled(SIGNAL_MODE),"recent":SD.recent(sys.modules[__name__],20)}, "agents": AGENTS, "desk_roles":desk_roster(), "quote": shared_quote(), "sdp_v4": sdp_snapshots(), "tick_probe":dict(TICK_PROBE), "signals": sigs, "events": list(EVENTS), "transfers": list(DESK_TRANSFERS), "server_time": now(), "doctor": list(DOCTOR["fixes"]), "telegram": {**TG_HEALTH, "queued": len(OUTBOX)}, "training": TRAINING, "feeds": agents.INTEL.get("feeds") or {}, "chat": list(CHAT)[:80], "councils": list(agents.COUNCILS), "bias": market_bias(), "tradingview": TV, "research": research_rows(), "leaderboard": _leaderboard(), "scanner_status": dict(agents.SCAN_TIMING["last"]) if agents.SCAN_TIMING.get("last") else None, "news": agents.NEWS or None, "record": agents.track_record(sys.modules[__name__]), "paper": agents.paper_account(sys.modules[__name__], gbpusd()), "accuracy": agents.get_settings(sys.modules[__name__]).get("agent_accuracy") or {},
         "waiting": [{"side": w["sig"]["side"], "entry": w["sig"]["entry"], "strat": w["strat"], "until": w["until"]} for w in agents.WAITING.values()], "intel": agents.INTEL or None, "agent_log": {k: list(v) for k, v in AGENT_LOG.items()}, "market": dict(zip(("open", "note"), agents.market_status())), "server_time": now(), "copy_board": _settings_get("copy_board"),
             "stats": {"total": len(sigs),
                       "buys": sum(s["side"] == "BUY" for s in sigs),
@@ -2249,8 +2249,17 @@ async def _walkforward(weeks_n):
     finally:
         WF.update(running=False, progress="")
 
+def require_admin(req: Request):
+    import hmac
+    key = os.getenv("HAZWAY_ADMIN_KEY", "")
+    if not key:
+        raise HTTPException(403, "walk-forward is locked: set HAZWAY_ADMIN_KEY on the server")
+    if not hmac.compare_digest(req.headers.get("x-hazway-key", "").encode(), key.encode()):
+        raise HTTPException(401, "wrong admin key")
+
 @app.post("/api/walkforward/run")
-async def walkforward_run(weeks: int = 12):
+async def walkforward_run(req: Request, weeks: int = 12):
+    require_admin(req)
     if WF["running"]: return {"ok": False, "msg": "already running", **WF}
     weeks = max(4, min(int(weeks), 26))
     WF.update(running=True, started=now(), progress="starting…")
@@ -2288,7 +2297,8 @@ async def _wf_compare(weeks_n, variants):
         WF.update(running=False, progress="")
 
 @app.post("/api/walkforward/compare")
-async def walkforward_compare(weeks: int = 26, only: str = ""):
+async def walkforward_compare(req: Request, weeks: int = 26, only: str = ""):
+    require_admin(req)
     import walkforward as W
     if WF["running"]: return {"ok": False, "msg": "already running"}
     variants = [v for v in (only.split(",") if only else W.VARIANTS) if v in W.VARIANTS and v != "baseline"]
