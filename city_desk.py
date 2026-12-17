@@ -103,6 +103,18 @@ def decisions(con, limit=40):
     return out
 
 
+def game(rows):
+    """Career totals plus the latest calls, for the city's game layer."""
+    closed = [r for r in rows if r["status"] in R_OF]
+    live = [r for r in rows if r["status"] in ("OPEN", "TP1")]
+    recent = {r["id"]: r for r in live[:10] + closed[:10]}
+    return {"closed": len(closed), "wins": sum(R_OF[r["status"]] > 0 for r in closed),
+            "r": round(sum(PL.r_of(r["status"], r.get("setup")) for r in closed), 2),
+            "trades": [{"id": r["id"], "side": r["side"], "status": r["status"], "entry": r["entry"], "sl": r["sl"],
+                        "tp1": r["tp1"], "tp2": r["tp2"], "risk_free": r.get("be80_bar") is not None}
+                       for _, r in sorted(recent.items(), reverse=True)]}
+
+
 def summary(S, news, now=None):
     now = now or dt.datetime.now(dt.timezone.utc)
     with S.db() as con:
@@ -122,4 +134,4 @@ def summary(S, news, now=None):
                            "opened": int(opened.timestamp()),
                            "closed": r["upd_bar"] + 60 if r["upd_bar"] and r["status"] in R_OF else None})
     return {"risk": risk(rows, now), "release": next_release(news, now), "decisions": cases,
-            "agents": leaderboard(rows), "trades": sorted(trades, key=lambda t: t["opened"])}
+            "agents": leaderboard(rows), "game": game(rows), "trades": sorted(trades, key=lambda t: t["opened"])}

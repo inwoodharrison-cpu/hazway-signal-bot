@@ -170,7 +170,8 @@ import {createAgentViewer,agentBehavior,agentTask} from '/city-v9/agents.js?v=17
 import {renderCommand,commandTab,labReport} from '/city-v8/command.js?v=12';
 import {makeReplay} from '/city-v8/replay.js?v=16.3.2';
 import {initCityDesk} from '/city-v8/desk.js?v=2';
-import {buildBrain} from '/city-v8/brain.js?v=5';
+import {initCityGame} from '/city-v8/game.js?v=1';
+import {buildBrain} from '/city-v8/brain.js?v=6';
 import {buildInterior,buildTrainingFloor,layouts,trainingLayouts,obstacles,interiorStatic} from '/city-v8/interiors.js?v=20';
 const $=s=>document.getElementById(s), status=$('status'), nav=$('nav'), entry=$('enter'), panel=$('panel');
 const scene=new T.Scene();scene.background=new T.Color(0x779cc9);scene.fog=new T.FogExp2(0x95accf,.0013);
@@ -1584,7 +1585,7 @@ function batch(root,exclude=null){
 }
 batch(garage);batch(streets,garage);batch(campusLandscape);batch(campusBackdrop);batch(civicPlazas);for(const d of departments){d.d.a.userData.dynamic=d.d.b.userData.dynamic=true;if(d===departments[TRAINING]){for(const g of trainingFloors)batch(g,fallbackAvatars)}else batch(d.interior,fallbackAvatars);batch(d.g,d.interior);attachInterior(d,false)}
 reactor.visible=false;orbitals.forEach(o=>o.visible=false);
-brainSys=buildBrain(T,{scene,departments,palette,accents,box,materials,obstacles:streetObstacles});districtOutdoor.push(brainSys.root);
+brainSys=buildBrain(T,{scene,departments,palette,accents,box,materials,obstacles:streetObstacles});districtOutdoor.push(brainSys.root);batch(brainSys.avenue);
 // Batch stationary core structure separately from the actual animated data links.
 const coreExcluded=new Set([reactor,...orbitals,coreLabel]);batch(core,coreExcluded);
 for(const o of orbitals)batch(o);
@@ -1611,8 +1612,8 @@ function grainMap(kind,repeat){const N=512,c=document.createElement('canvas');c.
  for(const m of Object.values(materials))m.needsUpdate=true}
 renderer.shadowMap.type=T.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false;
 {const small=matchMedia('(max-width: 860px), (pointer: coarse)').matches,c=sun.shadow.camera;sun.shadow.mapSize.setScalar(small?1024:2048);c.left=c.bottom=-115;c.right=c.top=115;c.near=5;c.far=260;c.updateProjectionMatrix();sun.shadow.bias=-.0006;sun.shadow.normalBias=.06}
-function applyShadows(){scene.traverse(o=>{if(!o.isMesh)return;const m=Array.isArray(o.material)?o.material[0]:o.material;if(!m||m.isMeshBasicMaterial||m.transparent)return;o.castShadow=o.receiveShadow=true});renderer.shadowMap.needsUpdate=true;dirty=true}
-for(const ms of [1500,6000,15000,30000])setTimeout(applyShadows,ms);setInterval(()=>{if(!document.hidden&&!inside&&sun.castShadow){renderer.shadowMap.needsUpdate=true;dirty=true}},20000);
+function applyShadows(){scene.traverse(o=>{if(!o.isMesh)return;const m=Array.isArray(o.material)?o.material[0]:o.material;if(!m||m.isMeshBasicMaterial||m.transparent)return;o.castShadow=o.receiveShadow=true});v2StreetLife.traverse(o=>{o.castShadow=false});renderer.shadowMap.needsUpdate=true;dirty=true}
+for(const ms of [1500,6000,15000,30000])setTimeout(applyShadows,ms);setInterval(()=>{if(compactMedia.matches&&!document.hidden&&!inside&&sun.castShadow){renderer.shadowMap.needsUpdate=true;dirty=true}},20000);
 let lightingTier=-1;function setLightingTier(v){if(lightingTier===v)return;lightingTier=v;for(const m of surfaceMeshes)m.o.material=v===2?m.fast:m.original;renderer.shadowMap.enabled=v!==2;sun.castShadow=v!==2;renderer.shadowMap.needsUpdate=true;dirty=true}
 const quality=document.createElement('button');quality.textContent='Quality: Balanced';quality.title='Balanced HD: adaptive frame-rate target. Ultra HD: prioritise detail. Fast: lower GPU cost.';quality.style.cssText='position:fixed;top:55px;right:20px';document.body.append(quality);
 let mode=0;try{const saved=localStorage.getItem('hazway.city.quality.v14.4');if(['0','1','2'].includes(saved))mode=Number(saved)}catch(e){};quality.textContent='Quality: '+['Balanced HD','Ultra HD','Mobile / Fast'][mode];const baseRatio=()=>Math.min(devicePixelRatio||1,3);let motionRatio=mode===2?.85:mode===1?2:1.5,lastMotion=0,lastRatioChange=0,frameMs=22.2,motionActive=false,motionDraws=0,motionTime=0,lastMotionFPS=null,measureMotion=false;
@@ -1621,7 +1622,7 @@ function changeRatio(value,t){const cap=Math.min(baseRatio(),pixelCap());value=M
 function stationaryRatio(){return Math.min(baseRatio(),pixelCap(),mode===1?2:mode===2?1:1.5)}
 function motionFloor(){return Math.min(stationaryRatio(),mode===1?1:mode===2?.5:.62)}
 function motionCeiling(){return Math.min(stationaryRatio(),mode===1?1.75:mode===2?1:driving?1:1.3)}
-let lastBudgetCheck=0,fastUntil=0,slowSamples=0;function renderBudget(t,active,realDt){measureMotion=active;if(active){lastMotion=t;if(!motionActive){motionActive=true;frameMs=22.2;motionDraws=0;motionTime=0;changeRatio(Math.min(baseRatio(),motionRatio,motionCeiling()),t)}else{frameMs=frameMs*.9+Math.min(realDt*1000,150)*.1}if(t-lastBudgetCheck>350){lastBudgetCheck=t;const current=renderer.getPixelRatio();let next=current;if(frameMs>23)next=Math.max(motionFloor(),current*(frameMs>70?.67:frameMs>38?.85:.92));else if(frameMs<17.2)next=Math.min(motionCeiling(),current+.04);motionRatio=next;changeRatio(next,t);if(mode===0&&frameMs>23)fastUntil=t+12000;setLightingTier(mode===2||mode===0&&(driving||t<fastUntil)?2:mode)}}else if(motionActive&&!busy&&t-lastMotion>450){motionActive=false;if(motionTime>.15)lastMotionFPS=Math.round(motionDraws/motionTime);if(frameMs<25){setLightingTier(mode);changeRatio(stationaryRatio(),t)}else if(mode===0){setLightingTier(frameMs>80?2:0)}}}
+let lastBudgetCheck=0,fastUntil=0,slowSamples=0;function renderBudget(t,active,realDt){measureMotion=active;if(!active&&!document.hidden)frameMs=frameMs*.92+Math.min(realDt*1000,150)*.08;if(active){lastMotion=t;if(!motionActive){motionActive=true;frameMs=22.2;motionDraws=0;motionTime=0;changeRatio(Math.min(baseRatio(),motionRatio,motionCeiling()),t)}else{frameMs=frameMs*.9+Math.min(realDt*1000,150)*.1}if(t-lastBudgetCheck>(compactMedia.matches?350:900)){lastBudgetCheck=t;const current=renderer.getPixelRatio();let next=current;if(frameMs>23)next=Math.max(motionFloor(),current*(frameMs>70?.67:frameMs>38?.85:.92));else if(frameMs<17.2)next=Math.min(motionCeiling(),current+.04);motionRatio=next;changeRatio(next,t);if(mode===0&&frameMs>(compactMedia.matches?23:55))fastUntil=t+12000;setLightingTier(mode===2||mode===0&&(driving&&compactMedia.matches||t<fastUntil)?2:mode)}}else if(motionActive&&!busy&&t-lastMotion>450){motionActive=false;if(motionTime>.15)lastMotionFPS=Math.round(motionDraws/motionTime);if(frameMs<25){setLightingTier(mode);changeRatio(stationaryRatio(),t)}else if(mode===0){setLightingTier(frameMs>80?2:0)}}}
 quality.onclick=()=>{mode=(mode+1)%3;try{localStorage.setItem('hazway.city.quality.v14.4',String(mode))}catch(e){}quality.textContent='Quality: '+['Balanced HD','Ultra HD','Mobile / Fast'][mode];motionRatio=mode===2?.85:mode===1?2:1.5;setLightingTier(mode);changeRatio(stationaryRatio(),performance.now())};
 renderer.setPixelRatio(stationaryRatio());setLightingTier(mode);
 // Read the hardware renderer locally, so software rendering is visible without transmitting device identifiers.
@@ -2411,6 +2412,7 @@ async function loadV2StreetLife(){
 }
 function updateV2StreetLife(t){
  const visible=!inside&&!busy&&!move&&!document.hidden;
+ for(const q of v2Pedestrians){const near=streetMode||!!driving;if(q.p.visible!==near){q.p.visible=near;dirty=true}}
  // Ambient motion is intentionally paused in the distant overview and under heavy GPU load.
  const animateStreet=visible&&(streetMode||!!driving)&&frameMs<(driving?30:45);
  if(v2StreetLife.visible!==visible){v2StreetLife.visible=visible;dirty=true}
@@ -2436,10 +2438,10 @@ let lastToolsUpdate=0,lastFlowRender=0,lastCityDraw=0,renderCpuMs=0,lastMeasured
 if(pendingSnapshot&&!busy&&!move&&!cameraMoving){pendingSnapshot=false;if(inside)showPanel();updateDisplays();updateCore();dirty=true}if(!driving&&(inside||streetMode)&&!busy&&!move&&updateFreeLook(dt)){dirty=true;active=true;cameraMoving=true}if((driving?driveStep(dt):walkStep(dt))){cameraMoving=true;active=true}if(move?.curve)sceneVisibility();if(updateDoors(t,dt))active=true;// Limit idle decorative motion to 30Hz and only when the core is in focus.
 if(!inside&&!cameraMoving&&(coreFocus||flowActive.length>0)&&t-coreLast>33){coreLast=t;reactor.rotation.y=t*.00024;reactor.rotation.x=.2;orbitals.forEach((o,i)=>{o.rotation.z=t*.00010*(i%2?-1:1)+i*.75});dirty=true}
 {const shot=brainSys.cinematic(camera,t,!inside&&!busy&&!driving&&!move&&!streetMode&&!coreFocus);if(shot==='on')dirty=true;else if(shot==='end'){if(!inside&&!busy&&!driving&&!move&&!streetMode&&!coreFocus)orbit();dirty=true}}
-if(!inside&&!document.hidden&&t-brainLast>=(mode===2?100:frameMs>40?66:33)){brainLast=t;brainSys.update(t,flowActive,flowRoot.visible,!busy&&!driving&&!coreFocus);dirty=true}else if(inside)brainSys.hide();
-if(t-lastFlowRender>=(frameMs>40?66:33)){lastFlowRender=t;if(animateFlow(t,cameraMoving))dirty=true;}
+if(!inside&&!document.hidden&&t-brainLast>=(mode===2?100:frameMs>40?66:compactMedia.matches||frameMs>=19?33:15)){brainLast=t;brainSys.update(t,flowActive,flowRoot.visible,!busy&&!driving&&!coreFocus);dirty=true}else if(inside)brainSys.hide();
+if(t-lastFlowRender>=(frameMs>40?66:compactMedia.matches||frameMs>=19?33:15)){lastFlowRender=t;if(animateFlow(t,cameraMoving))dirty=true;}
 const agentMotion=inside?agentViewer.tick(t):false;if(agentMotion)dirty=true;
 updateAgentOverlays(t);followEvents(t);updateCouncilStage(t);if(t-lastToolsUpdate>200){lastToolsUpdate=t;const vp=viewportDimensions();if(vp.w!==viewportSize.w||vp.h!==viewportSize.h)scheduleViewportResize();updateHeroLOD();updateCityTools(t);updateMobilePrimary();refreshMobileControls();updateRoomRadio()}
 if((busy||inside)&&departments[0].lift){const d=departments[0],p=d.g.worldToLocal(camera.position.clone());if(Math.abs(p.x+6)<1.5&&Math.abs(p.z)<1.5){const liftY=Math.max(.2,Math.min(8,p.y-1.45));if(Math.abs(d.lift.position.y-liftY)>.001){d.lift.position.y=liftY;dirty=true}}}updateV2Campus();if(tickSmoke(dt))dirty=true;const streetMotion=updateV2StreetLife(t);if(streetMotion)dirty=true;renderBudget(t,cameraMoving||agentMotion||flowActive.length>0||!!driving||streetMotion,realDt);if(dirty&&(!document.hidden)&&(!compactMedia.matches||t-lastCityDraw>=14.5)){lastCityDraw=t;coreLabel.quaternion.copy(camera.quaternion);placeCoreHUD();const far=cityEventWorld?.root.visible?650:driving&&mode!==1?100:450;if(camera.far!==far){camera.far=far;camera.updateProjectionMatrix()}const renderStart=performance.now();renderer.render(scene,camera);renderCpuMs=renderCpuMs*.8+(performance.now()-renderStart)*.2;dirty=false;draws++;if(measureMotion)motionDraws++}if(measureMotion)motionTime+=realDt;frames++;elapsed+=realDt;if(elapsed>=1){const fps=draws/elapsed,loopFps=frames/elapsed;lastMeasuredFps=Math.round(loopFps);status.textContent=(measureMotion?Math.round(fps)+' motion FPS':draws>10?Math.round(fps)+' rendered FPS':'Idle · '+lastMeasuredFps+' loop FPS')+' · '+renderer.info.render.calls+' draws'+gpuLabel;status.textContent+=(motionActive?' · motion '+Math.round(renderer.getPixelRatio()*100)+'%':' · detail '+Math.round(renderer.getPixelRatio()*100)+'%')+' · '+Math.round(renderer.info.render.triangles/1000)+'k tris';frames=draws=elapsed=0}}
-resize();refreshCityQuote();initCityDesk({T,scene,camera,departments,isInside:()=>inside,markDirty:()=>{dirty=true}});requestAnimationFrame(frame);void loadV2Campus();void loadV2StreetLife();
+resize();refreshCityQuote();initCityDesk({T,scene,camera,departments,isInside:()=>inside,markDirty:()=>{dirty=true}});initCityGame({T,scene,camera,isInside:()=>inside,lighting:()=>lastSession||'day',markDirty:()=>{dirty=true},compact:()=>compactMedia.matches});requestAnimationFrame(frame);void loadV2Campus();void loadV2StreetLife();
 </script></body></html>
