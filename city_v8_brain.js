@@ -189,7 +189,14 @@ export function buildBrain(T, { scene, departments, palette, accents, box, mater
 #hz-brain-feed p{margin:6px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}#hz-brain-feed span{font-weight:650}
 #hz-brain-feed a{display:inline-block;margin-top:8px;padding:6px 0;color:#e7c57c;text-decoration:none;font-weight:600;pointer-events:auto}
 body.mobile-ui #hz-brain-feed{left:8px;right:8px;width:auto;bottom:auto;top:calc(env(safe-area-inset-top) + 132px);font-size:11px}
-body.mobile-ui #hz-brain-feed p:nth-child(n+3){display:none}`;
+body.mobile-ui #hz-brain-feed{display:flex;justify-content:center;gap:8px;top:calc(env(safe-area-inset-top) + 100px)}
+body.mobile-ui #hz-brain-feed[hidden]{display:none}
+body.mobile-ui #hz-brain-feed b,body.mobile-ui #hz-brain-feed div{display:none}
+body.mobile-ui #hz-brain-feed a{margin:0;padding:7px 13px;border-radius:999px;background:#08111c99;border:1px solid #e7c57c33;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);font-size:11px;text-shadow:none}
+body.mobile-ui #hz-mobile-header button,body.mobile-ui #hz-mobile-nav>button,body.mobile-ui #mobile-primary{min-height:38px!important;height:38px!important;padding:0 14px!important;border-radius:999px!important;font-size:12px!important;font-weight:600!important;box-shadow:none!important;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+body.mobile-ui #hz-mobile-header button,body.mobile-ui #hz-mobile-nav>button{background:#08111c99!important;border:1px solid #ffffff1c!important;color:#eef2f6!important}
+body.mobile-ui #mobile-primary{background:#a9f0d9e6!important;border-color:transparent!important}
+body.mobile-ui #hz-mobile-nav>button:not(#mobile-fullscreen){flex:0 0 auto!important}`;
   document.head.append(style);
   document.body.append(feed);
   const rows = feed.querySelector('div');
