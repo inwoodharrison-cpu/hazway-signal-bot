@@ -169,7 +169,7 @@ import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.modul
 import {createAgentViewer,agentBehavior,agentTask} from '/city-v9/agents.js?v=17';
 import {renderCommand,commandTab,labReport} from '/city-v8/command.js?v=12';
 import {makeReplay} from '/city-v8/replay.js?v=16.3.2';
-import {buildInterior,layouts,interiorStatic} from '/city-v8/interiors.js?v=17.1';
+import {buildInterior,buildTrainingFloor,layouts,interiorStatic} from '/city-v8/interiors.js?v=18';
 const $=s=>document.getElementById(s), status=$('status'), nav=$('nav'), entry=$('enter'), panel=$('panel');
 const scene=new T.Scene();scene.background=new T.Color(0x779cc9);scene.fog=new T.FogExp2(0x95accf,.0013);
 const sky=document.createElement('canvas');sky.width=8;sky.height=512;const skyCtx=sky.getContext('2d'),skyGrad=skyCtx.createLinearGradient(0,0,0,sky.height);skyGrad.addColorStop(0,'#4b8ee1');skyGrad.addColorStop(.43,'#a6ddf6');skyGrad.addColorStop(.76,'#f7d5c1');skyGrad.addColorStop(1,'#f9bd8d');skyCtx.fillStyle=skyGrad;skyCtx.fillRect(0,0,sky.width,sky.height);const skyTex=new T.CanvasTexture(sky);skyTex.colorSpace=T.SRGBColorSpace;scene.background=skyTex;
@@ -387,6 +387,7 @@ for(let floor=0;floor<5;floor++){
  label(roomGroup,trainingNames[floor].toUpperCase(),0,4.15,-8.8,9.5);
  // The elevator is selected by the room directory, not an inaccessible decorative prop.
  for(const x of [-5.2,5.2]){box(roomGroup,2.3,2.85,.16,x,1.6,8.85,materials.metal);box(roomGroup,.07,2.7,.075,x,1.6,8.7,trainingAccent)}
+ buildTrainingFloor(T,roomGroup,floor,{box,group});
  roomGroup.visible=floor===0;
 }
 const trainingNavButton=document.createElement('button');trainingNavButton.textContent='Training Centre';trainingNavButton.style.borderColor='#24c9b8';trainingNavButton.onclick=()=>switchBuilding(TRAINING);nav.append(trainingNavButton);
