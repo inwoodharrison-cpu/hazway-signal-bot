@@ -178,14 +178,14 @@ renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicTone
 const camera=new T.PerspectiveCamera(48,innerWidth/innerHeight,.12,450);
 const ambient=new T.HemisphereLight(0xe3efff,0x797063,1.65);scene.add(ambient);const sun=new T.DirectionalLight(0xffe7c4,3.05);sun.position.set(45,75,30);scene.add(sun);
 // A baked, reflection-only studio environment; no network textures or realtime reflection pass.
-const reflectionScene=new T.Scene();reflectionScene.background=new T.Color(0x384967);
-for(const [color,x,y,z,sx,sy,sz] of [[0xabcfff,0,14,0,22,1,22],[0x65d5ff,-12,6,0,1,8,22],[0xe8adff,12,5,0,1,6,15],[0xc4d4f2,0,8,12,20,7,1]]){const o=new T.Mesh(new T.BoxGeometry(sx,sy,sz),new T.MeshBasicMaterial({color,toneMapped:false}));o.position.set(x,y,z);reflectionScene.add(o)}
+const reflectionScene=new T.Scene();reflectionScene.background=new T.Color(0x2b2b38);
+for(const [color,x,y,z,sx,sy,sz] of [[0xd5e0f2,0,14,0,22,1,22],[0xffc977,-12,6,0,1,8,22],[0x8fa6d6,12,5,0,1,6,15],[0xf1d9ad,0,8,12,20,7,1]]){const o=new T.Mesh(new T.BoxGeometry(sx,sy,sz),new T.MeshBasicMaterial({color,toneMapped:false}));o.position.set(x,y,z);reflectionScene.add(o)}
 const pmrem=new T.PMREMGenerator(renderer);const reflected=pmrem.fromScene(reflectionScene,.15,.1,100);scene.environment=reflected.texture;pmrem.dispose();reflectionScene.traverse(o=>{if(o.isMesh){o.geometry.dispose();o.material.dispose()}});
 const mat=(c,e=0)=>new T.MeshStandardMaterial({color:c,roughness:.62,metalness:.22,emissive:c,emissiveIntensity:e});
-const materials={ground:mat(0x92b9ae),road:mat(0x304c63),metal:mat(0x829cb4),glass:mat(0x356e97,.12),dark:mat(0x34485c),floor:mat(0x8096a1),cyan:new T.MeshBasicMaterial({color:0x26e5ff}),white:new T.MeshBasicMaterial({color:0xc7f8ff}),screen:mat(0x17617b,.65),seat:mat(0x1e2c42)};
+const materials={ground:mat(0x2b2e35),road:mat(0x304c63),metal:mat(0x829cb4),glass:mat(0x356e97,.12),dark:mat(0x34485c),floor:mat(0x8096a1),cyan:new T.MeshBasicMaterial({color:0xd9b56c}),white:new T.MeshBasicMaterial({color:0xc7f8ff}),screen:mat(0x17617b,.65),seat:mat(0x1e2c42)};
 // Low-cost facade maps: shared brushed titanium, tiled glass and floor texture.
 function surface(kind){const c=document.createElement('canvas');c.width=c.height=128;const x=c.getContext('2d');let seed=75;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);x.fillStyle=kind==='glass'?'#427caa':kind==='floor'?'#a2b7c2':'#b1c3d1';x.fillRect(0,0,128,128);for(let y=0;y<128;y++){x.fillStyle='rgba(255,255,255,'+(rnd()*.12)+')';x.fillRect(0,y,128,1)}if(kind==='glass'){const g=x.createLinearGradient(0,0,128,128);g.addColorStop(0,'#a0d9ff');g.addColorStop(.45,'#467aa8');g.addColorStop(1,'#76b5d3');x.fillStyle=g;x.fillRect(0,0,128,128);x.fillStyle='#0c1a29';x.fillRect(0,0,128,3);x.fillRect(0,0,3,128);x.fillStyle='#4f7083';x.fillRect(4,4,2,120)}if(kind==='floor'){x.strokeStyle='#2b3642';x.strokeRect(0,0,128,128)}const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=2;return t}
-materials.glass.map=surface('glass');materials.glass.color.set(0xc4d6e5);materials.glass.roughness=.22;materials.glass.metalness=.52;materials.glass.envMapIntensity=.9;materials.metal.map=surface('metal');materials.metal.color.set(0x9aa6b5);materials.metal.metalness=.68;materials.metal.roughness=.32;materials.floor.map=surface('floor');materials.floor.color.set(0xd3dbe1);
+materials.glass.map=surface('glass');materials.glass.color.set(0xc4d6e5);materials.glass.roughness=.22;materials.glass.metalness=.52;materials.glass.envMapIntensity=.9;materials.metal.map=surface('metal');materials.metal.color.set(0x9aa6b5);materials.metal.metalness=.68;materials.metal.roughness=.32;materials.floor.map=surface('floor');materials.ground.roughness=.38;materials.ground.metalness=.35;materials.floor.color.set(0xd3dbe1);
 const facadeWhite=new T.MeshBasicMaterial({color:0xd4e1ec,toneMapped:false}),facadeWarm=new T.MeshBasicMaterial({color:0xe6bf89,toneMapped:false});
 const palette=[0x08cce4,0x3679ef,0xf04d9b,0x955cf0,0xff7a35,0x15bf88,0xf1b52c,0xf3536c,0x24c9b8];
 const accents=palette.map(color=>new T.MeshBasicMaterial({color,toneMapped:false}));
@@ -199,7 +199,7 @@ function group(parent,x=0,y=0,z=0){const g=new T.Group();g.position.set(x,y,z);p
 function label(parent,txt,x,y,z,w=10){const c=document.createElement('canvas');c.width=1024;c.height=192;const ctx=c.getContext('2d');ctx.scale(2,2);ctx.fillStyle='#071625';ctx.fillRect(0,0,512,96);ctx.strokeStyle='#29e7ff';ctx.lineWidth=4;ctx.strokeRect(2,2,508,92);ctx.fillStyle='#d8faff';ctx.font='bold 35px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(txt,256,48,484);const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy());const o=new T.Mesh(new T.PlaneGeometry(w,w*96/512),new T.MeshBasicMaterial({map:tex,side:T.DoubleSide,toneMapped:false}));o.position.set(x,y,z);parent.add(o);return o}
 // Raised octagonal financial campus with beveled edge, rather than a flat square.
 const plaza=new T.Mesh(new T.CylinderGeometry(103,105,.8,96),materials.ground);plaza.position.y=-.42;scene.add(plaza);
-const foundation=new T.Mesh(new T.CylinderGeometry(83,84,.7,96),materials.metal);foundation.position.y=-1.13;scene.add(foundation);
+const foundation=new T.Mesh(new T.CylinderGeometry(83,84,.7,96),new T.MeshStandardMaterial({color:0x8a7045,metalness:.78,roughness:.3}));foundation.position.y=-1.13;scene.add(foundation);
 ring(scene,79,.22,.008,materials.cyan);
 ring(scene,27,3,.015,materials.road);ring(scene,26,.12,.025,materials.cyan);ring(scene,12,.18,.03,materials.cyan);ring(scene,6,.25,.04,materials.cyan);
 // V7.3: architectural reactor, real data links and paper-trading command display.
@@ -400,11 +400,11 @@ function trainingSnapshot(){const fresh=trainingFresh();if(trainingAvatarSnapsho
 async function switchTrainingFloor(n){if(!inside||selected!==TRAINING||busy||move||driving||n<0||n>=trainingFloors.length||n===trainingFloor)return false;releaseLook();walkKeys.clear();busy=true;try{await coverRoom();setTrainingFloor(n);await agentViewer.prepareRoom(visualRoom(TRAINING));interiorSpot=0;lookOffset=0;const v=interiorViews(departments[TRAINING])[0];camera.position.copy(local(departments[TRAINING],v.p));camera.lookAt(local(departments[TRAINING],v.q));syncFreeLook();activeMonitor=null;newsBoardHidden=true;panel.hidden=true;setOtherDepartments(false);updateDisplays();dirty=true;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));await dissolveRoom();return true}finally{roomFade.style.opacity='0';roomFade.style.visibility='hidden';busy=false;refreshInteriorControls();dirty=true}}
  // V13 procedural campus streets and garage. Vehicles are fictional sports cars, not licensed replicas.
 const streets=group(scene),fleet=group(scene),streetObstacles=[],cars=[];let driving=null,vehicleSpeed=0,vehicleCamera=0,driftSlip=0;
-const asphalt=mat(0x344559),curb=mat(0xd3dbe0),marking=new T.MeshBasicMaterial({color:0xd2d8dc}),leaf=mat(0x3b9a50),trunk=mat(0x98694c),lampBody=mat(0x54636f),lampLight=new T.MeshBasicMaterial({color:0xffe5aa}),rubber=mat(0x17191c),carGlass=mat(0x172b3d),carTrim=mat(0x25282c),tailLight=new T.MeshBasicMaterial({color:0xff3546}),wheelGeo=new T.CylinderGeometry(.39,.39,.29,16),treeGeo=new T.IcosahedronGeometry(1,1);
+const asphalt=mat(0x2b2e34),curb=mat(0xe9e2d3),marking=new T.MeshBasicMaterial({color:0xd2d8dc}),leaf=mat(0x2c5a39),trunk=mat(0x6e503b),lampBody=mat(0x6f5c39),lampLight=new T.MeshBasicMaterial({color:0xffcf7a}),rubber=mat(0x17191c),carGlass=mat(0x172b3d),carTrim=mat(0x25282c),tailLight=new T.MeshBasicMaterial({color:0xff3546}),wheelGeo=new T.CylinderGeometry(.39,.39,.29,16),treeGeo=new T.IcosahedronGeometry(1,1);
 // Continuous wide inner avenue and clear outer driving circuit, connected by radial junctions.
 ring(streets,61,12,.035,asphalt);ring(streets,77,14,.035,asphalt);
 // Bright district promenade ribbons outside the drivable lanes; shared static geometry.
-for(let i=0;i<8;i++){const ribbon=new T.Mesh(new T.RingGeometry(78.15,78.7,12,1,i*Math.PI/4+.025,Math.PI/4-.05),accents[i]);ribbon.rotation.x=-Math.PI/2;ribbon.position.y=.065;streets.add(ribbon)}
+for(let i=0;i<8;i++){const ribbon=new T.Mesh(new T.RingGeometry(78.15,78.7,12,1,i*Math.PI/4+.025,Math.PI/4-.05),materials.cyan);ribbon.rotation.x=-Math.PI/2;ribbon.position.y=.065;streets.add(ribbon)}
 
 for(const r of [49.2,60.8,63.2,76.8])ring(streets,r,.12,.042,marking);
 for(const r of [55,70])for(let i=0;i<120;i++){const a=i*Math.PI/60;const dash=box(streets,.10,.012,1.65,Math.sin(a)*r,.052,Math.cos(a)*r,marking);dash.rotation.y=a+Math.PI/2}
@@ -412,7 +412,7 @@ for(let i=0;i<8;i++){const a=(i+.5)*Math.PI/4,connector=group(streets,Math.sin(a
 for(let i=0;i<8;i++){const a=(i+.5)*Math.PI/4;const node=group(streets,Math.sin(a)*30,0,Math.cos(a)*30);node.rotation.y=a;box(node,5.8,.16,3.2,0,.05,0,curb);box(node,5.45,.18,2.85,0,.10,0,leaf);for(const x of [-1.7,1.7]){box(node,.25,1.85,.25,x,.98,0,trunk);const tree=new T.Mesh(treeGeo,leaf);tree.scale.set(1.35,1.65,1.35);tree.position.set(x,2.65,0);node.add(tree);const p=new T.Vector3(x,0,0).applyAxisAngle(new T.Vector3(0,1,0),a).add(node.position);streetObstacles.push({x:p.x,z:p.z,r:1.35,h:4.3})}
 if(i===0)continue;const p=group(streets,Math.sin(a)*44.5,0,Math.cos(a)*47);p.rotation.y=a;box(p,.16,4.6,.16,0,2.3,0,lampBody);box(p,1.3,.16,.35,0,4.6,.45,lampBody);box(p,1.18,.07,.32,0,4.49,.45,lampLight);streetObstacles.push({x:p.position.x,z:p.position.z,r:.35,h:4.7})}
 // Dedicated garage approach and continuous outer pedestrian promenade.
-const walkPaving=mat(0xd8cbb5);
+const walkPaving=mat(0xbfae8d);
 ring(streets,82.4,3.7,.045,walkPaving);ring(streets,82.45,.15,.058,curb);
 for(let i=0;i<8;i++){
  const a=(i+.5)*Math.PI/4,p=group(streets,Math.sin(a)*61,0,Math.cos(a)*61);p.rotation.y=a;
@@ -575,12 +575,14 @@ function attachInterior(d,visible){if(visible){if(d.interior.parent!==d.g)d.g.ad
 function setOtherDepartments(visible){portalVisible=-1;departments.forEach((d,i)=>{d.g.visible=visible||i===selected;attachInterior(d,!visible&&i===selected)});core.visible=visible;for(const o of districtOutdoor)o.visible=visible}
 // Masterplanned park belt and surrounding skyline: static batched scenery.
 const campusLandscape=group(scene),campusBackdrop=group(scene);
-const parkStone=mat(0xe6d6bf),parkLawn=mat(0x76b878),parkWater=new T.MeshStandardMaterial({color:0x49b8d6,metalness:.35,roughness:.27}),parkTrim=mat(0xf2e8d5);
-const blossom=[mat(0xeaa5be),mat(0xf8c687),mat(0x86c6a0),mat(0xb6a4dd)];
+const parkStone=mat(0xd9cdb4),parkLawn=mat(0x2f5137),parkWater=new T.MeshStandardMaterial({color:0x123e4b,metalness:.82,roughness:.08}),parkTrim=mat(0xb89a5e);
+const blossom=[mat(0x315f3d),mat(0x3d6b3c),mat(0x274f36),mat(0x4a6b3a)];
 const parkTreeGeo=new T.IcosahedronGeometry(1,1);
-const parkTowerMaterials=[mat(0xa9c3d2),mat(0x9eb9dd),mat(0xd7c3b5),mat(0xa4c9c5),mat(0xb7b4ce)];
-const skylineGlass=mat(0x81b3d0);
-const horizonGround=new T.Mesh(new T.CylinderGeometry(170,174,.5,64),mat(0x9fbfb7));horizonGround.position.y=-1.55;campusBackdrop.add(horizonGround);
+const skylineWindows=(()=>{const c=document.createElement('canvas');c.width=128;c.height=512;const x=c.getContext('2d');x.fillStyle='#000';x.fillRect(0,0,128,512);let seed=31;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);for(let y=6;y<506;y+=13)for(let q=5;q<122;q+=15){const r=rnd();if(r<.42)continue;x.fillStyle=r>.9?'#fff0cf':r>.66?'#e5ab57':'#8d6a3a';x.fillRect(q,y,10,6)}const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;return t})();
+const towerMat=c=>new T.MeshStandardMaterial({color:c,roughness:.24,metalness:.72,emissive:0xffffff,emissiveMap:skylineWindows,emissiveIntensity:.95});
+const parkTowerMaterials=[0x1c2533,0x262b35,0x302a22,0x1b2b30,0x292633].map(towerMat);
+const skylineGlass=towerMat(0x2b3b4b);
+const horizonGround=new T.Mesh(new T.CylinderGeometry(170,174,.5,64),mat(0x171a1f));horizonGround.position.y=-1.55;campusBackdrop.add(horizonGround);
 for(let i=0;i<8;i++){
  const a=(i+.5)*Math.PI/4,x=Math.sin(a)*89,z=Math.cos(a)*89;
  // Reserve the garage plot: no park lawn, trees, furniture or collision obstacles.
@@ -1496,7 +1498,7 @@ function pruneStatic(root){const children=root.children.slice();for(const o of c
 for(const d of departments){d.d.a.userData.dynamic=true;d.d.b.userData.dynamic=true;pruneStatic(d.g);pruneStatic(d.interior)}
 // Preserve the optimized static batches. Three shading tiers share their texture maps.
 const fastMaterials=new Map(),surfaceMeshes=[];
-function registerSurface(root){root.traverse(o=>{if(!o.isMesh||!o.material?.isMeshStandardMaterial)return;const original=o.material;let pair=fastMaterials.get(original);if(!pair){const common={color:original.color,map:original.map,emissive:original.emissive,emissiveIntensity:original.emissiveIntensity,side:original.side,transparent:original.transparent,opacity:original.opacity,depthWrite:original.depthWrite,depthTest:original.depthTest,toneMapped:original.toneMapped};const fast=new T.MeshLambertMaterial(common),polished=new T.MeshPhongMaterial({...common,specular:new T.Color(0x57697e).multiplyScalar(.40+original.metalness*.75),shininess:Math.max(12,Math.round(100*(1-original.roughness)))});pair={fast,polished};fastMaterials.set(original,pair)}surfaceMeshes.push({o,original,...pair})})}
+function registerSurface(root){root.traverse(o=>{if(!o.isMesh||!o.material?.isMeshStandardMaterial)return;const original=o.material;let pair=fastMaterials.get(original);if(!pair){const common={color:original.color,map:original.map,emissive:original.emissive,emissiveMap:original.emissiveMap,emissiveIntensity:original.emissiveIntensity,side:original.side,transparent:original.transparent,opacity:original.opacity,depthWrite:original.depthWrite,depthTest:original.depthTest,toneMapped:original.toneMapped};const fast=new T.MeshLambertMaterial(common),polished=new T.MeshPhongMaterial({...common,specular:new T.Color(0x57697e).multiplyScalar(.40+original.metalness*.75),shininess:Math.max(12,Math.round(100*(1-original.roughness)))});pair={fast,polished};fastMaterials.set(original,pair)}surfaceMeshes.push({o,original,...pair})})}
 registerSurface(scene);for(const d of departments)registerSurface(d.interior);
 let lightingTier=-1;function setLightingTier(v){if(lightingTier===v)return;lightingTier=v;for(const m of surfaceMeshes)m.o.material=v===1||v===0&&m.original.userData.hazwayFacade?m.original:v===2?m.fast:m.polished;dirty=true}
 const quality=document.createElement('button');quality.textContent='Quality: Balanced';quality.title='Balanced HD: adaptive frame-rate target. Ultra HD: prioritise detail. Fast: lower GPU cost.';quality.style.cssText='position:fixed;top:55px;right:20px';document.body.append(quality);
@@ -1544,7 +1546,7 @@ const sessionBadge=document.createElement('div');sessionBadge.style.cssText='pos
 let lastSession='';let visualLighting='auto',cityVisualHour=12;try{const saved=localStorage.getItem('hazway.city.lighting.v15');if(['auto','day','dusk','night'].includes(saved))visualLighting=saved}catch(e){}
 const roomFill=new T.HemisphereLight(0xe6f2ff,0xb6a58b,.95);roomFill.visible=false;scene.add(roomFill);
 function cityLightingForHour(hour){return hour>=7&&hour<17?'day':hour>=17&&hour<21?'dusk':'night'}
-const cityLightStyles={day:{sky:['#457fc0','#9bc9e6','#e6e5d8'],fog:0xb9c8d9,ambient:1.65,sun:3.05,color:0xffe7c4,pos:[45,75,30]},dusk:{sky:['#303e69','#ae7894','#f2b080'],fog:0x9e8591,ambient:1.35,sun:2.2,color:0xffb875,pos:[-72,22,45]},night:{sky:['#071227','#172849','#3e4b68'],fog:0x293b53,ambient:.90,sun:.85,color:0x9bc5f5,pos:[-35,58,-62]}};
+const cityLightStyles={day:{sky:['#2f5f9e','#9dbbd6','#f0e2c8'],fog:0xc9c5bb,ambient:1.45,sun:3.25,color:0xffe3b5,pos:[45,75,30]},dusk:{sky:['#1b2147','#a86b62','#f0b56a'],fog:0x8d6f63,ambient:1.2,sun:2.6,color:0xffae5c,pos:[-72,22,45]},night:{sky:['#03060f','#0e1630','#4a3826'],fog:0x1d1c24,ambient:.82,sun:.8,color:0xc3cfee,pos:[-35,58,-62]}};
 function applyCityLighting(){
  const lighting=visualLighting==='auto'?cityLightingForHour(cityVisualHour):visualLighting;
  if(lighting===lastSession){if(roomFill.visible!==inside){roomFill.visible=inside;dirty=true}return}
@@ -2140,7 +2142,7 @@ function microSurface(kind){
  ctx.putImageData(img,0,0);const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.wrapS=map.wrapT=T.RepeatWrapping;map.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());return map;
 }
 const facadeMicro={stone:microSurface('stone'),metal:microSurface('metal')};
-const asphaltMicro=microSurface('asphalt');asphaltMicro.repeat.set(6,6);materials.road.map=asphaltMicro;materials.road.color.set(0x586674);materials.road.roughness=.95;materials.road.metalness=0;materials.road.needsUpdate=true;for(const m of Object.values(fastMaterials.get(materials.road)||{})){if(m?.isMaterial){m.map=asphaltMicro;m.color.set(0x586674);m.needsUpdate=true}}
+const asphaltMicro=microSurface('asphalt');asphaltMicro.repeat.set(6,6);materials.road.map=asphaltMicro;materials.road.color.set(0x3b3e44);materials.road.roughness=.95;materials.road.metalness=0;materials.road.needsUpdate=true;for(const m of Object.values(fastMaterials.get(materials.road)||{})){if(m?.isMaterial){m.map=asphaltMicro;m.color.set(0x3b3e44);m.needsUpdate=true}}
 // Soft, baked-looking contact shadows under each static building, no extra shadow render passes.
 const contactCanvas=document.createElement('canvas');contactCanvas.width=contactCanvas.height=128;const contactCtx=contactCanvas.getContext('2d');const contactGrad=contactCtx.createRadialGradient(64,64,24,64,64,62);contactGrad.addColorStop(0,'rgba(20,29,36,.35)');contactGrad.addColorStop(.55,'rgba(20,29,36,.25)');contactGrad.addColorStop(1,'rgba(20,29,36,0)');contactCtx.fillStyle=contactGrad;contactCtx.fillRect(0,0,128,128);const contactTexture=new T.CanvasTexture(contactCanvas);
 const contactMat=new T.MeshBasicMaterial({map:contactTexture,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1});
@@ -2149,10 +2151,10 @@ for(let i=0;i<7;i++){const p=v2Profiles[i],shadow=new T.Mesh(new T.PlaneGeometry
 function makeDistrictPodium(d,i,profile,baseH){
  const g=new T.Group(),w=i===0?21:15,depth=i===0?20:19,front=doorFront(i);
  const tint=new T.Color(palette[i]);
- const stone=new T.MeshStandardMaterial({color:new T.Color(i===6?0xf3e1bc:0xe8edf1).lerp(tint,.12),roughness:.55,metalness:.08,map:architectureStoneMap});
- const glassColor=new T.Color(0xa8d4e8).lerp(tint,.24);
+ const stone=new T.MeshStandardMaterial({color:new T.Color(i===6?0xead3a2:0xe6ddcb).lerp(tint,.05),roughness:.55,metalness:.08,map:architectureStoneMap});
+ const glassColor=new T.Color(0x53687a).lerp(tint,.16);
  const glass=new T.MeshStandardMaterial({color:glassColor,emissive:glassColor,emissiveIntensity:.12,roughness:.44,metalness:.10,envMapIntensity:.8});
- const frame=new T.MeshStandardMaterial({color:new T.Color(0x687e8e).lerp(tint,.18),roughness:.55,metalness:.12});
+ const frame=new T.MeshStandardMaterial({color:new T.Color(0x8d7446).lerp(tint,.08),roughness:.34,metalness:.62});
  const band=new T.MeshBasicMaterial({color:tint,toneMapped:false});
  const floorH=i===0?16:7+i*.65,doorXs=i===0?[-6,6]:[0],edge=w/2;
  // Floor and visible base shell. Entrance openings align with live sliding door coordinates.
