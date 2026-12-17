@@ -1,7 +1,7 @@
 """Conservative live publication guard; scores are not win probabilities."""
 import math
 
-TECHNICAL = {'structure', 'liquidity', 'smc', 'atlas'}
+TECHNICAL = {'structure', 'liquidity', 'smc', 'atlas', 'confluence'}
 LOCATION = {'liquidity', 'smc', 'atlas'}
 MAX_SIGNAL_AGE = 150
 
