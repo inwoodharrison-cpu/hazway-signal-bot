@@ -169,7 +169,7 @@ import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.modul
 import {createAgentViewer,agentBehavior,agentTask} from '/city-v9/agents.js?v=17';
 import {renderCommand,commandTab,labReport} from '/city-v8/command.js?v=12';
 import {makeReplay} from '/city-v8/replay.js?v=16.3.2';
-import {buildInterior,buildTrainingFloor,layouts,interiorStatic} from '/city-v8/interiors.js?v=18';
+import {buildInterior,buildTrainingFloor,layouts,trainingLayouts,obstacles,interiorStatic} from '/city-v8/interiors.js?v=19';
 const $=s=>document.getElementById(s), status=$('status'), nav=$('nav'), entry=$('enter'), panel=$('panel');
 const scene=new T.Scene();scene.background=new T.Color(0x779cc9);scene.fog=new T.FogExp2(0x95accf,.0013);
 const sky=document.createElement('canvas');sky.width=8;sky.height=512;const skyCtx=sky.getContext('2d'),skyGrad=skyCtx.createLinearGradient(0,0,0,sky.height);skyGrad.addColorStop(0,'#4b8ee1');skyGrad.addColorStop(.43,'#a6ddf6');skyGrad.addColorStop(.76,'#f7d5c1');skyGrad.addColorStop(1,'#f9bd8d');skyCtx.fillStyle=skyGrad;skyCtx.fillRect(0,0,sky.width,sky.height);const skyTex=new T.CanvasTexture(sky);skyTex.colorSpace=T.SRGBColorSpace;scene.background=skyTex;
@@ -279,7 +279,7 @@ function makeArchitecturalSign(parent,i,{x=0,y,z,maxWidth=11,height=.8,rearZ=nul
 }
 function districtSign(parent,i,y,z){return makeArchitecturalSign(parent,i,{y,z,maxWidth:i===0?15:11,height:i===0?.94:.67,rearZ:-(i===0?10:9.5)-.18})}
 const names=['Executive HQ','Trading','Signals','Research','Risk','Operations','Treasury','News & Macro','Training Centre'];const keys=['executive','trading','signals','research','risk','operations','treasury','news','training'];
-const TRAINING=8,FLOOR_HEIGHT=5,trainingNames=['Briefing Room','Simulation Room','Performance Room','Review Room','Strategy Lab'],trainingRoles=[['head','health'],['listener','liquidity','structure','smc'],['analyst','archive'],['coach','risk'],['researcher','optimizer','vault']],trainingFloors=[];let trainingFloor=0,trainingData=null,trainingFetched=0,trainingRequest=false;const trainingLayouts=[[[-4.4,0,-2,0],[4.4,0,-2,0]],[[-4.4,0,-3.7,0],[4.4,0,-3.7,0],[-4.4,0,2.5,0],[4.4,0,2.5,0]],[[-4.4,0,-3,0],[4.4,0,-3,0]],[[-4.4,0,-1,0],[4.4,0,-1,0]],[[-4.4,0,-3.7,0],[4.4,0,-3.7,0],[-4.4,0,2.5,0]]];layouts.push(...trainingLayouts);const departments=[];let pinned=null,selected=0,angle=0,goal=0,inside=false,busy=false,dirty=true,move=null,last=performance.now(),doorState=null,frames=0,elapsed=0,draws=0,live=null;const target=new T.Vector3(0,3,0);
+const TRAINING=8,FLOOR_HEIGHT=5,trainingNames=['Briefing Room','Simulation Room','Performance Room','Review Room','Strategy Lab'],trainingRoles=[['head','health'],['listener','liquidity','structure','smc'],['analyst','archive'],['coach','risk'],['researcher','optimizer','vault']],trainingFloors=[];let trainingFloor=0,trainingData=null,trainingFetched=0,trainingRequest=false;layouts.push(...trainingLayouts);const departments=[];let pinned=null,selected=0,angle=0,goal=0,inside=false,busy=false,dirty=true,move=null,last=performance.now(),doorState=null,frames=0,elapsed=0,draws=0,live=null;const target=new T.Vector3(0,3,0);
 // Facade trim sits outside the real portal, never across the entry path.
 // New sculpted roof meshes: varied tapered polygons, beveled panels and non-identical silhouettes.
 const sculptureGeometries=new Map();
@@ -377,13 +377,7 @@ for(let floor=0;floor<5;floor++){
  box(roomGroup,14,.20,.15,0,4.55,-9.0,trainingAccent);
  for(const z of [-6,-2,2,6])box(roomGroup,5.8,.055,.16,0,4.72,z,facadeWhite);
  // Open aisle down the centre, different wall equipment per floor.
- for(const [x,,z] of trainingLayouts[floor])desk(roomGroup,x,.15,z);
- const sideX=6.72;
- if(floor===0){for(const x of [-sideX,sideX]){box(roomGroup,.5,1.8,4.5,x,.99,3,materials.metal);for(const z of [1.2,3,4.8])box(roomGroup,.12,.36,.75,x*.958,1.8,z,trainingAccent)}}
- if(floor===1){for(const x of [-sideX,sideX])for(const z of [-5.5,0,5.5]){box(roomGroup,.52,2.8,1.9,x,1.58,z,materials.dark);box(roomGroup,.06,.14,1.6,x*.955,2.6,z,trainingAccent)}}
- if(floor===2){for(const x of [-sideX,sideX])for(let j=0;j<5;j++)box(roomGroup,.1,.16,1.15,x,2.1+j*.34,-5+j*2.2,trainingAccent)}
- if(floor===3){for(const x of [-sideX,sideX]){box(roomGroup,.3,2.7,5.6,x,2.1,2.8,materials.metal);box(roomGroup,.08,2.45,5.2,x*.96,2.1,2.8,materials.dark)}}
- if(floor===4){for(const x of [-sideX,sideX])for(const z of [-5.5,5.5]){box(roomGroup,.7,2.9,2.0,x,1.6,z,materials.metal);for(let j=0;j<5;j++)box(roomGroup,.07,.065,1.6,x*.945,.65+j*.42,z,trainingAccent)}}
+ for(const [x,,z,rot] of trainingLayouts[floor]){const dg=group(roomGroup,x,.15,z);dg.rotation.y=rot;desk(dg,0,0,0)}
  label(roomGroup,trainingNames[floor].toUpperCase(),0,4.15,-8.8,9.5);
  // The elevator is selected by the room directory, not an inaccessible decorative prop.
  for(const x of [-5.2,5.2]){box(roomGroup,2.3,2.85,.16,x,1.6,8.85,materials.metal);box(roomGroup,.07,2.7,.075,x,1.6,8.7,trainingAccent)}
@@ -513,6 +507,7 @@ function walkable(room,x,z,deskLayouts,floor=trainingFloor){
  if(room===0)return x>=2.1&&x<=9.9&&z>=-7.6&&z<=7.6&&!(x>3.58&&x<8.42&&z> -3.95&&z<2.2);
  if(z>7.65)return Math.abs(x)<=1.15&&z<=9.8&&(z<9.23||departments[room].d.t>=.90);
  if(Math.abs(x)>5.9||z< -7.65)return false;
+ for(const [ox,oz,hw,hd] of obstacles[room===TRAINING?8+floor:room]||[])if(Math.abs(x-ox)<hw&&Math.abs(z-oz)<hd)return false;
  for(const [dx,dy,dz,rot] of (room===TRAINING?trainingLayouts[floor]:deskLayouts[room])||[]){const X=x-dx,Z=z-dz,c=Math.cos(rot),s=Math.sin(rot),lx=X*c-Z*s,lz=X*s+Z*c;if(Math.abs(lx)<1.68&&lz>-.96&&lz<1.62)return false}
  // Restrict side paths to the open circulation area; edge equipment remains outside it.
  return Math.abs(x)<2.02||Math.abs(z)>5.85||Math.abs(x)<5.65;
@@ -1162,7 +1157,7 @@ function coreMetrics(){const a=Object.values(live?.agents||{}),sig=live?.signals
 function drawCore(){const isReplay=!!live?.replay,value=isReplay?live.record?.total_R:cityPaperPnl(live);paintWorldPnl(isReplay?(typeof value==='number'?value.toFixed(2)+'R':'—'):money(value),typeof value!=='number'?'#d6edf5':value<0?'#ff999c':value>0?'#71efbf':'#e1f6ff');}
 function showCore(){renderCommand(panel,live,roles,{getLive:()=>live,isActive:()=>coreFocus&&!inside,onAgent:visitAgent,onCouncil:visitCouncil})}
 async function visitAgent(key){const i=roles.findIndex(r=>r.includes(key));if(i<0||busy||switching)return;await switchBuilding(i);if(inside&&selected===i){activeMonitor={key};newsBoardHidden=false;showPanel();await focusAgent(key)}}
-async function focusAgent(key){if(!inside||busy||move)return;releaseLook();const a=agentViewer.anchors(selected).find(v=>v.key===key);if(!a)return;a.slot.updateWorldMatrix(true,false);const p=new T.Vector3(0,Math.min(a.height,1.3),0).applyMatrix4(a.slot.matrixWorld),q=departments[selected].g.worldToLocal(p.clone()),room=selected,d=departments[room];const candidates=room===0?[[3.05,9.65,3.0],[8.95,9.65,3.0],[6,9.65,5.6]]:[[0,1.65,Math.max(-7,Math.min(7,q.z+1.9))],[0,1.65,Math.max(-7,Math.min(7,q.z-1.9))]];const pos=candidates.filter(v=>walkable(room,v[0],v[2],layouts)).sort((a,b)=>(a[0]-q.x)**2+(a[2]-q.z)**2-((b[0]-q.x)**2+(b[2]-q.z)**2))[0];if(!pos)return;busy=true;try{await fly(local(d,pos),p,480);syncFreeLook()}finally{busy=false;dirty=true}}
+async function focusAgent(key){if(!inside||busy||move)return;releaseLook();const a=agentViewer.anchors(selected).find(v=>v.key===key);if(!a)return;a.slot.updateWorldMatrix(true,false);const p=new T.Vector3(0,Math.min(a.height,1.3),0).applyMatrix4(a.slot.matrixWorld),q=departments[selected].g.worldToLocal(p.clone()),room=selected,d=departments[room];const candidates=room===0?[[3.05,9.65,3.0],[8.95,9.65,3.0],[6,9.65,5.6]]:[0,-2.3,2.3].flatMap(x=>[1.9,-1.9,3.2].map(o=>[x,1.65,Math.max(-7,Math.min(7,q.z+o))]));const pos=candidates.filter(v=>walkable(room,v[0],v[2],layouts)).sort((a,b)=>(a[0]-q.x)**2+(a[2]-q.z)**2-((b[0]-q.x)**2+(b[2]-q.z)**2))[0];if(!pos)return;busy=true;try{await fly(local(d,pos),p,480);syncFreeLook()}finally{busy=false;dirty=true}}
 async function visitCouncil(c){if(busy||switching||!c)return;await switchBuilding(0);if(inside&&selected===0)startCouncilStage(c)}
 function showSystemBoard(tab){commandTab(tab);activeMonitor={command:true};newsBoardHidden=false;showPanel()}
 function showIntegratedBoard(){renderCommand(panel,live,roles,{getLive:()=>live,isActive:()=>inside&&!newsBoardHidden&&!!activeMonitor?.command,onAgent:visitAgent,onCouncil:visitCouncil,onBack:()=>{activeMonitor=null;showPanel()}})}

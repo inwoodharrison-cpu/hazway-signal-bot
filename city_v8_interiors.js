@@ -38,25 +38,22 @@ function signature(T,g,i,k,th,h){
  const sofa=(x,z,rot)=>{const p=group(g,x,0,z);p.rotation.y=rot;add(k.rounded,k.leather,0,.42,0,2.7,.38,.95,p);add(k.rounded,k.leather,0,.92,.42,2.7,.75,.25,p);for(const s of [-1,1])add(k.rounded,k.leather,s*1.45,.66,0,.28,.62,.95,p);add(k.rounded,m,0,.17,0,2.6,.1,.85,p);add(k.cylinder,k.stone,0,.42,-1.25,.62,.09,.62,p);add(k.cylinder,m,0,.22,-1.25,.1,.4,.1,p)};
  // Linings cover the exterior glazing; gold or metal pilasters give the walls rhythm.
  for(const s of [-1,1]){box(g,.08,4.65,18.3,s*(7.36-wx),2.45,0,k.wall);for(const z of [-8.6,-5.8,-3,-.2,2.6,5.4,8.2])box(g,.22,4.6,.2,s*(7.2-wx),2.42,z,m);box(g,.2,.14,18.2,s*(7.18-wx),4.6,0,m)}
- for(const x of [-2.3,2.3])box(g,.1,.04,17.7,x,.215,0,m);
  plant(-6.45,8.25);plant(6.45,8.25);
  const p=th.spec.piece;
  if(p==='chandelier'||p==='treasury'){
   for(const z of [-3.5,3.5]){add(k.cylinder,m,0,4.55,z,.035,.75,.035);[[1.55,4.2],[1.1,3.95],[.65,3.72]].forEach(([r,y])=>{hoop(0,y,z,r);for(let a=0;a<12;a++)add(k.sphere,glow,Math.cos(a*Math.PI/6)*r,y-.14,z+Math.sin(a*Math.PI/6)*r,.07,.13,.07)})}
  }
  if(p==='treasury'){
-  for(const s of [-1,1])for(const z of [-6.6,.6]){add(k.cylinder,k.wall,s*6.55,2.45,z,.34,4.6,.34);add(k.cylinder,m,s*6.55,.28,z,.48,.36,.48);add(k.cylinder,m,s*6.55,4.68,z,.48,.3,.48)}
-  box(g,2.6,.75,1.3,4.6,.5,0,k.stone);for(let y=0;y<4;y++)for(let n=0;n<5-y;n++)for(const z of [-.3,.3])add(k.rounded,m,4.6+(n-(4-y)/2)*.45,.97+y*.19,z,.4,.17,.52);
   for(let x=-5.4;x<6;x+=2.7)for(let z=-7.4;z<8;z+=3.7)box(g,2.3,.05,3.2,x,4.95,z,m);
  }
  if(p==='ticker'){for(const s of [-1,1]){box(g,.14,.5,16.5,s*6.98,4.2,0,k.graphite);for(let z=-7.8;z<8;z+=.62)box(g,.06,.14+.22*Math.abs(Math.sin(z*1.7)),.3,s*6.88,4.2,z,glow)}
   box(g,.9,.14,11,0,4.3,0,m);box(g,.7,.05,10.7,0,4.2,0,glow);sofa(-4.8,8,0)}
- if(p==='halo'){[2.6,1.9,1.2].forEach((r,n)=>{hoop(0,4.25-n*.28,0,r,m,Math.PI/2+.12*n);hoop(0,4.2-n*.28,0,r*.96,glow,Math.PI/2+.12*n)});add(k.sphere,glow,0,3.6,0,.38,.38,.38);sofa(0,8.1,0)}
+ if(p==='halo'){[2.6,1.9,1.2].forEach((r,n)=>{hoop(0,4.25-n*.28,-3,r,m,Math.PI/2+.12*n);hoop(0,4.2-n*.28,-3,r*.96,glow,Math.PI/2+.12*n)});sofa(0,8.1,0)}
  if(p==='greenwall'){for(const s of [-1,1])for(let z=-2.6;z<2.6;z+=.55)for(let y=.9;y<4.2;y+=.55)add(k.sphere,(Math.round(z*3+y*5)&1)?th.green:th.green2,s*7.05,y,z,.3,.4,.42);
   hoop(0,4.72,0,3);hoop(0,4.7,0,2.75,glow);plant(-6.45,-8);plant(6.45,-8)}
  if(p==='hex'){for(let x=-4.4;x<5;x+=2.2)for(let z=-6.6;z<7;z+=2.6){const o=hoop(x,4.72,z+(Math.round(x)&1?1.3:0),1.05,glow);o.geometry=k.hex}sofa(4.8,8,0)}
- if(p==='slats'){for(let z=-8.4;z<8.6;z+=.55)box(g,13.6,.24,.16,0,4.7,z,k.wood);for(const z of [-5,0,5]){add(k.cylinder,m,0,4.25,z,.025,.7,.025);add(k.sphere,glow,0,3.82,z,.34,.26,.34)}plant(-6.45,1);plant(6.45,1)}
- if(p==='globe'){add(k.sphere,th.ocean,0,3.72,3.2,.82,.82,.82);for(const r of [[Math.PI/2,0],[0,0],[0,Math.PI/2],[Math.PI/3,.6]])hoop(0,3.72,3.2,.86,m,r[0],r[1]);hoop(0,3.72,3.2,1.3,glow,Math.PI/2-.3);add(k.cylinder,m,0,4.72,3.2,.03,.5,.03);
+ if(p==='slats'){for(let z=-8.4;z<8.6;z+=.55)box(g,13.6,.24,.16,0,4.7,z,k.wood);plant(-6.45,1);plant(6.45,1)}
+ if(p==='globe'){add(k.sphere,th.ocean,0,3.72,8.5,.82,.82,.82);for(const r of [[Math.PI/2,0],[0,0],[0,Math.PI/2],[Math.PI/3,.6]])hoop(0,3.72,8.5,.86,m,r[0],r[1]);hoop(0,3.72,8.5,1.3,glow,Math.PI/2-.3);add(k.cylinder,m,0,4.72,8.5,.03,.5,.03);
   for(const s of [-1,1])for(let z=-6;z<7;z+=4)box(g,.06,2.7,.12,s*7.05,2.5,z,glow);sofa(-4.8,8,0)}
  if(p==='academy'){for(const s of [-1,1])for(let y=.7;y<4;y+=.8){box(g,.5,.07,3.4,s*6.55,y,-7.2,k.wood);for(let n=0;n<11;n++)box(g,.32,.48+.12*((n*7)%3)/2,.2,s*6.55,y+.31,-8.6+n*.28,n%3?k.leather:m)}
   for(const z of [-4,0,4]){hoop(0,4.38,z,1.15);hoop(0,4.34,z,1.07,glow);add(k.cylinder,m,0,4.62,z,.025,.45,.025)}}
@@ -64,7 +61,7 @@ function signature(T,g,i,k,th,h){
 export function buildTrainingFloor(T,g,floor,h){const base=kitFor(T),id=8+floor;
  if(!themes[id])themes[id]={...themes[[8,1,2,5,4][floor]]};
  const th=themeFor(T,id),k={...base,...th.kit};
- h.box(g,14.3,.04,18.2,0,.195,0,k.stone);h.box(g,3.8,.03,17.6,0,.23,0,k.carpet);h.box(g,14.4,.05,18.5,0,4.76,0,k.graphite);
+ h.box(g,14.3,.04,18.2,0,.195,0,k.stone);plan(T,g,8+floor,k,th,h);h.box(g,14.4,.05,18.5,0,4.76,0,k.graphite);
  signature(T,g,id,k,th,h);
 }
 function kitFor(T){if(kitCache)return kitCache;
@@ -75,16 +72,100 @@ function kitFor(T){if(kitCache)return kitCache;
  const mat=(color,metalness,roughness)=>new T.MeshStandardMaterial({color,metalness,roughness});
  return kitCache={rounded,cylinder,sphere,ring,hex,graphite:mat(0x43566c,.55,.35),silver:mat(0xb8cee1,.76,.26),leather:mat(0x36516c,.05,.72),wall:mat(0x7896ab,.25,.52),glass:mat(0x5bafd2,.7,.22),carpet:mat(0x344f72,0,.96),stone:mat(0xa7bfcb,.28,.45),wood:mat(0x99734e,.12,.5),white:new T.MeshBasicMaterial({color:0xe3edf4,toneMapped:false}),warm:new T.MeshBasicMaterial({color:0xffd7a2,toneMapped:false}),black:new T.MeshStandardMaterial({color:0x090f1a,metalness:.3,roughness:.55})}
 }
+// Floor plans: a different room to walk into in every building. Keys 9-12 are Training floors 2-5.
+const P=Math.PI,face=(x,z,cx,cz)=>[x,0,z,Math.atan2(x-cx,z-cz)];
 export const layouts=[
- [[4.4,8,-1,-Math.PI/2],[7.6,8,-1,Math.PI/2]],
- [[-4.5,0,-5,0],[4.5,0,-5,0],[-4.5,0,0,0],[4.5,0,0,0],[-4.5,0,5,0],[4.5,0,5,0]],
- [[-4.4,0,-3.7,-Math.PI/6],[4.4,0,-3.7,Math.PI/6],[-4.4,0,3,-Math.PI/6],[4.4,0,3,Math.PI/6]],
- [[-4.7,0,-4.4,-Math.PI/10],[4.7,0,-4.4,Math.PI/10],[-4.7,0,2,-Math.PI/10]],
- [[-4.6,0,-2.8,-Math.PI/5],[4.6,0,-2.8,Math.PI/5]],
- [[-4.5,0,-4.8,0],[4.5,0,-4.8,0],[-4.5,0,2.6,0]],
- [[-4.6,0,-3.3,-Math.PI/5]],
- [[-4.6,0,-3.6,-Math.PI/8],[4.6,0,-3.6,Math.PI/8],[4.6,0,3.6,Math.PI/8]]
+ [[4.4,8,-1,-P/2],[7.6,8,-1,P/2]],
+ [[-3.35,0,-5.4,-P/2],[3.35,0,-5.4,P/2],[-3.35,0,-1.9,-P/2],[3.35,0,-1.9,P/2],[-3.35,0,1.6,-P/2],[3.35,0,1.6,P/2]],
+ [face(-4,-5.6,0,-3),face(4,-5.6,0,-3),face(-4,-.4,0,-3),face(4,-.4,0,-3)],
+ [[-4.3,0,-5.3,P/2],[4.3,0,-5.3,-P/2],[-4.3,0,0,P/2]],
+ [[-4.3,0,1.3,0],[4.3,0,1.3,0]],
+ [[-4.4,0,-5,0],[0,0,-5,0],[4.4,0,-5,0]],
+ [[-4.3,0,.6,P/2]],
+ [[-4.4,0,1.5,P/2],[4.4,0,1.5,-P/2],[4.5,0,-5.5,-P/2]]
 ];
+export const trainingLayouts=[
+ [[-4.4,0,-5.4,0],[4.4,0,-5.4,0]],
+ [[-4.3,0,-5,P/2],[4.3,0,-5,-P/2],[-4.3,0,.8,P/2],[4.3,0,.8,-P/2]],
+ [[-4.4,0,2.2,0],[4.4,0,2.2,0]],
+ [[-4.5,0,2.6,P/2],[4.5,0,2.6,-P/2]],
+ [[-4.3,0,-5,P/2],[4.3,0,-5,-P/2],[-4.3,0,1.5,P/2]]
+];
+// Centrepieces you cannot walk through: [x, z, half width, half depth].
+export const obstacles={
+ 1:[[0,-3.4,1.25,2.9]],2:[[0,-3,1.75,1.75]],3:[[0,-3.6,1.45,1.45],[4.6,.5,1.1,2.3]],4:[[0,-3.5,1.75,2.3]],5:[[0,-.9,1.05,1.05]],6:[[0,-3.8,1.75,1.35]],7:[[0,-4.3,2.15,1.2],[-3.9,-.9,.7,.7]],
+ 8:[[-3.5,-.5,1.45,2.9],[3.5,-.5,1.45,2.9]],9:[[0,-2.1,.9,.9]],10:[[0,-3.6,2.1,1.2]],11:[[0,-3.1,2.3,2.3]],12:[[0,-2.9,1.1,2.9]]
+};
+function plan(T,g,id,k,th,h){
+ const {box,group}=h,m=k.silver,glow=th.glow,up=new T.MeshBasicMaterial({color:0x2fd08a,toneMapped:false}),down=new T.MeshBasicMaterial({color:0xff4d5e,toneMapped:false});
+ const add=(geo,mat,x,y,z,sx,sy,sz,p=g)=>{const o=new T.Mesh(geo,mat);o.position.set(x,y,z);o.scale.set(sx,sy,sz);p.add(o);return o};
+ const cyl=(r,ht,x,y,z,mat,p=g)=>add(k.cylinder,mat,x,y,z,r,ht,r,p),rd=(w,ht,d,x,y,z,mat,p=g)=>add(k.rounded,mat,x,y,z,w,ht,d,p),orb=(r,x,y,z,mat,p=g)=>add(k.sphere,mat,x,y,z,r,r,r,p);
+ const hoop=(x,y,z,r,mat=m,rx=P/2)=>{const o=add(k.ring,mat,x,y,z,r,r,r);o.rotation.x=rx;return o};
+ const seat=(x,z,rot)=>{const c=group(g,x,0,z);c.rotation.y=rot;rd(.66,.16,.66,0,.48,0,k.leather,c);rd(.66,.8,.16,0,.92,.32,k.leather,c);cyl(.07,.42,0,.22,0,m,c);cyl(.3,.06,0,.05,0,m,c)};
+ const disc=(z,r)=>{cyl(r,.05,0,.21,z,k.carpet);hoop(0,.245,z,r);hoop(0,.245,z,r*.82,glow)};
+ if(id===1){ // dealing floor: two facing banks around a pit of candlesticks
+  rd(2.4,.55,5.7,0,.4,-3.4,k.stone);rd(2.55,.09,5.85,0,.7,-3.4,m);
+  [[.55,1],[.85,1],[.7,0],[1.15,1],[1.45,1],[1.2,0],[1.75,1]].forEach(([ht,u],n)=>{const x=-.96+n*.32,y=.95+ht/2+n*.13;box(g,.22,ht,.22,x,y,-3.4,u?up:down);box(g,.05,ht+.45,.05,x,y,-3.4,u?up:down)});
+  for(const x of [-1.45,1.45]){box(g,.07,.07,6.4,x,1.02,-3.4,m);for(let z=-6.4;z<0;z+=1.2)cyl(.04,.85,x,.6,z,m)}
+ }
+ if(id===2){ // signal room: four desks ringed round a radar dais
+  disc(-3,5.4);cyl(1.65,.32,0,.36,-3,k.stone);cyl(1.3,.3,0,.64,-3,m);
+  [1.45,1.1,.75].forEach((r,n)=>hoop(0,1.25+n*.55,-3,r,n%2?m:glow,P/2+.18*n));orb(.42,0,3.0,-3,glow);cyl(.05,2.3,0,1.9,-3,glow);
+ }
+ if(id===3){ // library: tree in the middle, books to the ceiling, long reading table
+  cyl(1.35,.6,0,.45,-3.6,k.stone);hoop(0,.77,-3.6,1.35);cyl(.2,2.6,0,1.9,-3.6,k.wood);
+  for(const [x,y,z,r] of [[0,3.5,-3.6,1.35],[.9,3,-3,.9],[-.9,3.1,-4.1,1],[.1,4,-4.2,.85],[-.5,2.8,-2.8,.75]])orb(r,x,y,z,(x+z)&1?th.green2:th.green);
+  for(const s of [-1,1])for(let y=.55;y<4.3;y+=.62){box(g,.62,.07,15.6,s*6.78,y,-.4,k.wood);for(let n=0;n<34;n++)box(g,.4,.38+.06*(n%3),.26,s*6.78,y+.25,-7.9+n*.45,[k.leather,m,k.carpet][(n+(y*3|0))%3])}
+  rd(1.5,.12,4.3,4.6,.9,.5,k.wood);for(const z of [-1,2]){rd(1.1,.8,.3,4.6,.45,z,m);orb(.2,4.6,1.35,z,glow)}
+ }
+ if(id===4){ // war room: a command table with exposure columns, blast ribs down the walls
+  rd(3.1,.7,4.3,0,.5,-3.5,k.graphite);rd(3.3,.1,4.5,0,.9,-3.5,m);
+  for(let a=0;a<3;a++)for(let b=0;b<5;b++){const ht=.3+((a*5+b*3)%7)*.19;box(g,.5,ht,.5,-.9+a*.9,.97+ht/2,-5.1+b*.8,(a+b)%3?glow:down)}
+  for(const s of [-1,1])for(let z=-7.6;z<8;z+=2.6){const o=box(g,.55,5.3,.6,s*6.5,2.5,z,k.graphite);o.rotation.z=s*.2;box(g,.08,4.2,.12,s*6.15,2.5,z,glow)}
+ }
+ if(id===5){ // ops deck: three desks abreast, network core, glass server halls
+  disc(-.9,2.4);cyl(.95,.4,0,.4,-.9,k.stone);orb(.72,0,3.55,-.9,glow);[1,1.25,1.5].forEach((r,n)=>hoop(0,3.55,-.9,r,m,n*1.05));cyl(.05,2.9,0,1.9,-.9,glow);
+  for(const s of [-1,1])for(let z=-2.2;z<7.5;z+=1.15){rd(.85,3.5,.95,s*6.55,1.95,z,k.graphite);for(let y=.55;y<3.5;y+=.34)box(g,.06,.07,.6,s*6.08,y,z,(y*7+z|0)&1?up:glow);box(g,.07,3.9,.07,s*5.98,2.05,z+.56,m)}
+ }
+ if(id===6){ // the vault: round door in the wall, bullion on a plinth, columns
+  rd(3.4,.6,2.5,0,.45,-3.8,k.wall);rd(3.6,.09,2.7,0,.78,-3.8,m);
+  for(let y=0;y<6;y++)for(let n=0;n<6-y;n++)for(const z of [-.62,0,.62])rd(.48,.2,.55,(n-(5-y)/2)*.53,.94+y*.22,-3.8+z,m);
+  for(const s of [-1,1]){const d=group(g,s*7.0,2.45,-3.6);d.rotation.y=-s*P/2;
+   for(const [r,t,z,mat] of [[2.3,.28,0,m],[2.0,.42,.08,k.graphite],[1.55,.55,.14,m],[.5,.75,.22,k.graphite]]){const o=cyl(r,t,0,0,z,mat,d);o.rotation.x=P/2}
+   for(let a=0;a<6;a++){const o=rd(.14,2.5,.14,0,0,.62,m,d);o.rotation.z=a*P/6}
+   for(let a=0;a<12;a++)orb(.11,Math.cos(a*P/6)*1.8,Math.sin(a*P/6)*1.8,.34,glow,d);
+   for(const z of [1.6,5.6]){cyl(.36,4.6,s*6.4,2.45,z,k.wall);cyl(.5,.34,s*6.4,.28,z,m);cyl(.5,.28,s*6.4,4.68,z,m)}}
+ }
+ if(id===7){ // broadcast studio: anchor desk on a round stage, cameras and a lighting rig
+  cyl(3.2,.16,0,.25,-4.3,k.graphite);hoop(0,.35,-4.3,3.2,glow);
+  for(let a=-3;a<=3;a++){const t=a*.24,o=rd(.62,.95,.5,Math.sin(t)*2.9,.82,-6.6+Math.cos(t)*2.9,k.wall);o.rotation.y=t;const u=rd(.66,.1,.66,Math.sin(t)*2.9,1.35,-6.6+Math.cos(t)*2.9,m);u.rotation.y=t;const v=box(g,.6,.09,.06,Math.sin(t)*3.17,.6,-6.6+Math.cos(t)*3.17,glow);v.rotation.y=t}
+  for(const x of [-.8,.8])seat(x,-4.9,P);
+  const c=group(g,-3.9,0,-.9);c.rotation.y=.75;cyl(.06,1.5,0,.95,0,m,c);cyl(.55,.08,0,.24,0,m,c);rd(.55,.5,.95,0,1.85,0,k.graphite,c);const l=cyl(.2,.4,0,1.85,-.65,m,c);l.rotation.x=P/2;orb(.07,0,2.2,0,down,c);
+  for(const z of [-6.5,-2])box(g,11.5,.12,.12,0,4.45,z,m);for(const x of [-5.75,5.75])box(g,.12,.12,4.6,x,4.45,-4.25,m);
+  for(const x of [-4.6,-2.3,0,2.3,4.6]){cyl(.19,.42,x,4.15,-2,k.graphite);orb(.16,x,3.92,-2,glow)}
+ }
+ if(id===8){ // briefing theatre: rows of seats facing the screen, lectern
+  for(const s of [-1,1])for(let r=0;r<4;r++)for(let n=0;n<3;n++)seat(s*(2.55+n*.95),-2.6+r*1.4,0);
+  rd(.9,1.2,.6,-1.7,.75,-7,k.wood);rd(1,.08,.7,-1.7,1.4,-7,m);
+ }
+ if(id===9){ // simulator: four lit pods round a gyroscope
+  disc(-2.1,2.2);cyl(.8,.4,0,.4,-2.1,k.stone);[0,1.05,2.1].forEach(a=>hoop(0,2.3,-2.1,1.15,m,a));orb(.38,0,2.3,-2.1,glow);
+  for(const [x,,z] of trainingLayouts[1]){const s=Math.sign(x);for(const d of [-1.65,1.65]){box(g,.12,3.3,.12,s*3,1.8,z+d,glow);box(g,3.3,.12,.12,s*4.6,3.45,z+d,glow)}box(g,.12,.12,3.3,s*3,3.45,z,glow)}
+ }
+ if(id===10){ // performance hall: a winners' podium under spotlights
+  [[0,1.35],[-1.35,.95],[1.35,.65]].forEach(([x,ht])=>{rd(1.3,ht,1.9,x,.2+ht/2,-3.6,k.stone);rd(1.4,.09,2,x,.24+ht,-3.6,m)});
+  cyl(.3,.12,0,1.7,-3.6,m);cyl(.07,.6,0,2.05,-3.6,m);orb(.42,0,2.65,-3.6,m);for(const s of [-1,1])for(const z of [-6.5,-1]){cyl(.22,.5,s*5.8,4.3,z,k.graphite);orb(.2,s*5.8,4.0,z,glow)}
+ }
+ if(id===11){ // review room: everyone round one table
+  disc(-3.1,3.1);cyl(1.55,.14,0,.95,-3.1,k.wood);hoop(0,1.03,-3.1,1.55);cyl(.5,.8,0,.5,-3.1,m);
+  for(let a=0;a<8;a++){const t=a*P/4;seat(Math.sin(t)*2.15,-3.1+Math.cos(t)*2.15,t)}
+ }
+ if(id===12){ // strategy lab: one long bench with a model market rising out of it
+  rd(1.8,.85,5.6,0,.55,-2.9,k.graphite);rd(2,.1,5.8,0,1.02,-2.9,m);
+  for(let n=0;n<14;n++){const ht=.3+Math.abs(Math.sin(n*.9))*.85+n*.035;box(g,.2,ht,.2,-.78+n*.12,1.1+ht/2,-.4-n*.38,n%4===2?down:up)}
+  for(const s of [-1,1])box(g,.06,.06,5.6,s*.95,.2,-2.9,glow);
+ }
+}
 export function buildInterior(T,g,i,{box,group,materials,accents}){
  const th=themeFor(T,i),k={...kitFor(T),...th.kit},ac=accents[i];const add=(p,geo,mat,x,y,z,sx,sy,sz)=>{const o=new T.Mesh(geo,mat);o.position.set(x,y,z);o.scale.set(sx,sy,sz);p.add(o);return o};
  const round=(p,w,h,d,x,y,z,m)=>add(p,k.rounded,m,x,y,z,w,h,d);
@@ -125,12 +206,10 @@ export function buildInterior(T,g,i,{box,group,materials,accents}){
  }
  signature(T,g,i,k,th,{box,group});
  // A proper finished room: acoustic wall panels, recessed ceiling, layered floor and architectural lighting.
- round(g,14.55,.085,18.45,0,.105,0,k.stone);round(g,4.0,.045,17.8,0,.16,0,k.carpet);
- for(const x of [-2.13,2.13])line(g,.07,.03,17.7,x,.19,0);
+ round(g,14.55,.085,18.45,0,.105,0,k.stone);
  for(const side of [-1,1]){
   for(const z of [-7.2,-4.4,-1.6,1.2,4,6.8]){round(g,.18,4.7,2.6,side*7.27,2.55,z,k.wall);line(g,.05,4.0,.045,side*7.13,2.55,z-1.34,i===7?ac:k.white)}
   round(g,.26,.24,18.2,side*7.05,.24,0,k.graphite);line(g,.045,.09,18,side*6.90,.35,0);
-  round(g,4.35,.055,17.65,side*4.6,.155,0,i===6?k.wood:k.carpet)
  }
  round(g,14.5,.22,18.1,0,5.08,0,k.graphite);
  for(const z of [-7.4,-3.7,0,3.7,7.4]){round(g,13.8,.15,.32,0,4.90,z,k.silver);line(g,13.35,.05,.15,0,4.80,z,k.white)}
@@ -153,12 +232,5 @@ export function buildInterior(T,g,i,{box,group,materials,accents}){
  // Floating trim across the video-wall surround; never overlay live monitor surfaces.
  round(g,10.8,.16,.19,0,4.63,-8.95,k.silver);
  line(g,10.6,.035,.06,0,4.53,-8.82,roomLight);
- const tower=(x,z,h=3.2)=>{round(g,.92,h,.65,x,h/2,z,k.graphite);for(let y=.4;y<h-.1;y+=.28){round(g,.75,.12,.055,x,y,z+.36,k.black);line(g,.09,.037,.06,x+.24,y,z+.40,ac)}};
- if(i===1){for(const x of [-6.3,6.3]){round(g,.55,3.6,6.8,x,2.25,-1,k.graphite);line(g,.06,.10,6.6,x+(x<0?.31:-.31),3.89,-1)}}
- if(i===2){for(const x of [-6.25,6.25]){const r=add(g,k.ring,ac,x,3.6,-6.7,1.2,1.2,1.2);r.rotation.y=Math.PI/2;cyl(g,.5,1.6,x,.85,-6.7,k.graphite)}}
- if(i===3){for(const x of [-6.2,6.2])for(const z of [4.8,7.1])tower(x,z,2.5);round(g,2.1,.78,.75,4.6,.50,6.5,k.stone)}
- if(i===4){for(const x of [-6.25,6.25])for(const z of [3.1,6.3])tower(x,z,3.45);round(g,2.2,.12,2.0,-4.6,.17,5.4,k.graphite)}
- if(i===5){for(const x of [-6.25,6.25])for(const z of [-7.0,5.5,7.1])tower(x,z,3.8)}
- if(i===6){for(const x of [-5.65,5.65]){const p=group(g,x,0,5.6);round(p,2.0,2.75,.8,0,1.45,0,k.graphite);const vault=cyl(p,.73,.17,0,1.45,.46,k.silver);vault.rotation.x=Math.PI/2;const inner=cyl(p,.54,.18,0,1.45,.58,k.glass);inner.rotation.x=Math.PI/2;const latch=round(p,.85,.13,.16,0,1.45,.73,k.silver);latch.rotation.z=.45;line(p,.62,.05,.08,0,2.50,.48)}}
- if(i===7){for(const x of [-6.35,6.35]){round(g,.58,.75,5.5,x,.45,4.2,k.graphite);line(g,.07,.055,5.2,x,.88,4.2)}}
+ plan(T,g,i,k,th,{box,group});
 }
