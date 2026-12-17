@@ -30,6 +30,35 @@ class Tracking(unittest.TestCase):
         self.assertEqual(T.evaluate(sig(start), bars, close+7500)["state"], "monitoring")
 
 
+class BreakevenReplay(unittest.TestCase):
+    """The server saves be80_bar and re-evaluates from the first minute on every check."""
+    def run_trade(self, side, tail):
+        s = ts(2027,1,12,10); d = 1 if side == "BUY" else -1
+        def px(t, a, b):
+            lo, hi = sorted((4000+d*a, 4000+d*b)); return dict(time=t, open=lo, high=hi, low=lo, close=hi)
+        path = [(1,2), (.5,1), (-1,2), (2,5), (5,9)] + tail
+        bars = [px(s-60+i*60, a, b) for i, (a, b) in enumerate(path)]
+        row = {**sig(s), "side": side, "sl": 4000-d*9, "tp1": 4000+d*18, "tp2": 4000+d*27, "be80_bar": None}
+        out = None
+        for n in range(3, len(bars)+1):          # one check per new closed minute
+            now = bars[n-1]["time"]+61
+            for _ in range(2):                    # and a repeat check with no new data
+                out = T.evaluate(row, bars[:n], now)
+                if out.get("status") == "TP1": row.update(status="TP1", upd_bar=out["bar"]); break
+                if out.get("status"): return out["status"]
+                if out.get("be80_bar") is not None: row["be80_bar"] = out["be80_bar"]
+        return row["status"]
+
+    def test_stays_open_after_arming(self):
+        for side in ("BUY", "SELL"): self.assertEqual(self.run_trade(side, [(8.5,11)]), "OPEN")
+
+    def test_breakeven_only_when_price_comes_back_later(self):
+        for side in ("BUY", "SELL"): self.assertEqual(self.run_trade(side, [(8.5,11), (-.5,8)]), "BE0")
+
+    def test_runs_to_target(self):
+        for side in ("BUY", "SELL"): self.assertEqual(self.run_trade(side, [(8.5,19), (19,28)]), "TP2")
+
+
 class Fill(unittest.TestCase):
     def reset(self):
         GF._bars.clear(); GF._settled.clear(); GF._last_try = 0

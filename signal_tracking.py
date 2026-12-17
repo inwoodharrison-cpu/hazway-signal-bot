@@ -47,7 +47,7 @@ def evaluate(signal, minutes, now, settled=frozenset()):
         hit_sl=b["low"]<=stop if buy else b["high"]>=stop
         hit_tp1=b["high"]>=signal["tp1"] if buy else b["low"]<=signal["tp1"]
         hit_tp2=b["high"]>=signal["tp2"] if buy else b["low"]<=signal["tp2"]
-        if old=="OPEN" and armed is not None and (b["low"]<=signal["entry"] if buy else b["high"]>=signal["entry"]):
+        if old=="OPEN" and armed is not None and ts>armed and (b["low"]<=signal["entry"] if buy else b["high"]>=signal["entry"]):
             return {"state":"modelled_transition","status":"BE0","bar":ts,"be80_bar":armed}
         if hit_sl: new="BE" if old=="TP1" else "SL"
         elif hit_tp2: new="TP2"
