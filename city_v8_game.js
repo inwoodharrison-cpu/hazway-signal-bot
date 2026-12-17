@@ -21,6 +21,12 @@ export function initCityGame({ T, scene, camera, isInside, lighting, markDirty, 
 #hzGame .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
 #hzGame .stats div{background:#ffffff08;border-radius:10px;padding:7px;text-align:center}
 #hzGame .stats b{display:block;font-size:15px}
+#hzGame .meter{margin-top:10px}#hzGame .meter .bar{height:5px;border-radius:9px;background:#ffffff12;margin-top:4px;overflow:hidden}
+#hzGame .meter .bar i{display:block;height:100%;transition:width .8s;background:#3ee6a0}#hzGame .meter.warning .bar i{background:#f3d58f}#hzGame .meter.locked .bar i{background:#ff6b7d}
+#hzGame .meter .row{display:flex;justify-content:space-between}
+#hzGame .form{display:flex;gap:4px;margin-top:10px;align-items:center}#hzGame .form i{width:9px;height:9px;border-radius:50%;background:#ffffff22}
+#hzGame .form i.w{background:#3ee6a0}#hzGame .form i.l{background:#ff6b7d}#hzGame .form i.e{background:#f3d58f}#hzGame .form small{margin-left:auto}
+#hzGame .note{margin-top:8px;font-size:11px;color:#8fa6bc}#hzGame .note b{color:#eef5fc}
 #hzGame .trade{margin-top:10px;background:#ffffff08;border-radius:12px;padding:10px}
 #hzGame .top{display:flex;justify-content:space-between;align-items:center}
 #hzGame .side{font-weight:700;letter-spacing:.08em}
@@ -93,6 +99,25 @@ body.mobile-ui #hzGame{right:8px;left:auto;top:auto;width:min(270px,calc(100vw -
     stat(sign(today), 'Today', today > 0 ? 'g' : today < 0 ? 'r' : '');
     stat(sign(g.r), 'All time', g.r > 0 ? 'g' : g.r < 0 ? 'r' : '');
     stat(g.closed ? Math.round(g.wins / g.closed * 100) + '%' : '–', 'Win rate');
+    const rk = data.risk;
+    if (rk) {
+      const used = Math.max(0, Math.min(100, -Math.min(0, rk.today_r) / rk.limit_r * 100));
+      const m = el(body, 'div', 'meter ' + rk.state), row = el(m, 'div', 'row');
+      el(row, 'small', '', 'Daily loss limit'); el(row, 'small', '', rk.state === 'locked' ? 'Locked for today' : Math.max(0, rk.limit_r + Math.min(0, rk.today_r)).toFixed(1) + 'R left');
+      el(el(m, 'div', 'bar'), 'i').style.width = Math.max(used, 3) + '%';
+    }
+    if (g.form?.length) {
+      const f = el(body, 'div', 'form');
+      for (const st of [...g.form].reverse()) el(f, 'i', st === 'SL' ? 'l' : st === 'BE0' ? 'e' : 'w');
+      if (Math.abs(g.streak) >= 2) el(f, 'small', g.streak > 0 ? 'g' : 'r', Math.abs(g.streak) + (g.streak > 0 ? ' wins in a row' : ' losses in a row'));
+    }
+    const rel = data.release;
+    if (rel) {
+      const mins = Math.round((Date.parse(rel.time) - Date.now()) / 60000);
+      if (mins > -15 && mins < 360) { const n = el(body, 'div', 'note'); el(n, 'b', '', mins > 0 ? (mins >= 60 ? Math.floor(mins / 60) + 'h ' + mins % 60 + 'm' : mins + ' min') : 'Now'); n.append(' · ' + rel.title); }
+    }
+    const lead = data.agents?.[0];
+    if (lead && lead.trades >= 3) { const n = el(body, 'div', 'note'); n.append('Top agent '); el(n, 'b', '', lead.agent); n.append(' · ' + (lead.r > 0 ? '+' : '') + lead.r.toFixed(1) + 'R'); }
     const t = openTrade(), box = el(body, 'div', 'trade');
     if (!t) { el(box, 'small', '', 'No trade open. The agents are scanning.'); return; }
     const dir = t.side === 'BUY' ? 1 : -1, top = el(box, 'div', 'top');
