@@ -45,6 +45,10 @@ export function initCityGame({ T, scene, camera, isInside, lighting, markDirty, 
 #hzMoment span{display:block;margin-top:9px;font:600 15px system-ui;color:#eef5fc}
 #hzMoment.win{color:#3ee6a0}#hzMoment.even{color:#f3d58f}#hzMoment.loss{color:#ff6b7d}
 @keyframes hzm{0%{opacity:0;transform:scale(.92)}12%,78%{opacity:1;transform:none}100%{opacity:0}}
+#hzGlow{position:fixed;inset:0;z-index:5;pointer-events:none;opacity:0;transition:opacity 1.2s,box-shadow 1.2s;box-shadow:inset 0 0 120px 10px currentColor}
+#hzGlow.g{color:#3ee6a055;opacity:1}#hzGlow.r{color:#ff6b7d55;opacity:1}
+#hzQuiet{position:fixed;z-index:14;right:10px;bottom:10px;display:none;padding:9px 14px;border-radius:999px;background:#0b1420cc;color:#eef5fc;border:1px solid #e7c57c38;font:600 12px system-ui}
+body.hz-quiet #hzQuiet{display:block}body.hz-quiet #hz-right-dock,body.hz-quiet #hz-left-dock,body.hz-quiet #hz-mobile-nav,body.hz-quiet #hz-mobile-header,body.hz-quiet #hzGame,body.hz-quiet #hz-desk-chip,body.hz-quiet #hz-brain-feed,body.hz-quiet #mobile-primary,body.hz-quiet #hz-bottom-dock,body.hz-quiet header{display:none!important}
 #hzBar{position:fixed;z-index:13;left:50%;transform:translateX(-50%);top:58px;display:flex;align-items:center;gap:10px;padding:7px 14px;border-radius:999px;background:#0b1420ee;border:1px solid #e7c57c38;color:#eef5fc;font:600 12px system-ui;box-shadow:0 8px 28px #0008;cursor:pointer;font-variant-numeric:tabular-nums;white-space:nowrap;max-width:calc(100vw - 16px)}
 #hzBar[hidden]{display:none}#hzBar .s{letter-spacing:.08em}#hzBar .g{color:#3ee6a0}#hzBar .r{color:#ff6b7d}#hzBar .y{color:#f3d58f}#hzBar small{color:#8fa6bc}
 body.mobile-ui #hzBar{top:calc(env(safe-area-inset-top) + 104px)}
@@ -57,6 +61,8 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
   document.head.append(css);
 
   const el = (parent, tag, cls = '', text = '') => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== '') e.textContent = text; parent.append(e); return e; };
+  const glowEl = el(document.body, 'div'); glowEl.id = 'hzGlow';
+  const quietBtn = el(document.body, 'button', '', 'Exit quiet view'); quietBtn.id = 'hzQuiet'; quietBtn.onclick = () => document.body.classList.remove('hz-quiet');
   const root = el(document.body, 'aside'); root.id = 'hzGame'; root.hidden = true;
   const head = el(root, 'div', 'hd'); el(head, 'b', '', 'HAZWAY · PAPER'); const caret = el(head, 'span');
   const body = el(root, 'div', 'body');
@@ -64,10 +70,15 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
   const applyMin = () => { root.classList.toggle('min', min); caret.textContent = min ? 'show' : 'hide'; };
   head.onclick = () => { min = !min; try { localStorage.setItem('hazway.city.game.min', min ? '1' : '0'); } catch {} applyMin(); };
   applyMin();
+  const qb = el(head, 'em', '', 'quiet'); qb.style.cssText = 'font-style:normal;color:#8fa6bc;margin-left:auto;margin-right:10px'; head.querySelector('span').style.marginLeft = '0';
+  qb.onclick = e => { e.stopPropagation(); document.body.classList.add('hz-quiet'); };
+  addEventListener('keydown', e => { if (e.key === 'q' && !e.ctrlKey && !e.metaKey && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) document.body.classList.toggle('hz-quiet'); });
   const bar = el(document.body, 'div'); bar.id = 'hzBar'; bar.hidden = true;
   bar.onclick = () => { min = false; try { localStorage.setItem('hazway.city.game.min', '0'); } catch {} applyMin(); };
   function renderBar() {
-    const t = openTrade(), g = data?.game; bar.hidden = !t || isInside(); if (bar.hidden) return;
+    const t = openTrade(), g = data?.game; bar.hidden = !t || isInside();
+    { const d = t && price != null ? (price - t.entry) * (t.side === 'BUY' ? 1 : -1) : 0; glowEl.className = isInside() || !t ? '' : d > 0 ? 'g' : d < 0 ? 'r' : ''; }
+    if (bar.hidden) return;
     const dir = t.side === 'BUY' ? 1 : -1, pips = price == null ? null : (price - t.entry) * dir / PIP, safe = t.status === 'TP1' || t.risk_free;
     bar.replaceChildren();
     el(bar, 'span', 's ' + (dir > 0 ? 'g' : 'r'), t.side + ' GOLD');
@@ -87,6 +98,14 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
     setTimeout(() => { moment.className = ''; next(); }, 4700);
   }
 
+  function milestones(g) {
+    let lv = 0; while (lv + 1 < LEVELS.length && g.r >= LEVELS[lv + 1][1]) lv++;
+    let seen = null; try { seen = localStorage.getItem('hazway.city.level'); localStorage.setItem('hazway.city.level', String(lv)); } catch {}
+    if (seen !== null && lv > Number(seen)) announce('LEVEL UP', 'You reached ' + LEVELS[lv][0], 'win');
+    const key = g.streak >= 3 ? 'w' + g.streak : '';
+    let last = null; try { last = localStorage.getItem('hazway.city.streak'); if (key !== last) localStorage.setItem('hazway.city.streak', key); } catch {}
+    if (key && key !== last && g.streak % 1 === 0 && [3, 5, 8, 10].includes(g.streak)) announce(g.streak + ' WINS IN A ROW', 'Nice run', 'win');
+  }
   function detect(trades) {
     const now = new Map(trades.map(t => [t.id, t]));
     if (known) for (const t of trades) {
@@ -116,6 +135,8 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
     stat(sign(today), 'Today', today > 0 ? 'g' : today < 0 ? 'r' : '');
     stat(sign(g.r), 'All time', g.r > 0 ? 'g' : g.r < 0 ? 'r' : '');
     stat(g.closed ? Math.round(g.wins / g.closed * 100) + '%' : '–', 'Win rate');
+    const wk = g.week;
+    if (wk && wk.n) { const n = el(body, 'div', 'note'); el(n, 'b', '', 'This week ' + (wk.r > 0 ? '+' : '') + wk.r.toFixed(1) + 'R'); n.append(' · ' + wk.n + (wk.n === 1 ? ' trade' : ' trades') + ' · best ' + (wk.best > 0 ? '+' : '') + wk.best.toFixed(1) + 'R · worst ' + wk.worst.toFixed(1) + 'R'); }
     const rk = data.risk;
     if (rk) {
       const used = Math.max(0, Math.min(100, -Math.min(0, rk.today_r) / rk.limit_r * 100));
@@ -154,7 +175,7 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
     try {
       const r = await fetch('/api/city/desk', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
       if (!r.ok) throw Error();
-      data = await r.json(); if (data.game) detect(data.game.trades);
+      data = await r.json(); if (data.game) { detect(data.game.trades); milestones(data.game); }
     } catch {} finally { busy = false; }
     render();
   }
@@ -199,7 +220,7 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
     if (menu.querySelector('.hzmore') || ![...menu.querySelectorAll('h3')].some(h => h.textContent === 'Workspace')) return;
     const h = el(menu, 'h3', '', 'More'), grid = el(menu, 'div', 'mm-grid hzmore');
     const act = (label, id) => { const b = el(grid, 'button', '', label); b.onclick = () => { menu.close(); document.getElementById(id)?.click(); }; };
-    act('Trading desk', 'hz-desk-chip'); act('Spotify', 'room-music-toggle');
+    const q = el(grid, 'button', '', 'Quiet view'); q.onclick = () => { menu.close(); document.body.classList.add('hz-quiet'); }; act('Trading desk', 'hz-desk-chip'); act('Spotify', 'room-music-toggle');
     for (const [label, href] of [['The league', '/competition'], ['Took vs skipped', '/skipped'], ['Review', '/review']]) { const a = el(grid, 'a', '', label); a.href = href; }
   }).observe(menu, { childList: true });
 }
