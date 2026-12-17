@@ -535,12 +535,33 @@ async def push_signal(sig,ai,sid):
     body=f"Entry {fmt(lo)}–{fmt(hi)} | SL {fmt(sig['sl'])} | TP1 {fmt(sig['tp1'])} | TP2 {fmt(sig['tp2'])}"+(f" | Strength {sig['rating']}/10" if sig.get("rating") else "")
     return await P.publish(db,f"signal:{sid}:entry",title,body,preflight=preflight,ttl=30)
 
+async def send_signal_chart(sig, sid):
+    """Picture of the call, replying under whichever alerts were actually delivered. Never blocks the text alert."""
+    if not TG_TOKEN: return
+    try:
+        with db() as con:
+            row = con.execute("SELECT tg_msg_id, tg_private_id FROM signals WHERE id=?", (sid,)).fetchone()
+        targets = [(chat, mid) for chat, mid in ((TG_GROUP, row["tg_msg_id"]), (TG_CHAT, row["tg_private_id"])) if chat and mid] if row else []
+        if not targets: return
+        import signal_chart, httpx
+        png = await asyncio.to_thread(signal_chart.render, sig, list(agents.LAST.get("c") or []))
+        if not png: return
+        async with httpx.AsyncClient(timeout=20) as c:
+            for chat, mid in targets:
+                r = await c.post(f"{TG_API}/bot{TG_TOKEN}/sendPhoto", data={"chat_id": str(chat), "reply_to_message_id": str(mid)},
+                                 files={"photo": (f"hazway-{sid}.png", png, "image/png")})
+                if r.status_code != 200:
+                    mark("notifier", "failed", f"chart picture for #{sid} not accepted ({r.status_code})", feed=False)
+    except Exception as exc:
+        print("HAZWAY_CHART_ERROR", type(exc).__name__, flush=True)
+
 async def notify(sig: dict, ai: dict, sid: int):
     # Independent attempts: a Telegram outage must not block phone push.
     results=await asyncio.gather(_telegram_notify(sig,ai,sid),push_signal(sig,ai,sid),return_exceptions=True)
     for channel,result in zip(("Telegram","Web Push"),results):
         if isinstance(result,Exception):
             print("HAZWAY_NOTIFICATION_ERROR",json.dumps({"channel":channel,"signal":sid,"error":type(result).__name__}),flush=True)
+    await send_signal_chart(sig, sid)
 
 async def _telegram_notify(sig: dict, ai: dict, sid: int):
     if not TG_TOKEN:
@@ -625,6 +646,7 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     # Single publication route: external webhooks and copy signals are evidence,
     # never direct trade calls. The scanner must produce its own approved case.
     direct=SD.authorized(SIGNAL_MODE,_direct_token) and bool((sig.get("strategy_direct") or {}).get("verified"))
+    tested=False
     def reject(reason):
         if direct: SD.record(sys.modules[__name__],sig,"rejected",reason)
         return False
@@ -661,6 +683,16 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
         mark("risk","failed",f"invalid candidate: {exc}"); return reject(str(exc))
     import trade_quality as TQ
     if SIGNAL_MODE == "paper":
+        from strong_policy import rebase_to_market
+        from paper_lineup import as_tested
+        sig.update(rebase_to_market(sig,shared_quote()))
+        tested = direct and as_tested(sig,SIGNAL_MODE)
+    if SIGNAL_MODE == "paper" and tested:
+        block=timing_block(sig,agents.LAST.get("c1") or [],_time.time(),shared_quote(),ZONE_PCT)
+        if block: return reject(block)
+        sig["quality_policy"]={"state":"as tested","reason":"strategy's own stop and targets"}
+        raw=json.dumps(sig)
+    elif SIGNAL_MODE == "paper":
         revised,quality=TQ.plan(sig,agents.LAST.get("c1") or [],shared_quote(include_spread=True),PIP)
         sig["quality_policy"]=quality
         if direct: sig["strategy_direct"]["quality_policy"]=quality
@@ -681,7 +713,7 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
         if rb: return reject(rb)
         sig["strategy_direct"]["risk_checks"]={"calendar":"clear","market":"open","spot":"fresh","timing":"clear","geometry":"valid","stop_cap":"clear","hedge":"clear"}
         sig["strategy_direct"]["decision_at"]=_time.time()
-    if SIGNAL_MODE == "paper":
+    if SIGNAL_MODE == "paper" and not tested:
         import structure_gate as SGATE
         minutes=list(agents.LAST.get("c1") or [])
         history={tf:list(BROKER.history.get(tf) or []) for tf in (60,240)} if agents.LAST.get("provider")=="oanda" else {}
@@ -769,6 +801,19 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
                 con.rollback()
                 return reject("duplicate/overlap: call within 60 seconds")
             return
+        if SIGNAL_MODE == "paper":
+            flip_cutoff = (dt.datetime.fromisoformat(received) - dt.timedelta(seconds=7200)).isoformat(timespec="seconds")
+            last = con.execute("SELECT id, side FROM signals WHERE symbol=? AND julianday(received) > julianday(?) ORDER BY id DESC LIMIT 1",
+                               (sig["symbol"], flip_cutoff)).fetchone()
+            if last and last["side"] != sig["side"]:
+                con.rollback()
+                why = f"opposite direction to call #{last['id']} within 2 hours"
+                mark("risk", "ok", "NO TRADE · " + why, feed=False)
+                try:
+                    import skipped
+                    with db() as c2: skipped.reason(c2, sig, why)
+                except Exception: pass
+                return reject(why)
         cur = con.execute("""INSERT INTO signals(received,symbol,tf,side,entry,sl,tp1,tp2,risk_pips,setup,score,verdict,review,raw,status)
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'OPEN')""",
                     (received, sig["symbol"], sig["tf"], sig["side"], sig["entry"], sig["sl"], sig["tp1"],
@@ -809,6 +854,12 @@ async def check_trades(candles):
             TQ.advance(con,minutes,stamp)
     except Exception as exc:
         print('QUALITY_RESEARCH_ERROR',type(exc).__name__,flush=True)
+    try:
+        import skipped
+        with db() as con:
+            skipped.advance(con,minutes,stamp)
+    except Exception as exc:
+        print('HAZWAY_SKIPPED_ERROR',type(exc).__name__,flush=True)
     for row in rows:
         outcome=evaluate(row,minutes,stamp)
         new=outcome.get("status")
@@ -2414,6 +2465,16 @@ def lab_api():
                       "min_score": st.get("min_score"), "entry_zone_pct": ZONE_PCT, "pause_after_stops": 3, "pause_hours": 2, "news_before_min": 30, "news_after_min": 15,
                       "qualify": "8+ trades, profitable over 60 days, and still profitable over the last 20", "tp": "TP1 at 2R (half off, stop to entry), TP2 at 3R"},
             "market": dict(zip(("open", "note"), agents.market_status()))}
+
+@app.get("/api/skipped")
+def api_skipped():
+    import skipped
+    with db() as con:
+        return JSONResponse(skipped.report(con), headers={"Cache-Control": "no-store"})
+
+@app.get("/skipped", response_class=HTMLResponse)
+def skipped_page():
+    return HTMLResponse((HERE / "skipped.html").read_text(), headers={"Cache-Control": "no-store"})
 
 @app.get("/os", response_class=HTMLResponse)
 def hazway_os():

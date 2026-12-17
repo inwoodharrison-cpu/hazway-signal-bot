@@ -11,6 +11,9 @@ MIN_PIPS, MAX_PIPS = 15, 400
 from trade_quality import MAX_PIPS as PAPER_STOP_CAP
 STOP_CAP = {tf: PAPER_STOP_CAP for tf in (1, 5, 15, 60)}  # raw detector ceiling; final structural policy runs at publication
 
+# Strategies whose published rules need a wider stop than the general ceiling (position size scales down with it).
+STOP_OVERRIDE = {"London breakout 15m (midpoint stop)": 400}
+
 SESSIONS = ["ASIA", "LONDON", "OVERLAP", "NEW YORK"]
 
 def session_of(ts):
@@ -166,6 +169,30 @@ def london_breakout(c, tf=5, mode="close", range_end=7, cutoff=10, atr_mult=2.0)
             break
     return sig
 
+
+def london_range_mid(c, tf=15, cutoff=10):
+    """Published London breakout: 00:00-07:00 UK range; first strong-bodied 15m close outside it
+    before 10:00 UK (body at least half the candle); stop at the middle of the range. Completed candles only.
+    """
+    if not c: return []
+    d=frame(c).sort_index()
+    d=d[~d.index.duplicated(keep=False)]
+    offset=tf*60-300
+    d=d[d["time"] % (tf*60) == offset]
+    local=(d.index-pd.Timedelta(seconds=offset)).tz_convert("Europe/London")
+    out=[]
+    for day in sorted(set(local.date)):
+        m=local.date==day; g=d[m]; l=local[m]
+        asia=g[l.hour<7]; t=g[(l.hour>=7)&(l.hour<cutoff)]
+        if len(asia)<20 or t.empty: continue
+        hi,lo=float(asia.high.max()),float(asia.low.min())
+        for _,r in t.iterrows():
+            s=1 if r.close>hi else -1 if r.close<lo else 0
+            if not s or s*(r.close-r.open)<.5*(r.high-r.low): continue
+            x=make(r.time,"BUY" if s==1 else "SELL",r.close,(hi+lo)/2)
+            if x: out.append(x)
+            break
+    return out
 
 def london_orb(c, mode="close", cutoff=11, range_minutes=15, tf=15):
     """Frozen 08:00 UK opening range, confirmed 15m or 60m entries.
@@ -440,6 +467,7 @@ LINEUP["London breakout 5m (Asia range)"] = (london_breakout, {}, 5)
 LINEUP["London breakout 5m (retest)"] = (london_breakout, {"mode":"retest","atr_mult":1.5}, 5)
 LINEUP["London breakout 15m (close)"] = (london_breakout, {"tf":15,"atr_mult":1.5}, 15)
 LINEUP["London breakout 5m (08:00 range)"] = (london_breakout, {"range_end":8,"cutoff":11,"atr_mult":1.5}, 5)
+LINEUP["London breakout 15m (midpoint stop)"] = (london_range_mid, {}, 15)
 LINEUP["London ORB 15m (close)"] = (london_orb, {}, 15)
 LINEUP["London ORB 15m (retest)"] = (london_orb, {"mode":"retest"}, 15)
 LINEUP["London ORB 1h range (15m close)"] = (london_orb, {"range_minutes":60,"cutoff":12}, 15)
@@ -509,9 +537,10 @@ def signals(name, c, entry="market", c1=None):
     f, kw, tf = ALL[name]
     base = c1 if tf == 1 else c
     if not base: return []
-    sig = [x for x in f(base if tf == 1 else resample(base, tf), **kw) if x and x["risk_pips"] <= STOP_CAP[tf]]
+    cap = STOP_OVERRIDE.get(name, STOP_CAP[tf])
+    sig = [x for x in f(base if tf == 1 else resample(base, tf), **kw) if x and x["risk_pips"] <= cap]
     if ENTRIES.get(entry):
-        sig = [x for x in fib_entry(sig, base, 5 if tf == 1 else tf, ENTRIES[entry]) if x["risk_pips"] <= STOP_CAP[tf]]
+        sig = [x for x in fib_entry(sig, base, 5 if tf == 1 else tf, ENTRIES[entry]) if x["risk_pips"] <= cap]
     return sig
 
 

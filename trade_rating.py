@@ -25,7 +25,11 @@ def rate(sig, candles, long_history=None):
     """1-10, or None when there isn't enough evidence to give an honest number."""
     try:
         price, team = price_points(sig, candles, long_history), team_points(sig)
-        if price is None or team is None: return None
+        if price is None: return None
+        if team is None:
+            # Strategy trades are sent before the team has voted: score them on the four chart checks alone.
+            if not (sig.get("strategy_direct") or {}).get("verified"): return None
+            return int(price * 2.25 + 1.5)
         return max(1, min(10, int(price * 1.5 + min(4, team) + 0.5)))
     except Exception:
         return None

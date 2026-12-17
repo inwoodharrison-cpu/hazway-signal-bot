@@ -182,16 +182,17 @@ export function buildBrain(T, { scene, departments, palette, accents, box, mater
   const feed = document.createElement('div');
   feed.id = 'hz-brain-feed';
   feed.hidden = true;
-  feed.innerHTML = '<b>BRAIN · LIVE</b><div></div>';
+  feed.innerHTML = '<b>BRAIN · LIVE</b><div></div><a href="/skipped">Took vs skipped &rsaquo;</a>';
   const style = document.createElement('style');
   style.textContent = `#hz-brain-feed{position:fixed;z-index:11;left:16px;bottom:96px;width:min(340px,calc(100vw - 32px));padding:0;color:#fff;text-shadow:0 1px 3px #000,0 0 10px #000c;font:12px/1.35 system-ui;pointer-events:none}
 #hz-brain-feed[hidden]{display:none}#hz-brain-feed b{font-size:10px;letter-spacing:.14em;color:#6fe6ff}
 #hz-brain-feed p{margin:6px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}#hz-brain-feed span{font-weight:650}
+#hz-brain-feed a{display:inline-block;margin-top:8px;padding:6px 0;color:#e7c57c;text-decoration:none;font-weight:600;pointer-events:auto}
 body.mobile-ui #hz-brain-feed{left:8px;right:8px;width:auto;bottom:auto;top:calc(env(safe-area-inset-top) + 132px);font-size:11px}
 body.mobile-ui #hz-brain-feed p:nth-child(n+3){display:none}`;
   document.head.append(style);
   document.body.append(feed);
-  const rows = feed.lastElementChild;
+  const rows = feed.querySelector('div');
   function say(e) {
     const p = document.createElement('p'), who = document.createElement('span');
     who.style.color = '#' + new T.Color(palette[e.idx]).lerp(new T.Color(0xffffff), .45).getHexString();
@@ -204,6 +205,7 @@ body.mobile-ui #hz-brain-feed p:nth-child(n+3){display:none}`;
   let primedAgents = false, primedEvents = false;
   function observe(snapshot, roles, names) {
     if (!snapshot || snapshot.replay) return;
+    watchTrades(snapshot);
     const found = [];
     const add = (agent, note, t, recipient) => {
       const idx = roles.findIndex(k => k.includes(agent));
@@ -233,9 +235,71 @@ body.mobile-ui #hz-brain-feed p:nth-child(n+3){display:none}`;
   });
   let nextPing = 0;
 
+  // Trade moments: a new call turns the brain gold, a target sets off fireworks, a stop turns it red.
+  let moment = null, known = null;
+  const moments = [];
+  function watchTrades(snapshot) {
+    if (!Array.isArray(snapshot.signals)) return;
+    const next = new Map(snapshot.signals.map(s => [s.id, s.status]));
+    if (known) for (const [id, status] of next) {
+      const before = known.get(id);
+      if (before === undefined && id > Math.max(0, ...known.keys())) moments.push('call');
+      else if (before !== undefined && before !== status) {
+        if (status === 'TP1' || status === 'TP2') moments.push('tp');
+        else if (status === 'SL') moments.push('sl');
+      }
+    }
+    known = new Map([...(known || []), ...next]);
+  }
+  const demo = new URLSearchParams(location.search).get('demo');
+  if (['call', 'tp', 'sl'].includes(demo)) setTimeout(() => moments.push(demo), 9000);
+  const BURSTS = 7, PER = 150, fwPos = new Float32Array(BURSTS * PER * 3), fwCol = new Float32Array(BURSTS * PER * 3), fwDir = [];
+  const fwColors = [0xffd36b, 0x4fffa8, 0x4fe8ff, 0xff7ad9, 0xfff2b0, 0x9dff6b, 0xffa04f].map(c => new T.Color(c));
+  for (let i = 0; i < BURSTS * PER; i++) {
+    const a = Math.random() * Math.PI * 2, y = Math.random() * 2 - 1, q = Math.sqrt(1 - y * y), v = 13 + Math.random() * 7;
+    fwDir.push(Math.cos(a) * q * v, y * v, Math.sin(a) * q * v);
+  }
+  const fwGeo = new T.BufferGeometry();
+  fwGeo.setAttribute('position', new T.BufferAttribute(fwPos, 3));
+  fwGeo.setAttribute('color', new T.BufferAttribute(fwCol, 3));
+  const fireworks = new T.Points(fwGeo, new T.PointsMaterial({ size: 1.5, vertexColors: true, transparent: true, depthWrite: false, blending: T.AdditiveBlending, toneMapped: false }));
+  fireworks.frustumCulled = false; fireworks.visible = false; root.add(fireworks);
+  function drawFireworks(age) {
+    fireworks.visible = age !== null;
+    if (age === null) return;
+    for (let b = 0; b < BURSTS; b++) {
+      const u = age - b * .75, a = b * 2.4, fade = u < 0 || u > 2.6 ? 0 : (1 - u / 2.6) ** 1.5, spread = u < 0 ? 0 : (1 - Math.exp(-2.2 * u)) / 2.2;
+      const c = fwColors[b], cx = Math.cos(a) * 30, cz = Math.sin(a) * 30, cy = H + 26 + (b % 3) * 9;
+      for (let k = 0; k < PER; k++) {
+        const i = (b * PER + k) * 3;
+        fwPos[i] = cx + fwDir[i] * spread; fwPos[i + 1] = cy + fwDir[i + 1] * spread - 3.2 * Math.max(0, u) ** 2; fwPos[i + 2] = cz + fwDir[i + 2] * spread;
+        fwCol[i] = c.r * fade; fwCol[i + 1] = c.g * fade; fwCol[i + 2] = c.b * fade;
+      }
+    }
+    fwGeo.attributes.position.needsUpdate = fwGeo.attributes.color.needsUpdate = true;
+  }
+  const LENGTH = { call: 7000, tp: 7500, sl: 6000 }, TINT = { call: 0xffc04d, tp: 0x46f59b, sl: 0xff2f3f };
+  // Flies the camera round to the brain and back. Returns 'on' while it owns the camera, 'end' once when it lets go.
+  let flight = null;
+  const from = new T.Vector3(), aimAt = new T.Vector3();
+  function cinematic(camera, t, allowed) {
+    const m = moment && moment.kind !== 'sl' && allowed ? moment : null;
+    if (!m) { if (flight) { flight = null; return 'end'; } return null; }
+    if (!flight || flight !== m) { flight = m; from.copy(camera.position); }
+    const u = Math.min(1, (t - m.start) / LENGTH[m.kind]);
+    const k = Math.sin(Math.min(1, u / .28) * Math.PI / 2) ** 2 * (1 - Math.max(0, (u - .78) / .22) ** 2);
+    const far = m.kind === 'tp' ? 150 : 96, high = m.kind === 'tp' ? 64 : 52, a = Math.atan2(from.x, from.z) + u * .7;
+    camera.position.set(from.x + (Math.sin(a) * far - from.x) * k, from.y + (high - from.y) * k, from.z + (Math.cos(a) * far - from.z) * k);
+    aimAt.set(0, 16 + (H + (m.kind === 'tp' ? 8 : -4) - 16) * k, 0);
+    camera.lookAt(aimAt);
+    return 'on';
+  }
+
   let last = 0, flashLevel = 0;
   const passed = new WeakSet();
   function update(t, active, show, hud) {
+    if (!moment && moments.length) moment = { kind: moments.shift(), start: t };
+    if (moment && t - moment.start >= LENGTH[moment.kind]) moment = null;
     feed.hidden = !hud || !rows.children.length;
     if (queue.length && t >= nextPing && pings.length < sparksPool.length) {
       const e = queue.shift();
@@ -274,11 +338,18 @@ body.mobile-ui #hz-brain-feed p:nth-child(n+3){display:none}`;
     }
     for (; n < orbs.length; n++) orbs[n].g.visible = false;
     cables.forEach(c => { c.glow.material.opacity = .09 + .32 * c.power.value; });
+    if (moment) {
+      const u = (t - moment.start) / LENGTH[moment.kind];
+      flashLevel = Math.sin(Math.min(1, u) * Math.PI) ** .5 * (moment.kind === 'sl' ? .7 + .3 * Math.sin(t * .006) : 1.25);
+      flashColor.value.set(TINT[moment.kind]);
+      cables.forEach(c => { c.power.value = Math.max(c.power.value, moment.kind === 'sl' ? 0 : .9); });
+    }
+    drawFireworks(moment?.kind === 'tp' ? (t - moment.start) / 1000 - .5 : null);
     flash.value = flashLevel;
     brain.scale.setScalar(1 + .018 * Math.sin(s * 1.6) + .055 * flashLevel);
     brain.position.y = aura.position.y = H + .7 * Math.sin(s * .7);
     rings.forEach((r, i) => { r.rotation.z = s * [.16, -.11, .07][i]; });
     sparks.rotation.y = s * .06;
   }
-  return { root, route, update, observe, hide: () => { feed.hidden = true; } };
+  return { root, route, update, observe, cinematic, hide: () => { feed.hidden = true; } };
 }

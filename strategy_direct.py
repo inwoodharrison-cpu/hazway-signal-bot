@@ -12,7 +12,8 @@ VERSION = "strategy-direct-v1"
 TOKEN = object()  # process-local capability, never accepted from JSON
 
 def enabled(mode):
-    return mode == "paper" and os.getenv("HAZWAY_STRATEGY_DIRECT", "0") == "1"
+    # The owner-approved focus strategies are published as tested, with the council advisory.
+    return mode == "paper" and "1" in (os.getenv("HAZWAY_STRATEGY_DIRECT", "0"), os.getenv("HAZWAY_FOCUS", "1"))
 
 def authorized(mode, token):
     return enabled(mode) and token is TOKEN
@@ -32,6 +33,7 @@ def requirements(fn, params):
         "swing_sweep": ["Previously confirmed swing within lookback", "Swing extreme swept", "Close back inside swing"],
         "key_zone": ["At least two key levels cluster within programmed tolerance", "Open outside, wick into, close outside same side", "Zone not used in prior six hours"],
         "sdp_sweep": ["Confirmed trendline pivot and sweep within lookback", "Close crosses opposite confirmed structure", "Programmed SDP London-clock session"],
+        "london_range_mid": ["Complete 00:00-07:00 UK range", "First 15m close outside the range before 10:00 UK with a body of at least half the candle"],
         "ny_orb": ["08:20 ET candle sets non-doji direction", "Existing detector requires a subsequent bar"],
     }
     if fn in ("london_breakout", "london_orb"):
