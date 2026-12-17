@@ -52,6 +52,7 @@ body.hz-quiet #hzQuiet{display:block}body.hz-quiet #hz-right-dock,body.hz-quiet 
 #hzBar{position:fixed;z-index:13;left:50%;transform:translateX(-50%);top:58px;display:flex;align-items:center;gap:10px;padding:7px 14px;border-radius:999px;background:#0b1420ee;border:1px solid #e7c57c38;color:#eef5fc;font:600 12px system-ui;box-shadow:0 8px 28px #0008;cursor:pointer;font-variant-numeric:tabular-nums;white-space:nowrap;max-width:calc(100vw - 16px)}
 #hzBar[hidden]{display:none}#hzBar .s{letter-spacing:.08em}#hzBar .g{color:#3ee6a0}#hzBar .r{color:#ff6b7d}#hzBar .y{color:#f3d58f}#hzBar small{color:#8fa6bc}
 body.mobile-ui #hzBar{top:calc(env(safe-area-inset-top) + 104px)}
+body.mobile-ui #mobile-primary{left:50%!important;right:auto!important;transform:translateX(-50%);max-width:70vw}
 body.mobile-ui #mobile-music-slot,body.mobile-ui #mobile-fullscreen,body.mobile-ui #hz-brain-feed,body.mobile-ui #hz-desk-chip{display:none!important}
 body.mobile-ui #hz-mobile-header{grid-template-columns:minmax(0,1fr) minmax(62px,auto)}
 body.mobile-ui #hz-mobile-nav>button:not(#mobile-fullscreen){max-width:none}
