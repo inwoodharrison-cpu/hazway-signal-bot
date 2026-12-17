@@ -108,7 +108,13 @@ def game(rows):
     closed = [r for r in rows if r["status"] in R_OF]
     live = [r for r in rows if r["status"] in ("OPEN", "TP1")]
     recent = {r["id"]: r for r in live[:10] + closed[:10]}
-    return {"closed": len(closed), "wins": sum(R_OF[r["status"]] > 0 for r in closed),
+    form = [r["status"] for r in closed[:12]]
+    streak = 0
+    for st in form:
+        if streak and (R_OF[st] > 0) != (streak > 0) or R_OF[st] == 0:
+            break
+        streak += 1 if R_OF[st] > 0 else -1
+    return {"form": form, "streak": streak, "closed": len(closed), "wins": sum(R_OF[r["status"]] > 0 for r in closed),
             "r": round(sum(PL.r_of(r["status"], r.get("setup")) for r in closed), 2),
             "trades": [{"id": r["id"], "side": r["side"], "status": r["status"], "entry": r["entry"], "sl": r["sl"],
                         "tp1": r["tp1"], "tp2": r["tp2"], "risk_free": r.get("be80_bar") is not None}

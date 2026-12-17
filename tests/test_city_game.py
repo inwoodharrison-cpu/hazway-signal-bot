@@ -14,8 +14,15 @@ class Game(unittest.TestCase):
         self.assertEqual(g["trades"][0]["id"], 4)
         self.assertTrue(g["trades"][0]["risk_free"])
 
+    def test_form_and_streak(self):
+        g = C.game([row(5, "TP2"), row(4, "BE"), row(3, "SL"), row(2, "TP2")])
+        self.assertEqual(g["form"], ["TP2", "BE", "SL", "TP2"])
+        self.assertEqual(g["streak"], 2)
+        self.assertEqual(C.game([row(2, "SL"), row(1, "SL")])["streak"], -2)
+        self.assertEqual(C.game([row(2, "BE0"), row(1, "TP2")])["streak"], 0)
+
     def test_empty(self):
-        self.assertEqual(C.game([]), {"closed": 0, "wins": 0, "r": 0, "trades": []})
+        self.assertEqual(C.game([]), {"form": [], "streak": 0, "closed": 0, "wins": 0, "r": 0, "trades": []})
 
 
 if __name__ == "__main__":
