@@ -45,6 +45,13 @@ export function initCityGame({ T, scene, camera, isInside, lighting, markDirty, 
 #hzMoment span{display:block;margin-top:9px;font:600 15px system-ui;color:#eef5fc}
 #hzMoment.win{color:#3ee6a0}#hzMoment.even{color:#f3d58f}#hzMoment.loss{color:#ff6b7d}
 @keyframes hzm{0%{opacity:0;transform:scale(.92)}12%,78%{opacity:1;transform:none}100%{opacity:0}}
+#hzBar{position:fixed;z-index:13;left:50%;transform:translateX(-50%);top:58px;display:flex;align-items:center;gap:10px;padding:7px 14px;border-radius:999px;background:#0b1420ee;border:1px solid #e7c57c38;color:#eef5fc;font:600 12px system-ui;box-shadow:0 8px 28px #0008;cursor:pointer;font-variant-numeric:tabular-nums;white-space:nowrap;max-width:calc(100vw - 16px)}
+#hzBar[hidden]{display:none}#hzBar .s{letter-spacing:.08em}#hzBar .g{color:#3ee6a0}#hzBar .r{color:#ff6b7d}#hzBar .y{color:#f3d58f}#hzBar small{color:#8fa6bc}
+body.mobile-ui #hzBar{top:calc(env(safe-area-inset-top) + 104px)}
+body.mobile-ui #mobile-music-slot,body.mobile-ui #mobile-fullscreen,body.mobile-ui #hz-brain-feed,body.mobile-ui #hz-desk-chip{display:none!important}
+body.mobile-ui #hz-mobile-header{grid-template-columns:minmax(0,1fr) minmax(62px,auto)}
+body.mobile-ui #hz-mobile-nav>button:not(#mobile-fullscreen){max-width:none}
+#mobile-menu .hzmore a,#mobile-menu .hzmore button{display:block;box-sizing:border-box;width:100%;min-height:44px;padding:12px;margin:0;border-radius:10px;background:#15232c;color:#eef2f6;border:1px solid #8cbac17a;font:600 14px system-ui;text-align:center;text-decoration:none}
 body.mobile-ui #hzGame{right:8px;left:auto;top:auto;width:min(270px,calc(100vw - 16px));bottom:calc(env(safe-area-inset-bottom) + 164px)}
 @media (prefers-reduced-motion:reduce){#hzMoment.on{animation-duration:3s}#hzGame *{transition:none!important}}`;
   document.head.append(css);
@@ -57,6 +64,16 @@ body.mobile-ui #hzGame{right:8px;left:auto;top:auto;width:min(270px,calc(100vw -
   const applyMin = () => { root.classList.toggle('min', min); caret.textContent = min ? 'show' : 'hide'; };
   head.onclick = () => { min = !min; try { localStorage.setItem('hazway.city.game.min', min ? '1' : '0'); } catch {} applyMin(); };
   applyMin();
+  const bar = el(document.body, 'div'); bar.id = 'hzBar'; bar.hidden = true;
+  bar.onclick = () => { min = false; try { localStorage.setItem('hazway.city.game.min', '0'); } catch {} applyMin(); };
+  function renderBar() {
+    const t = openTrade(), g = data?.game; bar.hidden = !t || isInside(); if (bar.hidden) return;
+    const dir = t.side === 'BUY' ? 1 : -1, pips = price == null ? null : (price - t.entry) * dir / PIP, safe = t.status === 'TP1' || t.risk_free;
+    bar.replaceChildren();
+    el(bar, 'span', 's ' + (dir > 0 ? 'g' : 'r'), t.side + ' GOLD');
+    el(bar, 'span', pips > 0 ? 'g' : pips < 0 ? 'r' : '', pips == null ? '…' : (pips > 0 ? '+' : '') + pips.toFixed(0) + ' pips');
+    el(bar, 'small', safe ? 'y' : '', safe ? 'risk free' : 'stop at ' + Math.round(Math.abs(t.entry - t.sl) / PIP) + ' pips');
+  }
   const moment = el(document.body, 'div'); moment.id = 'hzMoment';
   const mBox = el(moment, 'div'), mTitle = el(mBox, 'b'), mSub = el(mBox, 'span');
 
@@ -85,7 +102,7 @@ body.mobile-ui #hzGame{right:8px;left:auto;top:auto;width:min(270px,calc(100vw -
 
   const openTrade = () => data?.game?.trades.find(t => t.status === 'OPEN' || t.status === 'TP1');
   function render() {
-    const g = data?.game; root.hidden = !g || isInside(); if (!g) return;
+    renderBar(); const g = data?.game; root.hidden = !g || isInside(); if (!g) return;
     body.replaceChildren();
     let i = 0; while (i + 1 < LEVELS.length && g.r >= LEVELS[i + 1][1]) i++;
     const nextL = LEVELS[i + 1], lvl = el(body, 'div', 'lvl');
@@ -175,4 +192,14 @@ body.mobile-ui #hzGame{right:8px;left:auto;top:auto;width:min(270px,calc(100vw -
     markDirty(); render();
   }
   sky(); setInterval(sky, 400);
+
+  // Phone: the extra shortcuts live in the menu instead of on the screen.
+  const menu = document.getElementById('mobile-menu');
+  if (menu) new MutationObserver(() => {
+    if (menu.querySelector('.hzmore') || ![...menu.querySelectorAll('h3')].some(h => h.textContent === 'Workspace')) return;
+    const h = el(menu, 'h3', '', 'More'), grid = el(menu, 'div', 'mm-grid hzmore');
+    const act = (label, id) => { const b = el(grid, 'button', '', label); b.onclick = () => { menu.close(); document.getElementById(id)?.click(); }; };
+    act('Trading desk', 'hz-desk-chip'); act('Spotify', 'room-music-toggle');
+    for (const [label, href] of [['The league', '/competition'], ['Took vs skipped', '/skipped'], ['Review', '/review']]) { const a = el(grid, 'a', '', label); a.href = href; }
+  }).observe(menu, { childList: true });
 }
