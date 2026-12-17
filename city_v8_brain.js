@@ -358,5 +358,5 @@ body.mobile-ui #hz-mobile-nav>button:not(#mobile-fullscreen){flex:0 0 auto!impor
     rings.forEach((r, i) => { r.rotation.z = s * [.16, -.11, .07][i]; });
     sparks.rotation.y = s * .06;
   }
-  return { root, route, update, observe, cinematic, hide: () => { feed.hidden = true; } };
+  return { root, avenue: ave, route, update, observe, cinematic, hide: () => { feed.hidden = true; } };
 }
