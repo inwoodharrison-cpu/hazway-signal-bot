@@ -75,30 +75,16 @@ def signals(name):
                 if a<=x["time"]<a+step: out[(x["time"],x["side"])]={**x,"tf":tf}
         a+=step
     return [out[k] for k in sorted(out)]
-def job(name):
-    t0=time.time(); res={}
-    try: sigs=signals(name)
-    except Exception as e: return name,{"error":repr(e)},0
-    for en,fn in (("market",market),("pullback",pullback)):
-        for tn,r2 in (("own",None),("3R",3),("5R",5)):
-            busy={};rows=[]
-            for s0 in sigs:
-                s=retarget(s0,r2)
-                if confirmed_at(s)<busy.get(s["side"],0): continue
-                if abs(s["entry"]-s["sl"])<0.5: continue
-                out=fn(s)
-                if not out: continue
-                r,t=out;busy[s["side"]]=t+60
-                if r!="missed": rows.append((confirmed_at(s)//60,int(t)//60,round(r*100)))
-            res[f"{en}|{tn}"]=rows
-    return name,res,time.time()-t0
-names=list(SG.LINEUP)
-print("strategies",len(names),flush=True)
-allres={}
-with mp.get_context("fork").Pool(4) as p:
-    for name,res,secs in p.imap_unordered(job,names):
-        allres[name]=res
-        print(f"done {len(allres)}/{len(names)} {secs:6.0f}s {name} {res.get('error','')}",flush=True)
-blob=base64.b64encode(gzip.compress(json.dumps(allres,separators=(",",":")).encode(),9)).decode()
-for i in range(0,len(blob),4000): print("DATA|"+blob[i:i+4000],flush=True)
-print("DATA_END",len(blob))
+
+def check(name):
+    sigs=[x for x in signals(name) if x["time"]>T5[-1]-200*86400]
+    sample=sigs[::max(1,len(sigs)//80)]
+    ok=0;bad=[]
+    for x in sample:
+        cut=confirmed_at(x)
+        chunk=c5[bisect.bisect_left(T5,cut-20*86400):bisect.bisect_left(T5,cut)]
+        got=SG.signals(name,chunk,"market",c1[bisect.bisect_left(T,cut-20*86400):bisect.bisect_left(T,cut)])
+        if any(g["time"]==x["time"] and g["side"]==x["side"] and abs(g["entry"]-x["entry"])<.05 and abs(g["sl"]-x["sl"])<.6 for g in got): ok+=1
+        else: bad.append(dt.datetime.fromtimestamp(x["time"],U).isoformat())
+    print(f"CHECK | {name} | {ok}/{len(sample)} signals identical with the future hidden | {bad[:6]}",flush=True)
+for n in PL.FOCUS+["VWAP pullback 15m","London ORB 15m (retest)"]: check(n)
