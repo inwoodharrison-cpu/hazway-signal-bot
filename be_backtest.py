@@ -46,7 +46,7 @@ def trade(s,be):
         elif be and not part and sg*(fav-e)>=be: armed=True
     return None
 for name in PL.FOCUS:
-    sigs=sorted(SG.signals(name,c5,"market",c1),key=lambda s:s["time"])
+    sigs=sorted(({**x,"tf":SG.ALL[name][2]} for x in SG.signals(name,c5,"market",c1)),key=lambda s:s["time"])
     for label,be in (("no rule",None),("80 pips",8.0),("100 pips",10.0),("120 pips",12.0),("150 pips",15.0)):
         busy={};rs=[];n={}
         for s in sigs:
