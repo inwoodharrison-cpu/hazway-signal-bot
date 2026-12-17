@@ -11,9 +11,6 @@ MIN_PIPS, MAX_PIPS = 15, 400
 from trade_quality import MAX_PIPS as PAPER_STOP_CAP
 STOP_CAP = {tf: PAPER_STOP_CAP for tf in (1, 5, 15, 60)}  # raw detector ceiling; final structural policy runs at publication
 
-# Strategies whose published rules need a wider stop than the general ceiling (position size scales down with it).
-STOP_OVERRIDE = {"London breakout 15m (midpoint stop)": 400}
-
 SESSIONS = ["ASIA", "LONDON", "OVERLAP", "NEW YORK"]
 
 def session_of(ts):
@@ -169,30 +166,6 @@ def london_breakout(c, tf=5, mode="close", range_end=7, cutoff=10, atr_mult=2.0)
             break
     return sig
 
-
-def london_range_mid(c, tf=15, cutoff=10):
-    """Published London breakout: 00:00-07:00 UK range; first strong-bodied 15m close outside it
-    before 10:00 UK (body at least half the candle); stop at the middle of the range. Completed candles only.
-    """
-    if not c: return []
-    d=frame(c).sort_index()
-    d=d[~d.index.duplicated(keep=False)]
-    offset=tf*60-300
-    d=d[d["time"] % (tf*60) == offset]
-    local=(d.index-pd.Timedelta(seconds=offset)).tz_convert("Europe/London")
-    out=[]
-    for day in sorted(set(local.date)):
-        m=local.date==day; g=d[m]; l=local[m]
-        asia=g[l.hour<7]; t=g[(l.hour>=7)&(l.hour<cutoff)]
-        if len(asia)<20 or t.empty: continue
-        hi,lo=float(asia.high.max()),float(asia.low.min())
-        for _,r in t.iterrows():
-            s=1 if r.close>hi else -1 if r.close<lo else 0
-            if not s or s*(r.close-r.open)<.5*(r.high-r.low): continue
-            x=make(r.time,"BUY" if s==1 else "SELL",r.close,(hi+lo)/2)
-            if x: out.append(x)
-            break
-    return out
 
 def london_orb(c, mode="close", cutoff=11, range_minutes=15, tf=15):
     """Frozen 08:00 UK opening range, confirmed 15m or 60m entries.
@@ -407,45 +380,6 @@ def key_zone(c, tf=15):
                 sig.append(make(T[i], "SELL", C[i], max(H[i], top) + 0.2 * a[i])); used[key] = T[i]; break
     return spaced([s for s in sig if s])
 
-# 10) Session VWAP pullback. Spot gold has no exchange volume, so the average is of typical price
-#     since 00:00 UTC (every bar weighted equally): an estimate of VWAP, not a volume-true one.
-def vwap_pullback(c, warmup=12, hold=6):
-    d = frame(c); a = atr(d); day = d.index.floor("D")
-    tp = (d.high + d.low + d.close) / 3
-    vw = tp.groupby(day).cumsum() / (tp.groupby(day).cumcount() + 1)
-    n = tp.groupby(day).cumcount()
-    above = (d.close > vw).astype(int).shift().rolling(hold).sum()
-    below = (d.close < vw).astype(int).shift().rolling(hold).sum()
-    ready = n >= max(warmup, hold)
-    sig = []
-    for i in np.where(ready & (above == hold) & (d.low <= vw) & (d.close > vw) & (d.close > d.open))[0]:
-        sig.append(make(d.time.iat[i], "BUY", d.close.iat[i], min(d.low.iat[i], vw.iat[i]) - 0.5 * a.iat[i]))
-    for i in np.where(ready & (below == hold) & (d.high >= vw) & (d.close < vw) & (d.close < d.open))[0]:
-        sig.append(make(d.time.iat[i], "SELL", d.close.iat[i], max(d.high.iat[i], vw.iat[i]) + 0.5 * a.iat[i]))
-    return spaced(sorted([s for s in sig if s], key=lambda s: s["time"]))
-
-# 11) Regular RSI divergence between two confirmed swings. A swing only counts once k later bars exist,
-#     and the signal is stamped on that confirming bar, so there is no lookahead.
-def rsi_divergence(c, k=3, look=40, n=14):
-    d = frame(c); a = atr(d)
-    ch = d.close.diff(); g = ch.clip(lower=0).ewm(alpha=1 / n, adjust=False).mean(); l = (-ch.clip(upper=0)).ewm(alpha=1 / n, adjust=False).mean()
-    r = (100 - 100 / (1 + g / l.replace(0, np.nan))).values
-    H, L, C, O, T = d.high.values, d.low.values, d.close.values, d.open.values, d.time.values
-    sig, last_low, last_high = [], None, None
-    for i in range(max(2 * k, n), len(d)):
-        p = i - k; w = slice(p - k, i + 1)
-        if L[p] == L[w].min():
-            q = last_low
-            if q is not None and 0 < p - q <= look and L[p] < L[q] and r[p] > r[q] + 3 and r[q] < 40 and C[i] > O[i]:
-                sig.append(make(T[i], "BUY", C[i], L[p] - 0.2 * a.iat[i]))
-            last_low = p
-        if H[p] == H[w].max():
-            q = last_high
-            if q is not None and 0 < p - q <= look and H[p] > H[q] and r[p] < r[q] - 3 and r[q] > 60 and C[i] < O[i]:
-                sig.append(make(T[i], "SELL", C[i], H[p] + 0.2 * a.iat[i]))
-            last_high = p
-    return spaced([s for s in sig if s])
-
 TF = {1: "1m", 5: "5m", 15: "15m", 60: "1h"}
 LINEUP = {}   # name -> (function, params, timeframe in minutes)
 for tf, lab in TF.items():
@@ -460,14 +394,10 @@ for tf, lab in TF.items():
     LINEUP[f"Bollinger squeeze {lab}"] = (bb_squeeze, {"n": 20}, tf)
     LINEUP[f"Prev-day high/low sweep {lab}"] = (pdh_sweep, {"buf": 0.3}, tf)
     LINEUP[f"MACD trend {lab}"] = (macd_trend, {}, tf)
-for tf in (5, 15):
-    LINEUP[f"VWAP pullback {TF[tf]}"] = (vwap_pullback, {}, tf)
-    LINEUP[f"RSI divergence {TF[tf]}"] = (rsi_divergence, {}, tf)
 LINEUP["London breakout 5m (Asia range)"] = (london_breakout, {}, 5)
 LINEUP["London breakout 5m (retest)"] = (london_breakout, {"mode":"retest","atr_mult":1.5}, 5)
 LINEUP["London breakout 15m (close)"] = (london_breakout, {"tf":15,"atr_mult":1.5}, 15)
 LINEUP["London breakout 5m (08:00 range)"] = (london_breakout, {"range_end":8,"cutoff":11,"atr_mult":1.5}, 5)
-LINEUP["London breakout 15m (midpoint stop)"] = (london_range_mid, {}, 15)
 LINEUP["London ORB 15m (close)"] = (london_orb, {}, 15)
 LINEUP["London ORB 15m (retest)"] = (london_orb, {"mode":"retest"}, 15)
 LINEUP["London ORB 1h range (15m close)"] = (london_orb, {"range_minutes":60,"cutoff":12}, 15)
@@ -537,10 +467,9 @@ def signals(name, c, entry="market", c1=None):
     f, kw, tf = ALL[name]
     base = c1 if tf == 1 else c
     if not base: return []
-    cap = STOP_OVERRIDE.get(name, STOP_CAP[tf])
-    sig = [x for x in f(base if tf == 1 else resample(base, tf), **kw) if x and x["risk_pips"] <= cap]
+    sig = [x for x in f(base if tf == 1 else resample(base, tf), **kw) if x and x["risk_pips"] <= STOP_CAP[tf]]
     if ENTRIES.get(entry):
-        sig = [x for x in fib_entry(sig, base, 5 if tf == 1 else tf, ENTRIES[entry]) if x["risk_pips"] <= cap]
+        sig = [x for x in fib_entry(sig, base, 5 if tf == 1 else tf, ENTRIES[entry]) if x["risk_pips"] <= STOP_CAP[tf]]
     return sig
 
 
@@ -553,8 +482,6 @@ DESC = {
     "Bollinger squeeze": "Volatility compressed to its tightest in 100 bars, then a close outside the bands: expansion breakout.",
     "Prev-day high/low sweep": "Price ran yesterday's high/low (stops taken) and closed back inside: liquidity grab reversal.",
     "MACD trend": "MACD turned back in the direction of the 200 EMA trend after a pullback: trend continuation.",
-    "VWAP pullback": "Price has been holding one side of the day's average price, dipped back to it and closed away again.",
-    "RSI divergence": "Price made a new swing low/high but RSI didn't: the move is running out of steam, trading the turn.",
     "Asia breakout": "Break of the Asian session range at the London open.",
     "London ORB": "Frozen opening range from 08:00 UK (15 or 60 minutes); confirmed breakout or retest within London, 2R/3R targets.",
     "London breakout": "First confirmed 5m close beyond the complete 00:00–07:00 UK Asian range, from 07:00–10:00 UK.",

@@ -51,23 +51,3 @@ def effective_armed(settings, lineup):
     modes=settings.get("entry_mode") or {}
     return {session:list(dict.fromkeys(n for n in names if n in lineup and n not in dropped and modes.get(n,"market")=="market"))
             for session,names in (settings.get("by_session") or {}).items()}
-
-
-# Owner-approved (17 Dec 2026): paper scanning is limited to the three strategies chosen from
-# nine months of spot gold after spread. Set HAZWAY_FOCUS=0 to restore the full line-up.
-FOCUS=["Donchian breakout 15m (50) \u26a1","London breakout 15m (midpoint stop)","Hazway SDP 5m (swing 7)"]
-
-def as_tested(sig, mode):
-    """True for a focus strategy in paper mode: it is taken with its own tested stop and targets."""
-    import os
-    return mode=="paper" and os.getenv("HAZWAY_FOCUS","1")=="1" and sig.get("strat") in FOCUS
-
-def focus(settings, strategies_module, mode):
-    import os
-    if mode!="paper" or os.getenv("HAZWAY_FOCUS","1")!="1": return settings
-    strategies_module.register_tuned([("donchian",(50,),15)])
-    names=[n for n in FOCUS if n in strategies_module.LINEUP]
-    if len(names)!=len(FOCUS): return settings
-    modes={**(settings.get("entry_mode") or {}),**{n:"market" for n in names}}
-    return {**settings,"by_session":{s:list(names) for s in strategies_module.SESSIONS},"entry_mode":modes,
-            "paper_focus":list(names)}
