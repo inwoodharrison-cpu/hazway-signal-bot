@@ -1219,6 +1219,13 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
     for v in votes:   # every agent says its piece on the floor
         if announce or v["veto"]:
             S.mark(v["agent"], "failed" if v["veto"] else "ok", f"{sig['side']} @ {sig['entry']}: {'VETO · ' if v['veto'] else ''}{v['dir']} {v['conf']}% · {v['reason']}"[:160],feed=False, chat=True, recipient="head")
+    if getattr(S, "SIGNAL_MODE", None) == "paper":
+        # Additive only: a fully aligned setup gets one more supporting vote and +2 on the score.
+        import confluence
+        cv = confluence.vote(sig, c, LAST.get("c5_long"))
+        if cv:
+            votes.append(cv); sc = min(10, sc + 2); parts["Confirmation"] = 2
+            S.mark("analyst", "ok", f"{sig['side']} @ {sig['entry']}: extra confirmation · {cv['reason']}"[:160], feed=False, chat=True, recipient="head")
     d = CO.decide(sig, votes, reg, st.get("agent_accuracy") or {})
     review = strong_review(sig, votes, d, sc, st["min_score"])
     sig["strong_review"] = review
