@@ -415,6 +415,13 @@ def gbpusd():
             pass
     return FX["v"]
 
+def rating_lines(sig):
+    n = sig.get("rating")
+    if not n: return []
+    from trade_rating import label
+    dot = "🟢" if n >= 7 else "🟡" if n >= 5 else "🟠"
+    return ["", f"{dot} <b>Trade strength: {n}/10</b> · {label(n)}"]
+
 def group_msg(sig, ai, sid=None):
     """One compact alert; full analysis stays on the dashboard."""
     from html import escape
@@ -424,6 +431,7 @@ def group_msg(sig, ai, sid=None):
     w = sig.get("why") or {}
     ref = f" · #{sid}" if sid is not None else ""
     lines = [f"{'🟢 BUY' if buy else '🔴 SELL'} <b>{escape(str(sig['symbol']))}</b> · {escape(tf)}{ref}",
+             *rating_lines(sig),
              "", f"<b>Entry:</b> <code>{fmt(lo)}–{fmt(hi)}</code>",
              f"<b>SL:</b> <code>{fmt(sig['sl'])}</code>",
              f"<b>TP1:</b> <code>{fmt(sig['tp1'])}</code>",
@@ -478,6 +486,7 @@ def admin_msg(sig, ai, posted):
     return (f"<b>{arrow} {sig['symbol']} · {sig['tf']}m</b>\n"
             f"Entry <code>{sig['entry']}</code> · zone <code>{fmt(entry_zone(sig)[0])}–{fmt(entry_zone(sig)[1])}</code>\nSL <code>{sig['sl']}</code> ({sig['risk_pips']} pips)\n"
             f"TP1 <code>{sig['tp1']}</code>\nTP2 <code>{sig['tp2']}</code>\n\n"
+            f"{''.join(x + chr(10) for x in rating_lines(sig)[1:])}"
             f"🤖 <b>{ai.get('verdict')}</b> · score {ai.get('score') if ai.get('score') is not None else 'unavailable'}/10\n{ai.get('review')}\n\n"
             f"Group: {posted}\n<i>Hazway SDP Bot</i>")
 
@@ -523,8 +532,28 @@ async def push_signal(sig,ai,sid):
             raise RuntimeError("entry no longer valid")
     lo,hi=entry_zone(sig)
     title=("PAPER · " if SIGNAL_MODE!="live" else "")+f"XAUUSD {sig['side']} #{sid}"
-    body=f"Entry {fmt(lo)}–{fmt(hi)} | SL {fmt(sig['sl'])} | TP1 {fmt(sig['tp1'])} | TP2 {fmt(sig['tp2'])} | {ai.get('score')}/10"
+    body=f"Entry {fmt(lo)}–{fmt(hi)} | SL {fmt(sig['sl'])} | TP1 {fmt(sig['tp1'])} | TP2 {fmt(sig['tp2'])}"+(f" | Strength {sig['rating']}/10" if sig.get("rating") else "")
     return await P.publish(db,f"signal:{sid}:entry",title,body,preflight=preflight,ttl=30)
+
+async def send_signal_chart(sig, sid):
+    """Picture of the call, replying under whichever alerts were actually delivered. Never blocks the text alert."""
+    if not TG_TOKEN: return
+    try:
+        with db() as con:
+            row = con.execute("SELECT tg_msg_id, tg_private_id FROM signals WHERE id=?", (sid,)).fetchone()
+        targets = [(chat, mid) for chat, mid in ((TG_GROUP, row["tg_msg_id"]), (TG_CHAT, row["tg_private_id"])) if chat and mid] if row else []
+        if not targets: return
+        import signal_chart, httpx
+        png = await asyncio.to_thread(signal_chart.render, sig, list(agents.LAST.get("c") or []))
+        if not png: return
+        async with httpx.AsyncClient(timeout=20) as c:
+            for chat, mid in targets:
+                r = await c.post(f"{TG_API}/bot{TG_TOKEN}/sendPhoto", data={"chat_id": str(chat), "reply_to_message_id": str(mid)},
+                                 files={"photo": (f"hazway-{sid}.png", png, "image/png")})
+                if r.status_code != 200:
+                    mark("notifier", "failed", f"chart picture for #{sid} not accepted ({r.status_code})", feed=False)
+    except Exception as exc:
+        print("HAZWAY_CHART_ERROR", type(exc).__name__, flush=True)
 
 async def notify(sig: dict, ai: dict, sid: int):
     # Independent attempts: a Telegram outage must not block phone push.
@@ -532,6 +561,7 @@ async def notify(sig: dict, ai: dict, sid: int):
     for channel,result in zip(("Telegram","Web Push"),results):
         if isinstance(result,Exception):
             print("HAZWAY_NOTIFICATION_ERROR",json.dumps({"channel":channel,"signal":sid,"error":type(result).__name__}),flush=True)
+    await send_signal_chart(sig, sid)
 
 async def _telegram_notify(sig: dict, ai: dict, sid: int):
     if not TG_TOKEN:
@@ -616,6 +646,7 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     # Single publication route: external webhooks and copy signals are evidence,
     # never direct trade calls. The scanner must produce its own approved case.
     direct=SD.authorized(SIGNAL_MODE,_direct_token) and bool((sig.get("strategy_direct") or {}).get("verified"))
+    tested=False
     def reject(reason):
         if direct: SD.record(sys.modules[__name__],sig,"rejected",reason)
         return False
@@ -652,6 +683,16 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
         mark("risk","failed",f"invalid candidate: {exc}"); return reject(str(exc))
     import trade_quality as TQ
     if SIGNAL_MODE == "paper":
+        from strong_policy import rebase_to_market
+        from paper_lineup import as_tested
+        sig.update(rebase_to_market(sig,shared_quote()))
+        tested = direct and as_tested(sig,SIGNAL_MODE)
+    if SIGNAL_MODE == "paper" and tested:
+        block=timing_block(sig,agents.LAST.get("c1") or [],_time.time(),shared_quote(),ZONE_PCT)
+        if block: return reject(block)
+        sig["quality_policy"]={"state":"as tested","reason":"strategy's own stop and targets"}
+        raw=json.dumps(sig)
+    elif SIGNAL_MODE == "paper":
         revised,quality=TQ.plan(sig,agents.LAST.get("c1") or [],shared_quote(include_spread=True),PIP)
         sig["quality_policy"]=quality
         if direct: sig["strategy_direct"]["quality_policy"]=quality
@@ -672,7 +713,7 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
         if rb: return reject(rb)
         sig["strategy_direct"]["risk_checks"]={"calendar":"clear","market":"open","spot":"fresh","timing":"clear","geometry":"valid","stop_cap":"clear","hedge":"clear"}
         sig["strategy_direct"]["decision_at"]=_time.time()
-    if SIGNAL_MODE == "paper":
+    if SIGNAL_MODE == "paper" and not tested:
         import structure_gate as SGATE
         minutes=list(agents.LAST.get("c1") or [])
         history={tf:list(BROKER.history.get(tf) or []) for tf in (60,240)} if agents.LAST.get("provider")=="oanda" else {}
@@ -734,6 +775,11 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     if not direct and (ai.get("verdict") or "").upper() in GROUP_SKIP:
         mark("analyst","ok","candidate held by Quant; no trade logged"); return
     mark("analyst", "ok", "STRATEGY DIRECT · council score advisory, pending" if direct else f"{ai['verdict']} · Quant score {ai['score']}/10")
+    import trade_rating
+    sig.pop("rating", None)
+    rating = trade_rating.rate(sig, agents.LAST.get("c") or [], agents.LAST.get("c5_long"))
+    if rating: sig["rating"] = rating
+    raw = json.dumps(sig)
     with db() as con:
         # Global rolling one-minute call guard across scanner, copy and TradingView.
         # Lock before checking and inserting so simultaneous producers cannot race.
@@ -755,6 +801,19 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
                 con.rollback()
                 return reject("duplicate/overlap: call within 60 seconds")
             return
+        if SIGNAL_MODE == "paper":
+            flip_cutoff = (dt.datetime.fromisoformat(received) - dt.timedelta(seconds=7200)).isoformat(timespec="seconds")
+            last = con.execute("SELECT id, side FROM signals WHERE symbol=? AND julianday(received) > julianday(?) ORDER BY id DESC LIMIT 1",
+                               (sig["symbol"], flip_cutoff)).fetchone()
+            if last and last["side"] != sig["side"]:
+                con.rollback()
+                why = f"opposite direction to call #{last['id']} within 2 hours"
+                mark("risk", "ok", "NO TRADE · " + why, feed=False)
+                try:
+                    import skipped
+                    with db() as c2: skipped.reason(c2, sig, why)
+                except Exception: pass
+                return reject(why)
         cur = con.execute("""INSERT INTO signals(received,symbol,tf,side,entry,sl,tp1,tp2,risk_pips,setup,score,verdict,review,raw,status)
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'OPEN')""",
                     (received, sig["symbol"], sig["tf"], sig["side"], sig["entry"], sig["sl"], sig["tp1"],
@@ -795,6 +854,12 @@ async def check_trades(candles):
             TQ.advance(con,minutes,stamp)
     except Exception as exc:
         print('QUALITY_RESEARCH_ERROR',type(exc).__name__,flush=True)
+    try:
+        import skipped
+        with db() as con:
+            skipped.advance(con,minutes,stamp)
+    except Exception as exc:
+        print('HAZWAY_SKIPPED_ERROR',type(exc).__name__,flush=True)
     for row in rows:
         outcome=evaluate(row,minutes,stamp)
         new=outcome.get("status")
@@ -1042,7 +1107,7 @@ async def doctor_loop():
 
 # Owner-requested one-time clean paper ledger. Idempotent across restarts.
 # No public reset endpoint; keep trade IDs monotonic and preserve historical research.
-LEDGER_RESET_KEY = "ledger_reset_20261215_v2"
+LEDGER_RESET_KEY = "ledger_reset_20261217_v3"
 LEDGER_RESET_AT = None
 
 def reset_paper_ledger_once():
@@ -1061,7 +1126,7 @@ def reset_paper_ledger_once():
         if count:
             folder = Path(DB_PATH).resolve().parent / "backups"
             folder.mkdir(parents=True, exist_ok=True)
-            path = folder / "pre_ledger_reset_20261215_v2.sqlite"
+            path = folder / "pre_ledger_reset_20261217_v3.sqlite"
             backup = sqlite3.connect(str(path))
             try:
                 con.backup(backup)
@@ -1074,7 +1139,10 @@ def reset_paper_ledger_once():
             return reset_paper_ledger_once()
         stamp = dt.datetime.now(dt.timezone.utc).isoformat()
         cleared = con.execute("DELETE FROM signals").rowcount
-        keys = ("reviewed", "dropped", "mgr_sent", "recent_setups")
+        keys = ("reviewed", "dropped", "bench_since", "mgr_sent", "recent_setups",
+                "agent_votes_raw", "agent_accuracy", "research_agent_accuracy")
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='skipped_setups'").fetchone():
+            con.execute("DELETE FROM skipped_setups")
         con.executemany("DELETE FROM settings WHERE k=?", [(k,) for k in keys])
         con.execute("INSERT INTO settings(k,v) VALUES(?,?)", (LEDGER_RESET_KEY, json.dumps(stamp)))
         remaining = con.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
@@ -2401,6 +2469,16 @@ def lab_api():
                       "qualify": "8+ trades, profitable over 60 days, and still profitable over the last 20", "tp": "TP1 at 2R (half off, stop to entry), TP2 at 3R"},
             "market": dict(zip(("open", "note"), agents.market_status()))}
 
+@app.get("/api/skipped")
+def api_skipped():
+    import skipped
+    with db() as con:
+        return JSONResponse(skipped.report(con), headers={"Cache-Control": "no-store"})
+
+@app.get("/skipped", response_class=HTMLResponse)
+def skipped_page():
+    return HTMLResponse((HERE / "skipped.html").read_text(), headers={"Cache-Control": "no-store"})
+
 @app.get("/os", response_class=HTMLResponse)
 def hazway_os():
     return HTMLResponse(hazway_brand.page((HERE / "os.html").read_text(),"strategy"), headers={"Cache-Control": "no-store"})
@@ -2566,6 +2644,12 @@ def city_v8_replay():
 def city_v8_desk():
     from fastapi.responses import FileResponse
     return FileResponse(HERE / "city_v8_desk.js", media_type="text/javascript",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+@app.get("/city-v8/brain.js")
+def city_v8_brain():
+    from fastapi.responses import FileResponse
+    return FileResponse(HERE / "city_v8_brain.js", media_type="text/javascript",
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 @app.get("/api/city/desk")
