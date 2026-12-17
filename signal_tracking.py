@@ -7,8 +7,12 @@ BE_TRIGGER=8.0
 # Only minutes from deployment onward can arm the rule, so nothing is closed retroactively.
 BE_ACTIVE_FROM=1797533400
 
-def evaluate(signal, minutes, now):
-    """Return one transition or an explicit unresolved reason. No pre-call extrema."""
+def evaluate(signal, minutes, now, settled=frozenset()):
+    """Return one transition or an explicit unresolved reason. No pre-call extrema.
+
+    Minutes while gold is closed are skipped. `settled` holds minutes the history
+    provider has confirmed contain no candle (holidays, tickless minutes)."""
+    from agents import trading_bar
     received=dt.datetime.fromisoformat(signal["received"])
     if received.tzinfo is None: received=received.replace(tzinfo=dt.timezone.utc)
     t0=received.timestamp()
@@ -31,11 +35,15 @@ def evaluate(signal, minutes, now):
         start=max(first,int(signal["upd_bar"])+60)
     else:
         initial=by.get(first-60)
-        if initial is None: return {"state":"missing_publication_minute"}
-        if touched(initial): return {"state":"ambiguous_publication_minute"}
+        if initial is None:
+            if trading_bar(first-60) and first-60 not in settled: return {"state":"missing_publication_minute","missing_minute":first-60}
+        elif touched(initial): return {"state":"ambiguous_publication_minute"}
     for ts in range(start,last+1,60):
+        if not trading_bar(ts): continue
         b=by.get(ts)
-        if b is None: return {"state":"data_gap","missing_minute":ts}
+        if b is None:
+            if ts in settled: continue
+            return {"state":"data_gap","missing_minute":ts}
         hit_sl=b["low"]<=stop if buy else b["high"]>=stop
         hit_tp1=b["high"]>=signal["tp1"] if buy else b["low"]<=signal["tp1"]
         hit_tp2=b["high"]>=signal["tp2"] if buy else b["low"]<=signal["tp2"]
