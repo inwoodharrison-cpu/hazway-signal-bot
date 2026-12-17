@@ -228,7 +228,7 @@ pnlWorld.position.set(0,61,0);pnlWorld.scale.set(22,5.5,1);scene.add(pnlWorld);
 let pnlLast='';
 function paintWorldPnl(value,color){const key=value+'|'+color;if(key===pnlLast)return;pnlLast=key;pnlCtx.clearRect(0,0,1024,256);pnlCtx.font='800 150px system-ui';pnlCtx.textAlign='center';pnlCtx.textBaseline='middle';pnlCtx.fillStyle=color;pnlCtx.shadowColor=color;pnlCtx.shadowBlur=26;pnlCtx.fillText(value,512,128,940);pnlCtx.shadowBlur=0;pnlCtx.fillText(value,512,128,940);pnlTexture.needsUpdate=true;}
 paintWorldPnl('—','#e1f6ff');
-function placeCoreHUD(){pnlWorld.visible=false;}
+function placeCoreHUD(){pnlWorld.visible=!inside;}
 
 
 const dataLinks=[];for(let i=0;i<8;i++){const a=[5,4,7,8,6,2,3,9][i]*Math.PI/5,p=group(scene);p.rotation.y=a;const track=box(p,.34,.09,19.5,0,.19,21.6,coreGlow);const dot=box(p,.55,.12,1.5,0,.22,12,coreGlow);dot.visible=false;dataLinks.push({track,dot,until:0,at:0,material:new T.MeshBasicMaterial({color:0x22546a})});track.material=dataLinks[i].material}
