@@ -19,5 +19,5 @@ class League(unittest.TestCase):
         self.add(2, "TP2"); self.add(0, "SL"); self.add(1, "OPEN")
         rows = C.standings(self.con)
         self.assertEqual([b["name"] for b in rows], ["Hazway SDP", "London Breakout", "Donchian"])
-        self.assertAlmostEqual(rows[0]["R"], 2.45)
+        self.assertAlmostEqual(rows[0]["R"], 3.45)
         self.assertIn("Hazway SDP is 1st · 1W 0L", C.line(self.con, {"strat": PL.FOCUS[2]}))

@@ -19,7 +19,7 @@ def standings(con):
         if status not in R_OF:
             continue
         dist = abs((entry or 0) - (sl or 0))
-        r = R_OF[status] - (SPREAD / dist if dist else 0)
+        r = PL.r_of(status, setup) - (SPREAD / dist if dist else 0)
         b["trades"] += 1; b["R"] += r
         b["wins" if r > 0 else "losses"] += 1
         if r > 0 and (b["best"] is None or r > b["best"]["R"]):

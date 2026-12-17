@@ -29,7 +29,9 @@ def rate(sig, candles, long_history=None):
         if team is None:
             # Strategy trades are sent before the team has voted: score them on the four chart checks alone.
             if not (sig.get("strategy_direct") or {}).get("verified"): return None
-            return int(price * 2.25 + 1.5)
+            # Scored on what actually won over 9 months: 3 of 4 checks agreeing did best,
+            # all 4 did clearly worse (the move has often already happened).
+            return (4, 3, 6, 8, 5)[price]
         return max(1, min(10, int(price * 1.5 + min(4, team) + 0.5)))
     except Exception:
         return None

@@ -541,6 +541,9 @@ def signals(name, c, entry="market", c1=None):
     sig = [x for x in f(base if tf == 1 else resample(base, tf), **kw) if x and x["risk_pips"] <= cap]
     if ENTRIES.get(entry):
         sig = [x for x in fib_entry(sig, base, 5 if tf == 1 else tf, ENTRIES[entry]) if x["risk_pips"] <= cap]
+    import paper_lineup as PL
+    if name in PL.FOCUS:
+        sig = [{**x, "tp2": round(x["entry"] + (1 if x["side"] == "BUY" else -1) * PL.TP2_R * abs(x["entry"] - x["sl"]), 2)} for x in sig]
     return sig
 
 
