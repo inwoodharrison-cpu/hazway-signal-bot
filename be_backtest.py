@@ -69,6 +69,17 @@ def find_fill(H,L,i0,tmax,TA,sg,lim,sl,t1):
             return (-3 if sg*(adv-sl)<=0 else 1),i
         if sg*(fav-t1)>=0: return -2,i
     return -1,-1
+def signals(name):
+    tf=SG.ALL[name][2]; base=c1 if tf==1 else c5; step=60*86400; warm=15*86400
+    BT=T if tf==1 else T5; out={}; a=BT[0]
+    while a<=BT[-1]:
+        chunk=base[bisect.bisect_left(BT,a-warm):bisect.bisect_left(BT,a+step)]
+        if chunk:
+            sigs=SG.signals(name,chunk if tf!=1 else None,"market",chunk)
+            for x in sigs:
+                if a<=x["time"]<a+step: out[(x["time"],x["side"])]={**x,"tf":tf}
+        a+=step
+    return [out[k] for k in sorted(out)]
 def tf_arrays(tf):
     bars=[];cur=None
     for x in c1:
