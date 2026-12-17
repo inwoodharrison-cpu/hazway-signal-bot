@@ -2568,6 +2568,12 @@ def city_v8_desk():
     return FileResponse(HERE / "city_v8_desk.js", media_type="text/javascript",
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
+@app.get("/city-v8/brain.js")
+def city_v8_brain():
+    from fastapi.responses import FileResponse
+    return FileResponse(HERE / "city_v8_brain.js", media_type="text/javascript",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
 @app.get("/api/city/desk")
 def city_desk_summary():
     import city_desk
