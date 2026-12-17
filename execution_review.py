@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 VERSION = "execution-review-v1"
 LIMIT = 200
-TERMINAL = {"SL", "BE", "TP2"}
+TERMINAL = {"SL", "BE", "BE0", "TP2"}
 
 def parse(raw):
     try:

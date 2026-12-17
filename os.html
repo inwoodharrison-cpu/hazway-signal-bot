@@ -215,7 +215,7 @@ const FAMC={ema:"#ff2a3a",donchian:"#ffb020",rsi2:"#2bff88",macd:"#4da3ff",bb:"#
 const AGN={head:"HEAD_TRADER",listener:"SCANNER",analyst:"SCORER",risk:"RISK_GUARD",researcher:"BACKTESTER",optimizer:"OPTIMIZER",vault:"VALIDATOR",regime:"COUNCIL",
  structure:"STRUCTURE",liquidity:"LIQUIDITY",smc:"SMC",atlas:"LEVELS",news:"NEWS",macro:"INVERSE",etf:"ETF_FLOWS",tide:"FUNDS",copy:"COPY_SCOUT",notifier:"TELEGRAM",
  manager:"TRADE_MGR",archive:"TRACKER",coach:"REPORT",health:"HEALTH",doctor:"DOCTOR",crowd:"CROWD"};
-const R_OF={TP2:2.5,BE:1,SL:-1};
+const R_OF={TP2:2.5,BE:1,BE0:0,SL:-1};
 let L=null,S=null,cur=0,auto=false,sel=null,cloudPts=[];
 /* nav */
 nav.innerHTML=PH.map((p,i)=>`<button data-i="${i}">${i<4?"0"+(i+1)+" ":""}${p[0]}</button>`).join("");

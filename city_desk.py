@@ -5,7 +5,7 @@ import os
 from zoneinfo import ZoneInfo
 
 UK = ZoneInfo("Europe/London")
-R_OF = {"TP2": 2.5, "BE": 1.0, "SL": -1.0}
+R_OF = {"TP2": 2.5, "BE": 1.0, "BE0": 0.0, "SL": -1.0}
 import paper_lineup as PL
 
 

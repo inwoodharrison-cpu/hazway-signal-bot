@@ -242,7 +242,7 @@ def hedge(S, sig, st):
         today = con.execute("SELECT COUNT(*) FROM signals WHERE received >= ?", (now.strftime("%Y-%m-%d"),)).fetchone()[0]
         has_close = any(r[1] == "upd_bar" for r in con.execute("PRAGMA table_info(signals)"))
         closed_at = "COALESCE(upd_bar + 60, CAST(strftime('%s', received) AS INTEGER))" if has_close else "CAST(strftime('%s', received) AS INTEGER)"
-        last = [r[0] for r in con.execute(f"SELECT status FROM signals WHERE status IN ('SL','TP1','TP2','BE') ORDER BY {closed_at} DESC, id DESC LIMIT 3")]
+        last = [r[0] for r in con.execute(f"SELECT status FROM signals WHERE status IN ('SL','TP1','TP2','BE','BE0') ORDER BY {closed_at} DESC, id DESC LIMIT 3")]
         last_time = con.execute(f"SELECT {closed_at} FROM signals WHERE status='SL' ORDER BY 1 DESC LIMIT 1").fetchone()
     if open_same:
         return f"this strategy is already in a {sig['side']} trade"
@@ -255,11 +255,11 @@ def hedge(S, sig, st):
     return None
 
 # ── LEDGER: outcomes -> calibrate QUANT ─────────────────────
-R_OF = {"TP2": 2.5, "BE": 1.0, "SL": -1.0}     # half at TP1 (2R), stop to entry, rest at TP2 (3R)
+R_OF = {"TP2": 2.5, "BE": 1.0, "BE0": 0.0, "SL": -1.0}     # half at TP1 (2R), stop to entry, rest at TP2 (3R)
 
 def ledger_calibrate(S, st):
     with S.db() as con:
-        rows = con.execute("SELECT score, status FROM signals WHERE status IN ('TP2','BE','SL') AND score IS NOT NULL").fetchall()
+        rows = con.execute("SELECT score, status FROM signals WHERE status IN ('TP2','BE','BE0','SL') AND score IS NOT NULL").fetchall()
     if len(rows) < 20:
         return f"{len(rows)} closed calls · score floor {st['min_score']}/10 · collecting research evidence"
     df = pd.DataFrame(rows, columns=["score", "status"]); df["R"] = df.status.map(R_OF)
@@ -275,7 +275,7 @@ def base_strategy(setup):
 def ledger_drop(S):
     """Bench any strategy that keeps losing on REAL calls: 5+ closed calls and -3R or worse -> benched 14 days."""
     with S.db() as con:
-        rows = con.execute("SELECT setup, status, received FROM signals WHERE status IN ('TP2','BE','SL')").fetchall()
+        rows = con.execute("SELECT setup, status, received FROM signals WHERE status IN ('TP2','BE','BE0','SL')").fetchall()
     st = get_settings(S); now = dt.datetime.now(dt.timezone.utc)
     dropped = dict(st.get("dropped") or {}); since = dict(st.get("bench_since") or {})
     for k, v in dropped.items():   # a served bench wipes the slate: only calls after it can bench again
