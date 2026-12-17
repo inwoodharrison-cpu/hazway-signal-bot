@@ -49,6 +49,9 @@ export function initCityGame({ T, scene, camera, isInside, lighting, markDirty, 
 #hzGlow.g{color:#3ee6a055;opacity:1}#hzGlow.r{color:#ff6b7d55;opacity:1}
 #hzQuiet{position:fixed;z-index:14;right:10px;bottom:10px;display:none;padding:9px 14px;border-radius:999px;background:#0b1420cc;color:#eef5fc;border:1px solid #e7c57c38;font:600 12px system-ui}
 body.hz-quiet #hzQuiet{display:block}body.hz-quiet #hz-right-dock,body.hz-quiet #hz-left-dock,body.hz-quiet #hz-mobile-nav,body.hz-quiet #hz-mobile-header,body.hz-quiet #hzGame,body.hz-quiet #hz-desk-chip,body.hz-quiet #hz-brain-feed,body.hz-quiet #mobile-primary,body.hz-quiet #hz-bottom-dock,body.hz-quiet header{display:none!important}
+#hzGame .dot2{width:8px;height:8px;border-radius:50%;background:#8fa6bc;display:inline-block;margin-left:6px}#hzGame .dot2.ok{background:#3ee6a0;box-shadow:0 0 8px #3ee6a0}#hzGame .dot2.stale{background:#ff6b7d;box-shadow:0 0 8px #ff6b7d}
+#hzGame .warn{margin-top:8px;padding:7px 9px;border-radius:9px;background:#ff6b7d22;color:#ffb0ba;font-size:11px}
+body.mobile-ui #hzGame .body{max-height:46vh;overflow:auto}
 #hzBar{position:fixed;z-index:13;left:50%;transform:translateX(-50%);top:58px;display:flex;align-items:center;gap:10px;padding:7px 14px;border-radius:999px;background:#0b1420ee;border:1px solid #e7c57c38;color:#eef5fc;font:600 12px system-ui;box-shadow:0 8px 28px #0008;cursor:pointer;font-variant-numeric:tabular-nums;white-space:nowrap;max-width:calc(100vw - 16px)}
 #hzBar[hidden]{display:none}#hzBar .s{letter-spacing:.08em}#hzBar .g{color:#3ee6a0}#hzBar .r{color:#ff6b7d}#hzBar .y{color:#f3d58f}#hzBar small{color:#8fa6bc}
 body.mobile-ui #hzBar{top:calc(env(safe-area-inset-top) + 104px)}
@@ -65,7 +68,7 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
   const glowEl = el(document.body, 'div'); glowEl.id = 'hzGlow';
   const quietBtn = el(document.body, 'button', '', 'Exit quiet view'); quietBtn.id = 'hzQuiet'; quietBtn.onclick = () => document.body.classList.remove('hz-quiet');
   const root = el(document.body, 'aside'); root.id = 'hzGame'; root.hidden = true;
-  const head = el(root, 'div', 'hd'); el(head, 'b', '', 'HAZWAY · PAPER'); const caret = el(head, 'span');
+  const head = el(root, 'div', 'hd'); el(head, 'b', '', 'HAZWAY · PAPER'); const caret = el(head, 'span'); const hdot = document.createElement('i'); hdot.className = 'dot2'; head.querySelector('b').after(hdot);
   const body = el(root, 'div', 'body');
   let min = compact(); try { const v = localStorage.getItem('hazway.city.game.min'); if (v !== null) min = v === '1'; } catch {}
   const applyMin = () => { root.classList.toggle('min', min); caret.textContent = min ? 'show' : 'hide'; };
@@ -138,6 +141,10 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
     stat(g.closed ? Math.round(g.wins / g.closed * 100) + '%' : '–', 'Win rate');
     const wk = g.week;
     if (wk && wk.n) { const n = el(body, 'div', 'note'); el(n, 'b', '', 'This week ' + (wk.r > 0 ? '+' : '') + wk.r.toFixed(1) + 'R'); n.append(' · ' + wk.n + (wk.n === 1 ? ' trade' : ' trades') + ' · best ' + (wk.best > 0 ? '+' : '') + wk.best.toFixed(1) + 'R · worst ' + wk.worst.toFixed(1) + 'R'); }
+    const hl = data.health; hdot.className = 'dot2 ' + (hl ? hl.state : '');
+    if (hl?.state === 'stale') el(body, 'div', 'warn', 'Prices are stale' + (hl.age_s != null ? ' (' + Math.round(hl.age_s / 60) + ' min)' : '') + '. Trades are not being tracked right now.');
+    if (hl?.waiting) { const n = el(body, 'div', 'note'); el(n, 'b', '', hl.waiting + (hl.waiting === 1 ? ' limit order' : ' limit orders')); n.append(' waiting for a pullback'); }
+    if (g.month?.length) { const n = el(body, 'div', 'note'); el(n, 'b', '', 'This month '); n.append(g.month.map(m => m.name + ' ' + (m.r > 0 ? '+' : '') + m.r.toFixed(1) + 'R').join(' · ')); }
     const rk = data.risk;
     if (rk) {
       const used = Math.max(0, Math.min(100, -Math.min(0, rk.today_r) / rk.limit_r * 100));

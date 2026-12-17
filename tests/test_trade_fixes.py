@@ -31,6 +31,9 @@ class Tracking(unittest.TestCase):
 
 
 class BreakevenReplay(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch.dict(os.environ, {'HAZWAY_BE80': '1'}); p.start(); self.addCleanup(p.stop)
+
     """The server saves be80_bar and re-evaluates from the first minute on every check."""
     def run_trade(self, side, tail):
         s = ts(2027,1,12,10); d = 1 if side == "BUY" else -1
@@ -111,12 +114,12 @@ class Server(unittest.TestCase):
         import hazway_push, trade_quality, skipped
         now = int(dt.datetime.now(U).timestamp())
         with self.db() as con:
-            con.execute("CREATE TABLE signals(id INTEGER PRIMARY KEY, status TEXT, upd_bar INTEGER, tracking_version TEXT, tracking_state TEXT, be80_bar INTEGER, side TEXT, entry REAL, tp1 REAL, tp2 REAL, risk_pips REAL)")
+            con.execute("CREATE TABLE signals(id INTEGER PRIMARY KEY, status TEXT, upd_bar INTEGER, tracking_version TEXT, tracking_state TEXT, be80_bar INTEGER, r_out REAL, side TEXT, entry REAL, tp1 REAL, tp2 REAL, risk_pips REAL)")
         for age, alerts in [(120, True), (5*3600, False)]:
             with self.subTest(age=age):
                 with self.db() as con:
                     con.execute("DELETE FROM signals")
-                    con.execute("INSERT INTO signals VALUES(1,'OPEN',NULL,NULL,NULL,NULL,'BUY',4000,4018,4027,90)")
+                    con.execute("INSERT INTO signals VALUES(1,'OPEN',NULL,NULL,NULL,NULL,NULL,'BUY',4000,4018,4027,90)")
                 sent = []
                 async def publish(*a, **k): sent.append(a)
                 out = {"state": "modelled_transition", "status": "TP2", "bar": now-age}

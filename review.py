@@ -3,8 +3,8 @@ import datetime as dt, json
 import paper_lineup as PL
 from competition import NICE, SPREAD
 
-# Backtest to 17 Dec 2026, TP1 2R / TP2 5R, after spread: average R per trade and deepest losing run in R.
-EXPECTED = {"Donchian": (0.16, 15.0), "London Breakout": (0.34, 3.7), "Hazway SDP": (0.29, 7.5)}
+# Two-year backtest to 17 Dec 2026 with each strategy's own tested plan, after spread: average R per trade and deepest dip in R.
+EXPECTED = {"Donchian": (0.42, 33.2), "London Breakout": (0.20, 10.1), "Hazway SDP": (0.17, 14.0), "VWAP Pullback": (0.36, 17.9), "London ORB": (0.72, 19.1)}
 MIN_TRADES = 20
 
 

@@ -6,6 +6,24 @@ VERSION="post-publication-minute-v1"
 BE_TRIGGER=8.0
 # Only minutes from deployment onward can arm the rule, so nothing is closed retroactively.
 BE_ACTIVE_FROM=1797533400
+import json as _json, os as _os
+
+def be80_on():
+    """The 80-pip rule is off by default: the tested plans don't use it. Set HAZWAY_BE80=1 to restore it."""
+    return _os.getenv("HAZWAY_BE80","0")=="1"
+
+def _plan(signal):
+    try: return (_json.loads(signal.get("raw") or "{}").get("paper_v2")) or {}
+    except (ValueError, TypeError, AttributeError): return {}
+
+def _eod(signal):
+    if _plan(signal).get("exit")!="eod": return None
+    from paper_v2 import eod_for
+    try:
+        t0=dt.datetime.fromisoformat(signal["received"])
+        if t0.tzinfo is None: t0=t0.replace(tzinfo=dt.timezone.utc)
+        return eod_for(int(t0.timestamp())//60*60+60)
+    except (KeyError, ValueError, TypeError): return None
 
 def evaluate(signal, minutes, now, settled=frozenset()):
     """Return one transition or an explicit unresolved reason. No pre-call extrema.
@@ -54,8 +72,13 @@ def evaluate(signal, minutes, now, settled=frozenset()):
         elif hit_tp1 and old=="OPEN": new="TP1"
         else:
             # Armed on this minute, enforced from the next: order inside a candle is unknown.
+            eod=_eod(signal)
+            if eod and old=="OPEN" and ts+60>=eod:
+                risk=abs(signal["entry"]-signal["sl"])
+                r=(b["close"]-signal["entry"])/risk*(1 if buy else -1)
+                return {"state":"modelled_transition","status":"EOD","bar":ts,"r_out":round(r,4)}
             gain=b["high"]-signal["entry"] if buy else signal["entry"]-b["low"]
-            if old=="OPEN" and armed is None and ts>=BE_ACTIVE_FROM and round(gain,6)>=BE_TRIGGER: armed=ts
+            if be80_on() and old=="OPEN" and armed is None and ts>=BE_ACTIVE_FROM and round(gain,6)>=BE_TRIGGER: armed=ts
             continue
         return {"state":"modelled_transition","status":new,"bar":ts}
     return {"state":"monitoring","last_closed_minute":last,"be80_bar":armed}
@@ -63,7 +86,7 @@ def evaluate(signal, minutes, now, settled=frozenset()):
 def summary(con):
     rows=[dict(r) for r in con.execute("SELECT id,status,tracking_version,tracking_state FROM signals ORDER BY id DESC LIMIT 200")]
     verified=[r for r in rows if r["tracking_version"]==VERSION]
-    resolved=[r for r in verified if r["status"] in ("SL","BE","BE0","TP2")]
+    resolved=[r for r in verified if r["status"] in ("SL","BE","BE0","TP2","EOD")]
     return {"version":VERSION,"scope":"Paper price-level outcomes only; assumed entry, stop-first OHLC ordering; not broker execution. Older results are not re-certified.",
             "recent_verified_closed":len(resolved),"recent_legacy_closed":sum(r["status"] in ("SL","BE","BE0","TP2") and r["tracking_version"]!=VERSION for r in rows),
             "recent_verified_tp2":sum(r["status"]=="TP2" for r in resolved),

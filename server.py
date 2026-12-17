@@ -270,6 +270,9 @@ with db() as con:
     if "tracking_state" not in cols: con.execute("ALTER TABLE signals ADD COLUMN tracking_state TEXT")
     if "tg_private_id" not in cols: con.execute("ALTER TABLE signals ADD COLUMN tg_private_id INTEGER")
     if "be80_bar" not in cols: con.execute("ALTER TABLE signals ADD COLUMN be80_bar INTEGER")
+    if "r_out" not in cols: con.execute("ALTER TABLE signals ADD COLUMN r_out REAL")
+    con.execute("""CREATE TABLE IF NOT EXISTS paper_pending(case_id TEXT PRIMARY KEY, created REAL, ca INTEGER, sig TEXT,
+        state TEXT DEFAULT 'pending', reason TEXT)""")
 
 def recent(n=20):
     with db() as con:
@@ -674,11 +677,90 @@ def daily_loss_block():
     with db() as con:
         cols={r[1] for r in con.execute("PRAGMA table_info(signals)")}
         upd="upd_bar" if "upd_bar" in cols else "NULL AS upd_bar"
-        rows=[dict(r) for r in con.execute(f"SELECT id,received,status,setup,{upd} FROM signals WHERE status IN ('TP2','BE','BE0','SL')")]
+        rout="r_out" if "r_out" in cols else "NULL AS r_out"
+        rows=[dict(r) for r in con.execute(f"SELECT id,received,status,setup,{upd},{rout} FROM signals WHERE status IN ('TP2','BE','BE0','SL','EOD')")]
     r=city_desk.risk(rows,dt.datetime.now(dt.timezone.utc))
     if r["today_r"] <= -r["limit_r"]:
         return f"daily loss limit: {r['today_r']:+g}R today (limit -{r['limit_r']:g}R), no new calls until midnight UK"
     return None
+
+def queue_pending(sig):
+    """Hold a limit-order entry until price pulls back to it. Nothing is logged as a trade until it fills."""
+    from strong_policy import confirmed_at
+    key=SD.case_key(sig)
+    with db() as con:
+        if con.execute("SELECT 1 FROM paper_pending WHERE case_id=?",(key,)).fetchone(): return True
+        con.execute("INSERT INTO paper_pending(case_id,created,ca,sig) VALUES(?,?,?,?)",(key,_time.time(),confirmed_at(sig),json.dumps(sig)))
+    SD.record(sys.modules[__name__],sig,"pending",reason="waiting for pullback to limit price")
+    mark("archive","ok",f"limit order waiting: {sig['side']} {sig['symbol']} @ {sig['entry']} ({sig.get('strat')})")
+    return True
+
+def _skip_pending(con,key,sig,reason):
+    con.execute("UPDATE paper_pending SET state='cancelled',reason=? WHERE case_id=?",(reason,key))
+    try:
+        import skipped
+        skipped.reason(con,sig,reason)
+    except Exception: pass
+
+async def resolve_pending(minutes,stamp):
+    import paper_v2 as V2
+    from strong_policy import closed_minutes
+    with db() as con:
+        waiting=[dict(r) for r in con.execute("SELECT * FROM paper_pending WHERE state='pending'")]
+    if not waiting: return
+    closed=closed_minutes(minutes,stamp)
+    for w in waiting:
+        sig=json.loads(w["sig"]); ca=int(w["ca"])
+        verdict,info=V2.scan_fill(closed,sig,ca)
+        if verdict=="waiting" and stamp>ca+V2.PULLBACK_WINDOW+180: verdict,info="cancel","limit order expired after an hour"
+        if verdict=="waiting": continue
+        if verdict=="cancel":
+            with db() as con: _skip_pending(con,w["case_id"],sig,info)
+            mark("archive","ok",f"limit order cancelled: {sig.get('strat')} · {info}",feed=False); continue
+        reason=daily_loss_block()
+        if not reason:
+            from desk_accountability import calendar_block
+            reason=calendar_block(agents.NEWS,stamp)
+        if not reason:
+            with db() as con:
+                last=con.execute("SELECT id,side FROM signals WHERE symbol=? AND julianday(received)>julianday(?) ORDER BY id DESC LIMIT 1",
+                                 (sig["symbol"],dt.datetime.fromtimestamp(stamp-7200,dt.timezone.utc).isoformat(timespec="seconds"))).fetchone()
+            if last and last["side"]!=sig["side"]: reason=f"opposite direction to call #{last['id']} within 2 hours"
+        if reason:
+            with db() as con: _skip_pending(con,w["case_id"],sig,reason)
+            mark("risk","ok","NO TRADE · "+reason,feed=False); continue
+        await open_filled(w["case_id"],sig,int(info),verdict=="stopped")
+
+async def open_filled(key,sig,fill_bar,stopped):
+    """The pullback arrived: log the call as an ordinary open trade, timed to the minute it filled."""
+    import trade_rating
+    from strong_policy import confirmed_at
+    ai={"score":None,"verdict":"STRATEGY DIRECT","review":"Limit entry filled after pullback; mandatory strategy checks passed at signal time"}
+    rating=trade_rating.rate(sig,agents.LAST.get("c") or [],agents.LAST.get("c5_long"))
+    sig.pop("rating",None)
+    if rating: sig["rating"]=rating
+    raw=json.dumps(sig)
+    received=dt.datetime.fromtimestamp(fill_bar+59,dt.timezone.utc).isoformat(timespec="seconds")
+    with db() as con:
+        SD.schema(con)
+        cur=con.execute("""INSERT INTO signals(received,symbol,tf,side,entry,sl,tp1,tp2,risk_pips,setup,score,verdict,review,raw,status)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'OPEN')""",
+                    (received,sig["symbol"],sig["tf"],sig["side"],sig["entry"],sig["sl"],sig["tp1"],sig["tp2"],sig["risk_pips"],
+                     sig.get("setup",""),ai["score"],ai["verdict"],ai["review"],raw))
+        sid=cur.lastrowid
+        if stopped:
+            con.execute("UPDATE signals SET status='SL',upd_bar=?,tracking_version=?,tracking_state='modelled_transition' WHERE id=?",(fill_bar,"post-publication-minute-v1",sid))
+        evidence={"version":SD.VERSION,"signal":{k:sig.get(k) for k in ("strat","tf","side","time","entry","sl","tp1","tp2","risk_pips")},
+                  "mandatory":sig["strategy_direct"],"state":"published","reason":None,"council":"pending","updated_at":_time.time()}
+        con.execute("INSERT OR REPLACE INTO strategy_direct_cases VALUES(?,?,?,?)",(key,confirmed_at(sig),json.dumps(evidence),sid))
+        con.execute("UPDATE paper_pending SET state='filled' WHERE case_id=?",(key,))
+    SD.record(sys.modules[__name__],sig,"published",signal_id=sid,council="pending")
+    mark("archive","ok",f"limit filled {sig['side']} {sig['symbol']} @ {sig['entry']}")
+    record_city_event("trade_called",sig,signal_id=sid,score=None,support=(sig.get("council") or {}).get("support"),review_id=sig.get("city_review_id"),
+                      state="limit order filled after pullback",strategy_direct=sig.get("strategy_direct"))
+    if not stopped:
+        try: await notify(sig,ai,sid)
+        except Exception as exc: print("HAZWAY_NOTIFICATION_ERROR",type(exc).__name__,flush=True)
 
 async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     # Single publication route: external webhooks and copy signals are evidence,
@@ -733,6 +815,9 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
         block=timing_block(sig,agents.LAST.get("c1") or [],_time.time(),shared_quote(),ZONE_PCT)
         if block: return reject(block)
         sig["quality_policy"]={"state":"as tested","reason":"strategy's own stop and targets"}
+        import paper_v2 as V2
+        why=V2.apply(sig)
+        if why: return reject("tested plan: "+why)
         raw=json.dumps(sig)
     elif SIGNAL_MODE == "paper":
         revised,quality=TQ.plan(sig,agents.LAST.get("c1") or [],shared_quote(include_spread=True),PIP)
@@ -817,6 +902,8 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     if not direct and (ai.get("verdict") or "").upper() in GROUP_SKIP:
         mark("analyst","ok","candidate held by Quant; no trade logged"); return
     mark("analyst", "ok", "STRATEGY DIRECT · council score advisory, pending" if direct else f"{ai['verdict']} · Quant score {ai['score']}/10")
+    if SIGNAL_MODE == "paper" and direct and (sig.get("paper_v2") or {}).get("pending"):
+        return queue_pending(sig)
     import trade_rating
     sig.pop("rating", None)
     rating = trade_rating.rate(sig, agents.LAST.get("c") or [], agents.LAST.get("c5_long"))
@@ -903,6 +990,12 @@ async def check_trades(candles):
             skipped.advance(con,minutes,stamp)
     except Exception as exc:
         print('HAZWAY_SKIPPED_ERROR',type(exc).__name__,flush=True)
+    try:
+        await resolve_pending(GF.merged(minutes),stamp)
+    except Exception as exc:
+        print("HAZWAY_PENDING_ERROR",type(exc).__name__,str(exc)[:200],flush=True)
+    with db() as con:
+        rows=[dict(r) for r in con.execute("SELECT * FROM signals WHERE status IN ('OPEN','TP1') ORDER BY id")]
     for row in rows:
         outcome=evaluate(row,GF.merged(minutes),stamp,GF.settled())
         if outcome["state"] in ("data_gap","missing_publication_minute") and await GF.fill(outcome["missing_minute"],stamp):
@@ -910,8 +1003,8 @@ async def check_trades(candles):
         new=outcome.get("status")
         with db() as con:
             if new:
-                changed=con.execute("UPDATE signals SET status=?, upd_bar=?, tracking_version=?, tracking_state=? WHERE id=? AND status=? AND upd_bar IS ?",
-                    (new,outcome["bar"],VERSION,outcome["state"],row["id"],row["status"],row["upd_bar"])).rowcount
+                changed=con.execute("UPDATE signals SET status=?, upd_bar=?, tracking_version=?, tracking_state=?, r_out=? WHERE id=? AND status=? AND upd_bar IS ?",
+                    (new,outcome["bar"],VERSION,outcome["state"],outcome.get("r_out"),row["id"],row["status"],row["upd_bar"])).rowcount
             else:
                 con.execute("UPDATE signals SET tracking_state=? WHERE id=? AND status=? AND upd_bar IS ?",
                     (outcome["state"],row["id"],row["status"],row["upd_bar"]))
@@ -927,6 +1020,7 @@ async def check_trades(candles):
         if new=="BE80": note=f"+80 PIPS · Move stop to entry: {fmt(row['entry'])}."
         elif new=="BE0": note="BREAKEVEN · stopped at entry after +80 pips, before TP1. 0R. Paper price-level model."
         elif new=="BE": note="BREAKEVEN after TP1 · paper price-level model."
+        elif new=="EOD": note=f"END OF DAY EXIT · closed at the 21:00 UTC close, {outcome['r_out']:+.1f}R. Paper price-level model."
         elif new=="SL": note=f"STOP LEVEL HIT · −{row['risk_pips']:.0f} pips from planned entry."
         elif new=="TP2": note=f"TP2 LEVEL HIT · +{abs(row['tp2']-row['entry'])/PIP:.0f} pips from planned entry."
         else: note=f"TP1 LEVEL HIT · +{abs(row['tp1']-row['entry'])/PIP:.0f} pips. Model stop to entry: {fmt(row['entry'])}."
@@ -2053,17 +2147,17 @@ async def chart(request: Request, tf: int = 5, display: bool = False):
         # trades the crew actually called: gold arrows + entry/SL/TP lines for the latest open one
         called = []
         with db() as con:
-            for r in con.execute("SELECT side, entry, sl, tp1, tp2, setup, status, raw FROM signals ORDER BY id DESC LIMIT 50"):
+            for r in con.execute("SELECT side, entry, sl, tp1, tp2, setup, status, raw, r_out FROM signals ORDER BY id DESC LIMIT 50"):
                 try: t = int(json.loads(r[7] or "{}").get("time") or 0)
                 except Exception: t = 0
                 if t >= t0:
                     called.append({"time": t, "side": r[0], "entry": r[1], "sl": r[2], "tp1": r[3], "tp2": r[4],
-                                   "setup": r[5], "status": r[6] or "OPEN"})
-        R_OF = {"TP2": 2.5, "BE": 1.0, "BE0": 0.0, "SL": -1.0, "TP1": 1.0}
+                                   "setup": r[5], "status": r[6] or "OPEN", "r_out": r[8]})
+        R_OF = {"TP2": 2.5, "BE": 1.0, "BE0": 0.0, "SL": -1.0, "TP1": 1.0, "EOD": 0.0}
         for x in called:
             risk_p = abs(x["entry"] - x["sl"]) / PIP if x["entry"] and x["sl"] else 0
             import paper_lineup as PL
-            r = PL.r_of(x["status"], x["setup"]) if x["status"] in R_OF else None
+            r = PL.r_of(x["status"], x["setup"], x.get("r_out")) if x["status"] in R_OF else None
             txt = f"CALLED {x['side']}" if r is None else f"{x['status']} {r:+.1f}R ({r * risk_p:+.0f} pips)" + (" so far" if x["status"] == "TP1" else "")
             col = "#ffd166" if r is None else ("#3dffa2" if r > 0 else "#ff4d6d")
             res["markers"].append({"time": floor_t(x["time"]), "position": "belowBar" if x["side"] == "BUY" else "aboveBar",
@@ -2708,7 +2802,12 @@ def city_v8_game():
 @app.get("/api/city/desk")
 def city_desk_summary():
     import city_desk
-    return city_desk.summary(sys.modules[__name__], agents.NEWS)
+    open_=agents.market_status()[0]; snap=_spot_snapshot(); age=_time.time()-(agents.LAST.get("at") or 0)
+    try:
+        with db() as con: waiting=con.execute("SELECT COUNT(*) FROM paper_pending WHERE state='pending'").fetchone()[0]
+    except Exception: waiting=0
+    health={"state":"closed" if not open_ else "ok" if snap else "stale","age_s":int(age) if agents.LAST.get("at") else None,"waiting":waiting}
+    return city_desk.summary(sys.modules[__name__], agents.NEWS, health=health)
 
 @app.get("/city-v9/agents.js")
 def city_v9_agents():

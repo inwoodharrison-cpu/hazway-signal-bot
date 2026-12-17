@@ -3,8 +3,8 @@ import paper_lineup as PL
 
 R_OF = {"TP2": 2.5, "BE": 1.0, "BE0": 0.0, "SL": -1.0}
 SPREAD = 0.25
-NICE = dict(zip(PL.FOCUS, ["Donchian", "London Breakout", "Hazway SDP"]))
-MEDALS = ["🥇", "🥈", "🥉"]
+NICE = dict(zip(PL.FOCUS, ["Donchian", "London Breakout", "Hazway SDP", "VWAP Pullback", "London ORB"]))
+MEDALS = ["\U0001F947", "\U0001F948", "\U0001F949"]
 
 
 def standings(con):

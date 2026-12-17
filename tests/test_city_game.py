@@ -28,8 +28,17 @@ class Game(unittest.TestCase):
                     row(1, "TP2", received="2026-12-01T09:00:00+00:00")], now)
         self.assertEqual((g["week"]["n"], g["week"]["r"], g["week"]["best"], g["week"]["worst"]), (2, 1.5, 2.5, -1.0))
 
+    def test_month_by_strategy(self):
+        import datetime as dt
+        now = dt.datetime(2026, 12, 17, 12, tzinfo=dt.timezone.utc)
+        mk = lambda i, st, setup, at, **x: row(i, st, setup=setup, received=at, **x)
+        g = C.game([mk(3, "SL", "x Hazway SDP 5m (swing 7)", "2026-12-16T10:00:00+00:00"),
+                    mk(2, "EOD", "x Donchian breakout 15m (50) \u26a1", "2026-12-03T10:00:00+00:00", r_out=2.5),
+                    mk(1, "TP2", "x Donchian breakout 15m (50) \u26a1", "2026-11-03T10:00:00+00:00")], now)
+        self.assertEqual(g["month"], [{"name": "Donchian", "n": 1, "r": 2.5}, {"name": "Hazway SDP", "n": 1, "r": -1.0}])
+
     def test_empty(self):
-        self.assertEqual(C.game([]), {"week": {"n": 0, "r": 0, "best": 0, "worst": 0}, "form": [], "streak": 0, "closed": 0, "wins": 0, "r": 0, "trades": []})
+        self.assertEqual(C.game([]), {"month": [], "week": {"n": 0, "r": 0, "best": 0, "worst": 0}, "form": [], "streak": 0, "closed": 0, "wins": 0, "r": 0, "trades": []})
 
 
 if __name__ == "__main__":
