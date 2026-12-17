@@ -52,7 +52,7 @@ body.mobile-ui #mobile-music-slot,body.mobile-ui #mobile-fullscreen,body.mobile-
 body.mobile-ui #hz-mobile-header{grid-template-columns:minmax(0,1fr) minmax(62px,auto)}
 body.mobile-ui #hz-mobile-nav>button:not(#mobile-fullscreen){max-width:none}
 #mobile-menu .hzmore a,#mobile-menu .hzmore button{display:block;box-sizing:border-box;width:100%;min-height:44px;padding:12px;margin:0;border-radius:10px;background:#15232c;color:#eef2f6;border:1px solid #8cbac17a;font:600 14px system-ui;text-align:center;text-decoration:none}
-body.mobile-ui #hzGame{right:8px;left:auto;top:auto;width:min(270px,calc(100vw - 16px));bottom:calc(env(safe-area-inset-bottom) + 164px)}
+body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(safe-area-inset-bottom) + 70px);border-radius:14px}body.mobile-ui #hzGame .hd{padding:9px 13px}body.mobile-ui #hzGame .body{padding:0 13px 11px}body.mobile-ui #hzGame .stats{margin-top:8px}
 @media (prefers-reduced-motion:reduce){#hzMoment.on{animation-duration:3s}#hzGame *{transition:none!important}}`;
   document.head.append(css);
 
