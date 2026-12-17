@@ -2104,6 +2104,10 @@ async def external_research_api(req: Request):
         return result
 
 
+# Verified leaderboard of public gold signal channels (watch-only).
+import group_board
+group_board.install(sys.modules[__name__])
+
 @app.get("/api/replay/days")
 async def replay_days():
     """Every trading day of roughly the last year can be replayed (real spot history), most recent first."""

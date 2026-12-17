@@ -1,0 +1,30 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hazway · Gold groups, verified</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#080d17;color:#edf5fc;font:15px/1.5 system-ui,sans-serif}main{max-width:760px;margin:auto;padding:20px 14px}
+h1{font-size:25px;margin:4px 0}small,p{color:#a3b6c8}details{background:#101b2b;border:1px solid #2c4157;border-radius:12px;margin-top:10px}
+summary{padding:13px;cursor:pointer;list-style:none;display:grid;grid-template-columns:34px 1fr auto;gap:8px;align-items:center}summary::-webkit-details-marker{display:none}
+.rank{color:#f0ce8d;font-weight:700}.name{font-weight:650;overflow-wrap:anywhere}.name small{display:block;font-weight:400}.r{font-weight:700;text-align:right}
+.up{color:#8ce4b0}.down{color:#ffa1af}.t{border-top:1px solid #2c4157;padding:10px 13px;font-size:13px}.t a{color:#9cdef5}.flag{color:#f0ce8d}
+.rules{border-left:3px solid #f0ce8d;padding:9px 12px;background:#101b2b;margin-top:14px;font-size:13px}
+</style></head><body><main>
+<small>HAZWAY / WATCH ONLY</small><h1>Gold groups, verified</h1>
+<div class="rules">Only calls we saw go up live. Every trade has to fill, spread is included, and it's replayed on Dukascopy 1-minute prices to TP1. Unclear = loss. Still open after 24h = closed at market. Edited and deleted calls still count. Ranked after <span id="min">30</span> closed trades.</div>
+<div id="list"><p>Loading…</p></div>
+</main><script>
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+const R=v=>(v>0?'+':'')+v.toFixed(2)+'R';
+fetch('/api/groups').then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{
+ document.getElementById('min').textContent=d.min_ranked;const list=document.getElementById('list');list.replaceChildren();
+ if(!d.groups.length)list.append(el('p','','No groups yet. They appear after the first check, and trades appear as groups post them.'));
+ let n=0;for(const g of d.groups){const box=el('details'),s=el('summary');
+  s.append(el('span','rank',g.ranked?'#'+(++n):'–'));
+  const name=el('span','name','@'+g.channel);
+  name.append(el('small','',g.closed?`${g.closed} closed · ${g.win_rate}% won · PF ${g.profit_factor??'—'} · worst run -${g.max_dd_r}R`+(g.ranked?'':' · too early to rank'):`${g.calls} calls seen · no results yet`));
+  if(g.edited||g.deleted)name.append(el('small','flag',`${g.edited} edited · ${g.deleted} deleted`));
+  s.append(name,el('span','r '+(g.net_r>0?'up':g.net_r<0?'down':''),g.closed?R(g.net_r):''));box.append(s);
+  for(const t of g.trades){const row=el('div','t');
+   row.append(document.createTextNode(`${new Date(t.time*1000).toLocaleString('en-GB',{timeZone:'Europe/London',dateStyle:'short',timeStyle:'short'})} · ${t.side} ${t.entry} · SL ${t.sl} · TP ${t.tp1} · ${t.status}${t.r!=null?' '+R(t.r):''}${t.edited?' · edited':''}${t.deleted?' · deleted':''} · `));
+   const a=el('a','','post');a.href=t.link;a.target='_blank';a.rel='noopener';row.append(a);box.append(row)}
+  list.append(box)}
+}).catch(()=>{document.getElementById('list').textContent='Could not load the leaderboard.'});
+</script></body></html>
