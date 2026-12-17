@@ -13,7 +13,7 @@ def build(con, now=None):
     week = (now - dt.timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
     out = {n: {"name": n, "week_trades": 0, "week_R": 0.0, "trades": 0, "R": 0.0, "dip": 0.0, "_eq": 0.0, "_pk": 0.0} for n in NICE.values()}
     losses = []
-    q = "SELECT setup, status, received, side, entry, sl, raw, upd_bar FROM signals WHERE status IN ('TP2','BE','SL') ORDER BY COALESCE(upd_bar, 0), id"
+    q = "SELECT setup, status, received, side, entry, sl, raw, upd_bar FROM signals WHERE status IN ('TP2','BE','BE0','SL') ORDER BY COALESCE(upd_bar, 0), id"
     for setup, status, received, side, entry, sl, raw, closed in con.execute(q):
         key = next((n for n in PL.FOCUS if n in (setup or "")), None)
         if not key: continue

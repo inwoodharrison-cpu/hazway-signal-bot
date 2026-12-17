@@ -269,6 +269,7 @@ with db() as con:
     if "tracking_version" not in cols: con.execute("ALTER TABLE signals ADD COLUMN tracking_version TEXT")
     if "tracking_state" not in cols: con.execute("ALTER TABLE signals ADD COLUMN tracking_state TEXT")
     if "tg_private_id" not in cols: con.execute("ALTER TABLE signals ADD COLUMN tg_private_id INTEGER")
+    if "be80_bar" not in cols: con.execute("ALTER TABLE signals ADD COLUMN be80_bar INTEGER")
 
 def recent(n=20):
     with db() as con:
@@ -457,7 +458,7 @@ def group_msg(sig, ai, sid=None):
     q=sig.get("quality_policy") or {}
     if q.get("state")=="passed":
         lines.extend([f"Stop distance: {sig['risk_pips']:g} pips · R:R {q['rr1']:g} / {q['rr2']:g}","Stop basis: "+escape(q["reason"])])
-    lines.append("After TP1: stop to entry.")
+    lines.append("At +80 pips: stop to entry.")
     return "\n".join(lines)
 
 def details_msg(sig, ai):
@@ -896,11 +897,17 @@ async def check_trades(candles):
                 con.execute("UPDATE signals SET tracking_state=? WHERE id=? AND status=? AND upd_bar IS ?",
                     (outcome["state"],row["id"],row["status"],row["upd_bar"]))
                 changed=0
+                if row["status"]=="OPEN" and outcome.get("be80_bar") is not None and row.get("be80_bar") is None:
+                    if con.execute("UPDATE signals SET be80_bar=? WHERE id=? AND status='OPEN' AND be80_bar IS NULL",
+                                   (outcome["be80_bar"],row["id"])).rowcount:
+                        new="BE80"; changed=1
         if not changed:
             if outcome["state"] not in ("monitoring","waiting_for_closed_minute") and outcome["state"]!=row.get("tracking_state"):
                 mark("archive","ok",f"Paper call #{row['id']} outcome unverified: {outcome['state']}",feed=False)
             continue
-        if new=="BE": note="BREAKEVEN after TP1 · paper price-level model."
+        if new=="BE80": note=f"+80 PIPS · Move stop to entry: {fmt(row['entry'])}."
+        elif new=="BE0": note="BREAKEVEN · stopped at entry after +80 pips, before TP1. 0R. Paper price-level model."
+        elif new=="BE": note="BREAKEVEN after TP1 · paper price-level model."
         elif new=="SL": note=f"STOP LEVEL HIT · −{row['risk_pips']:.0f} pips from planned entry."
         elif new=="TP2": note=f"TP2 LEVEL HIT · +{abs(row['tp2']-row['entry'])/PIP:.0f} pips from planned entry."
         else: note=f"TP1 LEVEL HIT · +{abs(row['tp1']-row['entry'])/PIP:.0f} pips. Model stop to entry: {fmt(row['entry'])}."
@@ -2030,7 +2037,7 @@ async def chart(request: Request, tf: int = 5, display: bool = False):
                 if t >= t0:
                     called.append({"time": t, "side": r[0], "entry": r[1], "sl": r[2], "tp1": r[3], "tp2": r[4],
                                    "setup": r[5], "status": r[6] or "OPEN"})
-        R_OF = {"TP2": 2.5, "BE": 1.0, "SL": -1.0, "TP1": 1.0}
+        R_OF = {"TP2": 2.5, "BE": 1.0, "BE0": 0.0, "SL": -1.0, "TP1": 1.0}
         for x in called:
             risk_p = abs(x["entry"] - x["sl"]) / PIP if x["entry"] and x["sl"] else 0
             import paper_lineup as PL

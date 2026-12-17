@@ -350,7 +350,7 @@ const IC={head:"👑",health:"💓",doctor:"🩺",regime:"🌦️",listener:"�
 const TABS=["head","regime","listener","risk","researcher","macro","structure","liquidity","notifier"];
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const hm=t=>new Date(t).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",second:"2-digit",timeZone:"Europe/London"});
-let S={},prevNote={},flare={},history=[],openK=null,candles=[],R_OF={TP2:2.5,BE:1,SL:-1};
+let S={},prevNote={},flare={},history=[],openK=null,candles=[],R_OF={TP2:2.5,BE:1,BE0:0,SL:-1};
 /* ── layout mode: desktop / mobile, remembered per device ── */
 function setMode(m,save){const vp=document.querySelector('meta[name=viewport]');if(vp)vp.content=(m==="desktop"&&screen.width<1200)?"width=1240":"width=device-width, initial-scale=1";document.body.classList.remove("mobile","desktop");document.body.classList.add(m);modeB.textContent=m==="mobile"?"🖥 DESKTOP":"📱 MOBILE";
   if(save)MANUAL=true;setTimeout(()=>{rsz();drawEq();drawPr();drawSp()},80)}
@@ -955,9 +955,9 @@ function cityEventDiff(prev,s,mode){
    const key=sigKey(x),st=stage(x),old=prev.signals[key];
    if(old===st)continue;
    if(!old&&st!=="OPEN")continue; // historical terminal rows are not new trades
-   if(!["OPEN","TP1","TP2","SL","BE","CLOSED"].includes(st))continue;
-   const label=st==="OPEN"?"SIGNAL OPEN":st==="TP1"?"TP1 REACHED":st==="TP2"?"TP2 REACHED":st==="SL"?"STOP LOSS":st==="BE"?"BREAKEVEN":"TRADE CLOSED";
-   add(label+" · "+(x.side||"")+" "+(x.entry??""),st==="SL"?"#ff7187":st==="BE"?"#e7b955":st==="OPEN"?"#55d9ff":"#56e6aa",st==="OPEN"?["trading","operations"]:["trading","treasury","operations"]);
+   if(!["OPEN","TP1","TP2","SL","BE","BE0","CLOSED"].includes(st))continue;
+   const label=st==="OPEN"?"SIGNAL OPEN":st==="TP1"?"TP1 REACHED":st==="TP2"?"TP2 REACHED":st==="SL"?"STOP LOSS":st==="BE"||st==="BE0"?"BREAKEVEN":"TRADE CLOSED";
+   add(label+" · "+(x.side||"")+" "+(x.entry??""),st==="SL"?"#ff7187":st==="BE"||st==="BE0"?"#e7b955":st==="OPEN"?"#55d9ff":"#56e6aa",st==="OPEN"?["trading","operations"]:["trading","treasury","operations"]);
  }
  return {next,events};
 }

@@ -1,7 +1,7 @@
 """Live league table for the paper strategies. Display only: it never changes which trades are taken."""
 import paper_lineup as PL
 
-R_OF = {"TP2": 2.5, "BE": 1.0, "SL": -1.0}
+R_OF = {"TP2": 2.5, "BE": 1.0, "BE0": 0.0, "SL": -1.0}
 SPREAD = 0.25
 NICE = dict(zip(PL.FOCUS, ["Donchian", "London Breakout", "Hazway SDP"]))
 MEDALS = ["🥇", "🥈", "🥉"]
