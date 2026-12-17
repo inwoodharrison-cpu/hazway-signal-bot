@@ -15,18 +15,37 @@ const themes=[
 ];
 const themeCache=new Map();
 function stoneTexture(T,kind,base,vein){
- const c=document.createElement('canvas');c.width=c.height=512;const x=c.getContext('2d');let seed=97;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
- x.fillStyle=base;x.fillRect(0,0,512,512);
- if(kind==='marble'){x.strokeStyle=vein;for(let n=0;n<26;n++){x.globalAlpha=.08+rnd()*.3;x.lineWidth=.6+rnd()*2.6;x.beginPath();let px=rnd()*512,py=rnd()*512;x.moveTo(px,py);for(let j=0;j<5;j++){const nx=px+(rnd()-.3)*230,ny=py+(rnd()-.5)*210;x.quadraticCurveTo(px+(rnd()-.5)*150,py+(rnd()-.5)*150,nx,ny);px=nx;py=ny}x.stroke()}}
- else{for(let p=0;p<512;p+=64){x.globalAlpha=.06+rnd()*.14;x.fillStyle=rnd()>.5?'#fff':'#000';x.fillRect(p,0,64,512);x.globalAlpha=.55;x.fillStyle='#000';x.fillRect(p,0,2,512);for(let q=0;q<26;q++){x.globalAlpha=.05+rnd()*.12;x.fillStyle=rnd()>.5?'#fff':'#000';x.fillRect(p+rnd()*62,0,1+rnd()*2,512)}}}
- const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=4;return t;
+ const N=1024,c=document.createElement('canvas');c.width=c.height=N;const x=c.getContext('2d');let seed=97;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+ x.fillStyle=base;x.fillRect(0,0,N,N);
+ const cloud=(count,size,alpha)=>{for(let n=0;n<count;n++){const px=rnd()*N,py=rnd()*N,r=size*(.4+rnd()),gr=x.createRadialGradient(px,py,0,px,py,r),v=rnd()>.5?'255,255,255':'0,0,0';gr.addColorStop(0,`rgba(${v},${alpha*(.3+rnd())})`);gr.addColorStop(1,`rgba(${v},0)`);x.fillStyle=gr;x.fillRect(px-r,py-r,r*2,r*2)}};
+ if(kind==='marble'){cloud(90,260,.07);x.strokeStyle=vein;x.lineCap='round';
+  for(let n=0;n<16;n++){let px=rnd()*N,py=rnd()*N,dir=.5+rnd()*1.1;const main=rnd()<.35;
+   const pts=[[px,py]];for(let j=0;j<60;j++){dir+=(rnd()-.5)*.55;px+=Math.cos(dir)*24;py+=Math.sin(dir)*24;pts.push([px,py])}
+   for(const [w,al] of main?[[16,.035],[6,.09],[1.8,.55]]:[[5,.035],[.9,.3]]){x.globalAlpha=al;x.lineWidth=w;x.beginPath();pts.forEach(([u,v],j)=>j?x.lineTo(u,v):x.moveTo(u,v));x.stroke()}}
+  x.globalAlpha=.16;x.strokeStyle='#000';x.lineWidth=1.5;for(let q=0;q<=N;q+=N/2){x.beginPath();x.moveTo(q,0);x.lineTo(q,N);x.moveTo(0,q);x.lineTo(N,q);x.stroke()}
+ }else{cloud(50,300,.1);
+  for(let q=0;q<1500;q++){const px=rnd()*N,dark=rnd()>.4;x.globalAlpha=.035+rnd()*.15;x.strokeStyle=dark?'#000':'#ffe3bd';x.lineWidth=.5+rnd()*2.2;x.beginPath();x.moveTo(px,0);const amp=6+rnd()*26,ph=rnd()*7;for(let y=0;y<=N;y+=64)x.lineTo(px+Math.sin(y/190+ph)*amp,y);x.stroke()}
+  for(let p=0;p<N;p+=256){x.globalAlpha=.5;x.fillStyle='#000';x.fillRect(p,0,2,N);x.globalAlpha=.12;x.fillStyle='#fff';x.fillRect(p+2,0,2,N)}}
+ x.globalAlpha=1;
+ const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=8;t.wrapS=t.wrapT=T.RepeatWrapping;return t;
 }
+function grain(T,kind){
+ const N=512,c=document.createElement('canvas');c.width=c.height=N;const x=c.getContext('2d');let seed=41;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+ x.fillStyle='#999';x.fillRect(0,0,N,N);
+ if(kind==='brushed')for(let n=0;n<2600;n++){x.globalAlpha=.08+rnd()*.3;x.fillStyle=rnd()>.5?'#fff':'#333';x.fillRect(rnd()*N,rnd()*N,40+rnd()*220,1)}
+ else if(kind==='leather')for(let n=0;n<7000;n++){x.globalAlpha=.12+rnd()*.3;x.fillStyle=rnd()>.5?'#fff':'#222';x.beginPath();x.arc(rnd()*N,rnd()*N,.8+rnd()*2.4,0,7);x.fill()}
+ else for(let n=0;n<26000;n++){x.globalAlpha=.2+rnd()*.5;x.fillStyle=rnd()>.5?'#fff':'#111';x.fillRect(rnd()*N,rnd()*N,1.5,1.5)}
+ const t=new T.CanvasTexture(c);t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=4;return t;
+}
+let grains;
 function themeFor(T,i){
  if(themeCache.has(i))return themeCache.get(i);
- const t=themes[i],std=o=>new T.MeshStandardMaterial(o),surf=([kind,base,vein],o)=>std({map:stoneTexture(T,kind,base,vein),...o});
- const out={spec:t,kit:{stone:surf(t.floor,{metalness:.3,roughness:.16}),wall:surf(t.wall,{metalness:.12,roughness:.4}),wood:surf(t.wall,{metalness:.15,roughness:.32}),
-  silver:std({color:t.metal,metalness:.92,roughness:.2,emissive:t.metal,emissiveIntensity:.14}),leather:std({color:t.leather,metalness:.04,roughness:.5}),
-  carpet:std({color:t.rug,metalness:0,roughness:.97}),graphite:std({color:t.ceiling,metalness:.3,roughness:.48}),warm:new T.MeshBasicMaterial({color:t.glow,toneMapped:false})},
+ grains??={brushed:grain(T,'brushed'),leather:grain(T,'leather'),weave:grain(T,'weave')};
+ // hazwayFacade keeps the full reflective material on the Balanced lighting tier instead of a flat substitute.
+ const t=themes[i],std=o=>{const m=new T.MeshStandardMaterial({envMapIntensity:1.35,...o});m.userData.hazwayFacade=true;return m},surf=([kind,base,vein],o)=>{const map=stoneTexture(T,kind,base,vein);return std({map,bumpMap:map,bumpScale:kind==='marble'?.15:.7,...o})};
+ const out={spec:t,kit:{stone:surf(t.floor,{metalness:.38,roughness:.09,envMapIntensity:1.7}),wall:surf(t.wall,{metalness:.14,roughness:.33}),wood:surf(t.wall,{metalness:.2,roughness:.24}),
+  silver:std({color:t.metal,metalness:.96,roughness:.3,roughnessMap:grains.brushed,emissive:t.metal,emissiveIntensity:.1,envMapIntensity:2}),leather:std({color:t.leather,metalness:.08,roughness:.55,bumpMap:grains.leather,bumpScale:1.4}),
+  carpet:std({color:t.rug,metalness:0,roughness:.97,bumpMap:grains.weave,bumpScale:2,envMapIntensity:.3}),graphite:std({color:t.ceiling,metalness:.45,roughness:.3}),warm:new T.MeshBasicMaterial({color:t.glow,toneMapped:false})},
   glow:new T.MeshBasicMaterial({color:t.glow,toneMapped:false}),green:std({color:0x2f6b3c,roughness:.9}),green2:std({color:0x4f8a45,roughness:.9}),ocean:std({color:0x123b63,metalness:.55,roughness:.22})};
  themeCache.set(i,out);return out;
 }
@@ -96,7 +115,17 @@ export const obstacles={
  1:[[0,-3.4,1.25,2.9]],2:[[0,-3,1.75,1.75]],3:[[0,-3.6,1.45,1.45],[4.6,.5,1.1,2.3]],4:[[0,-3.5,1.75,2.3]],5:[[0,-.9,1.05,1.05]],6:[[0,-3.8,1.75,1.35]],7:[[0,-4.3,2.15,1.2],[-3.9,-.9,.7,.7]],
  8:[[-3.5,-.5,1.45,2.9],[3.5,-.5,1.45,2.9]],9:[[0,-2.1,.9,.9]],10:[[0,-3.6,2.1,1.2]],11:[[0,-3.1,2.3,2.3]],12:[[0,-2.9,1.1,2.9]]
 };
+let shadowMat;
+function shadow(T,g,x,y,z,w,d,rot=0){
+ if(!shadowMat){const c=document.createElement('canvas');c.width=c.height=128;const q=c.getContext('2d');q.filter='blur(14px)';q.fillStyle='#000';q.fillRect(28,28,72,72);
+  shadowMat=new T.MeshBasicMaterial({map:new T.CanvasTexture(c),transparent:true,opacity:.55,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
+  shadowMat.userData.geo=new T.PlaneGeometry(1,1).rotateX(-Math.PI/2);interiorStatic.add(shadowMat.userData.geo)}
+ const o=new T.Mesh(shadowMat.userData.geo,shadowMat);o.position.set(x,y,z);o.rotation.y=rot;o.scale.set(w*1.75,1,d*1.75);o.userData.dynamic=true;o.renderOrder=1;g.add(o);
+}
 function plan(T,g,id,k,th,h){
+ const floorY=id<8?.158:.222;
+ for(const [x,,z,rot] of (id<8?layouts[id]:trainingLayouts[id-8]))shadow(T,g,x,floorY,z,2.9,2.3,rot);
+ for(const [x,z,hw,hd] of obstacles[id]||[])shadow(T,g,x,floorY,z,hw*1.8,hd*1.8);
  const {box,group}=h,m=k.silver,glow=th.glow,up=new T.MeshBasicMaterial({color:0x2fd08a,toneMapped:false}),down=new T.MeshBasicMaterial({color:0xff4d5e,toneMapped:false});
  const add=(geo,mat,x,y,z,sx,sy,sz,p=g)=>{const o=new T.Mesh(geo,mat);o.position.set(x,y,z);o.scale.set(sx,sy,sz);p.add(o);return o};
  const cyl=(r,ht,x,y,z,mat,p=g)=>add(k.cylinder,mat,x,y,z,r,ht,r,p),rd=(w,ht,d,x,y,z,mat,p=g)=>add(k.rounded,mat,x,y,z,w,ht,d,p),orb=(r,x,y,z,mat,p=g)=>add(k.sphere,mat,x,y,z,r,r,r,p);
@@ -114,7 +143,9 @@ function plan(T,g,id,k,th,h){
  }
  if(id===3){ // library: tree in the middle, books to the ceiling, long reading table
   cyl(1.35,.6,0,.45,-3.6,k.stone);hoop(0,.77,-3.6,1.35);cyl(.2,2.6,0,1.9,-3.6,k.wood);
-  for(const [x,y,z,r] of [[0,3.5,-3.6,1.35],[.9,3,-3,.9],[-.9,3.1,-4.1,1],[.1,4,-4.2,.85],[-.5,2.8,-2.8,.75]])orb(r,x,y,z,(x+z)&1?th.green2:th.green);
+  {let sd=7;const r=()=>((sd=(Math.imul(sd,1664525)+1013904223)>>>0)/4294967296),leaf=new T.IcosahedronGeometry(1,0);interiorStatic.add(leaf);
+   for(let q=0;q<520;q++){const a=r()*P*2,u=r()*2-1,d=.55+Math.cbrt(r())*1.15,c=Math.sqrt(1-u*u),o=add(leaf,[th.green,th.green2,th.green,k.carpet][q%7?q%3:1],Math.cos(a)*c*d*1.25,3.45+u*d*.78,-3.6+Math.sin(a)*c*d*1.25,.2+r()*.14,.035,.11+r()*.07);o.rotation.set(r()*3,r()*3,r()*3)}
+   for(let q=0;q<9;q++){const a=q*.7,b=add(k.cylinder,k.wood,Math.cos(a)*.5,2.9+q*.09,-3.6+Math.sin(a)*.5,.055,1.35,.055);b.rotation.set(Math.sin(a)*.85,0,-Math.cos(a)*.85)}}
   for(const s of [-1,1])for(let y=.55;y<4.3;y+=.62){box(g,.62,.07,15.6,s*6.78,y,-.4,k.wood);for(let n=0;n<34;n++)box(g,.4,.38+.06*(n%3),.26,s*6.78,y+.25,-7.9+n*.45,[k.leather,m,k.carpet][(n+(y*3|0))%3])}
   rd(1.5,.12,4.3,4.6,.9,.5,k.wood);for(const z of [-1,2]){rd(1.1,.8,.3,4.6,.45,z,m);orb(.2,4.6,1.35,z,glow)}
  }
