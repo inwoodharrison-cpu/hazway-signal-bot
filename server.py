@@ -555,6 +555,22 @@ async def send_signal_chart(sig, sid):
     except Exception as exc:
         print("HAZWAY_CHART_ERROR", type(exc).__name__, flush=True)
 
+def league_line(sig):
+    try:
+        import competition
+        with db() as con: return competition.line(con, sig)
+    except Exception:
+        return ""
+
+@app.get("/api/competition")
+def api_competition():
+    import competition
+    with db() as con: return JSONResponse({"rows": competition.standings(con)})
+
+@app.get("/competition")
+def competition_page():
+    return HTMLResponse((Path(__file__).parent / "competition.html").read_text())
+
 async def notify(sig: dict, ai: dict, sid: int):
     # Independent attempts: a Telegram outage must not block phone push.
     results=await asyncio.gather(_telegram_notify(sig,ai,sid),push_signal(sig,ai,sid),return_exceptions=True)
@@ -577,7 +593,7 @@ async def _telegram_notify(sig: dict, ai: dict, sid: int):
         paper_title="🧪 <b>STRATEGY DIRECT — PAPER SIGNAL</b>\n" if sig.get("strategy_direct",{}).get("verified") else "🧪 <b>PAPER SIGNAL — NOT A LIVE TRADE</b>\n"
         if paper_group and TG_GROUP:
             try:
-                mid=await timed_signal_send(sig,sid,"group",TG_GROUP,paper_title+group_msg(sig,ai,sid))
+                mid=await timed_signal_send(sig,sid,"group",TG_GROUP,paper_title+group_msg(sig,ai,sid)+league_line(sig))
                 with db() as con:
                     con.execute("UPDATE signals SET tg_msg_id=? WHERE id=?",(mid,sid))
                 mark("notifier","ok",f"paper group alert #{sid} accepted")
@@ -585,7 +601,7 @@ async def _telegram_notify(sig: dict, ai: dict, sid: int):
                 mark("notifier","failed",f"paper group alert failed: {type(e).__name__}")
         if TG_CHAT and str(TG_CHAT)!=str(TG_GROUP):
             try:
-                pid=await timed_signal_send(sig,sid,"private",TG_CHAT,paper_title+group_msg(sig,ai,sid))
+                pid=await timed_signal_send(sig,sid,"private",TG_CHAT,paper_title+group_msg(sig,ai,sid)+league_line(sig))
                 with db() as con:
                     con.execute("UPDATE signals SET tg_private_id=? WHERE id=?",(pid,sid))
             except Exception as e:

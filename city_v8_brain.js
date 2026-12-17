@@ -182,7 +182,7 @@ export function buildBrain(T, { scene, departments, palette, accents, box, mater
   const feed = document.createElement('div');
   feed.id = 'hz-brain-feed';
   feed.hidden = true;
-  feed.innerHTML = '<b>BRAIN · LIVE</b><div></div><a href="/skipped">Took vs skipped &rsaquo;</a>';
+  feed.innerHTML = '<b>BRAIN · LIVE</b><div></div><a href="/competition">The league &rsaquo;</a><a href="/skipped">Took vs skipped &rsaquo;</a>';
   const style = document.createElement('style');
   style.textContent = `#hz-brain-feed{position:fixed;z-index:11;left:16px;bottom:96px;width:min(340px,calc(100vw - 32px));padding:0;color:#fff;text-shadow:0 1px 3px #000,0 0 10px #000c;font:12px/1.35 system-ui;pointer-events:none}
 #hz-brain-feed[hidden]{display:none}#hz-brain-feed b{font-size:10px;letter-spacing:.14em;color:#6fe6ff}
