@@ -1121,23 +1121,13 @@ def reset_paper_ledger_once():
             LEDGER_RESET_AT = dt.datetime.fromisoformat(json.loads(existing[0])).timestamp()
             log.info("HAZWAY LEDGER RESET already applied at %s", json.loads(existing[0]))
             return
-        # Preserve a private recovery snapshot before removing the active records.
-        count = con.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
-        if count:
-            folder = Path(DB_PATH).resolve().parent / "backups"
-            folder.mkdir(parents=True, exist_ok=True)
-            path = folder / "pre_ledger_reset_20261217_v3.sqlite"
-            backup = sqlite3.connect(str(path))
-            try:
-                con.backup(backup)
-            finally:
-                backup.close()
-            os.chmod(path, 0o600)
         con.execute("BEGIN IMMEDIATE")
         if con.execute("SELECT v FROM settings WHERE k=?", (LEDGER_RESET_KEY,)).fetchone():
             con.rollback()
             return reset_paper_ledger_once()
         stamp = dt.datetime.now(dt.timezone.utc).isoformat()
+        # Archive only the trade rows, in the same transaction. A whole-database copy at startup is too heavy.
+        con.execute("CREATE TABLE IF NOT EXISTS signals_before_20261217 AS SELECT * FROM signals")
         cleared = con.execute("DELETE FROM signals").rowcount
         keys = ("reviewed", "dropped", "bench_since", "mgr_sent", "recent_setups",
                 "agent_votes_raw", "agent_accuracy", "research_agent_accuracy")
@@ -1414,7 +1404,10 @@ async def deploy_verification():
 async def _start():
     import hazway_push as P
     P.init(db)
-    reset_paper_ledger_once()
+    try:
+        reset_paper_ledger_once()
+    except Exception as exc:   # a failed stats reset must never stop the bot from starting
+        print("HAZWAY_LEDGER_RESET_FAILED", type(exc).__name__, str(exc)[:200], flush=True)
     asyncio.create_task(clear_retired_telegram_calls())
     asyncio.create_task(clear_hazway_group_history_once())
     if TD_KEY:
