@@ -9,7 +9,7 @@ export function initCityDesk({T,scene,camera,departments,isInside,markDirty}){
  {const g=departments[0].g;g.updateWorldMatrix(true,false);ranks.mesh.position.copy(g.localToWorld(new T.Vector3(14.6,4.1,11.5)));ranks.mesh.quaternion.copy(g.getWorldQuaternion(new T.Quaternion()))}
  const lock=board(8,2.3,800,230);lock.mesh.visible=false;
  {const g=departments[1].g;g.updateWorldMatrix(true,false);lock.mesh.position.copy(g.localToWorld(new T.Vector3(0,2.4,10.4)));lock.mesh.quaternion.copy(g.getWorldQuaternion(new T.Quaternion()))}
- function frame(b){const {x,c}=b;x.clearRect(0,0,c.width,c.height);x.textAlign='center';x.shadowColor='rgba(0,0,0,.75)';x.shadowBlur=22;x.shadowOffsetY=4;return x}
+ function frame(b,edge){const {x,c}=b;x.clearRect(0,0,c.width,c.height);x.fillStyle='rgba(6,12,22,.88)';x.fillRect(0,0,c.width,c.height);x.strokeStyle=edge;x.lineWidth=7;x.strokeRect(4,4,c.width-8,c.height-8);x.textAlign='center';return x}
  function openTrade(){return fresh()?(snap.signals||[]).find(s=>s.status==='OPEN'||s.status==='TP1'):null}
  function drawSky(){const t=openTrade(),x=frame(sky,t?(t.side==='BUY'?'#2fd08a':'#ff5d6e'):'#c9a45c'),W=1360;
   if(!t){x.fillStyle='#f0dfb3';x.font='700 118px system-ui';x.fillText(fresh()?'NO OPEN TRADE':'WAITING FOR THE DESK',W/2,235);x.font='500 56px system-ui';x.fillStyle='#9fb6cc';x.fillText(desk?'Today '+signed(desk.risk.today_r)+'R':'',W/2,365)}

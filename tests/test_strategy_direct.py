@@ -196,7 +196,7 @@ class Provenance(unittest.TestCase):
             self.assertTrue(SD.authorized("paper",SD.TOKEN))
             self.assertFalse(SD.authorized("live",SD.TOKEN))
             self.assertFalse(SD.authorized("paper",object()))
-        with patch.dict(os.environ,{"HAZWAY_STRATEGY_DIRECT":"0","HAZWAY_FOCUS":"0"}):
+        with patch.dict(os.environ,{"HAZWAY_STRATEGY_DIRECT":"0"}):
             self.assertFalse(SD.authorized("paper",SD.TOKEN))
 
 if __name__=="__main__": unittest.main()

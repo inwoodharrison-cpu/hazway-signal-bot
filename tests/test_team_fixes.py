@@ -73,15 +73,10 @@ class Session(unittest.TestCase):
         self.assertEqual(self.part(dt.datetime(2026, 12, 16, 7, 30, tzinfo=UTC)), 2)
 
 class CouncilFinalSay(unittest.TestCase):
-    def test_council_has_final_say_without_focus(self):
-        import strategy_direct as SD
-        with mock.patch.dict(os.environ, {"HAZWAY_FOCUS": "0"}, clear=True):
-            self.assertFalse(SD.enabled("paper"))
-    def test_focus_is_paper_only(self):
+    def test_default_is_council(self):
         import strategy_direct as SD
         with mock.patch.dict(os.environ, {}, clear=True):
-            self.assertTrue(SD.enabled("paper"))
-            self.assertFalse(SD.enabled("live"))
+            self.assertFalse(SD.enabled("paper"))
 
 class Learning(unittest.TestCase):
     def settings(self, flag):

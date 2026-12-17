@@ -165,8 +165,6 @@ def get_settings(S):
         import strategies as SG
         from paper_lineup import expand
         out=expand(out,SG.LINEUP,"paper",vault_ok if VAULT_MODE=="veto" else None)
-        from paper_lineup import focus
-        out=focus(out,SG,"paper")
     return out
 
 def set_setting(S, k, v):
@@ -224,10 +222,6 @@ def hedge(S, sig, st):
     if sig.get("quality_policy",{}).get("state")=="passed":
         reason=boundary(sig)
         if reason: return reason
-    from paper_lineup import as_tested
-    if as_tested(sig, getattr(S,"SIGNAL_MODE",None)):
-        from strategies import STOP_OVERRIDE
-        cap = STOP_OVERRIDE.get(sig["strat"], cap)
     if sig["risk_pips"] > cap:
         return f"stop {sig['risk_pips']:.0f}p over the {cap:g}p cap"
     if now.weekday() >= 5:
@@ -567,16 +561,13 @@ async def vault_loop(S):
 # ── LEDGER track record ─────────────────────────────────────
 def track_record(S):
     with S.db() as con:
-        rows = con.execute("SELECT status, setup, received, entry, sl FROM signals").fetchall()
+        rows = con.execute("SELECT status, setup, received FROM signals").fetchall()
     closed = [r for r in rows if r[0] in R_OF]
-    def net(r):
-        dist = abs((r[3] or 0) - (r[4] or 0))
-        return R_OF[r[0]] - (SPREAD_PER_OZ / dist if dist else 0)
     by = {}
-    for r in closed:
-        k = (r[1] or "").replace("SNIPER · ", "") or "TradingView"
-        b = by.setdefault(k, {"calls": 0, "R": 0.0, "wins": 0}); b["calls"] += 1; b["R"] += net(r); b["wins"] += net(r) > 0
-    wins = sum(net(r) > 0 for r in closed); tot = sum(net(r) for r in closed)
+    for st_, setup, _ in closed:
+        k = (setup or "").replace("SNIPER · ", "") or "TradingView"
+        b = by.setdefault(k, {"calls": 0, "R": 0.0, "wins": 0}); b["calls"] += 1; b["R"] += R_OF[st_]; b["wins"] += R_OF[st_] > 0
+    wins = sum(R_OF[r[0]] > 0 for r in closed); tot = sum(R_OF[r[0]] for r in closed)
     return {"calls": len(rows), "open": sum(r[0] in ("OPEN", "TP1") for r in rows), "closed": len(closed),
             "tp2": sum(r[0] == "TP2" for r in closed), "be": sum(r[0] == "BE" for r in closed), "sl": sum(r[0] == "SL" for r in closed),
             "win_rate": round(wins / len(closed), 3) if closed else None, "total_R": round(tot, 1),
@@ -1228,13 +1219,6 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
     for v in votes:   # every agent says its piece on the floor
         if announce or v["veto"]:
             S.mark(v["agent"], "failed" if v["veto"] else "ok", f"{sig['side']} @ {sig['entry']}: {'VETO · ' if v['veto'] else ''}{v['dir']} {v['conf']}% · {v['reason']}"[:160],feed=False, chat=True, recipient="head")
-    if getattr(S, "SIGNAL_MODE", None) == "paper":
-        # Additive only: a fully aligned setup gets one more supporting vote and +2 on the score.
-        import confluence
-        cv = confluence.vote(sig, c, LAST.get("c5_long"))
-        if cv:
-            votes.append(cv); sc = min(10, sc + 2); parts["Confirmation"] = 2
-            S.mark("analyst", "ok", f"{sig['side']} @ {sig['entry']}: extra confirmation · {cv['reason']}"[:160], feed=False, chat=True, recipient="head")
     d = CO.decide(sig, votes, reg, st.get("agent_accuracy") or {})
     review = strong_review(sig, votes, d, sc, st["min_score"])
     sig["strong_review"] = review
@@ -1556,14 +1540,6 @@ async def run(S):
             SCAN_TIMING["last"]={"at":time.time(),"fetch_ms":fetch_ms,"strategy_ms":strategy_ms,
                 "newest_confirmed_minute_age_s":round(time.time()-(LAST["c1"][-1]["time"]+60),2),
                 "fresh_candidates":len(fresh),"candidate_ages_s":[round(time.time()-confirmed_at(x),2) for x in fresh]}
-            if S.SIGNAL_MODE=="paper":
-                from strong_policy import chase_limit
-                for x in fresh: x["chase_limit"]=chase_limit(x)
-                try:
-                    import skipped
-                    with S.db() as con: skipped.detected(con,fresh)
-                except Exception as exc:
-                    print("HAZWAY_SKIPPED_ERROR",type(exc).__name__,flush=True)
             # Collect actual candidate timings; persist only after live decisions.
             audit={"session":now_ses,"armed":active,"paper_lineup":st.get("paper_lineup"),"scan":dict(SCAN_TIMING["last"]),
                    "detected":[{k:x.get(k) for k in ("strat","tf","time","side","entry","sl","tp1","tp2")} for x in fresh],
@@ -1595,11 +1571,6 @@ async def run(S):
                 if not reason: viable.append(x)
                 else:
                     audit["rejected"].append({"strategy":x["strat"],"time":x["time"],"tf":x["tf"],"side":x["side"],"entry":x["entry"],"reason":reason})
-                    if S.SIGNAL_MODE=="paper":
-                        try:
-                            import skipped
-                            with S.db() as con: skipped.reason(con,x,reason)
-                        except Exception: pass
                     S.mark("listener","ok","NO TRADE · "+reason,feed=False)
                     if SD.enabled(S.SIGNAL_MODE): SD.record(S,x,"rejected",reason)
             if len({x["side"] for x in viable})>1:

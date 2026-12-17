@@ -9,4 +9,3 @@ vectorbt
 openpyxl
 dukascopy-python
 pywebpush>=2.0,<3
-Pillow>=10.1
