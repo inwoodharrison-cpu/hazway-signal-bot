@@ -15,18 +15,22 @@ class Runner(unittest.TestCase):
         self.assertEqual([(x["tp1"], x["tp2"]) for x in s], [(4012, 4030), (3988, 3970)])
 
     def test_r(self):
-        self.assertEqual(PL.r_of("TP2", "STRATEGY DIRECT · " + PL.FOCUS[0]), 3.5)
+        self.assertAlmostEqual(PL.r_of("TP2", "STRATEGY DIRECT · " + PL.FOCUS[0]), 13.6667, 3)
+        self.assertEqual(PL.r_of("TP2", "x Hazway SDP 5m (swing 7)"), 4.0)
+        self.assertEqual(PL.r_of("TP2", "x London breakout 15m (midpoint stop)"), 3.5)
+        self.assertEqual(PL.r_of("EOD", "x", 1.25), 1.25)
         self.assertEqual(PL.r_of("TP2", "TradingView"), 2.5)
-        self.assertEqual(PL.r_of("BE", PL.FOCUS[0]), 1.0)
+        self.assertEqual(PL.r_of("BE", "x Hazway SDP 5m (swing 7)"), 1.0)
+        self.assertEqual(PL.r_of("BE", PL.FOCUS[0]), 0.0)
 
     def test_review(self):
         con = sqlite3.connect(":memory:")
         con.execute("CREATE TABLE signals(id INTEGER PRIMARY KEY, setup, status, received, side, entry, sl, raw, upd_bar)")
         now = dt.datetime(2026, 12, 18, 12, tzinfo=dt.timezone.utc)
-        for _ in range(5):
+        for _ in range(11):
             con.execute("INSERT INTO signals(setup,status,received,side,entry,sl,raw) VALUES(?,?,?,?,?,?,?)", (PL.FOCUS[1], "SL", "2026-12-17T08:00:00+00:00", "BUY", 4000, 3980, '{"rating":8}'))
         out = review.build(con, now)
         rows = {r["name"]: r for r in out["rows"]}
         self.assertEqual(rows["London Breakout"]["state"], "flag")
         self.assertEqual(rows["Donchian"]["state"], "wait")
-        self.assertEqual(len(out["losses"]), 5)
+        self.assertEqual(len(out["losses"]), 11)

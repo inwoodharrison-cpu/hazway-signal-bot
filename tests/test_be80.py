@@ -2,6 +2,8 @@ import datetime as dt, unittest
 import signal_tracking as T
 import paper_lineup as PL
 
+import os
+from unittest import mock
 T0 = T.BE_ACTIVE_FROM + 600
 
 def run(side, moves, t0=T0, **extra):
@@ -16,6 +18,8 @@ def run(side, moves, t0=T0, **extra):
     return T.evaluate(sig, bars, t0 + 60*len(bars) + 1)
 
 class BE80(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch.dict(os.environ, {'HAZWAY_BE80': '1'}); p.start(); self.addCleanup(p.stop)
     def test_both_sides(self):
         for side in ("BUY", "SELL"):
             self.assertEqual(run(side, [(1, 8.5), (-.5, 3)])["status"], "BE0")

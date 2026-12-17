@@ -55,16 +55,22 @@ def effective_armed(settings, lineup):
 
 # Owner-approved (17 Dec 2026): paper scanning is limited to the three strategies chosen from
 # nine months of spot gold after spread. Set HAZWAY_FOCUS=0 to restore the full line-up.
-FOCUS=["Donchian breakout 15m (50) \u26a1","London breakout 15m (midpoint stop)","Hazway SDP 5m (swing 7)"]
+import paper_v2 as V2
+FOCUS=list(V2.NAMES)
 
 TP2_R = 5.0          # runner target for the focus strategies (TP1 stays 2R, half off)
 _R_OF = {"TP2": 2.5, "BE": 1.0, "BE0": 0.0, "SL": -1.0, "TP1": 1.0}
 
 
-def r_of(status, setup=None):
-    """R banked for a closed call before spread. Focus strategies run their second half to TP2_R."""
-    if status == "TP2" and any(n in (setup or "") for n in FOCUS):
-        return 0.5 * 2 + 0.5 * TP2_R
+def r_of(status, setup=None, r_out=None):
+    """R banked for a closed call before spread, from that strategy's own tested plan."""
+    if status == "EOD":
+        return float(r_out or 0.0)
+    c = V2.cfg_for(setup)
+    if c and status == "TP2":
+        return V2.r_tp2(c)
+    if c and status == "BE":
+        return V2.r_be(c)
     return _R_OF[status]
 
 

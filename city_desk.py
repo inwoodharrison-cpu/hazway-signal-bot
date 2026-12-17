@@ -5,8 +5,12 @@ import os
 from zoneinfo import ZoneInfo
 
 UK = ZoneInfo("Europe/London")
-R_OF = {"TP2": 2.5, "BE": 1.0, "BE0": 0.0, "SL": -1.0}
+CLOSED = ("TP2", "BE", "BE0", "SL", "EOD")
 import paper_lineup as PL
+
+
+def _r(r):
+    return PL.r_of(r["status"], r.get("setup"), r.get("r_out"))
 
 
 def _utc(value):
@@ -25,16 +29,16 @@ def day_limit():
 def risk(rows, now):
     closed = []
     for r in rows:
-        if r["status"] not in R_OF:
+        if r["status"] not in CLOSED:
             continue
         try:
             at = (dt.datetime.fromtimestamp(r["upd_bar"] + 60, dt.timezone.utc) if r["upd_bar"] else _utc(r["received"]))
         except (ValueError, TypeError, OverflowError, OSError):
             continue
-        closed.append((at, r["id"], r["status"], r.get("setup")))
+        closed.append((at, r["id"], r["status"], _r(r)))
     closed.sort(reverse=True)
     today = now.astimezone(UK).date()
-    today_r = sum(PL.r_of(s, u) for at, _, s, u in closed if at.astimezone(UK).date() == today)
+    today_r = sum(v for at, _, s, v in closed if at.astimezone(UK).date() == today)
     pause_until = None
     if len(closed) >= 3 and all(s == "SL" for _, _, s, _ in closed[:3]):
         until = closed[0][0] + dt.timedelta(hours=2)
@@ -64,7 +68,7 @@ def next_release(news, now):
 def leaderboard(rows):
     board = {}
     for r in rows:
-        if r["status"] not in R_OF:
+        if r["status"] not in CLOSED:
             continue
         try:
             votes = (json.loads(r["raw"] or "{}").get("council") or {}).get("votes") or []
@@ -78,8 +82,8 @@ def leaderboard(rows):
             seen.add(name)
             a = board.setdefault(name, {"agent": name, "trades": 0, "wins": 0, "r": 0.0})
             a["trades"] += 1
-            a["wins"] += R_OF[r["status"]] > 0
-            a["r"] += PL.r_of(r["status"], r.get("setup"))
+            a["wins"] += _r(r) > 0
+            a["r"] += _r(r)
     out = [{**a, "r": round(a["r"], 2), "win_rate": round(a["wins"] / a["trades"], 3)} for a in board.values()]
     return sorted(out, key=lambda a: (-a["r"], -a["trades"], a["agent"]))
 
@@ -110,30 +114,53 @@ def _week(r):
         return None
 
 
+SHORT = {"Donchian breakout 15m (50)": "Donchian", "London breakout 15m (midpoint stop)": "London breakout", "Hazway SDP 5m (swing 7)": "Hazway SDP",
+         "VWAP pullback 15m": "VWAP pullback", "London ORB 15m (retest)": "London ORB"}
+
+
+def _short(setup):
+    for k, v in SHORT.items():
+        if k in (setup or ""):
+            return v
+    return None
+
+
 def game(rows, now=None):
     """Career totals plus the latest calls, for the city's game layer."""
-    closed = [r for r in rows if r["status"] in R_OF]
+    closed = [r for r in rows if r["status"] in CLOSED]
     live = [r for r in rows if r["status"] in ("OPEN", "TP1")]
     recent = {r["id"]: r for r in live[:10] + closed[:10]}
-    form = [r["status"] for r in closed[:12]]
+    form = [r["status"] if r["status"] != "EOD" else ("TP2" if _r(r) > 0 else "SL" if _r(r) < 0 else "BE0") for r in closed[:12]]
     streak = 0
-    for st in form:
-        if streak and (R_OF[st] > 0) != (streak > 0) or R_OF[st] == 0:
+    for r in closed[:12]:
+        v = _r(r)
+        if streak and (v > 0) != (streak > 0) or v == 0:
             break
-        streak += 1 if R_OF[st] > 0 else -1
+        streak += 1 if v > 0 else -1
     now = now or dt.datetime.now(dt.timezone.utc)
     wk = now.astimezone(UK).date().isocalendar()[:2]
     week = [r for r in closed if _week(r) == wk]
-    wr = [PL.r_of(r["status"], r.get("setup")) for r in week]
-    return {"week": {"n": len(week), "r": round(sum(wr), 2), "best": round(max(wr), 2) if wr else 0, "worst": round(min(wr), 2) if wr else 0},
-            "form": form, "streak": streak, "closed": len(closed), "wins": sum(R_OF[r["status"]] > 0 for r in closed),
-            "r": round(sum(PL.r_of(r["status"], r.get("setup")) for r in closed), 2),
+    wr = [_r(r) for r in week]
+    local = now.astimezone(UK)
+    month = (local.year, local.month)
+    by = {}
+    for r in closed:
+        try:
+            m = _utc(r["received"]).astimezone(UK)
+        except (KeyError, ValueError, TypeError):
+            continue
+        name = _short(r.get("setup"))
+        if name and (m.year, m.month) == month:
+            b = by.setdefault(name, {"name": name, "n": 0, "r": 0.0}); b["n"] += 1; b["r"] += _r(r)
+    return {"month": sorted(({**b, "r": round(b["r"], 2)} for b in by.values()), key=lambda b: -b["r"]), "week": {"n": len(week), "r": round(sum(wr), 2), "best": round(max(wr), 2) if wr else 0, "worst": round(min(wr), 2) if wr else 0},
+            "form": form, "streak": streak, "closed": len(closed), "wins": sum(_r(r) > 0 for r in closed),
+            "r": round(sum(_r(r) for r in closed), 2),
             "trades": [{"id": r["id"], "side": r["side"], "status": r["status"], "entry": r["entry"], "sl": r["sl"],
                         "tp1": r["tp1"], "tp2": r["tp2"], "risk_free": r.get("be80_bar") is not None}
                        for _, r in sorted(recent.items(), reverse=True)]}
 
 
-def summary(S, news, now=None):
+def summary(S, news, now=None, health=None):
     now = now or dt.datetime.now(dt.timezone.utc)
     with S.db() as con:
         cur = con.execute("SELECT * FROM signals ORDER BY id DESC LIMIT 2000")
@@ -150,6 +177,6 @@ def summary(S, news, now=None):
         if opened.astimezone(UK).date() == today:
             trades.append({"side": r["side"], "status": r["status"], "entry": r["entry"], "sl": r["sl"], "tp1": r["tp1"], "tp2": r["tp2"],
                            "opened": int(opened.timestamp()),
-                           "closed": r["upd_bar"] + 60 if r["upd_bar"] and r["status"] in R_OF else None})
+                           "closed": r["upd_bar"] + 60 if r["upd_bar"] and r["status"] in CLOSED else None})
     return {"risk": risk(rows, now), "release": next_release(news, now), "decisions": cases,
-            "agents": leaderboard(rows), "game": game(rows, now), "trades": sorted(trades, key=lambda t: t["opened"])}
+            "agents": leaderboard(rows), "game": game(rows, now), "health": health, "trades": sorted(trades, key=lambda t: t["opened"])}
