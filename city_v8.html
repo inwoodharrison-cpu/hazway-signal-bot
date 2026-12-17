@@ -573,6 +573,102 @@ function updateDoors(t,dt){
 function closeDoorNow(d){d.d.goal=d.d.t=0;d.d.a.position.x=d.d.x-.82;d.d.b.position.x=d.d.x+.82;dirty=true}
 function attachInterior(d,visible){if(visible){if(d.interior.parent!==d.g)d.g.add(d.interior);d.interior.visible=true}else if(d.interior.parent===d.g)d.g.remove(d.interior)}
 function setOtherDepartments(visible){portalVisible=-1;departments.forEach((d,i)=>{d.g.visible=visible||i===selected;attachInterior(d,!visible&&i===selected)});core.visible=visible;for(const o of districtOutdoor)o.visible=visible}
+// Prestige architecture: every landmark is lofted from its own plan and profile, clad in a generated curtain wall.
+function curtainWall(glass,frame,lit,litShare,seed0){
+ const W=512,H=512,cols=8,rows=16,a=document.createElement('canvas'),b=document.createElement('canvas');a.width=b.width=W;a.height=b.height=H;
+ const x=a.getContext('2d'),e=b.getContext('2d');let seed=seed0;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+ x.fillStyle=frame;x.fillRect(0,0,W,H);e.fillStyle='#000';e.fillRect(0,0,W,H);const cw=W/cols,rh=H/rows,base=new T.Color(glass);
+ for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+  const k=.62+rnd()*.7,col=base.clone().multiplyScalar(k),px=c*cw+3,py=r*rh+4,pw=cw-6,ph=rh-8;
+  const g=x.createLinearGradient(px,py,px+pw,py+ph);g.addColorStop(0,'#'+col.clone().multiplyScalar(1.35).getHexString());g.addColorStop(1,'#'+col.getHexString());x.fillStyle=g;x.fillRect(px,py,pw,ph);
+  if(rnd()<litShare){e.globalAlpha=.3+rnd()*.7;e.fillStyle=lit;e.fillRect(px,py,pw,ph);e.globalAlpha=1}
+ }
+ const tex=c=>{const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());return t};
+ const m=new T.MeshStandardMaterial({color:0xffffff,map:tex(a),emissive:0xffffff,emissiveMap:tex(b),emissiveIntensity:.85,roughness:.2,metalness:.55,envMapIntensity:1.25,side:T.DoubleSide});
+ m.userData.hazwayFacade=true;return m;
+}
+const solid=(color,metalness=.85,roughness=.26,glow=0)=>{const m=new T.MeshStandardMaterial({color,metalness,roughness,emissive:color,emissiveIntensity:glow,side:T.DoubleSide,envMapIntensity:1.2});m.userData.hazwayFacade=true;return m};
+const skin={
+ champagne:curtainWall(0x6b6250,'#b59555','#ffd595',.38,11),sapphire:curtainWall(0x27517e,'#9fb4c8','#cfe6ff',.34,23),
+ amethyst:curtainWall(0x46345f,'#8f7aa9','#e7ccff',.32,37),jade:curtainWall(0x1f5a50,'#e7e1d2','#d8fff0',.36,41),
+ obsidian:curtainWall(0x20242b,'#8a6b3c','#ffb765',.30,53),silver:curtainWall(0x4d6673,'#c9cdd0','#fff0cf',.40,67),
+ bronze:curtainWall(0x4a3827,'#a8844b','#ffc678',.42,79)};
+// News and the Training Centre keep their walkable shells; they take the same curtain wall.
+Object.assign(materials.glass,{map:skin.silver.map,emissiveMap:skin.silver.emissiveMap,emissiveIntensity:.7,roughness:.2,metalness:.55});materials.glass.color.set(0xffffff);materials.glass.emissive.set(0xffffff);materials.glass.userData.hazwayFacade=true;materials.glass.needsUpdate=true;
+const gold=solid(0xd4ad5e,.95,.2,.12),ivory=solid(0xe8dfcc,.08,.55),garden=solid(0x2d5436,0,.9);
+const polygon=(n,phase=0)=>Array.from({length:n},(_,k)=>{const t=phase+k*Math.PI*2/n;return [Math.cos(t),Math.sin(t)]});
+const square=[[1,1],[-1,1],[-1,-1],[1,-1]],round=polygon(40),octagon=polygon(8,Math.PI/8);
+// sections: [y, halfWidth, halfDepth, twist]; UVs follow real metres so floors stay the same height on every tower.
+function loft(parent,plan,sections,m,x=0,z=0){
+ const pos=[],uv=[],idx=[],n=plan.length;
+ const at=(s,p)=>{const [y,a,b,t=0]=s,px=p[0]*a,pz=p[1]*b,c=Math.cos(t),q=Math.sin(t);return [x+px*c-pz*q,y,z+px*q+pz*c]};
+ let u=0;const s0=sections[0];
+ for(let k=0;k<n;k++){
+  const p=plan[k],r=plan[(k+1)%n],len=Math.hypot((r[0]-p[0])*s0[1],(r[1]-p[1])*s0[2]),start=pos.length/3;
+  for(const s of sections){pos.push(...at(s,p),...at(s,r));uv.push(u/12,s[0]/22,(u+len)/12,s[0]/22)}
+  for(let j=0;j<sections.length-1;j++){const o=start+j*2;idx.push(o,o+2,o+1,o+1,o+2,o+3)}
+  u+=len;
+ }
+ for(const s of [sections[0],sections[sections.length-1]]){const start=pos.length/3;pos.push(x,s[0],z);uv.push(.01,.001);for(const p of plan){pos.push(...at(s,p));uv.push(.01,.001)}for(let k=0;k<n;k++)idx.push(start,start+1+k,start+1+(k+1)%n)}
+ let geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geo.setIndex(idx);geo.computeVertexNormals();
+ const o=new T.Mesh(geo,m);parent.add(o);return o;
+}
+const steps=(k,f)=>Array.from({length:k+1},(_,j)=>f(j/k));
+function spire(p,y,h,r=.22,x=0,z=0){loft(p,octagon,[[y,r,r],[y+h,.03,.03]],gold,x,z)}
+function prestigeTower(i,profile,baseH){
+ const g=new T.Group(),w=profile.w/2,d=profile.d/2,h=profile.h,H=h-baseH;
+ if(i===0){ // Art deco headquarters: stepped champagne glass, gold fins, spire
+  const tiers=[[0,.42,1],[.42,.72,.76],[.72,.93,.54],[.93,1.1,.33]];
+  for(const [a,b,s] of tiers){const y0=baseH+H*a,y1=baseH+H*b;loft(g,square,[[y0,w*s,d*s],[y1,w*s,d*s]],skin.champagne);loft(g,square,[[y1,w*s+.25,d*s+.25],[y1+.45,w*s+.25,d*s+.25]],gold);
+   for(const [px,pz] of square)loft(g,square,[[y0,.38,.38],[y1+1.6,.38,.38],[y1+2.9,.04,.04]],gold,px*w*s,pz*d*s);
+   for(const f of [-.5,0,.5]){for(const q of [-1,1]){loft(g,square,[[y0,.14,.2],[y1,.14,.2]],gold,f*w*s,q*(d*s+.15));loft(g,square,[[y0,.2,.14],[y1,.2,.14]],gold,q*(w*s+.15),f*d*s)}}}
+  spire(g,baseH+H*1.1,13,.85);
+ }else if(i===1){ // Trading: twisting sapphire skyscraper
+  loft(g,square,steps(36,t=>[baseH+H*t,w*(.98-.34*t),d*(.90-.34*t),t*1.25]),skin.sapphire);
+  for(const [px,pz] of square){const edge=steps(36,t=>{const a=t*1.25,s=w*(.98-.34*t),q=d*(.90-.34*t);return [baseH+H*t,px*s*Math.cos(a)-pz*q*Math.sin(a),px*s*Math.sin(a)+pz*q*Math.cos(a)]});
+   const tube=new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(edge.map(([y,x,z])=>new T.Vector3(x,y,z))),48,.17,5),gold);g.add(tube)}
+  loft(g,square,[[h,w*.64,d*.56,1.25],[h+.5,w*.64,d*.56,1.25]],gold);spire(g,h+.5,15,.6);
+ }else if(i===2){ // Intelligence: fluted amethyst needle with a halo
+  loft(g,octagon,steps(20,t=>{const s=.98-.62*Math.pow(t,1.4);return [baseH+H*t,w*s,d*s]}),skin.amethyst);
+  for(const [px,pz] of octagon){const c=new T.CatmullRomCurve3(steps(12,t=>{const s=.98-.62*Math.pow(t,1.4);return new T.Vector3(px*w*s,baseH+H*t,pz*d*s)}));g.add(new T.Mesh(new T.TubeGeometry(c,24,.14,5),gold))}
+  const halo=new T.Mesh(new T.TorusGeometry(w*.72,.28,8,72),gold);halo.rotation.x=Math.PI/2-.22;halo.position.y=baseH+H*.82;g.add(halo);
+  spire(g,h,17,.75);
+ }else if(i===3){ // Research: flowing jade floors with ivory balconies and a glass crown
+  const floors=6,fh=H*.82/floors;
+  for(let k=0;k<floors;k++){const y=baseH+k*fh,ox=Math.sin(k*1.15)*.75,oz=Math.cos(k*1.15)*.65,s=.88-.035*k;
+   loft(g,round,[[y,w*s,d*s],[y+fh,w*s,d*s]],skin.jade,ox,oz);loft(g,round,[[y+fh-.38,w*s+.85,d*s+.85],[y+fh,w*s+.85,d*s+.85]],ivory,ox,oz)}
+  const top=baseH+floors*fh;loft(g,round,steps(14,t=>[top+t*w*.62,w*.64*Math.cos(t*Math.PI/2)+.04,d*.64*Math.cos(t*Math.PI/2)+.04]),skin.jade);spire(g,top+w*.62,4,.22);
+ }else if(i===4){ // Risk: faceted obsidian citadel that widens as it rises
+  const hex=polygon(6,Math.PI/6);
+  loft(g,hex,[[baseH,w*.78,d*.78],[baseH+H*.34,w*.88,d*.86,.18],[baseH+H*.7,w*.98,d*.96,.36],[h,w*.86,d*.84,.52]],skin.obsidian);
+  for(const [y,s,t] of [[baseH+H*.34,.9,.18],[baseH+H*.7,1,.36],[h,.88,.52]])loft(g,hex,[[y-.16,w*s,d*s*.98,t],[y+.16,w*s,d*s*.98,t]],gold);
+  loft(g,hex,[[h,w*.86,d*.84,.52],[h+3.4,.2,.2,.52]],skin.obsidian);spire(g,h+3.3,7,.3);
+ }else if(i===5){ // Operations: three offset silver wings with roof gardens
+  const tiers=[[0,.38,1,0],[.38,.72,.82,.22],[.72,1,.62,.44]];
+  for(const [a,b,s,t] of tiers){const y0=baseH+H*a,y1=baseH+H*b;loft(g,square,[[y0,w*s*.95,d*s*.82,t],[y1,w*s*.95,d*s*.82,t]],skin.silver);
+   loft(g,square,[[y1,w*s*.95+.55,d*s*.82+.55,t],[y1+.3,w*s*.95+.55,d*s*.82+.55,t]],ivory);
+   loft(g,square,[[y1+.3,w*s*.9,d*s*.76,t],[y1+.55,w*s*.9,d*s*.76,t]],garden)}
+  loft(g,square,[[h+.55,w*.2,d*.2,.44],[h+2.6,w*.2,d*.2,.44]],skin.silver);loft(g,square,[[h+2.6,w*.25,d*.25,.44],[h+2.9,w*.25,d*.25,.44]],gold);
+ }else{ // Treasury: limestone palazzo, colonnade and a gold dome
+  const top=baseH+H*.72;
+  loft(g,square,[[baseH,w*.84,d*.84],[top,w*.84,d*.84]],skin.bronze);
+  for(const f of [-.9,-.54,-.18,.18,.54,.9])for(const q of [-1,1]){loft(g,round,[[baseH,.36,.36],[top,.31,.31]],ivory,f*w,q*d*.95);loft(g,round,[[baseH,.31,.31],[top,.31,.31]],ivory,q*w*.95,f*d)}
+  loft(g,square,[[top,w*1.02,d*1.02],[top+.75,w*1.02,d*1.02]],ivory);loft(g,square,[[top+.75,w*1.04,d*1.04],[top+.98,w*1.04,d*1.04]],gold);
+  const drum=top+.98;loft(g,round,[[drum,w*.56,w*.56],[drum+2,w*.56,w*.56]],ivory);
+  loft(g,round,steps(16,t=>[drum+2+t*w*.6,w*.6*Math.cos(t*Math.PI/2)+.05,w*.6*Math.cos(t*Math.PI/2)+.05]),gold);spire(g,drum+2+w*.6,3.6,.26);
+ }
+ return g;
+}
+function skylineTower(t,i,w,h,d){
+ const m=[skin.sapphire,skin.champagne,skin.obsidian,skin.silver,skin.amethyst,skin.bronze,skin.jade][i%7],a=w*.55,b=d*.6,H=h*1.55,k=i%7;
+ if(k===0){loft(t,square,steps(20,q=>[H*q,a*(1-.35*q),b*(1-.35*q),q*.9]),m);spire(t,H,H*.22,.35)}
+ else if(k===1){for(const [p,q,s] of [[0,.5,1],[.5,.8,.72],[.8,1,.46]]){loft(t,square,[[H*p,a*s,b*s],[H*q,a*s,b*s]],m);loft(t,square,[[H*q,a*s+.2,b*s+.2],[H*q+.35,a*s+.2,b*s+.2]],gold)}spire(t,H,H*.28,.4)}
+ else if(k===2){loft(t,octagon,[[0,a,b],[H*.82,a*.9,b*.9],[H,a*.28,b*.28]],m);spire(t,H,H*.2,.3)}
+ else if(k===3){loft(t,round,steps(18,q=>[H*q,a*(.82+.2*Math.sin(q*Math.PI))*(1-.45*q*q),b*(.82+.2*Math.sin(q*Math.PI))*(1-.45*q*q)]),m);spire(t,H,H*.16,.25)}
+ else if(k===4){loft(t,polygon(3,Math.PI/2),[[0,a*1.2,b*1.2],[H,a*.55,b*.55,.5]],m);spire(t,H,H*.25,.3)}
+ else if(k===5){for(const [x,s] of [[-a*.6,1],[a*.6,.82]]){loft(t,square,[[0,a*.42,b*.8],[H*s,a*.42,b*.8]],m,x,0);loft(t,square,[[H*s,a*.46,b*.84],[H*s+.4,a*.46,b*.84]],gold,x,0)}loft(t,square,[[H*.58,a*.3,b*.3],[H*.64,a*.3,b*.3]],gold)}
+ else{loft(t,round,[[0,a*.9,b*.9],[H*.9,a*.9,b*.9]],m);loft(t,round,steps(8,q=>[H*.9+q*a*.8,a*.9*Math.cos(q*Math.PI/2)+.04,b*.9*Math.cos(q*Math.PI/2)+.04]),gold);spire(t,H*.9+a*.8,H*.14,.22)}
+}
 // Masterplanned park belt and surrounding skyline: static batched scenery.
 const campusLandscape=group(scene),campusBackdrop=group(scene);
 const parkStone=mat(0xd9cdb4),parkLawn=mat(0x2f5137),parkWater=new T.MeshStandardMaterial({color:0x123e4b,metalness:.82,roughness:.08}),parkTrim=mat(0xb89a5e);
@@ -609,25 +705,7 @@ for(let i=0;i<28;i++){
  const a=i*Math.PI*2/28+.045,r=133+(i%3)*9,h=13+((i*17)%25);
  const t=group(campusBackdrop,Math.sin(a)*r,-1,Math.cos(a)*r);t.rotation.y=a;
  const w=8+(i%4)*2,d=7+(i%3)*2;
- // A varied secondary skyline: four silhouettes and distinct facade rhythms.
- const body=parkTowerMaterials[i%5],cap=parkTowerMaterials[(i+1)%5];
- if(i%4===0){
-  box(t,w,h,d,0,h/2,0,body);box(t,w*.72,h*.40,d*.76,w*.08,h*1.20,0,cap);
-  box(t,w*.51,h*.13,d*.54,w*.08,h*1.465,0,parkTrim);
- }else if(i%4===1){
-  box(t,w*.92,h*1.22,d,0,h*.61,0,body);
-  profileMesh(t,[[-w*.40,0],[w*.40,0],[w*.28,h*.30],[-w*.31,h*.18]],d*.80,0,h*1.22,0,cap);
- }else if(i%4===2){
-  box(t,w,h*.82,d,0,h*.41,0,body);box(t,w*.63,h*.58,d*.76,-w*.12,h*1.11,0,cap);
-  box(t,w*.43,.36,d*.55,-w*.12,h*1.41,0,parkTrim);
- }else{
-  box(t,w,h,d,0,h*.50,0,body);box(t,w*.32,h*.38,d*.80,-w*.25,h*1.19,0,cap);
-  box(t,w*.28,.32,d*.74,-w*.25,h*1.385,0,parkTrim);
- }
- for(const k of [-1,1]){
-  for(const f of [-.27,0,.27])box(t,w*.20,h*.67,.10,f*w,h*.47,k*(d/2+.06),skylineGlass);
-  for(let j=1;j<=3;j++)box(t,w*.88,.12,.12,0,h*j*.23,k*(d/2+.12),parkTrim);
- }
+ skylineTower(t,i,w,h,d);
 }
 // Human-scale civic amenities. They occupy spaces BETWEEN the radial access
 // routes, never the doorway corridors, traffic lanes or agent interiors.
@@ -2200,61 +2278,20 @@ function registerNewArchitecture(root){
  for(let j=start;j<surfaceMeshes.length;j++){const m=surfaceMeshes[j];m.o.material=lightingTier===1||lightingTier===0&&m.original.userData.hazwayFacade?m.original:lightingTier===2?m.fast:m.polished}
 }
 async function loadV2Campus(){
- let loader;
- try{const {GLTFLoader}=await import('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js');loader=new GLTFLoader()}
- catch(e){v2CampusState.failed=v2CampusNames.length;console.warn('V2 campus loader unavailable',e);dirty=true;return}
  for(let i=0;i<v2CampusNames.length;i++){
   try{
-   const asset=await loader.loadAsync('/static/hazway-assets/'+v2CampusState.lod+'/'+v2CampusNames[i]+'.glb');
-   const model=asset.scene;model.updateMatrixWorld(true);
-   const bounds=new T.Box3().setFromObject(model),size=bounds.getSize(new T.Vector3()),center=bounds.getCenter(new T.Vector3());
-   if(![size.x,size.y,size.z].every(x=>Number.isFinite(x)&&x>0))throw Error('Invalid model bounds');
-   const profile=v2Profiles[i],baseH=i===0?6.1:i===6?4.5:4.8,scaleX=profile.w/size.x,scaleY=(profile.h-baseH)/size.y,scaleZ=profile.d/size.z;
-   model.scale.set(scaleX,scaleY,scaleZ);model.position.set(-center.x*scaleX,baseH-bounds.min.y*scaleY,-center.z*scaleZ);
-   const d=departments[i];
+   const profile=v2Profiles[i],baseH=i===0?6.1:i===6?4.5:4.8,d=departments[i];
    const fallback=d.g.children.filter(o=>o!==d.highlight&&o!==d.interior&&o!==d.d.a&&o!==d.d.b&&o!==d.lift&&!o.userData.hazwayContactShadow);
    const podium=makeDistrictPodium(d,i,profile,baseH);
-   // Apply a distinct department identity to the actual imported GLB, not just its fallback.
-   const tint=new T.Color(palette[i]),recolored=new Map();
-   // Imported architectural GLBs can contain baked dark maps, vertex colours,
-   // alpha masks and material extensions. Do not carry those into the city shader.
-   // A fresh opaque material gives every building a stable district colour,
-   // including on iOS and when the adaptive lighting tier changes.
-   function colorfulMaterial(original){
-    if(recolored.has(original))return recolored.get(original);
-    const source=original?.color?.isColor?original.color:new T.Color(0x9fb3c3);
-    const hsl=source.getHSL({}),name=String(original?.name||'').toLowerCase();
-    const glow=/glow|neon|emissive|light strip/.test(name)||((original?.emissive?.getHex()||0)!==0&&original.emissiveIntensity>.5);
-    const glass=/glass|window|glaz/.test(name);
-    const trim=/stone|concrete|trim|limestone|marble/.test(name)||(hsl.l>.78&&hsl.s<.13);
-    const color=glow?tint.clone():trim?new T.Color(0xe0e6ec).lerp(tint,.20):glass?new T.Color(0x9cc5e0).lerp(tint,.40):new T.Color(0x86a9c2).lerp(tint,.52);
-    // No inherited maps or vertex colours: these can multiply the facade to black.
-    // Emissive fill also protects unlit faces and low-quality mobile rendering.
-    const m=new T.MeshStandardMaterial({color,emissive:color.clone(),emissiveIntensity:glow?.85:.055,
-      roughness:glass?.22:trim?.78:.39,metalness:glass?.48:trim?.02:.55,envMapIntensity:glass?1.15:.68,
-      map:glow||glass?null:trim?facadeMicro.stone:facadeMicro.metal,
-      side:T.DoubleSide,transparent:false,opacity:1,depthWrite:true,vertexColors:false});
-    m.name='Hazway facade '+name;m.userData.hazwayFacade=true;
-    recolored.set(original,m);return m;
-   }
-   model.traverse(o=>{
-    if(!o.isMesh)return;
-    if(!o.geometry.getAttribute('normal'))o.geometry.computeVertexNormals();
-    o.material=Array.isArray(o.material)?o.material.map(colorfulMaterial):colorfulMaterial(o.material);
-   });
-   // Keep original GLB geometry/UV groups intact. Shared materials are already cheap;
-   // do not bake imported building meshes into a buffer with dropped attributes.
-   // Normalize model and architectural kit together in city metres.
-   const landmark=new T.Group();landmark.add(model);
-   addDistrictDetail(landmark,i,profile.w,profile.d,profile.h,false);
+   const landmark=prestigeTower(i,profile,baseH);batch(landmark);
    d.g.add(podium);d.g.add(landmark);
    const sign=makeArchitecturalSign(d.g,i,{y:baseH-.65,z:Math.max(doorFront(i)+1.65,profile.d/2+1.65),rearZ:-profile.d/2-.75,maxWidth:profile.w*.88,height:1.05});
-   // Register the new materials before hiding the working native exterior.
    registerNewArchitecture(landmark);registerNewArchitecture(podium);
    const saved=fallback.map(o=>[o,o.visible]);for(const [o] of saved)o.visible=false;
    sign.visible=true;landmark.visible=true;podium.visible=true;
    v2CampusModels.set(i,{model:landmark,podium,sign,fallback,saved,interiorMode:false});v2CampusState.loaded++;dirty=true;
-  }catch(e){v2CampusState.failed++;console.warn('V2 campus asset fallback:',v2CampusNames[i],e);dirty=true}
+  }catch(e){v2CampusState.failed++;console.warn('Campus landmark fallback:',v2CampusNames[i],e);dirty=true}
+  await new Promise(r=>setTimeout(r));
  }
 }
 // The permanent new exterior never changes on selection, street approach, or door opening.
