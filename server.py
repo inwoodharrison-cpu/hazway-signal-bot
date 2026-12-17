@@ -415,6 +415,13 @@ def gbpusd():
             pass
     return FX["v"]
 
+def rating_lines(sig):
+    n = sig.get("rating")
+    if not n: return []
+    from trade_rating import label
+    dot = "🟢" if n >= 7 else "🟡" if n >= 5 else "🟠"
+    return ["", f"{dot} <b>Trade strength: {n}/10</b> · {label(n)}"]
+
 def group_msg(sig, ai, sid=None):
     """One compact alert; full analysis stays on the dashboard."""
     from html import escape
@@ -424,6 +431,7 @@ def group_msg(sig, ai, sid=None):
     w = sig.get("why") or {}
     ref = f" · #{sid}" if sid is not None else ""
     lines = [f"{'🟢 BUY' if buy else '🔴 SELL'} <b>{escape(str(sig['symbol']))}</b> · {escape(tf)}{ref}",
+             *rating_lines(sig),
              "", f"<b>Entry:</b> <code>{fmt(lo)}–{fmt(hi)}</code>",
              f"<b>SL:</b> <code>{fmt(sig['sl'])}</code>",
              f"<b>TP1:</b> <code>{fmt(sig['tp1'])}</code>",
@@ -478,6 +486,7 @@ def admin_msg(sig, ai, posted):
     return (f"<b>{arrow} {sig['symbol']} · {sig['tf']}m</b>\n"
             f"Entry <code>{sig['entry']}</code> · zone <code>{fmt(entry_zone(sig)[0])}–{fmt(entry_zone(sig)[1])}</code>\nSL <code>{sig['sl']}</code> ({sig['risk_pips']} pips)\n"
             f"TP1 <code>{sig['tp1']}</code>\nTP2 <code>{sig['tp2']}</code>\n\n"
+            f"{''.join(x + chr(10) for x in rating_lines(sig)[1:])}"
             f"🤖 <b>{ai.get('verdict')}</b> · score {ai.get('score') if ai.get('score') is not None else 'unavailable'}/10\n{ai.get('review')}\n\n"
             f"Group: {posted}\n<i>Hazway SDP Bot</i>")
 
@@ -523,7 +532,7 @@ async def push_signal(sig,ai,sid):
             raise RuntimeError("entry no longer valid")
     lo,hi=entry_zone(sig)
     title=("PAPER · " if SIGNAL_MODE!="live" else "")+f"XAUUSD {sig['side']} #{sid}"
-    body=f"Entry {fmt(lo)}–{fmt(hi)} | SL {fmt(sig['sl'])} | TP1 {fmt(sig['tp1'])} | TP2 {fmt(sig['tp2'])} | {ai.get('score')}/10"
+    body=f"Entry {fmt(lo)}–{fmt(hi)} | SL {fmt(sig['sl'])} | TP1 {fmt(sig['tp1'])} | TP2 {fmt(sig['tp2'])}"+(f" | Strength {sig['rating']}/10" if sig.get("rating") else "")
     return await P.publish(db,f"signal:{sid}:entry",title,body,preflight=preflight,ttl=30)
 
 async def notify(sig: dict, ai: dict, sid: int):
@@ -734,6 +743,11 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     if not direct and (ai.get("verdict") or "").upper() in GROUP_SKIP:
         mark("analyst","ok","candidate held by Quant; no trade logged"); return
     mark("analyst", "ok", "STRATEGY DIRECT · council score advisory, pending" if direct else f"{ai['verdict']} · Quant score {ai['score']}/10")
+    import trade_rating
+    sig.pop("rating", None)
+    rating = trade_rating.rate(sig, agents.LAST.get("c") or [], agents.LAST.get("c5_long"))
+    if rating: sig["rating"] = rating
+    raw = json.dumps(sig)
     with db() as con:
         # Global rolling one-minute call guard across scanner, copy and TradingView.
         # Lock before checking and inserting so simultaneous producers cannot race.
