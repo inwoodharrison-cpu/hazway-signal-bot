@@ -668,6 +668,18 @@ async def publish_strategy_candidate(candidate, st):
         SD.record(sys.modules[__name__],sig,"error",type(exc).__name__)
         return False
 
+def daily_loss_block():
+    """Reason to hold new calls if today's closed calls (UK day) have reached the daily loss limit."""
+    import city_desk
+    with db() as con:
+        cols={r[1] for r in con.execute("PRAGMA table_info(signals)")}
+        upd="upd_bar" if "upd_bar" in cols else "NULL AS upd_bar"
+        rows=[dict(r) for r in con.execute(f"SELECT id,received,status,setup,{upd} FROM signals WHERE status IN ('TP2','BE','BE0','SL')")]
+    r=city_desk.risk(rows,dt.datetime.now(dt.timezone.utc))
+    if r["today_r"] <= -r["limit_r"]:
+        return f"daily loss limit: {r['today_r']:+g}R today (limit -{r['limit_r']:g}R), no new calls until midnight UK"
+    return None
+
 async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     # Single publication route: external webhooks and copy signals are evidence,
     # never direct trade calls. The scanner must produce its own approved case.
@@ -685,6 +697,10 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     if calendar_reason:
         mark("risk","ok","NO TRADE · "+calendar_reason,feed=False)
         return reject(calendar_reason)
+    limit_reason=daily_loss_block()
+    if limit_reason:
+        mark("risk","ok","NO TRADE · "+limit_reason,feed=False)
+        return reject(limit_reason)
     if agents.LAST.get("source")!="spot" or not agents.market_status()[0]:
         mark("risk","ok","NO TRADE · live spot market unavailable",feed=False)
         return reject("live spot market unavailable")
@@ -872,6 +888,7 @@ async def check_trades(candles):
     spot=_spot_snapshot()
     if not spot or spot.get("source")!="spot": return
     minutes=spot["c1"]; stamp=_time.time()
+    import gap_fill as GF
     with db() as con:
         rows=[dict(r) for r in con.execute("SELECT * FROM signals WHERE status IN ('OPEN','TP1') ORDER BY id")]
     import trade_quality as TQ
@@ -887,7 +904,9 @@ async def check_trades(candles):
     except Exception as exc:
         print('HAZWAY_SKIPPED_ERROR',type(exc).__name__,flush=True)
     for row in rows:
-        outcome=evaluate(row,minutes,stamp)
+        outcome=evaluate(row,GF.merged(minutes),stamp,GF.settled())
+        if outcome["state"] in ("data_gap","missing_publication_minute") and await GF.fill(outcome["missing_minute"],stamp):
+            outcome=evaluate(row,GF.merged(minutes),stamp,GF.settled())
         new=outcome.get("status")
         with db() as con:
             if new:
@@ -912,6 +931,9 @@ async def check_trades(candles):
         elif new=="TP2": note=f"TP2 LEVEL HIT · +{abs(row['tp2']-row['entry'])/PIP:.0f} pips from planned entry."
         else: note=f"TP1 LEVEL HIT · +{abs(row['tp1']-row['entry'])/PIP:.0f} pips. Model stop to entry: {fmt(row['entry'])}."
         mark("archive","ok",f"Paper call #{row['id']} {row['side']} → {new} · closed spot minute")
+        moved=outcome.get("bar") if new!="BE80" else outcome.get("be80_bar")
+        if moved is not None and stamp-moved>30*60:
+            continue   # caught up after a gap: record the result, don't alert anyone about old news
         import hazway_push as P
         async def push_update():
             try:

@@ -51,7 +51,7 @@ class Publication(unittest.IsolatedAsyncioTestCase):
         async def notify(*args):
             self.ledger_events.append("notify")
             if self.fail_notify: raise RuntimeError("mock outage")
-        self.env=extracted("server.py",{"process","validate_signal","quant_review"},dict(
+        self.env=extracted("server.py",{"process","daily_loss_block","validate_signal","quant_review"},dict(
             SD=SD,SIGNAL_MODE="paper",agents=agents,BROKER=types.SimpleNamespace(history=native_history()),sys=sys,__name__=__name__,math=math,dt=dt,json=json,
             _time=types.SimpleNamespace(time=lambda:STAMP),shared_quote=lambda **kwargs:self.quote,ZONE_PCT=.25,
             LEDGER_RESET_AT=None,PIP=.1,MAX_SL_PIPS=80,GROUP_SKIP={"SKIP"},db=lambda:self.con,
