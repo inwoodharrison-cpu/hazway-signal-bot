@@ -135,7 +135,8 @@ def _week(r):
 
 
 SHORT = {"Donchian breakout 15m (50)": "Donchian", "London breakout 15m (midpoint stop)": "London breakout", "Hazway SDP 5m (swing 7)": "Hazway SDP",
-         "VWAP pullback 15m": "VWAP pullback", "London ORB 15m (retest)": "London ORB"}
+         "VWAP pullback 15m": "VWAP pullback", "London ORB 15m (retest)": "London ORB",
+         "Liquidity sweep 15m (wick 0.6)": "Liquidity sweep"}
 
 
 def _short(setup):

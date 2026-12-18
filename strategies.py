@@ -424,6 +424,31 @@ def vwap_pullback(c, warmup=12, hold=6):
         sig.append(make(d.time.iat[i], "SELL", d.close.iat[i], max(d.high.iat[i], vw.iat[i]) + 0.5 * a.iat[i]))
     return spaced(sorted([s for s in sig if s], key=lambda s: s["time"]))
 
+# 12) Liquidity sweep with a strong rejection wick (15m, London and New York hours).
+#     Price runs a swing high/low from the last `look` bars and closes back inside it with a wick of at least
+#     `wick` x ATR. Tested on nine months of spot gold after spread: 15m, wick 0.6, 07:00-17:00 UTC.
+def sweep_wick(c, look=40, wick=0.6, buf=0.2, hours=(7, 17)):
+    d = frame(c); a = atr(d).values; H, L, C, O, T = d.high.values, d.low.values, d.close.values, d.open.values, d.time.values
+    n = len(d); sig = []; ph = {}; pl = {}
+    for i in range(5, n):
+        p = i - 3                                        # a pivot is known two bars after it
+        if p >= 2 and H[p] >= H[p - 2:p + 3].max(): ph[p] = H[p]
+        if p >= 2 and L[p] <= L[p - 2:p + 3].min(): pl[p] = L[p]
+        hr = int(T[i] + 300) // 3600 % 24                # hour (UTC) the bar closed in
+        for k in [k for k in ph if i - k > look]: ph.pop(k)
+        for k in [k for k in pl if i - k > look]: pl.pop(k)
+        for k, lv in list(pl.items()):
+            if L[i] < lv:
+                pl.pop(k)
+                if C[i] > lv and hours[0] <= hr < hours[1] and (min(O[i], C[i]) - L[i]) >= wick * a[i]:
+                    sig.append(make(T[i], "BUY", C[i], L[i] - buf * a[i]))
+        for k, lv in list(ph.items()):
+            if H[i] > lv:
+                ph.pop(k)
+                if C[i] < lv and hours[0] <= hr < hours[1] and (H[i] - max(O[i], C[i])) >= wick * a[i]:
+                    sig.append(make(T[i], "SELL", C[i], H[i] + buf * a[i]))
+    return spaced([s for s in sig if s], gap=8 * 300)
+
 # 11) Regular RSI divergence between two confirmed swings. A swing only counts once k later bars exist,
 #     and the signal is stamped on that confirming bar, so there is no lookahead.
 def rsi_divergence(c, k=3, look=40, n=14):
@@ -468,6 +493,7 @@ LINEUP["London breakout 5m (retest)"] = (london_breakout, {"mode":"retest","atr_
 LINEUP["London breakout 15m (close)"] = (london_breakout, {"tf":15,"atr_mult":1.5}, 15)
 LINEUP["London breakout 5m (08:00 range)"] = (london_breakout, {"range_end":8,"cutoff":11,"atr_mult":1.5}, 5)
 LINEUP["London breakout 15m (midpoint stop)"] = (london_range_mid, {}, 15)
+LINEUP["Liquidity sweep 15m (wick 0.6)"] = (sweep_wick, {}, 15)
 LINEUP["London ORB 15m (close)"] = (london_orb, {}, 15)
 LINEUP["London ORB 15m (retest)"] = (london_orb, {"mode":"retest"}, 15)
 LINEUP["London ORB 1h range (15m close)"] = (london_orb, {"range_minutes":60,"cutoff":12}, 15)

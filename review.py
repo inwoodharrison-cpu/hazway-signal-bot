@@ -4,7 +4,8 @@ import paper_lineup as PL
 from competition import NICE, SPREAD
 
 # Two-year backtest to 17 Dec 2026 with each strategy's own tested plan, after spread: average R per trade and deepest dip in R.
-EXPECTED = {"Donchian": (0.42, 33.2), "London Breakout": (0.20, 10.1), "Hazway SDP": (0.17, 14.0), "VWAP Pullback": (0.36, 17.9), "London ORB": (0.72, 19.1)}
+EXPECTED = {"Donchian": (0.42, 33.2), "London Breakout": (0.20, 10.1), "Hazway SDP": (0.17, 14.0), "VWAP Pullback": (0.36, 17.9), "London ORB": (0.72, 19.1),
+            "Liquidity Sweep": (0.44, 8.0)}  # sweep: nine months only, real bot code, after spread
 MIN_TRADES = 20
 
 
