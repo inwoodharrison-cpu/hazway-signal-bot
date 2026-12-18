@@ -2,7 +2,7 @@
 // Read-only. Everything shown comes from /api/city/desk and /api/live-quote.
 const PIP = .1;
 const LEVELS = [['Outpost', 0], ['Town', 5], ['City', 15], ['Metropolis', 35], ['Capital', 70], ['Empire', 120]];
-const CLOSED = { TP2: ['TARGET HIT', 'win'], BE: ['TP1 BANKED', 'win'], BE0: ['BREAKEVEN', 'even'], SL: ['STOPPED OUT', 'loss'] };
+const CLOSED = { TP2: ['TARGET HIT', 'win'], BE: ['TP1 BANKED', 'win'], BE0: ['BREAKEVEN', 'even'], SL: ['STOPPED OUT', 'loss'], EOD: ['DAY-END EXIT', 'even'] };
 
 export function initCityGame({ T, scene, camera, isInside, lighting, markDirty, compact }) {
   const css = document.createElement('style');
@@ -65,6 +65,13 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
 #hzGame .goal{display:flex;gap:7px;align-items:baseline;font-size:11px;margin-top:5px;color:#c9d6e3}#hzGame .goal i{font-style:normal;width:12px;color:#8fa6bc}#hzGame .goal.d{color:#eef5fc}#hzGame .goal.d i{color:#3ee6a0}#hzGame .goal em{margin-left:auto;font-style:normal;color:#8fa6bc}
 #hzGame .badges{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}#hzGame .badges span{font-size:10px;padding:3px 7px;border-radius:99px;background:#ffffff0d;color:#6f8399}#hzGame .badges span.d{background:#e7c57c26;color:#f3d58f}
 #hzGame .sess{display:flex;justify-content:space-between;margin-top:8px;font-size:11px;color:#8fa6bc}#hzGame .sess b{color:#eef5fc;font-weight:600}
+#hzGame .rvbtn{margin-top:10px;width:100%;padding:8px;border-radius:10px;border:1px solid #e7c57c55;background:#e7c57c14;color:#f3d58f;font:600 11px system-ui;letter-spacing:.08em;cursor:pointer}
+#hzReview{position:fixed;inset:0;z-index:10050;display:none;align-items:center;justify-content:center;background:#050a12cc}#hzReview.on{display:flex}
+#hzReview .card{width:min(420px,92vw);max-height:84vh;overflow:auto;background:linear-gradient(160deg,#0f1a2a,#080e17);border:1px solid #e7c57c44;border-radius:18px;padding:22px;color:#eef5fc;font:14px/1.5 system-ui}
+#hzReview h2{margin:0 0 4px;font-size:11px;letter-spacing:.18em;color:#e7c57c;font-weight:700}#hzReview .big{font-size:34px;font-weight:700;margin:6px 0}#hzReview p{margin:6px 0;color:#c9d6e3}
+#hzReview .nav{display:flex;justify-content:space-between;margin-top:18px}#hzReview button{background:#ffffff12;color:#eef5fc;border:0;border-radius:10px;padding:10px 16px;font:600 13px system-ui;cursor:pointer}#hzReview button.p{background:#e7c57c;color:#1a1305}
+#hzReview .dots{display:flex;gap:5px;justify-content:center;margin-top:12px}#hzReview .dots i{width:6px;height:6px;border-radius:50%;background:#ffffff22}#hzReview .dots i.on{background:#e7c57c}
+#hzReview .rw{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #ffffff10;font-size:13px}#hzReview .g{color:#3ee6a0}#hzReview .r{color:#ff6b7d}
 @media (prefers-reduced-motion:reduce){#hzMoment.on{animation-duration:3s}#hzGame *{transition:none!important}}`;
   document.head.append(css);
 
@@ -121,12 +128,53 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
       if (!old) { if (t.status === 'OPEN') announce('NEW TRADE', who, 'even'); continue; }
       if (old.status !== t.status) {
         if (t.status === 'TP1') announce('TP1 HIT', who, 'win');
-        else if (CLOSED[t.status]) announce(CLOSED[t.status][0], who, CLOSED[t.status][1]);
+        else if (CLOSED[t.status]) closedMoment(t, who);
       } else if (t.status === 'OPEN' && t.risk_free && !old.risk_free) announce('+80 PIPS', 'Stop to entry · ' + who, 'even');
     }
     known = now;
   }
 
+
+  // The team reacts to every closed trade. Plain lines, picked from the trade id so they don't repeat in a row.
+  const LINES = {
+    win: ['Manager: banked. Clean trade.', 'Risk: the stop was never close.', 'Coach: logged for the Sunday review.', 'Analyst: setup played out as scored.'],
+    loss: ['Risk: loss held to plan.', 'Manager: the stop did its job.', 'Coach: will go through it on Sunday.', 'Analyst: one loss is inside the backtest.'],
+    even: ['Manager: out at entry, nothing lost.', 'Risk: protected the account.', 'Coach: noted.']
+  };
+  function closedMoment(t, who) {
+    let tone = CLOSED[t.status][1], title = CLOSED[t.status][0];
+    if (t.status === 'EOD') { tone = t.r > 0.05 ? 'win' : t.r < -0.05 ? 'loss' : 'even'; title = 'DAY-END EXIT ' + (t.r > 0 ? '+' : '') + (t.r ?? 0).toFixed(1) + 'R'; }
+    const pick = LINES[tone][Number(t.id) % LINES[tone].length];
+    const g = data?.game; let extra = '';
+    if (tone === 'loss' && g && g.streak <= -2) extra = ' · Risk: ' + Math.abs(g.streak) + ' stops in a row, stepping back is fine';
+    announce(title, who + ' · ' + pick + extra, tone);
+  }
+
+  // Weekly review, stepped through in the city. Uses what the desk already knows plus /api/review.
+  const rvRoot = el(document.body, 'div'); rvRoot.id = 'hzReview'; rvRoot.onclick = e => { if (e.target === rvRoot) rvRoot.classList.remove('on'); };
+  async function openReview() {
+    let rv = null; try { rv = await (await fetch('/api/review', { cache: 'no-store', signal: AbortSignal.timeout(8000) })).json(); } catch {}
+    const g = data?.game; if (!g) return; const sg = v => (v > 0 ? '+' : '') + v.toFixed(1) + 'R';
+    const slides = [];
+    slides.push(c => { el(c, 'h2', '', 'YOUR WEEK'); el(c, 'div', 'big ' + (g.week.r > 0 ? 'g' : g.week.r < 0 ? 'r' : ''), sg(g.week.r));
+      el(c, 'p', '', g.week.n + (g.week.n === 1 ? ' trade' : ' trades') + ' closed' + (g.week.n ? ' · best ' + sg(g.week.best) + ' · worst ' + sg(g.week.worst) : '') + '.');
+      const w = data.risk; if (w) el(c, 'p', '', 'Weekly loss limit: ' + Math.max(0, w.week_limit_r + Math.min(0, w.week_r)).toFixed(1) + 'R left.'); });
+    if (rv?.rows?.length) slides.push(c => { el(c, 'h2', '', 'EACH STRATEGY VS ITS BACKTEST');
+      for (const r of rv.rows) { const row = el(c, 'div', 'rw'); el(row, 'span', '', r.name); el(row, 'span', r.week_R > 0 ? 'g' : r.week_R < 0 ? 'r' : '', r.week_trades + ' trades · ' + sg(r.week_R)); }
+      const f = rv.rows.filter(r => r.state === 'flag'); el(c, 'p', '', f.length ? f.map(r => r.name + ': ' + r.verdict).join(' ') : 'Nothing is outside what the backtest allows.'); });
+    if (g.ghost && g.ghost.n) slides.push(c => { el(c, 'h2', '', 'REAL VS BACKTEST, THIS MONTH'); el(c, 'div', 'big', sg(g.ghost.actual));
+      el(c, 'p', '', 'The backtest says the same ' + g.ghost.n + ' trades should have made ' + sg(g.ghost.expected) + ', after spread. ' + (g.ghost.n < 20 ? 'That is too few trades to read much into.' : g.ghost.actual >= g.ghost.expected ? 'You are at or above the backtest.' : 'You are behind the backtest. Check spreads and fills.')); });
+    const sp = data.health?.spread; if (sp) slides.push(c => { el(c, 'h2', '', 'WHAT GOLD COST YOU'); el(c, 'div', 'big', (sp.median * 100).toFixed(0) + 'c');
+      el(c, 'p', '', 'Typical spread over the last 7 days. The worst 5% was ' + (sp.p95 * 100).toFixed(0) + 'c and the widest ' + (sp.max * 100).toFixed(0) + 'c. The backtest assumed 30 to 60c.'); });
+    slides.push(c => { el(c, 'h2', '', 'GOALS'); const all = [...g.goals.weekly]; for (const x of all) { const row = el(c, 'div', 'rw'); el(row, 'span', '', x.label); el(row, 'span', x.done ? 'g' : '', x.done ? 'done' : 'not yet'); }
+      el(c, 'p', '', g.goals.badges.filter(b => b.done).length + ' of ' + g.goals.badges.length + ' badges earned.'); const a = el(c, 'p'); const l = el(a, 'a', '', 'Took vs skipped trades'); l.href = '/skipped'; l.style.color = '#f3d58f'; });
+    let i = 0;
+    const draw = () => { rvRoot.replaceChildren(); const card = el(rvRoot, 'div', 'card'); slides[i](card);
+      const dots = el(card, 'div', 'dots'); slides.forEach((_, k) => el(dots, 'i', k === i ? 'on' : ''));
+      const nav = el(card, 'div', 'nav'); const back = el(nav, 'button', '', i ? 'Back' : 'Close'); back.onclick = () => { if (i) { i--; draw(); } else rvRoot.classList.remove('on'); };
+      const nx = el(nav, 'button', 'p', i < slides.length - 1 ? 'Next' : 'Done'); nx.onclick = () => { if (i < slides.length - 1) { i++; draw(); } else rvRoot.classList.remove('on'); }; };
+    draw(); rvRoot.classList.add('on');
+  }
 
   let lastSession = null;
   function goalMoments(g) {
@@ -179,6 +227,15 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
     if (hl?.state === 'stale') el(body, 'div', 'warn', 'Prices are stale' + (hl.age_s != null ? ' (' + Math.round(hl.age_s / 60) + ' min)' : '') + '. Trades are not being tracked right now.');
     if (hl?.waiting) { const n = el(body, 'div', 'note'); el(n, 'b', '', hl.waiting + (hl.waiting === 1 ? ' limit order' : ' limit orders')); n.append(' waiting for a pullback'); }
     if (g.month?.length) { const n = el(body, 'div', 'note'); el(n, 'b', '', 'This month '); n.append(g.month.map(m => m.name + ' ' + (m.r > 0 ? '+' : '') + m.r.toFixed(1) + 'R').join(' · ')); }
+    const gh = g.ghost;
+    if (gh && gh.n >= 3) {
+      const mx = Math.max(Math.abs(gh.actual), Math.abs(gh.expected), .5), bw = v => Math.max(3, Math.abs(v) / mx * 100) + '%';
+      const m2 = el(body, 'div', 'meter'); const row = el(m2, 'div', 'row'); el(row, 'small', '', 'This month vs backtest');
+      el(row, 'small', '', gh.n + ' trades');
+      const mkBar = (label, v, color) => { const r2 = el(m2, 'div', 'row'); r2.style.marginTop = '5px'; el(r2, 'small', '', label); el(r2, 'small', v >= 0 ? 'g' : 'r', (v > 0 ? '+' : '') + v.toFixed(1) + 'R'); const b2 = el(el(m2, 'div', 'bar'), 'i'); b2.style.width = bw(v); b2.style.background = color; };
+      mkBar('Real', gh.actual, gh.actual >= gh.expected ? '#3ee6a0' : '#f3d58f'); mkBar('Backtest says', gh.expected, '#7f93a8');
+    }
+    const rv = el(body, 'button', 'rvbtn', 'Weekly review'); rv.onclick = () => openReview();
     const rk = data.risk;
     if (rk) {
       const used = Math.max(0, Math.min(100, -Math.min(0, rk.today_r) / rk.limit_r * 100));
@@ -326,7 +383,7 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
     if (menu.querySelector('.hzmore') || ![...menu.querySelectorAll('h3')].some(h => h.textContent === 'Workspace')) return;
     const h = el(menu, 'h3', '', 'More'), grid = el(menu, 'div', 'mm-grid hzmore');
     const act = (label, id) => { const b = el(grid, 'button', '', label); b.onclick = () => { menu.close(); document.getElementById(id)?.click(); }; };
-    const q = el(grid, 'button', '', 'Quiet view'); q.onclick = () => { menu.close(); document.body.classList.add('hz-quiet'); }; act('Trading desk', 'hz-desk-chip'); act('Spotify', 'room-music-toggle');
+    const q = el(grid, 'button', '', 'Quiet view'); q.onclick = () => { menu.close(); document.body.classList.add('hz-quiet'); }; act('Trading desk', 'hz-desk-chip'); const rb = el(grid, 'button', '', 'Weekly review'); rb.onclick = () => { menu.close(); openReview(); }; act('Spotify', 'room-music-toggle');
     for (const [label, href] of [['The league', '/competition'], ['Took vs skipped', '/skipped'], ['Review', '/review']]) { const a = el(grid, 'a', '', label); a.href = href; }
   }).observe(menu, { childList: true });
 }

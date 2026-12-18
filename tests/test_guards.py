@@ -59,3 +59,24 @@ class Goals(unittest.TestCase):
         self.assertEqual(city_desk.session(t(9))["id"], "london")
         self.assertEqual(city_desk.session(t(14))["id"], "overlap")
         self.assertEqual(city_desk.session(t(18))["id"], "newyork")
+
+
+class GhostStood(unittest.TestCase):
+    def test_expected_matches_review(self):
+        by = {"Donchian": "Donchian", "London breakout": "London Breakout", "Hazway SDP": "Hazway SDP", "VWAP pullback": "VWAP Pullback", "London ORB": "London ORB"}
+        for k, v in by.items():
+            self.assertEqual(city_desk.EXPECTED_AVG[k], review.EXPECTED[v][0])
+
+    def mk(self, i, status, rec):
+        return {"id": i, "status": status, "setup": "VWAP pullback 15m", "received": rec, "upd_bar": None, "r_out": None, "side": "BUY", "entry": 2000, "sl": 1990}
+
+    def test_ghost_counts_month(self):
+        now = dt.datetime(2026, 12, 16, 12, tzinfo=dt.timezone.utc)
+        g = city_desk.ghost([self.mk(1, "TP2", "2026-12-10 10:00:00"), self.mk(2, "SL", "2026-11-10 10:00:00")], now)
+        self.assertEqual(g["n"], 1); self.assertAlmostEqual(g["expected"], 0.36)
+
+    def test_stood_down(self):
+        rows = [self.mk(i, "SL", "2026-12-16 09:00:00") for i in range(3)]
+        self.assertTrue(city_desk.stood_down(rows, 3.0))
+        rows.append(self.mk(9, "OPEN", "2026-12-16 15:00:00"))
+        self.assertFalse(city_desk.stood_down(rows, 3.0))

@@ -162,6 +162,48 @@ def session(now):
     return {"id": "quiet", "name": "Quiet hours", "until": 23}
 
 
+EXPECTED_AVG = {"Donchian": 0.42, "London breakout": 0.20, "Hazway SDP": 0.17, "VWAP pullback": 0.36, "London ORB": 0.72}
+
+
+def ghost(rows, now):
+    """This month's real results against what the backtest says the same trades should have made (both after spread)."""
+    from competition import SPREAD
+    m = now.astimezone(UK); key = (m.year, m.month)
+    actual = expected = 0.0; n = 0
+    for r in rows:
+        if r["status"] not in CLOSED:
+            continue
+        at = _closed_at(r); name = _short(r.get("setup"))
+        if not at or not name or (at.astimezone(UK).year, at.astimezone(UK).month) != key:
+            continue
+        dist = abs((r.get("entry") or 0) - (r.get("sl") or 0))
+        actual += _r(r) - (SPREAD / dist if dist else 0); expected += EXPECTED_AVG[name]; n += 1
+    return {"n": n, "actual": round(actual, 2), "expected": round(expected, 2)}
+
+
+def stood_down(rows, limit):
+    """True if some day hit the loss limit and no new trade was opened after it did."""
+    days = {}
+    for r in rows:
+        if r["status"] in CLOSED:
+            at = _closed_at(r)
+            if at: days.setdefault(at.astimezone(UK).date(), []).append((at, _r(r)))
+    for d, items in days.items():
+        items.sort(); tot = 0.0; cross = None
+        for at, v in items:
+            tot += v
+            if tot <= -limit: cross = at; break
+        if cross is None:
+            continue
+        late = False
+        for r in rows:
+            try: opened = _utc(r["received"])
+            except (KeyError, ValueError, TypeError): continue
+            if opened > cross and opened.astimezone(UK).date() == d: late = True; break
+        if not late: return True
+    return False
+
+
 def goals(rows, now, limit, wlimit):
     """Discipline goals, worked out from closed trades only. Nothing here rewards taking more risk."""
     uk = now.astimezone(UK); today = uk.date(); wk = today - dt.timedelta(days=today.weekday())
@@ -208,6 +250,7 @@ def goals(rows, now, limit, wlimit):
         {"id": "r10", "label": "+10R all time", "done": total >= 10},
         {"id": "month", "label": "Green month", "done": mr > 0 and n >= 5},
         {"id": "iron", "label": "5 clean days in a row", "done": clean >= 5},
+        {"id": "stood", "label": "Stood down after hitting the limit", "done": stood_down(rows, limit)},
     ]
     return {"daily": daily, "weekly": weekly, "badges": badges}
 
@@ -239,12 +282,13 @@ def game(rows, now=None):
         name = _short(r.get("setup"))
         if name and (m.year, m.month) == month:
             b = by.setdefault(name, {"name": name, "n": 0, "r": 0.0}); b["n"] += 1; b["r"] += _r(r)
-    out = {"goals": goals(rows, now, day_limit(), week_limit()), "session": session(now)}
+    out = {"goals": goals(rows, now, day_limit(), week_limit()), "session": session(now), "ghost": ghost(rows, now)}
     out.update({"month": sorted(({**b, "r": round(b["r"], 2)} for b in by.values()), key=lambda b: -b["r"]), "week": {"n": len(week), "r": round(sum(wr), 2), "best": round(max(wr), 2) if wr else 0, "worst": round(min(wr), 2) if wr else 0},
             "form": form, "streak": streak, "closed": len(closed), "wins": sum(_r(r) > 0 for r in closed),
             "r": round(sum(_r(r) for r in closed), 2),
             "trades": [{"id": r["id"], "side": r["side"], "status": r["status"], "entry": r["entry"], "sl": r["sl"],
-                        "tp1": r["tp1"], "tp2": r["tp2"], "risk_free": r.get("be80_bar") is not None}
+                        "tp1": r["tp1"], "tp2": r["tp2"], "risk_free": r.get("be80_bar") is not None,
+                        "r": round(_r(r), 2) if r["status"] in CLOSED else None}
                        for _, r in sorted(recent.items(), reverse=True)]})
     return out
 
