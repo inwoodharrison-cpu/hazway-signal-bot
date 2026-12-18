@@ -682,6 +682,13 @@ def daily_loss_block():
     r=city_desk.risk(rows,dt.datetime.now(dt.timezone.utc))
     if r["today_r"] <= -r["limit_r"]:
         return f"daily loss limit: {r['today_r']:+g}R today (limit -{r['limit_r']:g}R), no new calls until midnight UK"
+    if r["week_r"] <= -r["week_limit_r"]:
+        return f"weekly loss limit: {r['week_r']:+g}R this week (limit -{r['week_limit_r']:g}R), no new calls until Monday UK"
+    cap=city_desk.open_cap()
+    with db() as con:
+        n=con.execute("SELECT COUNT(*) FROM signals WHERE status IN ('OPEN','TP1')").fetchone()[0]
+    if cap>0 and n>=cap:
+        return f"open trade limit: {n} already open (max {cap}), waiting for one to close"
     return None
 
 def queue_pending(sig):
@@ -969,8 +976,38 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     return sid if direct else True
 
 # ── trade tracker: replies in the group when TP1 / TP2 / SL is hit ──
+def log_spread():
+    """Sample the broker's real bid/ask spread at most once a minute so live costs can be compared with the backtest."""
+    try:
+        q=shared_quote(include_spread=True)
+        if not q.get("streaming") or "bid" not in q: return
+        sp=round(float(q["ask"])-float(q["bid"]),3)
+        if not (0<=sp<50): return
+        now=_time.time()
+        with db() as con:
+            con.execute("CREATE TABLE IF NOT EXISTS spread_log(ts REAL PRIMARY KEY, spread REAL)")
+            last=con.execute("SELECT MAX(ts) FROM spread_log").fetchone()[0]
+            if last and now-last<60: return
+            con.execute("INSERT OR REPLACE INTO spread_log(ts,spread) VALUES(?,?)",(now,sp))
+            con.execute("DELETE FROM spread_log WHERE ts<?",(now-35*86400,))
+    except Exception: pass
+
+def spread_summary():
+    try:
+        with db() as con:
+            rows=con.execute("SELECT ts,spread FROM spread_log WHERE ts>?",(_time.time()-7*86400,)).fetchall()
+    except Exception: return None
+    if not rows: return None
+    v=sorted(r[1] for r in rows)
+    by={}
+    for ts,sp in rows:
+        by.setdefault(dt.datetime.fromtimestamp(ts,dt.timezone.utc).hour,[]).append(sp)
+    return {"samples":len(v),"median":round(v[len(v)//2],2),"p95":round(v[int(len(v)*.95)-1 if len(v)>1 else 0],2),"max":round(v[-1],2),
+            "by_hour_utc":{h:round(sorted(x)[len(x)//2],2) for h,x in sorted(by.items())}}
+
 async def check_trades(candles):
     # Only authoritative, closed spot minutes. Ignore the legacy five-minute argument.
+    log_spread()
     from signal_tracking import evaluate, VERSION
     spot=_spot_snapshot()
     if not spot or spot.get("source")!="spot": return
@@ -2806,7 +2843,7 @@ def city_desk_summary():
     try:
         with db() as con: waiting=con.execute("SELECT COUNT(*) FROM paper_pending WHERE state='pending'").fetchone()[0]
     except Exception: waiting=0
-    health={"state":"closed" if not open_ else "ok" if snap else "stale","age_s":int(age) if agents.LAST.get("at") else None,"waiting":waiting}
+    health={"spread":spread_summary(),"state":"closed" if not open_ else "ok" if snap else "stale","age_s":int(age) if agents.LAST.get("at") else None,"waiting":waiting}
     return city_desk.summary(sys.modules[__name__], agents.NEWS, health=health)
 
 @app.get("/city-v9/agents.js")

@@ -26,6 +26,21 @@ def day_limit():
         return 3.0
 
 
+def open_cap():
+    try:
+        return int(os.environ.get("HAZWAY_MAX_OPEN", "3"))
+    except ValueError:
+        return 3
+
+
+def week_limit():
+    try:
+        v = float(os.environ.get("HAZWAY_CITY_WEEK_LIMIT_R", "6"))
+        return v if 0 < v < 1000 else 6.0
+    except ValueError:
+        return 6.0
+
+
 def risk(rows, now):
     closed = []
     for r in rows:
@@ -45,8 +60,13 @@ def risk(rows, now):
         if until > now:
             pause_until = until.isoformat(timespec="seconds")
     limit = day_limit()
-    state = "locked" if pause_until or today_r <= -limit else "warning" if today_r <= -limit * .6 else "calm"
-    return {"state": state, "today_r": round(today_r, 2), "limit_r": limit, "pause_until": pause_until}
+    wk = today - dt.timedelta(days=today.weekday())
+    week_r = sum(v for at, _, s, v in closed if at.astimezone(UK).date() >= wk)
+    wlimit = week_limit()
+    state = ("locked" if pause_until or today_r <= -limit or week_r <= -wlimit
+             else "warning" if today_r <= -limit * .6 or week_r <= -wlimit * .6 else "calm")
+    return {"state": state, "today_r": round(today_r, 2), "limit_r": limit, "pause_until": pause_until,
+            "week_r": round(week_r, 2), "week_limit_r": wlimit}
 
 
 def next_release(news, now):

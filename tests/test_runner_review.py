@@ -25,7 +25,7 @@ class Runner(unittest.TestCase):
 
     def test_review(self):
         con = sqlite3.connect(":memory:")
-        con.execute("CREATE TABLE signals(id INTEGER PRIMARY KEY, setup, status, received, side, entry, sl, raw, upd_bar)")
+        con.execute("CREATE TABLE signals(id INTEGER PRIMARY KEY, setup, status, received, side, entry, sl, raw, upd_bar, r_out)")
         now = dt.datetime(2026, 12, 18, 12, tzinfo=dt.timezone.utc)
         for _ in range(11):
             con.execute("INSERT INTO signals(setup,status,received,side,entry,sl,raw) VALUES(?,?,?,?,?,?,?)", (PL.FOCUS[1], "SL", "2026-12-17T08:00:00+00:00", "BUY", 4000, 3980, '{"rating":8}'))
