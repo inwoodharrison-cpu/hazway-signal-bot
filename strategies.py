@@ -739,6 +739,144 @@ V7_LINEUP["Reaction zone 15m (1h zones, 2 visits)"] = (reaction_zone, {"tf": 15,
 for tf in (5, 15):
     V7_LINEUP[f"Strong level bounce {TF[tf]}"] = (strong_level, {}, tf)
 LINEUP.update(V7_LINEUP)
+# ── Strategies from the 18 Dec 2026 research round (public gold write-ups, each tested here on three years) ──
+def _closes_day(T):
+    """UTC day number and hour a bar closed in (bar time is the start of its last 5-minute candle)."""
+    t = np.asarray(T, dtype=np.int64) + 300
+    return t // 86400, (t // 3600) % 24
+
+def time_range_break(c, start=3, end=6, until=17, stop="mid"):
+    """Time-range breakout: the high/low between `start` and `end` UTC freezes; the first 15m close beyond it before
+    `until` UTC is the entry (one buy and one sell a day at most). Stop at the middle of the range ("mid") or the far
+    side ("far"). Public write-ups of this idea hold up in out-of-sample gold tests."""
+    d = frame(c); H, L, C, T = d.high.values, d.low.values, d.close.values, d.time.values
+    day, hr = _closes_day(T); out = []
+    for dd in np.unique(day):
+        idx = np.where(day == dd)[0]
+        rng = [i for i in idx if start <= hr[i] < end]; trade = [i for i in idx if end <= hr[i] < until]
+        if len(rng) < max(2, (end - start) * 2) or not trade: continue
+        hi, lo = max(H[i] for i in rng), min(L[i] for i in rng); done = set()
+        for i in trade:
+            side = "BUY" if C[i] > hi else "SELL" if C[i] < lo else None
+            if side and side not in done:
+                done.add(side)
+                sl = (hi + lo) / 2 if stop == "mid" else (lo if side == "BUY" else hi)
+                x = make(T[i], side, C[i], sl)
+                if x: out.append(x)
+    return sorted(out, key=lambda x: x["time"])
+
+def prev_day_break(c, buf=0.3, until=20):
+    """Yesterday's high/low break: the first 15m close beyond the previous UTC day's high (low) is taken in that
+    direction, stop just inside the level (below the break candle's low) with a 0.3 ATR buffer."""
+    d = frame(c); a = atr(d).values; O, H, L, C, T = d.open.values, d.high.values, d.low.values, d.close.values, d.time.values
+    day, hr = _closes_day(T); out = []; days = np.unique(day); prev = {}
+    for k, dd in enumerate(days[1:], 1):
+        pi = np.where(day == days[k - 1])[0]
+        if len(pi) < 40: continue
+        prev[dd] = (max(H[i] for i in pi), min(L[i] for i in pi))
+    for dd, (ph, pl) in prev.items():
+        done = set()
+        for i in np.where(day == dd)[0]:
+            if hr[i] >= until or np.isnan(a[i]): continue
+            if C[i] > ph and "BUY" not in done:
+                done.add("BUY"); x = make(T[i], "BUY", C[i], min(L[i], ph) - buf * a[i])
+                if x: out.append(x)
+            elif C[i] < pl and "SELL" not in done:
+                done.add("SELL"); x = make(T[i], "SELL", C[i], max(H[i], pl) + buf * a[i])
+                if x: out.append(x)
+    return sorted(out, key=lambda x: x["time"])
+
+def fvg_retest(c, disp=1.0, wait=12, trend=50):
+    """Fair value gap retest: three candles leave a gap (candle 1's high below candle 3's low for a buy) with a
+    displacement middle candle of at least `disp` ATR and price on the right side of its `trend` EMA. Price must come
+    back into the gap within `wait` bars and close back out of it (bullish for a buy); stop beyond the gap's far edge
+    with a 0.2 ATR buffer. Each gap is used once and dies when a close goes through it."""
+    d = frame(c); a = atr(d).values; e = d.close.ewm(span=trend, adjust=False).mean().values
+    O, H, L, C, T = d.open.values, d.high.values, d.low.values, d.close.values, d.time.values
+    out = []; gaps = []                                              # [top, bot, up, born, dead]
+    for i in range(trend, len(d)):
+        if np.isnan(a[i]): continue
+        if i >= 2:
+            body = abs(C[i - 1] - O[i - 1])
+            if L[i] > H[i - 2] and C[i - 1] > O[i - 1] and body >= disp * a[i] and C[i] > e[i]: gaps.append([L[i], H[i - 2], True, i])
+            elif H[i] < L[i - 2] and C[i - 1] < O[i - 1] and body >= disp * a[i] and C[i] < e[i]: gaps.append([L[i - 2], H[i], False, i])
+        keep = []
+        for g in gaps:
+            top, bot, up, born = g
+            if i == born or i - born > wait: 
+                if i - born <= wait: keep.append(g)
+                continue
+            if (C[i] < bot) if up else (C[i] > top): continue         # closed through: dead
+            entered = (L[i] <= top) if up else (H[i] >= bot)
+            if entered:
+                if up and C[i] > top and C[i] > O[i]:
+                    x = make(T[i], "BUY", C[i], bot - 0.2 * a[i])
+                    if x: out.append(x)
+                    continue
+                if (not up) and C[i] < bot and C[i] < O[i]:
+                    x = make(T[i], "SELL", C[i], top + 0.2 * a[i])
+                    if x: out.append(x)
+                    continue
+            keep.append(g)
+        gaps = keep[-6:]
+    return spaced(out, gap=4 * 900)
+
+def asia_sweep_bos(c, hours=(7, 10), look=6):
+    """Judas-swing model: the 00:00-07:00 UTC range is swept at the London open (price pokes beyond its high or low),
+    then a 5m candle closes through the lowest low (highest high) of the last `look` bars: the structure break the other
+    way. Stop beyond the sweep extreme with a 0.2 ATR buffer. One trade a day per side."""
+    d = frame(c); a = atr(d).values; H, L, C, T = d.high.values, d.low.values, d.close.values, d.time.values
+    day, hr = _closes_day(T); out = []
+    for dd in np.unique(day):
+        idx = np.where(day == dd)[0]; asia = [i for i in idx if hr[i] < 7]
+        if len(asia) < 40: continue
+        hi, lo = max(H[i] for i in asia), min(L[i] for i in asia); swept_hi = swept_lo = None; done = set()
+        for i in idx:
+            if not (hours[0] <= hr[i] < hours[1]) or i < look or np.isnan(a[i]): continue
+            if H[i] > hi: swept_hi = max(swept_hi or 0, H[i])
+            if L[i] < lo: swept_lo = min(swept_lo or 1e12, L[i])
+            if swept_hi and "SELL" not in done and C[i] < L[i - look:i].min() and C[i] < hi:
+                done.add("SELL"); x = make(T[i], "SELL", C[i], swept_hi + 0.2 * a[i])
+                if x: out.append(x)
+            if swept_lo and "BUY" not in done and C[i] > H[i - look:i].max() and C[i] > lo:
+                done.add("BUY"); x = make(T[i], "BUY", C[i], swept_lo - 0.2 * a[i])
+                if x: out.append(x)
+    return sorted(out, key=lambda x: x["time"])
+
+def camarilla_bounce(c, level=3):
+    """Camarilla pivots from the previous UTC day (R/S levels at close +- 1.1 x range / 12, /6, /4, /2 for 1-4):
+    a 15m bar pokes beyond the level (R3/S3 by default) and closes back inside it: a reversal off the level.
+    Stop beyond the bar's extreme with a 0.3 ATR buffer."""
+    d = frame(c); a = atr(d).values; O, H, L, C, T = d.open.values, d.high.values, d.low.values, d.close.values, d.time.values
+    day, hr = _closes_day(T); out = []; days = np.unique(day); frac = {1: 12, 2: 6, 3: 4, 4: 2}[level]
+    for k in range(1, len(days)):
+        pi = np.where(day == days[k - 1])[0]
+        if len(pi) < 40: continue
+        ph, pl, pc = max(H[i] for i in pi), min(L[i] for i in pi), C[pi[-1]]
+        r3, s3 = pc + 1.1 * (ph - pl) / frac, pc - 1.1 * (ph - pl) / frac
+        for i in np.where(day == days[k])[0]:
+            if np.isnan(a[i]): continue
+            if L[i] < s3 and C[i] > s3 and C[i] > O[i]:
+                x = make(T[i], "BUY", C[i], L[i] - 0.3 * a[i])
+                if x: out.append(x)
+            elif H[i] > r3 and C[i] < r3 and C[i] < O[i]:
+                x = make(T[i], "SELL", C[i], H[i] + 0.3 * a[i])
+                if x: out.append(x)
+    return spaced(sorted(out, key=lambda x: x["time"]), gap=4 * 900)
+
+RESEARCH_LINEUP = {}
+for _a, _b in ((1, 4), (3, 6), (0, 3), (5, 8)):
+    RESEARCH_LINEUP[f"Time-range break 15m ({_a:02d}-{_b:02d} UTC, mid stop)"] = (time_range_break, {"start": _a, "end": _b}, 15)
+RESEARCH_LINEUP["Time-range break 15m (03-06 UTC, far stop)"] = (time_range_break, {"start": 3, "end": 6, "stop": "far"}, 15)
+RESEARCH_LINEUP["Prev-day break 15m"] = (prev_day_break, {}, 15)
+RESEARCH_LINEUP["FVG retest 15m"] = (fvg_retest, {}, 15)
+RESEARCH_LINEUP["FVG retest 5m"] = (fvg_retest, {}, 5)
+RESEARCH_LINEUP["FVG retest 1h"] = (fvg_retest, {}, 60)
+RESEARCH_LINEUP["Asia sweep + structure break 5m"] = (asia_sweep_bos, {}, 5)
+RESEARCH_LINEUP["Camarilla R3/S3 bounce 15m"] = (camarilla_bounce, {}, 15)
+RESEARCH_LINEUP["Camarilla R4/S4 bounce 15m"] = (camarilla_bounce, {"level": 4}, 15)
+LINEUP.update(RESEARCH_LINEUP)
+
 # The focus sweep trades 07:00-17:00 UTC. The same rule over 17:00-21:00 UTC (late New York) is tested on its own, so it
 # adds signals without repeating the focus ones.
 LINEUP["Liquidity sweep 15m (wick 0.6, 17-21 UTC)"] = (sweep_wick, {"hours": (17, 21)}, 15)
@@ -817,6 +955,11 @@ DESC = {
     "Liquidity sweep": "Price ran a recent swing high/low (where stops sit) and snapped back inside: the trapped side fuels the reversal.",
     "Sweep into S/D zone": "A liquidity sweep that happened inside a higher-timeframe supply/demand zone: two reasons for the same reversal.",
     "SDP V4 retest": "Strong break of structure, then a pull-back into the Fibonacci level that sits in a supply/demand zone, and a close back out with the 1H trend.",
+    "Time-range break": "A fixed morning range (UTC hours in the name) freezes; the first 15m close beyond it is the entry, stop at the middle of the range.",
+    "Prev-day break": "First 15m close beyond yesterday's high or low, taken in that direction, stop just inside the level.",
+    "FVG retest": "A displacement candle leaves a fair value gap with the trend; price returns into the gap and closes back out of it.",
+    "Asia sweep": "London sweeps the Asian range high or low, then breaks structure the other way: trapped traders fuel the reversal.",
+    "Camarilla": "Price pokes beyond a Camarilla level from yesterday's range and closes back inside: a bounce off the level.",
     "Reaction zone": "Last opposite candle before a strong breakout on the higher timeframe; price came back into it and was rejected straight out.",
     "Strong level bounce": "A level price has turned at twice or with a big move; price poked it and closed back: the level held again.",
     "Key zone bounce": "Several key levels stack in one zone (yesterday's/last week's high or low, round numbers) and price rejected it.",
