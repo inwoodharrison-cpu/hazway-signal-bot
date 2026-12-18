@@ -13,13 +13,13 @@ def build(con, now=None):
     week = (now - dt.timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
     out = {n: {"name": n, "week_trades": 0, "week_R": 0.0, "trades": 0, "R": 0.0, "dip": 0.0, "_eq": 0.0, "_pk": 0.0} for n in NICE.values()}
     losses = []
-    q = "SELECT setup, status, received, side, entry, sl, raw, upd_bar FROM signals WHERE status IN ('TP2','BE','BE0','SL') ORDER BY COALESCE(upd_bar, 0), id"
-    for setup, status, received, side, entry, sl, raw, closed in con.execute(q):
+    q = "SELECT setup, status, received, side, entry, sl, raw, upd_bar, r_out FROM signals WHERE status IN ('TP2','BE','BE0','SL','EOD') ORDER BY COALESCE(upd_bar, 0), id"
+    for setup, status, received, side, entry, sl, raw, closed, r_out in con.execute(q):
         key = next((n for n in PL.FOCUS if n in (setup or "")), None)
         if not key: continue
         b = out[NICE[key]]
         dist = abs((entry or 0) - (sl or 0))
-        r = PL.r_of(status, setup) - (SPREAD / dist if dist else 0)
+        r = PL.r_of(status, setup, r_out) - (SPREAD / dist if dist else 0)
         b["trades"] += 1; b["R"] += r
         b["_eq"] += r; b["_pk"] = max(b["_pk"], b["_eq"]); b["dip"] = max(b["dip"], b["_pk"] - b["_eq"])
         at = dt.datetime.fromisoformat(str(received).replace(" ", "T"))
