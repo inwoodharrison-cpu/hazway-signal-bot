@@ -79,12 +79,25 @@ def as_tested(sig, mode):
     import os
     return mode=="paper" and os.getenv("HAZWAY_FOCUS","1")=="1" and sig.get("strat") in FOCUS
 
+def proven_extra(lineup, path=None):
+    """Strategies beyond FOCUS that passed tools/proven_scan.py (a year of gold, spread paid, positive in the first 8
+    months AND the last 4, 3 of 4 quarters up), each armed only in the sessions where it earned its R.
+    They use the generic 2R/3R plan the scan was run with, and still need the Head Trader's 8/10. Missing or
+    unreadable proven.json means no extras (fail closed)."""
+    import json, os
+    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), "proven.json")
+    try: res = json.load(open(path)).get("strategies") or {}
+    except Exception: return {}
+    return {n: list(v.get("armed_sessions") or []) for n, v in res.items()
+            if v.get("proven") and v.get("armed_sessions") and n in lineup and n not in FOCUS}
+
 def focus(settings, strategies_module, mode):
     import os
     if mode!="paper" or os.getenv("HAZWAY_FOCUS","1")!="1": return settings
     strategies_module.register_tuned([("donchian",(50,),15)])
     names=[n for n in FOCUS if n in strategies_module.LINEUP]
     if len(names)!=len(FOCUS): return settings
-    modes={**(settings.get("entry_mode") or {}),**{n:"market" for n in names}}
-    return {**settings,"by_session":{s:list(names) for s in strategies_module.SESSIONS},"entry_mode":modes,
-            "paper_focus":list(names)}
+    extra=proven_extra(strategies_module.LINEUP)
+    modes={**(settings.get("entry_mode") or {}),**{n:"market" for n in names+list(extra)}}
+    by={s:list(names)+[n for n,ss in extra.items() if s in ss] for s in strategies_module.SESSIONS}
+    return {**settings,"by_session":by,"entry_mode":modes,"paper_focus":list(names),"paper_proven":extra}

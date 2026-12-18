@@ -66,6 +66,18 @@ def resample(c, tf):
     g.columns = ["open", "high", "low", "close", "time", "n"]
     # Reject incomplete buckets anywhere in history, not just the latest one.
     g = g[g.n == tf // 5]
+    # Cross-market values (cross_markets.enrich) ride along: volume adds up, silver and dollar take the last bar.
+    # A bucket with any missing 5-minute value stays missing (NaN) so strategies that need it fail closed.
+    extras = [k for k in ("vol", "xag", "dxy") if k in d.columns]
+    if extras:
+        r = d.resample(f"{tf}min", label="left", closed="left")
+        for k in extras:
+            if k == "vol":
+                g[k] = r[k].apply(lambda s: s.sum() if s.notna().all() else float("nan")).reindex(g.index)
+            else:
+                g[k] = r[k].apply(lambda s: s.iloc[-1] if len(s) else float("nan")).reindex(g.index)
+        return [{"time": int(r_.time), "open": r_.open, "high": r_.high, "low": r_.low, "close": r_.close,
+                 **{k: getattr(r_, k) for k in extras}} for r_ in g.itertuples()]
     return [{"time": int(r.time), "open": r.open, "high": r.high, "low": r.low, "close": r.close} for r in g.itertuples()]
 
 # 1) Hazway SDP: trendline sweep + structure flip
@@ -494,14 +506,37 @@ def _hour_trend(c, tf):
         out.append(0 if k is None or k < 50 else (1 if closes[k] > ema[k] else -1))
     return out
 
-def sdp_v4_retest(c, p=5, tf=15, max_pips=60, expiry=60):
+def _v4_checks(full, long, i, trend, C, O, e20, a, H, L, dxy1, de1, xag1, se1, volok):
+    """The indicator's seven confirmations for the bar at i. See sdp_v4_retest."""
+    if long:
+        c = (trend[i] == 1, C[i] > e20[i], C[i] - O[i] > 0.4 * a[i])
+        if not full: return all(c)
+        cross = (dxy1[i] < de1[i], xag1[i] > se1[i])
+        score = sum(c) + sum(cross) + bool(volok[i]) + (C[i] > H[i - 1])
+    else:
+        c = (trend[i] == -1, C[i] < e20[i], O[i] - C[i] > 0.4 * a[i])
+        if not full: return all(c)
+        cross = (dxy1[i] > de1[i], xag1[i] < se1[i])
+        score = sum(c) + sum(cross) + bool(volok[i]) + (C[i] < L[i - 1])
+    return bool(c[0]) and any(cross) and score >= 5
+
+def sdp_v4_retest(c, p=5, tf=15, max_pips=100, expiry=60):
     """Hazway SDP V4/V7 entry rules. A strong close through the last swing high (low) freezes the impulse;
     the entry level is the Fibonacci retracement (50-88.2%) that sits inside a same-side supply/demand zone,
     preferring levels that also sit in a fair value gap. After price touches that level, enter on the first
-    close back beyond the level and the previous candle, within 5 bars, with the 1H trend.
-    The bot's feed has no DXY, silver or volume, so those three checks are left out and the other four
-    (1H trend, 20 EMA side, close beyond previous candle, body > 0.4 ATR) must all agree."""
+    close back beyond the level and the previous candle, within 5 bars, with the 1H trend. The indicator's own
+    60-pip stop limit leaves almost no setups at today's gold prices, so the bot uses its 100-pip ceiling.
+    With cross-market data on the candles (cross_markets.enrich: dxy, xag, vol) it scores the same 7 checks as the
+    indicator (1H trend, dollar falling/rising, silver rising/falling, volume above its 20-bar average, 20 EMA side,
+    close beyond the previous candle, body > 0.4 ATR), needs 5 of 7 and the dollar or silver to agree. A missing
+    value fails that check, so a feed gap means no signal. Candles with no such keys (old tests) use the four
+    price-only checks and need all four."""
     d = frame(c); a = atr(d).values; e20 = d.close.ewm(span=20, adjust=False).mean().values
+    full = "dxy" in d.columns and "xag" in d.columns and "vol" in d.columns
+    if full:
+        dxy1 = d.dxy.shift(1).values; de1 = d.dxy.ewm(span=20, adjust=False).mean().shift(1).values
+        xag1 = d.xag.shift(1).values; se1 = d.xag.ewm(span=20, adjust=False).mean().shift(1).values
+        volok = (d.vol > d.vol.rolling(20).mean()).values
     O, H, L, C, T = d.open.values, d.high.values, d.low.values, d.close.values, d.time.values
     trend = _hour_trend(c, tf); n = len(d)
     ratios = (0.5, 0.618, 0.66, 0.71, 0.786, 0.882)
@@ -543,11 +578,11 @@ def sdp_v4_retest(c, p=5, tf=15, max_pips=60, expiry=60):
             react = min(react, L[i]) if bull else max(react, H[i])
             if i - touch_i > 5 or (C[i] < zstop if bull else C[i] > zstop): armed = False
         if not (armed and touched and i > touch_i and i - last > 10): continue
-        if bull and C[i] > sel and C[i] > H[i - 1] and trend[i] == 1 and C[i] > e20[i] and C[i] - O[i] > 0.4 * a[i]:
+        if bull and C[i] > sel and C[i] > H[i - 1] and _v4_checks(full, True, i, trend, C, O, e20, a, H, L, *( (dxy1, de1, xag1, se1, volok) if full else (None,) * 5)):
             sl = min(zstop, react) - 0.15 * a[i]
             if (C[i] - sl) / PIP <= max_pips:
                 sig.append(make(T[i], "BUY", C[i], sl)); last = i; armed = False
-        elif not bull and C[i] < sel and C[i] < L[i - 1] and trend[i] == -1 and C[i] < e20[i] and O[i] - C[i] > 0.4 * a[i]:
+        elif not bull and C[i] < sel and C[i] < L[i - 1] and _v4_checks(full, False, i, trend, C, O, e20, a, H, L, *( (dxy1, de1, xag1, se1, volok) if full else (None,) * 5)):
             sl = max(zstop, react) + 0.15 * a[i]
             if (sl - C[i]) / PIP <= max_pips:
                 sig.append(make(T[i], "SELL", C[i], sl)); last = i; armed = False
@@ -566,7 +601,7 @@ def reaction_zone(c, tf=15, ztf=60, touches=0):
     body over 1.2 ATR; the last opposite-colour candle before it (within 6 bars, range under 3 ATR) is the zone.
     It dies when a zone-timeframe candle closes through it, after its second visit, or when 3 newer zones of the
     same side exist. Trade: a bar enters the zone from outside and closes back out the right way (a reaction
-    candle). touches=0 trades only the first visit (fresh); touches=1 also trades the second."""
+    candle), stop beyond that candle (60 to 100 pips: 1H zones are often wider than the bot's stop limit). touches=0 trades only the first visit (fresh); touches=1 also trades the second."""
     b = _bars_up(c, tf, ztf) if ztf > tf else c
     if len(b) < 30: return []
     hb = frame(b); ha = atr(hb).values
@@ -596,11 +631,13 @@ def reaction_zone(c, tf=15, ztf=60, touches=0):
             if T[i] > end: break
             if z["dem"] and L[i] <= z["top"] and L[i - 1] > z["top"]:
                 if visits <= touches and C[i] > z["bot"] and C[i] > O[i] and not np.isnan(a[i]):
-                    sig.append(make(T[i], "BUY", C[i], min(L[i], z["bot"]) - 0.2 * a[i]))
+                    sl = min(C[i] - 60 * PIP, L[i] - 0.2 * a[i])          # candle stop, never closer than 60 pips
+                    if (C[i] - sl) / PIP <= 100: sig.append(make(T[i], "BUY", C[i], sl))
                 visits += 1
             elif not z["dem"] and H[i] >= z["bot"] and H[i - 1] < z["bot"]:
                 if visits <= touches and C[i] < z["top"] and C[i] < O[i] and not np.isnan(a[i]):
-                    sig.append(make(T[i], "SELL", C[i], max(H[i], z["top"]) + 0.2 * a[i]))
+                    sl = max(C[i] + 60 * PIP, H[i] + 0.2 * a[i])
+                    if (sl - C[i]) / PIP <= 100: sig.append(make(T[i], "SELL", C[i], sl))
                 visits += 1
             if visits >= 2: break
     return spaced([s for s in sig if s])

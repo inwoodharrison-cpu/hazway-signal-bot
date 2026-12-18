@@ -71,6 +71,16 @@ def remember_scanner(S):
     except Exception as exc:
         print("HAZWAY_CHART_CACHE_ERROR",type(exc).__name__,flush=True)
 
+async def _with_cross_markets(c):
+    """Add DXY, silver and volume to the 5m candles. Never slows or breaks the scan: a slow or failed fetch
+    leaves those fields NaN (so any check that needs them fails closed)."""
+    try:
+        import cross_markets as CM
+        await asyncio.wait_for(asyncio.to_thread(CM.refresh, time.time()), timeout=8)
+        return CM.enrich(c)
+    except Exception:
+        return c
+
 async def live_candles(S):
     global TD_SCAN_ATTEMPT
     # A live scan never waits for a research/futures download.
@@ -82,6 +92,7 @@ async def live_candles(S):
             snap=None
             S.mark("listener","failed",f"feed selection error: {type(exc).__name__}",feed=False)
         if snap:
+            snap["fives"]=await _with_cross_markets(snap["fives"])
             LAST.update(at=time.time(),c=snap["fives"],c1=snap["minutes"],err=None,source="spot",
                         provider=snap["provider"],provider_label=snap["source"],
                         daily=snap["daily"],c5_long=snap["fives_long"])

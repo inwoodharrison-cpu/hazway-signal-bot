@@ -27,7 +27,7 @@ class Chase(unittest.TestCase):
 class Focus(unittest.TestCase):
     def test_paper_only_two(self):
         out = PL.focus({"by_session": {"ASIA": ["x"]}}, SG, "paper")
-        self.assertTrue(all(v == PL.FOCUS for v in out["by_session"].values()))
+        self.assertTrue(all(v[:len(PL.FOCUS)] == PL.FOCUS for v in out["by_session"].values()))   # focus first, then any proven extras
         base = {"by_session": {"ASIA": ["x"]}}
         self.assertIs(PL.focus(base, SG, "live"), base)
 
