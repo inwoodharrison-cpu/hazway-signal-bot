@@ -72,6 +72,12 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
 #hzReview .nav{display:flex;justify-content:space-between;margin-top:18px}#hzReview button{background:#ffffff12;color:#eef5fc;border:0;border-radius:10px;padding:10px 16px;font:600 13px system-ui;cursor:pointer}#hzReview button.p{background:#e7c57c;color:#1a1305}
 #hzReview .dots{display:flex;gap:5px;justify-content:center;margin-top:12px}#hzReview .dots i{width:6px;height:6px;border-radius:50%;background:#ffffff22}#hzReview .dots i.on{background:#e7c57c}
 #hzReview .rw{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #ffffff10;font-size:13px}#hzReview .g{color:#3ee6a0}#hzReview .r{color:#ff6b7d}
+#hzLooks{position:fixed;inset:0;z-index:10050;display:none;align-items:center;justify-content:center;background:#050a12b0}#hzLooks.on{display:flex}
+#hzLooks .card{width:min(380px,92vw);max-height:86vh;overflow:auto;background:linear-gradient(160deg,#0f1a2a,#080e17);border:1px solid #e7c57c44;border-radius:18px;padding:18px;color:#eef5fc;font:14px/1.4 system-ui}
+#hzLooks h2{margin:0 0 10px;font-size:11px;letter-spacing:.18em;color:#e7c57c}#hzLooks button{display:block;width:100%;text-align:left;margin-top:8px;padding:11px 13px;border-radius:12px;border:1px solid #ffffff18;background:#ffffff0a;color:#eef5fc;font:inherit;cursor:pointer}
+#hzLooks button.on{border-color:#e7c57c;background:#e7c57c1a}#hzLooks button b{display:block;font-size:14px}#hzLooks button span{font-size:12px;color:#9fb2c6}#hzLooks small{display:block;margin-top:12px;color:#8fa6bc}
+#hzLookBtn{position:fixed;z-index:12;left:18px;bottom:18px;padding:9px 16px;border-radius:99px;border:1px solid #e7c57c66;background:#0b1420dd;color:#f3d58f;font:700 12px system-ui;letter-spacing:.1em;cursor:pointer}
+body.hz-quiet #hzLookBtn,body.mobile-ui #hzLookBtn{display:none}
 @media (prefers-reduced-motion:reduce){#hzMoment.on{animation-duration:3s}#hzGame *{transition:none!important}}`;
   document.head.append(css);
 
@@ -377,13 +383,49 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
   const announce0 = announce; announce = (t, sub, tone) => { announce0(t, sub, tone); if (tone === 'win') burst(0x3ee6a0); else if (tone === 'loss') burst(0xff6b7d); };
   setInterval(spireSync, 1000);
 
+  // Looks: try the city a different way. Camera height and distance, light and colour mood. Nothing else changes.
+  const LOOKS = [
+    ['Default', 'The city as it is', 170, 82, 'auto', ''],
+    ['High map', 'Almost straight down, like a strategy game', 45, 235, 'day', 'saturate(1.1)'],
+    ['Street level', 'Low and close, like you are in it', 105, 12, 'dusk', 'contrast(1.08) saturate(1.15)'],
+    ['Neon night', 'Dark, vivid and glowing', 150, 70, 'night', 'saturate(1.45) contrast(1.12) hue-rotate(-8deg)'],
+    ['Golden hour', 'Warm low sun', 190, 55, 'dusk', 'sepia(.18) saturate(1.25)'],
+    ['Cold blue', 'Cool, calm and clinical', 175, 100, 'night', 'hue-rotate(28deg) saturate(.95) brightness(1.06)'],
+    ['Close and cinematic', 'Tighter, like a film shot', 95, 42, 'dusk', 'contrast(1.1) saturate(1.2)']
+  ];
+  const bigCanvas = () => [...document.querySelectorAll('canvas')].sort((a, b) => b.width * b.height - a.width * a.height)[0];
+  function setLighting(mode) {
+    if (mode === 'auto') return; // leave the user's own lighting choice alone
+    const btn = [...document.querySelectorAll('button')].find(b => /^Lighting:/.test(b.textContent));
+    for (let k = 0; btn && k < 4 && btn.textContent.replace('Lighting: ', '') !== mode; k++) btn.click();
+  }
+  function applyLook(i, save = true) {
+    const L = LOOKS[i] || LOOKS[0]; const c = bigCanvas();
+    if (c) c.style.filter = L[5] || '';
+    if (window.__hzSetView) window.__hzSetView(L[2], L[3]);
+    if (i) setLighting(L[4]);
+    if (save) try { localStorage.setItem('hazway.city.look', String(i)); } catch {}
+    markDirty();
+  }
+  const lkRoot = el(document.body, 'div'); lkRoot.id = 'hzLooks';
+  lkRoot.onclick = e => { if (e.target === lkRoot) lkRoot.classList.remove('on'); };
+  function openLooks() {
+    lkRoot.replaceChildren(); const card = el(lkRoot, 'div', 'card'); el(card, 'h2', '', 'CHOOSE A LOOK');
+    let cur = 0; try { cur = Number(localStorage.getItem('hazway.city.look') || 0); } catch {}
+    LOOKS.forEach((L, i) => { const b = el(card, 'button', i === cur ? 'on' : '', ''); el(b, 'b', '', L[0]); el(b, 'span', '', L[1]); b.onclick = () => { applyLook(i); lkRoot.classList.remove('on'); }; });
+    el(card, 'small', '', 'Pick one and look at the city. You can come back and change it any time.');
+    lkRoot.classList.add('on');
+  }
+  const lkBtn = el(document.body, 'button', '', 'Look'); lkBtn.id = 'hzLookBtn'; lkBtn.onclick = openLooks;
+  setTimeout(() => { let v = 0; try { v = Number(localStorage.getItem('hazway.city.look') || 0); } catch {} if (v) applyLook(v, false); }, 3500);
+
   // Phone: the extra shortcuts live in the menu instead of on the screen.
   const menu = document.getElementById('mobile-menu');
   if (menu) new MutationObserver(() => {
     if (menu.querySelector('.hzmore') || ![...menu.querySelectorAll('h3')].some(h => h.textContent === 'Workspace')) return;
     const h = el(menu, 'h3', '', 'More'), grid = el(menu, 'div', 'mm-grid hzmore');
     const act = (label, id) => { const b = el(grid, 'button', '', label); b.onclick = () => { menu.close(); document.getElementById(id)?.click(); }; };
-    const q = el(grid, 'button', '', 'Quiet view'); q.onclick = () => { menu.close(); document.body.classList.add('hz-quiet'); }; act('Trading desk', 'hz-desk-chip'); const rb = el(grid, 'button', '', 'Weekly review'); rb.onclick = () => { menu.close(); openReview(); }; act('Spotify', 'room-music-toggle');
+    const q = el(grid, 'button', '', 'Quiet view'); q.onclick = () => { menu.close(); document.body.classList.add('hz-quiet'); }; act('Trading desk', 'hz-desk-chip'); const lb = el(grid, 'button', '', 'Look of the city'); lb.onclick = () => { menu.close(); openLooks(); }; const rb = el(grid, 'button', '', 'Weekly review'); rb.onclick = () => { menu.close(); openReview(); }; act('Spotify', 'room-music-toggle');
     for (const [label, href] of [['The league', '/competition'], ['Took vs skipped', '/skipped'], ['Review', '/review']]) { const a = el(grid, 'a', '', label); a.href = href; }
   }).observe(menu, { childList: true });
 }
