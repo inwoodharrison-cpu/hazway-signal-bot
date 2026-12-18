@@ -739,6 +739,9 @@ V7_LINEUP["Reaction zone 15m (1h zones, 2 visits)"] = (reaction_zone, {"tf": 15,
 for tf in (5, 15):
     V7_LINEUP[f"Strong level bounce {TF[tf]}"] = (strong_level, {}, tf)
 LINEUP.update(V7_LINEUP)
+# The focus sweep trades 07:00-17:00 UTC. The same rule over 17:00-21:00 UTC (late New York) is tested on its own, so it
+# adds signals without repeating the focus ones.
+LINEUP["Liquidity sweep 15m (wick 0.6, 17-21 UTC)"] = (sweep_wick, {"hours": (17, 21)}, 15)
 class _All(dict):
     """Every strategy the tests can use, always current (the Optimizer adds ⚡ strategies to LINEUP while running)."""
     def __getitem__(self, k): return LINEUP[k] if k in LINEUP else ZONE_LINEUP[k]
