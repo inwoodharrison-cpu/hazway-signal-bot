@@ -20,6 +20,7 @@ CONFIG = {
     "Hazway SDP 5m (swing 7)": {"depth": 0, "stop": 1.5, "exit": "part", "tp1": 2, "tp": 6},
     "VWAP pullback 15m": {"depth": 0, "stop": 1.25, "exit": "single", "tp1": 2, "tp": 5},
     "London ORB 15m (retest)": {"depth": .15, "stop": 1.25, "exit": "single", "tp1": 2, "tp": 5},
+    "Liquidity sweep 15m (wick 0.6)": {"depth": 0, "stop": 1.0, "exit": "part", "tp1": 2, "tp": 5},
 }
 NAMES = list(CONFIG)
 
