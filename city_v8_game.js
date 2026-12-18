@@ -61,6 +61,10 @@ body.mobile-ui #hz-mobile-header{grid-template-columns:minmax(0,1fr) minmax(62px
 body.mobile-ui #hz-mobile-nav>button:not(#mobile-fullscreen){max-width:none}
 #mobile-menu .hzmore a,#mobile-menu .hzmore button{display:block;box-sizing:border-box;width:100%;min-height:44px;padding:12px;margin:0;border-radius:10px;background:#15232c;color:#eef2f6;border:1px solid #8cbac17a;font:600 14px system-ui;text-align:center;text-decoration:none}
 body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(safe-area-inset-bottom) + 70px);border-radius:14px}body.mobile-ui #hzGame .hd{padding:9px 13px}body.mobile-ui #hzGame .body{padding:0 13px 11px}body.mobile-ui #hzGame .stats{margin-top:8px}
+#hzGame details{margin-top:10px;background:#ffffff08;border-radius:10px;padding:7px 9px}#hzGame summary{cursor:pointer;font-size:11px;letter-spacing:.08em;color:#e7c57c;list-style:none}#hzGame summary::-webkit-details-marker{display:none}
+#hzGame .goal{display:flex;gap:7px;align-items:baseline;font-size:11px;margin-top:5px;color:#c9d6e3}#hzGame .goal i{font-style:normal;width:12px;color:#8fa6bc}#hzGame .goal.d{color:#eef5fc}#hzGame .goal.d i{color:#3ee6a0}#hzGame .goal em{margin-left:auto;font-style:normal;color:#8fa6bc}
+#hzGame .badges{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}#hzGame .badges span{font-size:10px;padding:3px 7px;border-radius:99px;background:#ffffff0d;color:#6f8399}#hzGame .badges span.d{background:#e7c57c26;color:#f3d58f}
+#hzGame .sess{display:flex;justify-content:space-between;margin-top:8px;font-size:11px;color:#8fa6bc}#hzGame .sess b{color:#eef5fc;font-weight:600}
 @media (prefers-reduced-motion:reduce){#hzMoment.on{animation-duration:3s}#hzGame *{transition:none!important}}`;
   document.head.append(css);
 
@@ -92,9 +96,9 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
   const moment = el(document.body, 'div'); moment.id = 'hzMoment';
   const mBox = el(moment, 'div'), mTitle = el(mBox, 'b'), mSub = el(mBox, 'span');
 
-  let data = null, price = null, known = null, busy = false, quoteBusy = false;
+  let goalsOpen = false, data = null, price = null, known = null, busy = false, quoteBusy = false;
   const queue = []; let showing = false;
-  function announce(title, sub, tone) { queue.push([title, sub, tone]); if (!showing) next(); }
+  let announce = function(title, sub, tone) { queue.push([title, sub, tone]); if (!showing) next(); };
   function next() {
     const n = queue.shift(); showing = !!n; if (!n) return;
     mTitle.textContent = n[0]; mSub.textContent = n[1]; moment.className = '';
@@ -123,6 +127,23 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
     known = now;
   }
 
+
+  let lastSession = null;
+  function goalMoments(g) {
+    const uk = new Date(Date.now() + 0), dayKey = uk.toISOString().slice(0, 10), wkKey = (() => { const d = new Date(uk); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); })();
+    let seen = {}; try { seen = JSON.parse(localStorage.getItem('hazway.city.goals') || '{}'); } catch {}
+    const first = Object.keys(seen).length === 0 && !localStorage.getItem('hazway.city.goals.init');
+    const keys = [];
+    for (const x of g.goals?.daily || []) if (x.done && x.id === 'trade') keys.push(['d' + dayKey + x.id, 'GOAL DONE', x.label]);
+    for (const x of g.goals?.weekly || []) if (x.done && (x.id === 'green' || x.id === 'five')) keys.push(['w' + wkKey + x.id, 'WEEKLY GOAL', x.label]);
+    for (const b of g.goals?.badges || []) if (b.done) keys.push(['b' + b.id, 'BADGE EARNED', b.label]);
+    for (const [k, t, sub] of keys) if (!seen[k]) { seen[k] = 1; if (!first) announce(t, sub, 'win'); }
+    try { localStorage.setItem('hazway.city.goals', JSON.stringify(seen)); localStorage.setItem('hazway.city.goals.init', '1'); } catch {}
+    const sid = g.session?.id;
+    if (sid && lastSession && sid !== lastSession && sid !== 'quiet') announce(g.session.name.toUpperCase() + ' SESSION', 'The market is moving into ' + g.session.name, 'even');
+    if (sid) lastSession = sid;
+  }
+
   const openTrade = () => data?.game?.trades.find(t => t.status === 'OPEN' || t.status === 'TP1');
   function render() {
     renderBar(); const g = data?.game; root.hidden = !g || isInside(); if (!g) return;
@@ -139,6 +160,19 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
     stat(sign(today), 'Today', today > 0 ? 'g' : today < 0 ? 'r' : '');
     stat(sign(g.r), 'All time', g.r > 0 ? 'g' : g.r < 0 ? 'r' : '');
     stat(g.closed ? Math.round(g.wins / g.closed * 100) + '%' : '–', 'Win rate');
+    if (g.session) {
+      const s2 = el(body, 'div', 'sess'), left = (g.session.until - new Date().getUTCHours() + 24) % 24;
+      el(s2, 'b', '', g.session.name); el(s2, 'span', '', g.session.id === 'quiet' ? 'low activity' : 'changes in about ' + (left || 24) + 'h');
+    }
+    if (g.goals) {
+      const done = [...g.goals.daily, ...g.goals.weekly].filter(x => x.done).length, tot = g.goals.daily.length + g.goals.weekly.length;
+      const dt2 = el(body, 'details'); dt2.open = goalsOpen; dt2.ontoggle = () => { goalsOpen = dt2.open; };
+      el(dt2, 'summary', '', 'GOALS · ' + done + '/' + tot + ' · ' + g.goals.badges.filter(b => b.done).length + ' badges');
+      const grp = (title, list) => { el(dt2, 'small', '', title).style.cssText = 'display:block;margin-top:8px';
+        for (const x of list) { const r = el(dt2, 'div', 'goal' + (x.done ? ' d' : '')); el(r, 'i', '', x.done ? '✓' : '○'); el(r, 'span', '', x.label); if (x.of) el(r, 'em', '', x.progress + '/' + x.of); } };
+      grp('Today', g.goals.daily); grp('This week', g.goals.weekly);
+      const bd = el(dt2, 'div', 'badges'); for (const b of g.goals.badges) el(bd, 'span', b.done ? 'd' : '', b.label);
+    }
     const wk = g.week;
     if (wk && wk.n) { const n = el(body, 'div', 'note'); el(n, 'b', '', 'This week ' + (wk.r > 0 ? '+' : '') + wk.r.toFixed(1) + 'R'); n.append(' · ' + wk.n + (wk.n === 1 ? ' trade' : ' trades') + ' · best ' + (wk.best > 0 ? '+' : '') + wk.best.toFixed(1) + 'R · worst ' + wk.worst.toFixed(1) + 'R'); }
     const hl = data.health; hdot.className = 'dot2 ' + (hl ? hl.state : '');
@@ -183,7 +217,7 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
     try {
       const r = await fetch('/api/city/desk', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
       if (!r.ok) throw Error();
-      data = await r.json(); if (data.game) { detect(data.game.trades); milestones(data.game); }
+      data = await r.json(); if (data.game) { detect(data.game.trades); milestones(data.game); goalMoments(data.game); }
     } catch {} finally { busy = false; }
     render();
   }
@@ -193,7 +227,7 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
       const r = await fetch('/api/live-quote', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
       const q = (await r.json()).quote; price = q && q.streaming && Number.isFinite(q.price) ? q.price : null;
     } catch { price = null; } finally { quoteBusy = false; }
-    render();
+    render(); spireSync();
   }
   poll(); setInterval(poll, 10000); setInterval(quote, 2000);
 
@@ -221,6 +255,70 @@ body.mobile-ui #hzGame{right:8px;left:8px;top:auto;width:auto;bottom:calc(env(sa
     markDirty(); render();
   }
   sky(); setInterval(sky, 400);
+
+  // The Spire: a tower of light over the plaza. Its tiers are your city level, its colour is your mood,
+  // and an open trade climbs it from stop to target. Drawn with a handful of additive meshes.
+  const H = 46, spire = new T.Group(); spire.visible = false; scene.add(spire);
+  const glowMat = (c, o) => new T.MeshBasicMaterial({ color: c, transparent: true, opacity: o, depthWrite: false, blending: T.AdditiveBlending, toneMapped: false, fog: false });
+  const core = new T.Mesh(new T.CylinderGeometry(.32, .32, H, 10, 1, true), glowMat(0xf3d58f, .5)); core.position.y = H / 2; spire.add(core);
+  const halo = new T.Mesh(new T.CylinderGeometry(1.1, 1.1, H, 12, 1, true), glowMat(0xf3d58f, .08)); halo.position.y = H / 2; spire.add(halo);
+  const tiers = LEVELS.map((_, i) => { const m = new T.Mesh(new T.TorusGeometry(2.6 + i * .5, .14, 6, 44), glowMat(0xf3d58f, .85)); m.rotation.x = Math.PI / 2; m.position.y = 2 + i * 2.4; spire.add(m); return m; });
+  const marks = {}; for (const [k, c] of [['sl', 0xff6b7d], ['entry', 0xffffff], ['tp1', 0x7fe9b8], ['tp2', 0x3ee6a0]]) { const m = new T.Mesh(new T.TorusGeometry(1.9, .1, 6, 36), glowMat(c, .9)); m.rotation.x = Math.PI / 2; m.visible = false; spire.add(m); marks[k] = m; }
+  const orb = new T.Mesh(new T.SphereGeometry(.9, 14, 10), glowMat(0xffffff, .95)); orb.visible = false; spire.add(orb);
+  const pulse = new T.Mesh(new T.TorusGeometry(3, .2, 6, 48), glowMat(0x3ee6a0, 0)); pulse.rotation.x = Math.PI / 2; spire.add(pulse);
+  const MOOD = { hot: 0xffd36a, warm: 0xf3d58f, calm: 0x9fc4e8, cold: 0xff8a6b, locked: 0x8a2a36 };
+  const SESS = { asia: 0xb7a3ff, london: 0xffd88a, overlap: 0xffffff, newyork: 0x8fd0ff, quiet: 0x8fa6bc };
+  let spireY = 40, placedFor = -1, orbY = 0, orbTo = 0, pulseT = 0, pulseAt = 0, loopOn = false;
+  function place() {
+    const box = new T.Box3(), b2 = new T.Box3(); let top = 0;
+    scene.traverse(o => {
+      if (!o.isMesh || o.parent === spire || spire.children.includes(o)) return;
+      try { b2.setFromObject(o); if (b2.isEmpty()) return; const cx = (b2.min.x + b2.max.x) / 2, cz = (b2.min.z + b2.max.z) / 2; if (Math.hypot(cx, cz) < 38 && b2.max.y < 160) top = Math.max(top, b2.max.y); } catch {}
+    });
+    spireY = Math.max(24, Math.min(90, top + 6)); spire.position.set(0, spireY, 0); placedFor = scene.children.length;
+  }
+  function level() { const r = data?.game?.r ?? 0; let i = 0; while (i + 1 < LEVELS.length && r >= LEVELS[i + 1][1]) i++; return i; }
+  function mood() {
+    const g = data?.game, rk = data?.risk; if (!g) return 'calm';
+    if (rk?.state === 'locked') return 'locked';
+    if (g.streak >= 3) return 'hot'; if (g.streak <= -2 || rk?.state === 'warning') return 'cold';
+    return (g.week?.r ?? 0) > 0 || (g.r ?? 0) > 0 ? 'warm' : 'calm';
+  }
+  function spireSync() {
+    const show = !!data?.game && !isInside(); spire.visible = show; if (!show) return;
+    if (placedFor !== scene.children.length) place();
+    const col = MOOD[mood()], lv = level(), sess = SESS[data.game.session?.id] ?? 0xffffff;
+    core.material.color.set(col); halo.material.color.set(col); core.material.opacity = mood() === 'locked' ? .22 : mood() === 'hot' ? .8 : .5;
+    tiers.forEach((m, i) => { m.visible = i <= lv; m.material.color.set(i === lv ? sess : col); m.material.opacity = i === lv ? 1 : .7; });
+    const t = openTrade(); const k = (p) => 4 + (H - 8) * Math.max(0, Math.min(1, p));
+    if (t && t.sl && t.tp2) {
+      const dir = t.side === 'BUY' ? 1 : -1, span = (t.tp2 - t.sl) * dir, at = p => (p - t.sl) * dir / span;
+      const safe = t.status === 'TP1' || t.risk_free;
+      marks.sl.position.y = k(0); marks.entry.position.y = k(at(t.entry)); marks.tp1.position.y = k(at(t.tp1)); marks.tp2.position.y = k(1);
+      marks.sl.material.color.set(safe ? 0xf3d58f : 0xff6b7d); for (const m of Object.values(marks)) m.visible = true;
+      const f = price == null ? at(t.entry) : at(price); orbTo = k(f);
+      const up = price == null ? 0 : (price - t.entry) * dir; orb.material.color.set(up > 0 ? 0x3ee6a0 : up < 0 ? 0xff6b7d : 0xffffff); orb.visible = true;
+      if (!loopOn) { orbY = orbTo; }
+    } else { for (const m of Object.values(marks)) m.visible = false; orb.visible = false; }
+    markDirty(); startLoop();
+  }
+  function burst(color) { pulse.material.color.set(color); pulseT = 1; pulseAt = performance.now(); startLoop(); }
+  function startLoop() {
+    if (loopOn) return; loopOn = true; let prev = 0;
+    const tick = now => {
+      if (!spire.visible) { loopOn = false; return; }
+      if (now - prev > 33) {
+        prev = now; let moving = false;
+        if (orb.visible && Math.abs(orbTo - orbY) > .02) { orbY += (orbTo - orbY) * .12; moving = true; } orb.position.y = orbY;
+        if (pulseT > 0) { const p = Math.min(1, (now - pulseAt) / 1600); pulse.scale.setScalar(1 + p * 5); pulse.position.y = 2 + level() * 2.4 + p * 14; pulse.material.opacity = (1 - p) * .8; moving = true; if (p >= 1) { pulseT = 0; pulse.material.opacity = 0; } }
+        if (moving) markDirty(); else { loopOn = false; return; }
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+  const announce0 = announce; announce = (t, sub, tone) => { announce0(t, sub, tone); if (tone === 'win') burst(0x3ee6a0); else if (tone === 'loss') burst(0xff6b7d); };
+  setInterval(spireSync, 1000);
 
   // Phone: the extra shortcuts live in the menu instead of on the screen.
   const menu = document.getElementById('mobile-menu');

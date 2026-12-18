@@ -38,7 +38,9 @@ class Game(unittest.TestCase):
         self.assertEqual(g["month"], [{"name": "Donchian", "n": 1, "r": 2.5}, {"name": "Hazway SDP", "n": 1, "r": -1.0}])
 
     def test_empty(self):
-        self.assertEqual(C.game([]), {"month": [], "week": {"n": 0, "r": 0, "best": 0, "worst": 0}, "form": [], "streak": 0, "closed": 0, "wins": 0, "r": 0, "trades": []})
+        g = C.game([])
+        g.pop("goals"); g.pop("session")
+        self.assertEqual(g, {"month": [], "week": {"n": 0, "r": 0, "best": 0, "worst": 0}, "form": [], "streak": 0, "closed": 0, "wins": 0, "r": 0, "trades": []})
 
 
 if __name__ == "__main__":

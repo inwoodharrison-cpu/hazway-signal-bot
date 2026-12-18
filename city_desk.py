@@ -145,6 +145,73 @@ def _short(setup):
     return None
 
 
+def _closed_at(r):
+    try:
+        return dt.datetime.fromtimestamp(r["upd_bar"] + 60, dt.timezone.utc) if r.get("upd_bar") else _utc(r["received"])
+    except (ValueError, TypeError, OverflowError, OSError, KeyError):
+        return None
+
+
+def session(now):
+    """Gold's trading day by UTC hour: the sky and the panel follow it."""
+    h = now.astimezone(dt.timezone.utc).hour
+    if h >= 23 or h < 7: return {"id": "asia", "name": "Asia", "until": 7}
+    if h < 13: return {"id": "london", "name": "London", "until": 13}
+    if h < 16: return {"id": "overlap", "name": "London + New York", "until": 16}
+    if h < 21: return {"id": "newyork", "name": "New York", "until": 21}
+    return {"id": "quiet", "name": "Quiet hours", "until": 23}
+
+
+def goals(rows, now, limit, wlimit):
+    """Discipline goals, worked out from closed trades only. Nothing here rewards taking more risk."""
+    uk = now.astimezone(UK); today = uk.date(); wk = today - dt.timedelta(days=today.weekday())
+    items = []
+    for r in rows:
+        if r["status"] in CLOSED:
+            at = _closed_at(r)
+            if at: items.append((at.astimezone(UK).date(), at, _r(r)))
+    items.sort(key=lambda x: x[1])
+    day = sum(v for d, _, v in items if d == today); n_day = sum(1 for d, _, _ in items if d == today)
+    wr = sum(v for d, _, v in items if d >= wk); n_wk = sum(1 for d, _, _ in items if d >= wk)
+    last2 = [v for d, _, v in items if d == today][-2:]
+    per_day = {}
+    for d, _, v in items:
+        if d >= wk: per_day[d] = per_day.get(d, 0) + v
+    daily = [
+        {"id": "limit", "label": "Stay inside the daily loss limit", "done": day > -limit},
+        {"id": "trade", "label": "Close at least one trade", "done": n_day >= 1},
+        {"id": "twostops", "label": "No two stops in a row", "done": not (len(last2) == 2 and all(v < 0 for v in last2))},
+    ]
+    weekly = [
+        {"id": "wlimit", "label": "Stay inside the weekly loss limit", "done": wr > -wlimit},
+        {"id": "nolock", "label": "No day hits the loss limit", "done": all(v > -limit for v in per_day.values())},
+        {"id": "green", "label": "Finish the week in profit", "done": wr > 0, "progress": round(wr, 1)},
+        {"id": "five", "label": "Close 5 trades", "done": n_wk >= 5, "progress": n_wk, "of": 5},
+    ]
+    # Badges, earned once and kept.
+    total = sum(v for _, _, v in items); n = len(items)
+    best = run = 0
+    for _, _, v in items:
+        run = run + 1 if v > 0 else 0; best = max(best, run)
+    mon = (uk.year, uk.month); mr = sum(v for d, _, v in items if (d.year, d.month) == mon)
+    days = {}
+    for d, _, v in items: days[d] = days.get(d, 0) + v
+    clean = 0; cur = 0
+    for d in sorted(days):
+        cur = cur + 1 if days[d] > -limit else 0; clean = max(clean, cur)
+    badges = [
+        {"id": "first", "label": "First win", "done": best >= 1},
+        {"id": "run3", "label": "3 wins in a row", "done": best >= 3},
+        {"id": "run5", "label": "5 wins in a row", "done": best >= 5},
+        {"id": "t10", "label": "10 trades closed", "done": n >= 10},
+        {"id": "t50", "label": "50 trades closed", "done": n >= 50},
+        {"id": "r10", "label": "+10R all time", "done": total >= 10},
+        {"id": "month", "label": "Green month", "done": mr > 0 and n >= 5},
+        {"id": "iron", "label": "5 clean days in a row", "done": clean >= 5},
+    ]
+    return {"daily": daily, "weekly": weekly, "badges": badges}
+
+
 def game(rows, now=None):
     """Career totals plus the latest calls, for the city's game layer."""
     closed = [r for r in rows if r["status"] in CLOSED]
@@ -172,12 +239,14 @@ def game(rows, now=None):
         name = _short(r.get("setup"))
         if name and (m.year, m.month) == month:
             b = by.setdefault(name, {"name": name, "n": 0, "r": 0.0}); b["n"] += 1; b["r"] += _r(r)
-    return {"month": sorted(({**b, "r": round(b["r"], 2)} for b in by.values()), key=lambda b: -b["r"]), "week": {"n": len(week), "r": round(sum(wr), 2), "best": round(max(wr), 2) if wr else 0, "worst": round(min(wr), 2) if wr else 0},
+    out = {"goals": goals(rows, now, day_limit(), week_limit()), "session": session(now)}
+    out.update({"month": sorted(({**b, "r": round(b["r"], 2)} for b in by.values()), key=lambda b: -b["r"]), "week": {"n": len(week), "r": round(sum(wr), 2), "best": round(max(wr), 2) if wr else 0, "worst": round(min(wr), 2) if wr else 0},
             "form": form, "streak": streak, "closed": len(closed), "wins": sum(_r(r) > 0 for r in closed),
             "r": round(sum(_r(r) for r in closed), 2),
             "trades": [{"id": r["id"], "side": r["side"], "status": r["status"], "entry": r["entry"], "sl": r["sl"],
                         "tp1": r["tp1"], "tp2": r["tp2"], "risk_free": r.get("be80_bar") is not None}
-                       for _, r in sorted(recent.items(), reverse=True)]}
+                       for _, r in sorted(recent.items(), reverse=True)]})
+    return out
 
 
 def summary(S, news, now=None, health=None):
