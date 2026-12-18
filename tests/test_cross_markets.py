@@ -47,3 +47,15 @@ def test_repo_proven_json_is_armed_in_focus():
     s = PL.focus({"by_session": {}}, SG, "paper")
     assert all(set(PL.FOCUS) <= set(v) for v in s["by_session"].values())
     assert any(n in s["by_session"]["ASIA"] for n in ex)
+
+
+def test_every_armed_strategy_has_direct_rules_and_trades_as_tested():
+    import strategy_direct as SD, paper_v2 as V2
+    SG.register_tuned([("donchian", (50,), 15)])
+    extra = PL.proven_extra(SG.LINEUP)
+    for n in PL.FOCUS + list(extra):
+        fn, kw, tf = SG.ALL[n]
+        assert SD.requirements(fn.__name__, kw), f"{n} has no Strategy Direct rules, so it could never publish"
+        sig = {"strat": n, "side": "BUY", "entry": 4000.0, "sl": 3950.0, "tp1": 4100.0, "tp2": 4150.0, "risk_pips": 500}
+        assert PL.as_tested(sig, "paper"), f"{n} would be re-stopped by the quality filter"
+        assert V2.apply(dict(sig)) is None, f"{n} would be rejected by the tested-plan step"

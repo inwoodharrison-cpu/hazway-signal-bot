@@ -75,9 +75,24 @@ def r_of(status, setup=None, r_out=None):
 
 
 def as_tested(sig, mode):
-    """True for a focus strategy in paper mode: it is taken with its own tested stop and targets."""
+    """True for a focus or proven strategy in paper mode: it is taken with its own tested stop and targets."""
     import os
-    return mode=="paper" and os.getenv("HAZWAY_FOCUS","1")=="1" and sig.get("strat") in FOCUS
+    return mode=="paper" and os.getenv("HAZWAY_FOCUS","1")=="1" and (sig.get("strat") in FOCUS or sig.get("strat") in _proven_names())
+
+_PROVEN_CACHE = {}
+def _proven_names():
+    """Names in proven.json that are armed somewhere (file read once per change)."""
+    import os
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "proven.json")
+    try: m = os.path.getmtime(path)
+    except OSError: return set()
+    if _PROVEN_CACHE.get("m") != m:
+        _PROVEN_CACHE["m"] = m
+        try:
+            res = __import__("json").load(open(path)).get("strategies") or {}
+            _PROVEN_CACHE["n"] = {n for n, v in res.items() if v.get("proven") and v.get("armed_sessions") and n not in FOCUS}
+        except Exception: _PROVEN_CACHE["n"] = set()
+    return _PROVEN_CACHE["n"]
 
 def proven_extra(lineup, path=None):
     """Strategies beyond FOCUS that passed tools/proven_scan.py (a year of gold, spread paid, positive in the first 8

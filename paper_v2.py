@@ -62,6 +62,9 @@ def plan(sig, now_ts=None):
     The plan holds entry, sl, tp1, tp2, risk_pips, pending (limit order) and eod_at."""
     c = CONFIG.get(sig.get("strat"))
     if not c:
+        import paper_lineup as PL
+        if sig.get("strat") in PL._proven_names():      # proven extras trade the plan they were scanned with: own stop, 2R half off, 3R
+            return None
         return "not a focus strategy"
     try:
         side = 1 if sig["side"] == "BUY" else -1
@@ -88,6 +91,8 @@ def plan(sig, now_ts=None):
 def apply(sig):
     """Rewrite a signal in place with its tested plan. Returns None or a reason to reject."""
     p = plan(sig)
+    if p is None:
+        return None
     if isinstance(p, str):
         return p
     sig.update({k: p[k] for k in ("entry", "sl", "tp1", "tp2", "risk_pips")})
