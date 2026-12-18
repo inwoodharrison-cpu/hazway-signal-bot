@@ -7,9 +7,9 @@
   "costs": "2.5 pips spread per trade; half off at TP1 (2R), stop to entry, rest to TP2 (3R)",
   "rule": ">= 40 trades, avg >= 0.03R, positive first 8 months and last 4 months, >= 3 of 4 quarters up",
   "tested": 73,
-  "proven": 10,
+  "proven": 15,
   "errors": {},
-  "note": "18 Dec 2026 rule: positive over the past year AND the past 6 months (tools/recent_scan.py), and not negative over three years. Dropped for losing over three years: Donchian 20/40, Hazway SDP 5m, Time-range break 03-06, Asia sweep + structure break."
+  "note": "18 Dec 2026 rule (as asked): every strategy positive over the past year AND the past 6 months (tools/recent_scan.py) is armed in the sessions where it earned R. Donchian 20/40, Hazway SDP 5m, Asia sweep and Time-range 03-06 lose over three years: watch them."
  },
  "strategies": {
   "Hazway SDP 5m (swing 5)": {
@@ -87,13 +87,23 @@
      "R": -15.5
     }
    },
-   "proven": false,
+   "proven": true,
    "why_not": [
     "average -0.053R",
     "lost in the first 8 months",
     "positive in under 3 quarters"
    ],
-   "armed_sessions": []
+   "armed_sessions": [
+    "NEW YORK",
+    "OVERLAP"
+   ],
+   "three_year_R": -60.1,
+   "recent": {
+    "year_R": 10.3,
+    "year_trades": 183,
+    "half_R": 24.2,
+    "half_trades": 107
+   }
   },
   "EMA pullback 5m (21/55)": {
    "trades": 8098,
@@ -718,13 +728,23 @@
      "R": 86.4
     }
    },
-   "proven": false,
+   "proven": true,
    "why_not": [
     "average -0.033R",
     "lost in the first 8 months",
     "positive in under 3 quarters"
    ],
-   "armed_sessions": []
+   "armed_sessions": [
+    "ASIA",
+    "OVERLAP"
+   ],
+   "three_year_R": -107.9,
+   "recent": {
+    "year_R": 37.2,
+    "year_trades": 894,
+    "half_R": 29.8,
+    "half_trades": 512
+   }
   },
   "Donchian breakout 15m (40)": {
    "trades": 2449,
@@ -763,13 +783,22 @@
      "R": -32.6
     }
    },
-   "proven": false,
+   "proven": true,
    "why_not": [
     "average -0.019R",
     "lost in the first 8 months",
     "positive in under 3 quarters"
    ],
-   "armed_sessions": []
+   "armed_sessions": [
+    "ASIA"
+   ],
+   "three_year_R": -46.1,
+   "recent": {
+    "year_R": 40.6,
+    "year_trades": 645,
+    "half_R": 33.7,
+    "half_trades": 370
+   }
   },
   "RSI(2) reversion 15m (5/95)": {
    "trades": 1560,
@@ -3158,6 +3187,34 @@
     "year_trades": 32,
     "half_R": 5.9,
     "half_trades": 17
+   }
+  },
+  "Asia sweep + structure break 5m": {
+   "proven": true,
+   "armed_sessions": [
+    "LONDON"
+   ],
+   "three_year_R": null,
+   "recent": {
+    "year_R": 5.7,
+    "year_trades": 41,
+    "half_R": 6.7,
+    "half_trades": 26
+   }
+  },
+  "Time-range break 15m (03-06 UTC, mid stop)": {
+   "proven": true,
+   "armed_sessions": [
+    "ASIA",
+    "LONDON",
+    "OVERLAP"
+   ],
+   "three_year_R": null,
+   "recent": {
+    "year_R": 14.0,
+    "year_trades": 63,
+    "half_R": 4.4,
+    "half_trades": 34
    }
   }
  }
