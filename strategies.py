@@ -471,6 +471,178 @@ def rsi_divergence(c, k=3, look=40, n=14):
             last_high = p
     return spaced([s for s in sig if s])
 
+
+# ── V7 INDICATOR STRATEGIES (Dec 2026) ──────────────────────────────────────────
+# Python versions of what the owner's TradingView indicator (Hazway SDP V7) draws, so the
+# tournament can test them on the same data as everything else. Every function only looks at
+# bars that have already closed: a signal is stamped on the bar that confirms it.
+
+def _hour_trend(c, tf):
+    """1-hour close vs 1-hour 50 EMA, as the indicator reads it: from the last fully CLOSED hour.
+    Returns +1 / -1 / 0 per bar of c (tf-minute bars, 'time' = start of the last 5-min candle)."""
+    opens = [x["time"] + 300 - tf * 60 for x in c]
+    hours, closes = [], []
+    for x, o in zip(c, opens):
+        h = o // 3600
+        if hours and hours[-1] == h: closes[-1] = x["close"]
+        else: hours.append(h); closes.append(x["close"])
+    ema = pd.Series(closes).ewm(span=50, adjust=False).mean().values
+    pos = {h: k for k, h in enumerate(hours)}
+    out = []
+    for o in opens:
+        k = pos.get(o // 3600 - 1)          # the hour before the one this bar opens in
+        out.append(0 if k is None or k < 50 else (1 if closes[k] > ema[k] else -1))
+    return out
+
+def sdp_v4_retest(c, p=5, tf=15, max_pips=60, expiry=60):
+    """Hazway SDP V4/V7 entry rules. A strong close through the last swing high (low) freezes the impulse;
+    the entry level is the Fibonacci retracement (50-88.2%) that sits inside a same-side supply/demand zone,
+    preferring levels that also sit in a fair value gap. After price touches that level, enter on the first
+    close back beyond the level and the previous candle, within 5 bars, with the 1H trend.
+    The bot's feed has no DXY, silver or volume, so those three checks are left out and the other four
+    (1H trend, 20 EMA side, close beyond previous candle, body > 0.4 ATR) must all agree."""
+    d = frame(c); a = atr(d).values; e20 = d.close.ewm(span=20, adjust=False).mean().values
+    O, H, L, C, T = d.open.values, d.high.values, d.low.values, d.close.values, d.time.values
+    trend = _hour_trend(c, tf); n = len(d)
+    ratios = (0.5, 0.618, 0.66, 0.71, 0.786, 0.882)
+    zones, gaps = [], []                     # zones: [top, bot, demand]; gaps: [top, bot, up]
+    hi = lo = None; sig = []; last = -10 ** 9
+    armed = touched = False; bull = False; aHi = aLo = sel = zstop = react = None; setup = touch_i = 0
+    for i in range(2 * p + 2, n):
+        if np.isnan(a[i]): continue
+        hi_prev, lo_prev = hi, lo
+        c0 = i - p                                                   # pivot candidate, confirmed now
+        if H[c0] == H[c0 - p:i + 1].max() and H[c0] > H[c0 - p:c0].max():
+            hi = H[c0]
+            if hi - C[i] > 1.5 * a[i]: zones = _v7_zone(zones, hi, max(O[c0], C[c0]), False)
+        if L[c0] == L[c0 - p:i + 1].min() and L[c0] < L[c0 - p:c0].min():
+            lo = L[c0]
+            if C[i] - lo > 1.5 * a[i]: zones = _v7_zone(zones, min(O[c0], C[c0]), lo, True)
+        zones = [z for z in zones if not (C[i] < z[1] if z[2] else C[i] > z[0])][-5:]
+        if L[i] > H[i - 2]: gaps.append([L[i], H[i - 2], True])
+        elif H[i] < L[i - 2]: gaps.append([L[i - 2], H[i], False])
+        gaps = [g for g in gaps if not (L[i] <= g[1] if g[2] else H[i] >= g[0])][-5:]
+        # setup expiry, then a new structure break
+        if armed and (i - setup > expiry or (L[i] <= aLo if bull else H[i] >= aHi)): armed = False
+        up = hi_prev is not None and lo_prev is not None and C[i] > hi_prev and C[i - 1] <= hi_prev and C[i] - O[i] > 0.6 * a[i] and C[i] - lo_prev > 2 * a[i]
+        dn = hi_prev is not None and lo_prev is not None and C[i] < lo_prev and C[i - 1] >= lo_prev and O[i] - C[i] > 0.6 * a[i] and hi_prev - C[i] > 2 * a[i]
+        if up or dn:
+            bull = up; aHi, aLo = (H[i], lo_prev) if bull else (hi_prev, L[i])
+            setup = i; sel = zstop = None; touched = False; best = -1.0
+            for r in ratios:
+                f = aHi - (aHi - aLo) * r if bull else aLo + (aHi - aLo) * r
+                for z in zones:
+                    if z[2] == bull and z[1] - 0.15 * a[i] <= f <= z[0] + 0.15 * a[i]:
+                        sc = 3.0 - abs(f - (z[0] + z[1]) / 2) / a[i]
+                        sc += sum(1 for g in gaps if g[2] == bull and g[1] - 0.2 * a[i] <= f <= g[0] + 0.2 * a[i])
+                        if sc > best: best, sel, zstop = sc, f, (z[1] if bull else z[0])
+            armed = sel is not None
+        if armed and i > setup and not touched and (L[i] <= sel if bull else H[i] >= sel):
+            touched, touch_i, react = True, i, (L[i] if bull else H[i])
+        if armed and touched:
+            react = min(react, L[i]) if bull else max(react, H[i])
+            if i - touch_i > 5 or (C[i] < zstop if bull else C[i] > zstop): armed = False
+        if not (armed and touched and i > touch_i and i - last > 10): continue
+        if bull and C[i] > sel and C[i] > H[i - 1] and trend[i] == 1 and C[i] > e20[i] and C[i] - O[i] > 0.4 * a[i]:
+            sl = min(zstop, react) - 0.15 * a[i]
+            if (C[i] - sl) / PIP <= max_pips:
+                sig.append(make(T[i], "BUY", C[i], sl)); last = i; armed = False
+        elif not bull and C[i] < sel and C[i] < L[i - 1] and trend[i] == -1 and C[i] < e20[i] and O[i] - C[i] > 0.4 * a[i]:
+            sl = max(zstop, react) + 0.15 * a[i]
+            if (sl - C[i]) / PIP <= max_pips:
+                sig.append(make(T[i], "SELL", C[i], sl)); last = i; armed = False
+    return [s for s in sig if s]
+
+def _v7_zone(zones, top, bot, dem):
+    """Add a zone, merging any overlapping zone of the same side (as the indicator does)."""
+    keep = []
+    for z in zones:
+        if z[2] == dem and top >= z[1] and bot <= z[0]: top, bot = max(top, z[0]), min(bot, z[1])
+        else: keep.append(z)
+    return keep + [[top, bot, dem]]
+
+def reaction_zone(c, tf=15, ztf=60, touches=0):
+    """The indicator's KEY REACTION ZONES: on the zone timeframe, a candle closes beyond the last 10 bars with a
+    body over 1.2 ATR; the last opposite-colour candle before it (within 6 bars, range under 3 ATR) is the zone.
+    It dies when a zone-timeframe candle closes through it, after its second visit, or when 3 newer zones of the
+    same side exist. Trade: a bar enters the zone from outside and closes back out the right way (a reaction
+    candle). touches=0 trades only the first visit (fresh); touches=1 also trades the second."""
+    b = _bars_up(c, tf, ztf) if ztf > tf else c
+    if len(b) < 30: return []
+    hb = frame(b); ha = atr(hb).values
+    BO, BH, BL, BC, BT = hb.open.values, hb.high.values, hb.low.values, hb.close.values, hb.time.values
+    zs = []
+    for i in range(11, len(b)):
+        if np.isnan(ha[i]): continue
+        for dem in (True, False):
+            brk = BC[i] > BH[i - 10:i].max() and BC[i] - BO[i] > 1.2 * ha[i] if dem else BC[i] < BL[i - 10:i].min() and BO[i] - BC[i] > 1.2 * ha[i]
+            if not brk: continue
+            for k in range(1, 7):
+                j = i - k
+                if (BC[j] < BO[j]) if dem else (BC[j] > BO[j]):
+                    if BH[j] - BL[j] <= 3 * ha[i]: zs.append({"dem": dem, "top": BH[j], "bot": BL[j], "known": BT[i], "i": i})
+                    break
+    for side in (True, False):                                       # replaced by the 3rd newer zone of its side
+        same = [z for z in zs if z["dem"] == side]
+        for k, z in enumerate(same): z["until"] = same[k + 3]["known"] if k + 3 < len(same) else 10 ** 12
+    for z in zs:                                                     # killed by a zone-timeframe close through it
+        z["dead"] = next((BT[j] for j in range(z["i"] + 1, len(b)) if (BC[j] < z["bot"] if z["dem"] else BC[j] > z["top"])), 10 ** 12)
+    d = frame(c); a = atr(d).values; O, H, L, C, T = d.open.values, d.high.values, d.low.values, d.close.values, d.time.values
+    import bisect
+    sig = []
+    for z in zs:
+        end = min(z["until"], z["dead"]); visits = 0
+        for i in range(max(1, bisect.bisect_right(T, z["known"])), len(d)):
+            if T[i] > end: break
+            if z["dem"] and L[i] <= z["top"] and L[i - 1] > z["top"]:
+                if visits <= touches and C[i] > z["bot"] and C[i] > O[i] and not np.isnan(a[i]):
+                    sig.append(make(T[i], "BUY", C[i], min(L[i], z["bot"]) - 0.2 * a[i]))
+                visits += 1
+            elif not z["dem"] and H[i] >= z["bot"] and H[i - 1] < z["bot"]:
+                if visits <= touches and C[i] < z["top"] and C[i] < O[i] and not np.isnan(a[i]):
+                    sig.append(make(T[i], "SELL", C[i], max(H[i], z["top"]) + 0.2 * a[i]))
+                visits += 1
+            if visits >= 2: break
+    return spaced([s for s in sig if s])
+
+def strong_level(c, piv=12, gap=2.0):
+    """The indicator's STRONG LEVELS: swing highs/lows (12 bars each side) that were followed by a move of 3+ ATR.
+    Levels within $2 merge and count as another touch; a level is strong at 2+ touches or one 6+ ATR reaction.
+    Trade: price comes up to a strong level from one side, pokes it and closes back (a rejection), with the stop
+    just beyond the candle. One trade per level per 6 hours."""
+    d = frame(c); a = atr(d).values; O, H, L, C, T = d.open.values, d.high.values, d.low.values, d.close.values, d.time.values
+    lv_p, lv_n, lv_r = [], [], []                                    # price, touches, best reaction (in ATR)
+    used = {}; sig = []
+    for i in range(2 * piv + 1, len(d)):
+        if np.isnan(a[i]): continue
+        p0 = i - piv
+        if H[p0] == H[p0 - piv:i + 1].max():
+            mv = (H[p0] - L[i - 11:i + 1].min()) / a[i]
+            if mv >= 3: _v7_level(lv_p, lv_n, lv_r, H[p0], mv)
+        if L[p0] == L[p0 - piv:i + 1].min():
+            mv = (H[i - 11:i + 1].max() - L[p0]) / a[i]
+            if mv >= 3: _v7_level(lv_p, lv_n, lv_r, L[p0], mv)
+        if not lv_p: continue
+        P = np.array(lv_p); strong = (np.array(lv_n) >= 2) | (np.array(lv_r) >= 6)
+        res = strong & (H[i] >= P) & (C[i] < P) & (C[i - 1] < P) & (O[i] < P)
+        sup = strong & (L[i] <= P) & (C[i] > P) & (C[i - 1] > P) & (O[i] > P)
+        for k in np.where(res | sup)[0]:
+            key = round(P[k], 1)
+            if T[i] - used.get(key, -10 ** 12) < 6 * 3600: continue
+            used[key] = T[i]
+            s = make(T[i], "SELL", C[i], H[i] + 0.2 * a[i]) if res[k] else make(T[i], "BUY", C[i], L[i] - 0.2 * a[i])
+            if s: sig.append(s)
+            break
+    return spaced(sig)
+
+def _v7_level(lp, ln, lr, price, mv, tol=2.0):
+    for k, p in enumerate(lp):
+        if abs(p - price) <= tol:
+            ln[k] += 1; lr[k] = max(lr[k], mv); return
+    lp.append(price); ln.append(1); lr.append(mv)
+    if len(lp) > 250: lp.pop(0); ln.pop(0); lr.pop(0)
+
+
 TF = {1: "1m", 5: "5m", 15: "15m", 60: "1h"}
 LINEUP = {}   # name -> (function, params, timeframe in minutes)
 for tf, lab in TF.items():
@@ -518,6 +690,18 @@ for etf in (5, 15):
 
 # live since 13 Dec 2026: walk-forward over 26 weeks with the strict council, +51.5R vs +45R, worst drawdown 5.3% vs 8.7%
 LINEUP.update(ZONE_LINEUP)
+
+# V7 indicator strategies (18 Dec 2026): in the line-up so the BACKTESTER and VAULT test them like everything else.
+# Paper scanning stays limited to paper_lineup.FOCUS, so nothing here posts a signal on its own.
+V7_LINEUP = {}
+for tf in (5, 15, 60):
+    V7_LINEUP[f"SDP V4 retest {TF[tf]}"] = (sdp_v4_retest, {"tf": tf}, tf)
+for etf, ztf in ((5, 60), (15, 60), (15, 240)):
+    V7_LINEUP[f"Reaction zone {TF[etf]} ({'1h' if ztf == 60 else '4h'} zones, fresh)"] = (reaction_zone, {"tf": etf, "ztf": ztf}, etf)
+V7_LINEUP["Reaction zone 15m (1h zones, 2 visits)"] = (reaction_zone, {"tf": 15, "ztf": 60, "touches": 1}, 15)
+for tf in (5, 15):
+    V7_LINEUP[f"Strong level bounce {TF[tf]}"] = (strong_level, {}, tf)
+LINEUP.update(V7_LINEUP)
 class _All(dict):
     """Every strategy the tests can use, always current (the Optimizer adds ⚡ strategies to LINEUP while running)."""
     def __getitem__(self, k): return LINEUP[k] if k in LINEUP else ZONE_LINEUP[k]
@@ -592,6 +776,9 @@ DESC = {
     "S/D zone rejection": "Price came back into a fresh supply/demand zone and was rejected out of it: trading the reaction.",
     "Liquidity sweep": "Price ran a recent swing high/low (where stops sit) and snapped back inside: the trapped side fuels the reversal.",
     "Sweep into S/D zone": "A liquidity sweep that happened inside a higher-timeframe supply/demand zone: two reasons for the same reversal.",
+    "SDP V4 retest": "Strong break of structure, then a pull-back into the Fibonacci level that sits in a supply/demand zone, and a close back out with the 1H trend.",
+    "Reaction zone": "Last opposite candle before a strong breakout on the higher timeframe; price came back into it and was rejected straight out.",
+    "Strong level bounce": "A level price has turned at twice or with a big move; price poked it and closed back: the level held again.",
     "Key zone bounce": "Several key levels stack in one zone (yesterday's/last week's high or low, round numbers) and price rejected it.",
 }
 

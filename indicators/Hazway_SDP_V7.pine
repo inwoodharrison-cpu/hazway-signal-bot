@@ -1,0 +1,944 @@
+//@version=6
+indicator("Hazway SDP V7", shorttitle="Hazway V7", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500)
+p = input.int(5,"Swing strength",minval=2)
+showZ = input.bool(true,"Supply / demand")
+showF = input.bool(true,"Inefficiencies")
+showP = input.bool(false,"Points of interest")
+showFib = input.bool(true,"Fibonacci")
+showSig = input.bool(true,"Signals")
+showTrade = input.bool(true,"Trade levels")
+minScore = input.int(5,"Minimum confirmations",minval=3,maxval=7)
+maxRisk = input.float(60,"Maximum stop (pips)",minval=10)
+minRR = input.float(1.5,"Minimum TP2 reward/risk",minval=0.5)
+expiry = input.int(60,"Setup expiry (bars)",minval=5)
+useCross = input.bool(true,"Require DXY or silver alignment")
+startTest = input.time(timestamp("01 Jan 2020 00:00 +0000"),"Statistics start")
+endTest = input.time(timestamp("01 Jan 2099 00:00 +0000"),"Statistics end")
+pip = input.float(0.1,"Gold pip size",minval=0.001)
+sG = "Sessions (UK time)"
+onLon = input.bool(true, "Signals in London 07-12", group=sG)
+onOvl = input.bool(true, "Signals in London/NY overlap 12-16", group=sG)
+onNY = input.bool(true, "Signals in New York 16-21", group=sG)
+onAsia = input.bool(true, "Signals in Asia 21-07", group=sG, tooltip="Untick a session to stop signals there. The Edge lab shows which sessions actually pay on this chart.")
+// Same split the signal bot uses, so results here and in the bot can be compared.
+f_ses() =>
+    int h = hour(time, "Europe/London")
+    h >= 7 and h < 12 ? 0 : h >= 12 and h < 16 ? 1 : h >= 16 and h < 21 ? 2 : 3
+sesNow = f_ses()
+sesNames = array.from("London", "Overlap", "New York", "Asia")
+sesOK = sesNow == 0 ? onLon : sesNow == 1 ? onOvl : sesNow == 2 ? onNY : onAsia
+atr = ta.atr(14)
+ema = ta.ema(close,20)
+ph = ta.pivothigh(high,p,p)
+pl = ta.pivotlow(low,p,p)
+var float hi = na
+var float lo = na
+var int hiBar = na
+var int loBar = na
+var box[] zones = array.new_box()
+var bool[] demand = array.new_bool()
+addZone(int left, float top, float bottom, bool isDemand) =>
+    float t = top
+    float btm = bottom
+    int start = left
+    if array.size(zones)>0
+        for i=array.size(zones)-1 to 0
+            old=array.get(zones,i)
+            if array.get(demand,i)==isDemand and t>=box.get_bottom(old) and btm<=box.get_top(old)
+                t:=math.max(t,box.get_top(old))
+                btm:=math.min(btm,box.get_bottom(old))
+                start:=math.min(start,box.get_left(old))
+                box.delete(array.remove(zones,i))
+                array.remove(demand,i)
+    c=isDemand?color.green:color.red
+    array.push(zones,box.new(start,t,bar_index+15,btm,bgcolor=color.new(c,showZ?93:100),border_color=color.new(c,showZ?85:100),text=isDemand?"swing demand":"swing supply",text_color=color.new(c,showZ?45:100),text_size=size.tiny,text_halign=text.align_left))
+    array.push(demand,isDemand)
+var box[] gaps = array.new_box()
+var bool[] upGap = array.new_bool()
+if barstate.isconfirmed
+    if not na(ph)
+        hi := ph
+        hiBar := bar_index-p
+        if ph-close > atr*1.5
+            addZone(hiBar,ph,math.max(open[p],close[p]),false)
+    if not na(pl)
+        lo := pl
+        loBar := bar_index-p
+        if close-pl > atr*1.5
+            addZone(loBar,math.min(open[p],close[p]),pl,true)
+    if array.size(zones)>0
+        for i = array.size(zones)-1 to 0
+            b = array.get(zones,i)
+            box.set_right(b,bar_index+15)
+            if array.get(demand,i) ? close < box.get_bottom(b) : close > box.get_top(b)
+                box.delete(array.remove(zones,i))
+                array.remove(demand,i)
+    while array.size(zones)>5
+        box.delete(array.shift(zones))
+        array.shift(demand)
+    if low>high[2] or high<low[2]
+        u = low>high[2]
+        array.push(gaps,box.new(bar_index-2,u?low:low[2],bar_index,u?high[2]:high,bgcolor=color.new(color.blue,showF?88:100),border_color=color.new(color.blue,showF?80:100),text="FVG",text_color=color.new(color.blue,showF?35:100),text_size=size.tiny,text_halign=text.align_left,extend=extend.right))
+        array.push(upGap,u)
+    if array.size(gaps)>0
+        for i = array.size(gaps)-1 to 0
+            b = array.get(gaps,i)
+            if array.get(upGap,i) ? low<=box.get_bottom(b) : high>=box.get_top(b)
+                box.delete(array.remove(gaps,i))
+                array.remove(upGap,i)
+    while array.size(gaps)>5
+        box.delete(array.shift(gaps))
+        array.shift(upGap)
+var line resistance = na
+var line support = na
+if barstate.islast
+    line.delete(resistance)
+    line.delete(support)
+    if showP and not na(hi)
+        resistance:=line.new(math.max(hiBar,bar_index-9999),hi,bar_index+15,hi,color=color.new(color.yellow,15))
+    if showP and not na(lo)
+        support:=line.new(math.max(loBar,bar_index-9999),lo,bar_index+15,lo,color=color.new(color.yellow,15))
+// Confirmed structural break; freeze the impulse and chosen level before a retest.
+var bool bull = false
+var float anchorHi = na
+var float anchorLo = na
+var int anchorBar = na
+var int setupBar = na
+var float selected = na
+var float zoneStop = na
+var bool armed = false
+var bool touched = false
+var float reaction = na
+var int touchBar = na
+var float[] ratios = array.from(0.,0.382,0.5,0.618,0.66,0.71,0.786,0.882,1.)
+var line[] fl = array.new_line()
+var label[] labs = array.new_label()
+fib(float r) => bull ? anchorHi-(anchorHi-anchorLo)*r : anchorLo+(anchorHi-anchorLo)*r
+[dxy,de] = request.security("TVC:DXY",timeframe.period,[close[1],ta.ema(close,20)[1]],lookahead=barmerge.lookahead_on,ignore_invalid_symbol=true)
+[silver,se] = request.security("TVC:SILVER",timeframe.period,[close[1],ta.ema(close,20)[1]],lookahead=barmerge.lookahead_on,ignore_invalid_symbol=true)
+[oil,oe] = request.security("TVC:USOIL",timeframe.period,[close[1],ta.ema(close,20)[1]],lookahead=barmerge.lookahead_on,ignore_invalid_symbol=true)
+[htClose,htf] = request.security(syminfo.tickerid,"60",[close[1],ta.ema(close,50)[1]],lookahead=barmerge.lookahead_on)
+vol = volume>ta.sma(volume,20)
+upBreak = not na(hi[1]) and close>hi[1] and close[1]<=hi[1] and close-open>atr*0.6 and not na(lo[1]) and close-lo[1]>atr*2
+
+dnBreak = not na(lo[1]) and close<lo[1] and close[1]>=lo[1] and open-close>atr*0.6 and not na(hi[1]) and hi[1]-close>atr*2
+if barstate.isconfirmed
+    if armed and (bar_index-setupBar>expiry or (bull?low<=anchorLo:high>=anchorHi))
+        armed:=false
+    if upBreak or dnBreak
+        bull:=upBreak
+        anchorHi:=bull?high:hi[1]
+        anchorLo:=bull?lo[1]:low
+        anchorBar:=bull?loBar[1]:hiBar[1]
+        setupBar:=bar_index
+        selected:=na
+        zoneStop:=na
+        touched:=false
+        armed:=false
+        float best=-1.0
+        if array.size(zones)>0
+            for j=2 to 7
+                f=fib(array.get(ratios,j))
+                for i=0 to array.size(zones)-1
+                    z=array.get(zones,i)
+                    if array.get(demand,i)==bull and f>=box.get_bottom(z)-atr*0.15 and f<=box.get_top(z)+atr*0.15
+                        edge=bull?box.get_bottom(z):box.get_top(z)
+                        float score=3.0-math.abs(f-(box.get_top(z)+box.get_bottom(z))/2)/atr
+                        if array.size(gaps)>0
+                            for k=0 to array.size(gaps)-1
+                                g=array.get(gaps,k)
+                                if array.get(upGap,k)==bull and f>=box.get_bottom(g)-atr*0.2 and f<=box.get_top(g)+atr*0.2
+                                    score+=1
+                        if score>best
+                            best:=score
+                            selected:=f
+                            zoneStop:=edge
+        armed:=not na(selected)
+    if armed and bar_index>setupBar and not touched and (bull?low<=selected:high>=selected)
+        touched:=true
+        touchBar:=bar_index
+        reaction:=bull?low:high
+    if armed and touched
+        reaction:=bull?math.min(reaction,low):math.max(reaction,high)
+        if bar_index-touchBar>5 or (bull?close<zoneStop:close>zoneStop)
+            armed:=false
+valid = not na(anchorHi) and not na(anchorLo) and anchorHi>anchorLo
+crossLong = dxy<de or silver>se
+crossShort = dxy>de or silver<se
+longScore = (htClose>htf?1:0)+(dxy<de?1:0)+(silver>se?1:0)+(vol?1:0)+(close>ema?1:0)+(close>high[1]?1:0)+(close-open>atr*0.4?1:0)
+shortScore = (htClose<htf?1:0)+(dxy>de?1:0)+(silver<se?1:0)+(vol?1:0)+(close<ema?1:0)+(close<low[1]?1:0)+(open-close>atr*0.4?1:0)
+// The same 7 checks as the score above, kept as named flags so the chart can say WHICH ones passed.
+cL1 = htClose>htf
+cL2 = dxy<de
+cL3 = silver>se
+cL4 = vol
+cL5 = close>ema
+cL6 = close>high[1]
+cL7 = close-open>atr*0.4
+cS1 = htClose<htf
+cS2 = dxy>de
+cS3 = silver<se
+cS4 = vol
+cS5 = close<ema
+cS6 = close<low[1]
+cS7 = open-close>atr*0.4
+f_pick(bool c1, bool c2, bool c3, bool c4, bool c5, bool c6, bool c7, bool want) =>
+    (c1 == want ? "1H trend  " : "") + (c2 == want ? "DXY  " : "") + (c3 == want ? "Silver  " : "") + (c4 == want ? "Volume  " : "") + (c5 == want ? "EMA20  " : "") + (c6 == want ? "Break  " : "") + (c7 == want ? "Body" : "")
+longSL=math.min(zoneStop,reaction)-atr*0.15
+shortSL=math.max(zoneStop,reaction)+atr*0.15
+risk=bull?close-longSL:shortSL-close
+riskOK=not na(risk) and risk>syminfo.mintick and risk<=maxRisk*pip and 100*pip/risk>=minRR
+var int lastSignal=na
+ready=na(lastSignal) or bar_index-lastSignal>10
+var bool active=false
+buy=barstate.isconfirmed and time>=startTest and time<=endTest and not active and ready and armed and touched and bar_index>touchBar and bull and close>selected and close>high[1] and htClose>htf and (not useCross or crossLong) and longScore>=minScore and riskOK and sesOK
+sell=barstate.isconfirmed and time>=startTest and time<=endTest and not active and ready and armed and touched and bar_index>touchBar and not bull and close<selected and close<low[1] and htClose<htf and (not useCross or crossShort) and shortScore>=minScore and riskOK and sesOK
+var float entry=na
+var float sl=na
+var float tp1=na
+var float tp2=na
+var bool tradeLong=false
+var int tradeBar=na
+if active and barstate.isconfirmed and bar_index>tradeBar
+    if tradeLong ? (low<=sl or high>=tp2) : (high>=sl or low<=tp2)
+        active:=false
+if buy or sell
+    active:=true
+    tradeLong:=buy
+    tradeBar:=bar_index
+    lastSignal:=bar_index
+    entry:=close
+    sl:=buy?longSL:shortSL
+    armed:=false
+    tp1:=entry+(buy?1:-1)*50*pip
+    tp2:=entry+(buy?1:-1)*100*pip
+if showSig and (buy or sell)
+    bool sB = buy
+    string sPass = sB ? f_pick(cL1,cL2,cL3,cL4,cL5,cL6,cL7,true) : f_pick(cS1,cS2,cS3,cS4,cS5,cS6,cS7,true)
+    string sMiss = sB ? f_pick(cL1,cL2,cL3,cL4,cL5,cL6,cL7,false) : f_pick(cS1,cS2,cS3,cS4,cS5,cS6,cS7,false)
+    label.new(bar_index, sB ? low : high, (sB ? "BUY " : "SELL ") + str.tostring(sB ? longScore : shortScore) + "/7\nYes: " + sPass + "\nNo: " + (sMiss == "" ? "none" : sMiss),
+         style=sB ? label.style_label_up : label.style_label_down, color=sB ? color.blue : color.red, textcolor=color.white, size=size.small,
+         tooltip="Checks that agreed with this signal (Yes) and the ones that did not (No). The stop is at " + str.tostring(math.abs(entry - sl) / pip, "0") + " pips.")
+var line[] tradeLines=array.new_line()
+var label[] tradeLabels=array.new_label()
+if barstate.islast
+    while array.size(tradeLines)>0
+        line.delete(array.pop(tradeLines))
+        label.delete(array.pop(tradeLabels))
+    if showTrade and active
+        vals=array.from(entry,sl,tp1,tp2)
+        rk=math.abs(entry-sl)
+        names=array.from("ENTRY","SL -1R","TP1 +"+str.tostring(math.abs(tp1-entry)/rk,"0.0")+"R","TP2 +"+str.tostring(math.abs(tp2-entry)/rk,"0.0")+"R")
+        colors=array.from(color.gray,color.red,color.green,color.teal)
+        for i=0 to 3
+            v=array.get(vals,i)
+            c=array.get(colors,i)
+            array.push(tradeLines,line.new(math.max(tradeBar,bar_index-9999),v,bar_index+15,v,color=c))
+            array.push(tradeLabels,label.new(bar_index+15,v,array.get(names,i),style=label.style_none,textcolor=c,size=size.tiny))
+plot(oil-oe,"Oil context",display=display.data_window)
+alertcondition(buy,"SDP BUY","Hazway SDP BUY")
+alertcondition(sell,"SDP SELL","Hazway SDP SELL")
+var box fibArea = na
+if barstate.islast
+    box.delete(fibArea)
+    fibArea := na
+    while array.size(fl)>0
+        line.delete(array.pop(fl))
+        label.delete(array.pop(labs))
+    if showFib and valid and (armed or active)
+        areaCol = bull ? color.green : color.red
+        fibArea := box.new(math.max(anchorBar,bar_index-9999), math.max(fib(0.5),fib(0.882)), bar_index+15, math.min(fib(0.5),fib(0.882)), bgcolor=color.new(areaCol,85), border_color=color.new(areaCol,55), text=bull?"VALID BUY AREA":"VALID SELL AREA", text_color=color.new(areaCol,10), text_size=size.small, text_halign=text.align_left, text_valign=text.align_top)
+        for j=0 to array.size(ratios)-1
+            r=array.get(ratios,j)
+            f=fib(r)
+            chosen=not na(selected) and math.abs(f-selected)<syminfo.mintick
+            c=chosen?color.blue:color.gray
+            array.push(fl,line.new(math.max(anchorBar,bar_index-9999),f,bar_index+15,f,color=c,width=chosen?2:1))
+            array.push(labs,label.new(bar_index+15,f,str.tostring(r*100,"#.##")+"%"+(chosen?(bull?"  BUY ":"  SELL ")+str.tostring(f,"0.0"):""),style=label.style_none,textcolor=c,size=size.tiny))
+
+
+// ── Hazway City bridge ──────────────────────────────────────────────
+// Original SDP V4 trading calculations above are unchanged.
+// A separate, scoped token authenticates read-only indicator snapshots.
+// Set a TradingView "Any alert() function call" alert on XAUUSD 5m.
+// Webhook: https://hazway-signal-bot-production.up.railway.app/webhook/sdp-v4
+bridgeOn = input.bool(false, "Send confirmed SDP snapshots to City", group="Hazway City bridge")
+bridgeToken = input.string("", "SDP bridge token (private)", group="Hazway City bridge", display=display.none)
+bridgeNum(float n) => na(n) ? "null" : str.tostring(n, "#.########")
+bridgeBool(bool b) => b ? "true" : "false"
+if bridgeOn and str.length(bridgeToken)>0 and barstate.isconfirmed and barstate.isrealtime and syminfo.ticker=="XAUUSD" and timeframe.isminutes
+    string zjson = "["
+    if array.size(zones)>0
+        for i=0 to array.size(zones)-1
+            z=array.get(zones,i)
+            zjson += (i>0?",":"")+'{"kind":"'+(array.get(demand,i)?"DEMAND":"SUPPLY")+'","top":'+bridgeNum(box.get_top(z))+',"bottom":'+bridgeNum(box.get_bottom(z))+',"bars_ago":'+str.tostring(math.min(500,math.max(0,bar_index-box.get_left(z))))+'}'
+    zjson += "]"
+    string gj = "["
+    if array.size(gaps)>0
+        for i=0 to array.size(gaps)-1
+            g=array.get(gaps,i)
+            gj += (i>0?",":"")+'{"kind":"'+(array.get(upGap,i)?"BULL FVG":"BEAR FVG")+'","top":'+bridgeNum(box.get_top(g))+',"bottom":'+bridgeNum(box.get_bottom(g))+',"bars_ago":'+str.tostring(math.min(500,math.max(0,bar_index-box.get_left(g))))+'}'
+    gj += "]"
+    string fj = "["
+    if valid
+        for j=0 to array.size(ratios)-1
+            ratio=array.get(ratios,j)
+            fj += (j>0?",":"")+'{"ratio":'+bridgeNum(ratio)+',"price":'+bridgeNum(fib(ratio))+'}'
+    fj += "]"
+    string msg = '{"token":"'+bridgeToken+'","version":"SDP_V4","symbol":"XAUUSD","feed":"'+syminfo.prefix+'","tf":'+str.tostring(timeframe.multiplier)+',"bar_time":'+str.tostring(time)+',"bar_close":'+str.tostring(time_close)+',"close":'+bridgeNum(close)+',"support":'+bridgeNum(lo)+',"resistance":'+bridgeNum(hi)+',"zones":'+zjson+',"fvgs":'+gj+',"fib":'+fj+',"selected":'+bridgeNum(selected)+',"armed":'+bridgeBool(armed)+',"touched":'+bridgeBool(touched)+',"bias":"'+(valid?(bull?"BUY":"SELL"):"NEUTRAL")+'","signal":"'+(buy?"BUY":sell?"SELL":"NONE")+'","long_score":'+str.tostring(longScore)+',"short_score":'+str.tostring(shortScore)+',"active":'+bridgeBool(active)+',"trade_side":"'+(active?(tradeLong?"BUY":"SELL"):"NONE")+'","entry":'+bridgeNum(active?entry:na)+',"sl":'+bridgeNum(active?sl:na)+',"tp1":'+bridgeNum(active?tp1:na)+',"tp2":'+bridgeNum(active?tp2:na)+'}'
+    alert(msg,alert.freq_once_per_bar_close)
+
+// ══ V5 extras. Display only: none of this changes the V4 signals. ══
+xG = "V5 extras"
+xMode    = input.string("Mobile", "Screen", options=["Mobile","Desktop"], group=xG)
+xMob     = xMode == "Mobile"
+xShowLv  = input.bool(true, "Strong levels", group=xG)
+xGap     = input.float(5.0, "Minimum gap between levels ($)", minval=2.5, step=0.5, group=xG)
+xShowPD  = input.bool(true, "Yesterday high and low", group=xG)
+xShowMA  = input.bool(true, "50 and 200 EMA", group=xG)
+xShowVW  = input.bool(true, "VWAP", group=xG)
+xShowDiv = input.bool(true, "RSI divergence (with the trend)", group=xG)
+xShowLiq = input.bool(true, "Liquidity grabs", group=xG)
+xShowSq  = input.bool(true, "Squeeze", group=xG)
+xShowPan = input.bool(true, "Heads up panel", group=xG)
+
+xE50  = ta.ema(close, 50)
+xE200 = ta.ema(close, 200)
+xVw   = ta.vwap(hlc3)
+plot(xShowMA ? xE50 : na, "EMA 50", color=color.new(color.orange, 45))
+plot(xShowMA ? xE200 : na, "EMA 200", color=color.new(color.purple, 35))
+plot(xShowVW ? xVw : na, "VWAP", color=color.new(color.aqua, 40))
+
+[xPdh, xPdl] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+
+type XLevel
+    float price
+    int   touches
+    float react
+    int   seenAt
+
+var xAll = array.new<XLevel>()
+xPH = ta.pivothigh(high, 12, 12)
+xPL = ta.pivotlow(low, 12, 12)
+xLow12  = ta.lowest(low, 12)
+xHigh12 = ta.highest(high, 12)
+
+xAdd(float price, float move) =>
+    int found = -1
+    if xAll.size() > 0
+        for i = 0 to xAll.size() - 1
+            if math.abs(xAll.get(i).price - price) <= 2
+                found := i
+                break
+    if found >= 0
+        e = xAll.get(found)
+        e.touches += 1
+        e.react := math.max(e.react, move)
+        e.seenAt := bar_index
+    else
+        xAll.push(XLevel.new(price, 1, move, bar_index))
+    if xAll.size() > 250
+        int oldest = 0
+        for i = 1 to xAll.size() - 1
+            if xAll.get(i).seenAt < xAll.get(oldest).seenAt
+                oldest := i
+        xAll.remove(oldest)
+    xAll.size()
+
+if barstate.isconfirmed
+    if not na(xPH) and xPH - xLow12 >= 3 * atr
+        xAdd(xPH, (xPH - xLow12) / atr)
+    if not na(xPL) and xHigh12 - xPL >= 3 * atr
+        xAdd(xPL, (xHigh12 - xPL) / atr)
+
+var xLines = array.new<line>()
+var xTags  = array.new<label>()
+xDraw(float price, string txt, color col, bool solid) =>
+    xLines.push(line.new(bar_index - 45, price, bar_index + 15, price, color=color.new(col, 30), style=solid ? line.style_solid : line.style_dashed))
+    xTags.push(label.new(bar_index + 16, price, txt + "  " + str.tostring(price, "0.0"), style=label.style_label_left, color=color.new(color.black, 35), textcolor=col, size=size.tiny))
+    true
+
+if barstate.islast
+    for x in xLines
+        x.delete()
+    for x in xTags
+        x.delete()
+    xLines.clear()
+    xTags.clear()
+    xKept = array.new_float()
+    if xShowPD and not na(xPdh)
+        xDraw(xPdh, "Yesterday high", color.yellow, true)
+        xKept.push(xPdh)
+    if xShowPD and not na(xPdl) and (na(xPdh) or math.abs(xPdh - xPdl) >= xGap)
+        xDraw(xPdl, "Yesterday low", color.yellow, true)
+        xKept.push(xPdl)
+    if xShowLv and xAll.size() > 0
+        xLim = xMob ? 2 : 3
+        int nUp = 0
+        int nDn = 0
+        xLeft = xAll.copy()
+        while xLeft.size() > 0 and (nUp < xLim or nDn < xLim)
+            // nearest qualifying level to price first
+            int pick = 0
+            for i = 0 to xLeft.size() - 1
+                if math.abs(xLeft.get(i).price - close) < math.abs(xLeft.get(pick).price - close)
+                    pick := i
+            lv = xLeft.remove(pick)
+            bool ok = lv.touches >= 2 or lv.react >= 6
+            if ok and xKept.size() > 0
+                for q in xKept
+                    if math.abs(q - lv.price) < xGap
+                        ok := false
+                        break
+            isRes = lv.price > close
+            if ok and (isRes ? nUp < xLim : nDn < xLim)
+                xKept.push(lv.price)
+                why = lv.touches >= 2 ? str.tostring(lv.touches) + " touches" : "big reaction"
+                xDraw(lv.price, (isRes ? "Resistance · " : "Support · ") + why, isRes ? color.red : color.green, false)
+                if isRes
+                    nUp += 1
+                else
+                    nDn += 1
+
+xRsi = ta.rsi(close, 14)
+xRL = ta.pivotlow(xRsi, 5, 5)
+xRH = ta.pivothigh(xRsi, 5, 5)
+var float xPrevRL = na
+var float xPrevLo = na
+var int   xPrevBL = na
+var float xPrevRH = na
+var float xPrevHi = na
+var int   xPrevBH = na
+xBullDiv = false
+xBearDiv = false
+if barstate.isconfirmed and not na(xRL)
+    xBullDiv := not na(xPrevRL) and bar_index - xPrevBL < 60 and low[5] < xPrevLo and xRL > xPrevRL and xRL < 40 and close > xE200
+    xPrevRL := xRL
+    xPrevLo := low[5]
+    xPrevBL := bar_index
+if barstate.isconfirmed and not na(xRH)
+    xBearDiv := not na(xPrevRH) and bar_index - xPrevBH < 60 and high[5] > xPrevHi and xRH < xPrevRH and xRH > 60 and close < xE200
+    xPrevRH := xRH
+    xPrevHi := high[5]
+    xPrevBH := bar_index
+// A divergence swing needs 5 bars to confirm, so the marker is drawn 5 bars back but only appears now.
+// Use it to learn where momentum faded, not as an entry trigger. The Edge lab tests it from the bar it appeared.
+if xShowDiv and xBullDiv
+    label.new(bar_index - 5, low[5], "DIV (late)", style=label.style_label_up, color=color.new(color.green, 65), textcolor=color.white, size=size.tiny, tooltip="Bullish RSI divergence. Confirmed 5 bars after the swing, so you only see it 5 bars late.")
+if xShowDiv and xBearDiv
+    label.new(bar_index - 5, high[5], "DIV (late)", style=label.style_label_down, color=color.new(color.red, 65), textcolor=color.white, size=size.tiny, tooltip="Bearish RSI divergence. Confirmed 5 bars after the swing, so you only see it 5 bars late.")
+
+xGrabBuy  = barstate.isconfirmed and not na(xPdl) and low < xPdl and close > xPdl and close[1] > xPdl
+xGrabSell = barstate.isconfirmed and not na(xPdh) and high > xPdh and close < xPdh and close[1] < xPdh
+plotshape(xShowLiq and xGrabBuy, "Liquidity grab buy", shape.labelup, location.belowbar, color.new(color.purple, 45), text="GRAB", textcolor=color.white, size=size.tiny)
+plotshape(xShowLiq and xGrabSell, "Liquidity grab sell", shape.labeldown, location.abovebar, color.new(color.purple, 45), text="GRAB", textcolor=color.white, size=size.tiny)
+
+xSqOn = 2.0 * ta.stdev(close, 20) < 1.5 * ta.sma(ta.tr(true), 20)
+var int xSqRun = 0
+if barstate.isconfirmed
+    xSqRun := xSqOn ? xSqRun + 1 : 0
+bgcolor(xShowSq and xSqRun >= 6 ? color.new(color.blue, 93) : na, title="Squeeze")
+
+xUntil(string tz) =>
+    left = 480 - (hour(timenow, tz) * 60 + minute(timenow, tz))
+    m = left < 0 ? left + 1440 : left
+    m >= 60 ? str.tostring(math.floor(m / 60)) + "h " + str.tostring(m % 60) + "m" : str.tostring(m) + " min"
+
+var table xPan = table.new(position.top_right, 2, 11, bgcolor=color.new(color.black, 15), frame_color=color.new(color.gray, 50), frame_width=1)
+xRow(int row, string k, string v, color col) =>
+    table.cell(xPan, 0, row, k, text_color=color.gray, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(xPan, 1, row, v, text_color=col, text_size=size.tiny, text_halign=text.align_right)
+    true
+
+if barstate.islast
+    xPan.clear(0, 0, 1, 10)
+    if xShowPan
+        setupTxt = "Nothing yet"
+        setupCol = color.gray
+        if active
+            setupTxt := tradeLong ? "In a buy" : "In a sell"
+            setupCol := tradeLong ? color.green : color.red
+        else if armed and touched
+            setupTxt := bull ? "NEARLY: waiting for buy close" : "NEARLY: waiting for sell close"
+            setupCol := color.yellow
+        else if armed
+            setupTxt := (bull ? "Buy setup, wait for " : "Sell setup, wait for ") + str.tostring(selected, "0.0")
+            setupCol := color.yellow
+        xRow(0, "Setup", setupTxt, setupCol)
+        xSeg = xRsi < 30 ? "under 30" : xRsi < 40 ? "30-40" : xRsi < 50 ? "40-50" : xRsi < 60 ? "50-60" : xRsi < 70 ? "60-70" : "over 70"
+        xRow(1, "RSI", str.tostring(xRsi, "0") + "  (" + xSeg + ")", xRsi >= 50 ? color.green : color.red)
+        xRow(2, "1H trend", htClose > htf ? "Up" : "Down", htClose > htf ? color.green : color.red)
+        xRow(3, "Score", "Buy " + str.tostring(longScore) + "/7   Sell " + str.tostring(shortScore) + "/7", color.white)
+        xMiss = bull ? f_pick(cL1,cL2,cL3,cL4,cL5,cL6,cL7,false) : f_pick(cS1,cS2,cS3,cS4,cS5,cS6,cS7,false)
+        xRow(4, "Missing", valid ? (xMiss == "" ? "nothing" : xMiss) : "no setup", color.orange)
+        xRow(5, "Squeeze", xSqRun >= 6 ? "Coiling" : "No", xSqRun >= 6 ? color.aqua : color.gray)
+        if not xMob
+            xRow(7, "200 EMA", close > xE200 ? "Price above" : "Price below", close > xE200 ? color.green : color.red)
+            xRow(8, "VWAP", close > xVw ? "Price above" : "Price below", close > xVw ? color.green : color.red)
+            xRow(9, "London", "opens in " + xUntil("Europe/London"), color.white)
+            xRow(10, "New York", "opens in " + xUntil("America/New_York"), color.white)
+
+alertcondition(armed and not armed[1], "Setup forming", "Hazway V5: a setup is forming on gold")
+alertcondition(touched and not touched[1] and armed, "Setup nearly ready", "Hazway V5: price hit the entry level, setup nearly ready")
+alertcondition(xGrabBuy or xGrabSell, "Liquidity grab", "Hazway V5: liquidity grab at yesterday's high or low")
+alertcondition(xSqRun == 6, "Squeeze", "Hazway V5: gold is coiling")
+
+// ══ Key reaction zones, all timeframes. Display and alerts only: none of this changes the V4 signals. ══
+// Method (from the supply/demand and order block guides): a zone is the last opposite candle before a strong
+// move that breaks structure. It is only kept while fresh (never closed through, tested at most once),
+// and higher timeframes rank above lower ones. Zones that overlap are shown once with a timeframe count.
+// V7: each zone is drawn from the bar where it formed (and says when), and every zone is read from the
+// last CLOSED bar of its timeframe, so the Edge lab never peeks at a zone that did not exist yet.
+kzG = "Key reaction zones"
+kzShow = input.bool(true, "Key reaction zones (5m, 15m, 1H, 4H, Daily)", group = kzG)
+kzMode = input.string("Mobile", "Screen", options = ["Mobile", "Desktop"], group = kzG)
+kzLim  = kzMode == "Mobile" ? 2 : 3
+
+kzUpdate(array<float> z, bool dem) =>
+    int n = z.size() / 4
+    if n > 0
+        for i = n - 1 to 0
+            float t = z.get(i * 4)
+            float b = z.get(i * 4 + 1)
+            float tc = z.get(i * 4 + 3)
+            bool dead = dem ? close < b : close > t
+            bool entered = dem ? (low <= t and low[1] > t) : (high >= b and high[1] < b)
+            if entered
+                tc += 1
+                z.set(i * 4 + 3, tc)
+            if dead or tc >= 2
+                for j = 0 to 3
+                    z.remove(i * 4)
+    n
+
+// Slots per zone: top, bottom, time it formed, times it has been entered.
+kzAdd(array<float> z, float t, float b, float formed) =>
+    z.unshift(0.0)
+    z.unshift(formed)
+    z.unshift(b)
+    z.unshift(t)
+    while z.size() > 12
+        z.pop()
+    z.size()
+
+kzGet(array<float> z, int idx, int off) => idx * 4 + off < z.size() ? z.get(idx * 4 + off) : na
+
+f_kz() =>
+    a  = ta.atr(14)
+    hh = ta.highest(high, 10)[1]
+    ll = ta.lowest(low, 10)[1]
+    var dz = array.new_float()
+    var sz = array.new_float()
+    if barstate.isconfirmed
+        kzUpdate(dz, true)
+        kzUpdate(sz, false)
+        if close > hh and close - open > 1.2 * a
+            for k = 1 to 6
+                if close[k] < open[k]
+                    if high[k] - low[k] <= 3 * a
+                        kzAdd(dz, high[k], low[k], float(time[k]))
+                    break
+        if close < ll and open - close > 1.2 * a
+            for k = 1 to 6
+                if close[k] > open[k]
+                    if high[k] - low[k] <= 3 * a
+                        kzAdd(sz, high[k], low[k], float(time[k]))
+                    break
+    float d0t = kzGet(dz,0,0)
+    float d0b = kzGet(dz,0,1)
+    float d0f = kzGet(dz,0,2)
+    float d0x = kzGet(dz,0,3)
+    float d1t = kzGet(dz,1,0)
+    float d1b = kzGet(dz,1,1)
+    float d1f = kzGet(dz,1,2)
+    float d1x = kzGet(dz,1,3)
+    float s0t = kzGet(sz,0,0)
+    float s0b = kzGet(sz,0,1)
+    float s0f = kzGet(sz,0,2)
+    float s0x = kzGet(sz,0,3)
+    float s1t = kzGet(sz,1,0)
+    float s1b = kzGet(sz,1,1)
+    float s1f = kzGet(sz,1,2)
+    float s1x = kzGet(sz,1,3)
+    [d0t[1], d0b[1], d0f[1], d0x[1], d1t[1], d1b[1], d1f[1], d1x[1], s0t[1], s0b[1], s0f[1], s0x[1], s1t[1], s1b[1], s1f[1], s1x[1]]
+
+[kz5m0, kz5m1, kz5m2, kz5m3, kz5m4, kz5m5, kz5m6, kz5m7, kz5m8, kz5m9, kz5m10, kz5m11, kz5m12, kz5m13, kz5m14, kz5m15] = request.security(syminfo.tickerid, "5", f_kz(), lookahead=barmerge.lookahead_on)
+[kz15m0, kz15m1, kz15m2, kz15m3, kz15m4, kz15m5, kz15m6, kz15m7, kz15m8, kz15m9, kz15m10, kz15m11, kz15m12, kz15m13, kz15m14, kz15m15] = request.security(syminfo.tickerid, "15", f_kz(), lookahead=barmerge.lookahead_on)
+[kz1H0, kz1H1, kz1H2, kz1H3, kz1H4, kz1H5, kz1H6, kz1H7, kz1H8, kz1H9, kz1H10, kz1H11, kz1H12, kz1H13, kz1H14, kz1H15] = request.security(syminfo.tickerid, "60", f_kz(), lookahead=barmerge.lookahead_on)
+[kz4H0, kz4H1, kz4H2, kz4H3, kz4H4, kz4H5, kz4H6, kz4H7, kz4H8, kz4H9, kz4H10, kz4H11, kz4H12, kz4H13, kz4H14, kz4H15] = request.security(syminfo.tickerid, "240", f_kz(), lookahead=barmerge.lookahead_on)
+[kzDaily0, kzDaily1, kzDaily2, kzDaily3, kzDaily4, kzDaily5, kzDaily6, kzDaily7, kzDaily8, kzDaily9, kzDaily10, kzDaily11, kzDaily12, kzDaily13, kzDaily14, kzDaily15] = request.security(syminfo.tickerid, "D", f_kz(), lookahead=barmerge.lookahead_on)
+
+var kzT = array.new_float()
+var kzB = array.new_float()
+var kzS = array.new_float()
+var kzX = array.new_float()
+var kzW = array.new_int()
+var kzN = array.new_string()
+var kzD = array.new_bool()
+var kzBoxes = array.new<box>()
+var int kzLastAlert = -100
+
+kzCollect(array<float> v, string tf, int w) =>
+    for i = 0 to 3
+        t = v.get(i * 4)
+        if not na(t)
+            kzT.push(t)
+            kzB.push(v.get(i * 4 + 1))
+            kzS.push(v.get(i * 4 + 2))
+            kzX.push(v.get(i * 4 + 3))
+            kzW.push(w)
+            kzN.push(tf)
+            kzD.push(i < 2)
+    kzT.size()
+
+kzDraw(bool dem) =>
+    int hit = 0
+    scores = array.new_float()
+    ids = array.new_int()
+    for i = 0 to kzT.size() - 1
+        if kzD.get(i) == dem
+            t = kzT.get(i)
+            b = kzB.get(i)
+            if (dem and b <= close) or (not dem and t >= close)
+                dist = dem ? math.max(0.0, close - t) : math.max(0.0, b - close)
+                scores.push(dist / kzW.get(i) * (kzX.get(i) == 0 ? 1.0 : 1.5))
+                ids.push(i)
+    if ids.size() > 0
+        order = scores.sort_indices(order.ascending)
+        keptT = array.new_float()
+        keptB = array.new_float()
+        for o in order
+            i = ids.get(o)
+            t = kzT.get(i)
+            b = kzB.get(i)
+            bool overlap = false
+            if keptT.size() > 0
+                for q = 0 to keptT.size() - 1
+                    if t >= keptB.get(q) and b <= keptT.get(q)
+                        overlap := true
+            if not overlap and keptT.size() < kzLim
+                keptT.push(t)
+                keptB.push(b)
+                int conf = 0
+                for j = 0 to kzT.size() - 1
+                    if kzD.get(j) == dem and kzT.get(j) >= b and kzB.get(j) <= t
+                        conf += 1
+                w = kzW.get(i)
+                col = dem ? color.green : color.red
+                int barMs = timeframe.in_seconds() * 1000
+                float formed = kzS.get(i)
+                int leftT = na(formed) ? time - 120 * barMs : math.max(int(formed), time - 600 * barMs)
+                string whenTxt = na(formed) ? "" : "\nformed " + str.format_time(int(formed), "dd MMM HH:mm", "Europe/London")
+                txt = kzN.get(i) + (dem ? " DEMAND" : " SUPPLY") + (kzX.get(i) == 0 ? " · fresh" : " · tested") + (conf > 1 ? " · " + str.tostring(conf) + " TFs" : "") + whenTxt
+                kzBoxes.push(box.new(leftT, t, time + 15 * barMs, b, xloc = xloc.bar_time, border_color = color.new(col, 70 - w * 8), bgcolor = color.new(col, 94 - w * 3), border_width = w >= 4 ? 2 : 1, text = txt, text_color = color.new(col, 5), text_size = size.small, text_halign = text.align_left, text_valign = text.align_top))
+                if close <= t and close >= b
+                    hit += 1
+    hit
+
+if barstate.islast
+    for x in kzBoxes
+        x.delete()
+    kzBoxes.clear()
+    kzT.clear()
+    kzB.clear()
+    kzS.clear()
+    kzX.clear()
+    kzW.clear()
+    kzN.clear()
+    kzD.clear()
+    if kzShow
+        kzCollect(array.from(kz5m0, kz5m1, kz5m2, kz5m3, kz5m4, kz5m5, kz5m6, kz5m7, kz5m8, kz5m9, kz5m10, kz5m11, kz5m12, kz5m13, kz5m14, kz5m15), "5m", 1)
+        kzCollect(array.from(kz15m0, kz15m1, kz15m2, kz15m3, kz15m4, kz15m5, kz15m6, kz15m7, kz15m8, kz15m9, kz15m10, kz15m11, kz15m12, kz15m13, kz15m14, kz15m15), "15m", 2)
+        kzCollect(array.from(kz1H0, kz1H1, kz1H2, kz1H3, kz1H4, kz1H5, kz1H6, kz1H7, kz1H8, kz1H9, kz1H10, kz1H11, kz1H12, kz1H13, kz1H14, kz1H15), "1H", 3)
+        kzCollect(array.from(kz4H0, kz4H1, kz4H2, kz4H3, kz4H4, kz4H5, kz4H6, kz4H7, kz4H8, kz4H9, kz4H10, kz4H11, kz4H12, kz4H13, kz4H14, kz4H15), "4H", 4)
+        kzCollect(array.from(kzDaily0, kzDaily1, kzDaily2, kzDaily3, kzDaily4, kzDaily5, kzDaily6, kzDaily7, kzDaily8, kzDaily9, kzDaily10, kzDaily11, kzDaily12, kzDaily13, kzDaily14, kzDaily15), "Daily", 5)
+        kzIn = kzDraw(true) + kzDraw(false)
+        if kzIn > 0 and barstate.isconfirmed and bar_index - kzLastAlert >= 12
+            kzLastAlert := bar_index
+            alert("Gold is inside a key reaction zone at " + str.tostring(close, "0.0") + ". Watch for a reaction.", alert.freq_once_per_bar_close)
+
+
+// ══ Edge lab (V7): honest results in R, split by session, and a test of every extra feature ══
+// R = how many stop distances a trade won or lost. A win rate alone can hide a losing system:
+// with a 60 pip stop and a 50 pip first target, a "win" pays 0.83R but a loss costs 1R.
+// Nothing here changes the signals. Entry is always the close of the bar that gave the signal,
+// results are judged on later closed bars only, and if a stop and a target share a candle the stop counts first.
+elG = "Edge lab"
+showEdge = input.bool(true, "Show Edge lab table", group = elG)
+showSes = input.bool(true, "Show SDP results by session", group = elG)
+edgePosition = input.string("Bottom right", "Table position", options = ["Bottom right", "Bottom left", "Top right", "Top left"], group = elG)
+edgeStopAtr = input.float(1.0, "Feature test: stop (x ATR)", minval = 0.3, step = 0.1, group = elG)
+edgeTgtAtr = input.float(1.5, "Feature test: target (x ATR)", minval = 0.3, step = 0.1, group = elG)
+spreadPips = input.float(2.5, "Spread and costs per trade (pips)", minval = 0.0, step = 0.5, group = elG, tooltip = "Taken off every result, like the signal bot does. 2.5 pips is a typical Vantage Standard gold spread.")
+edgeExpiry = input.int(48, "Feature test: give up after (bars)", minval = 6, group = elG, tooltip = "A test that hits neither stop nor target in this many bars is dropped, not counted.")
+
+// ── 1. The real SDP signals, in R, three ways of managing them ──
+// "half + BE" is how the group is told to trade: half off at TP1, stop to entry, the rest runs to TP2.
+var float[] stStop = array.new_float()
+var float[] stEntry = array.new_float()
+var float[] stT1 = array.new_float()
+var float[] stT2 = array.new_float()
+var float[] stR1 = array.new_float()
+var float[] stR2 = array.new_float()
+var float[] stCost = array.new_float()
+var bool[] stLong = array.new_bool()
+var bool[] stHit1 = array.new_bool()
+var bool[] stDone2 = array.new_bool()
+var bool[] stDone3 = array.new_bool()
+var int[] stSes = array.new_int()
+var int sdpCalls = 0
+var int n1 = 0
+var int w1 = 0
+var float r1 = 0.0
+var int n2 = 0
+var int w2 = 0
+var float r2 = 0.0
+// half + BE totals live in one array because Pine functions may change arrays but not plain variables:
+// 0 trades, 1 wins, 2 total R, 3 best total so far, 4 worst drop, 5 current losing run, 6 longest losing run
+var float[] b3 = array.new_float(7, 0.0)
+var int[] sesN = array.new_int(4, 0)
+var int[] sesW = array.new_int(4, 0)
+var float[] sesR = array.new_float(4, 0.0)
+
+// Books one "half + BE" result: totals, session, worst drop and longest losing run.
+f_book3(float res, int s) =>
+    array.set(b3, 0, array.get(b3, 0) + 1)
+    array.set(b3, 2, array.get(b3, 2) + res)
+    if res > 0
+        array.set(b3, 1, array.get(b3, 1) + 1)
+        array.set(sesW, s, array.get(sesW, s) + 1)
+    array.set(sesN, s, array.get(sesN, s) + 1)
+    array.set(sesR, s, array.get(sesR, s) + res)
+    array.set(b3, 3, math.max(array.get(b3, 3), array.get(b3, 2)))
+    array.set(b3, 4, math.max(array.get(b3, 4), array.get(b3, 3) - array.get(b3, 2)))
+    array.set(b3, 5, res < 0 ? array.get(b3, 5) + 1 : 0)
+    array.set(b3, 6, math.max(array.get(b3, 6), array.get(b3, 5)))
+    true
+
+if barstate.isconfirmed
+    if array.size(stStop) > 0
+        for i = array.size(stStop) - 1 to 0
+            isLong = array.get(stLong, i)
+            e = array.get(stEntry, i)
+            cost = array.get(stCost, i)
+            rr1 = array.get(stR1, i)
+            rr2 = array.get(stR2, i)
+            s = array.get(stSes, i)
+            stopped = isLong ? low <= array.get(stStop, i) : high >= array.get(stStop, i)
+            hit1 = isLong ? high >= array.get(stT1, i) : low <= array.get(stT1, i)
+            hit2 = isLong ? high >= array.get(stT2, i) : low <= array.get(stT2, i)
+            if not array.get(stHit1, i)
+                if stopped
+                    n1 += 1
+                    r1 -= 1.0 + cost
+                    n2 += 1
+                    r2 -= 1.0 + cost
+                    f_book3(-1.0 - cost, s)
+                    array.set(stDone2, i, true)
+                    array.set(stDone3, i, true)
+                else if hit1 or hit2
+                    n1 += 1
+                    w1 += 1
+                    r1 += rr1 - cost
+                    array.set(stHit1, i, true)
+                    if hit2
+                        n2 += 1
+                        w2 += 1
+                        r2 += rr2 - cost
+                        f_book3(0.5 * rr1 + 0.5 * rr2 - cost, s)
+                        array.set(stDone2, i, true)
+                        array.set(stDone3, i, true)
+            else
+                if not array.get(stDone2, i)
+                    if stopped
+                        n2 += 1
+                        r2 -= 1.0 + cost
+                        array.set(stDone2, i, true)
+                    else if hit2
+                        n2 += 1
+                        w2 += 1
+                        r2 += rr2 - cost
+                        array.set(stDone2, i, true)
+                if not array.get(stDone3, i)
+                    beHit = isLong ? low <= e : high >= e
+                    if beHit
+                        f_book3(0.5 * rr1 - cost, s)
+                        array.set(stDone3, i, true)
+                    else if hit2
+                        f_book3(0.5 * rr1 + 0.5 * rr2 - cost, s)
+                        array.set(stDone3, i, true)
+            if array.get(stDone2, i) and array.get(stDone3, i)
+                array.remove(stStop, i)
+                array.remove(stEntry, i)
+                array.remove(stT1, i)
+                array.remove(stT2, i)
+                array.remove(stR1, i)
+                array.remove(stR2, i)
+                array.remove(stCost, i)
+                array.remove(stLong, i)
+                array.remove(stHit1, i)
+                array.remove(stDone2, i)
+                array.remove(stDone3, i)
+                array.remove(stSes, i)
+    if buy or sell
+        sdpCalls += 1
+        float riskDist = math.abs(entry - sl)
+        array.push(stStop, sl)
+        array.push(stEntry, entry)
+        array.push(stT1, tp1)
+        array.push(stT2, tp2)
+        array.push(stR1, math.abs(tp1 - entry) / riskDist)
+        array.push(stR2, math.abs(tp2 - entry) / riskDist)
+        array.push(stCost, spreadPips * pip / riskDist)
+        array.push(stLong, buy)
+        array.push(stHit1, false)
+        array.push(stDone2, false)
+        array.push(stDone3, false)
+        array.push(stSes, sesNow)
+
+// ── 2. Every extra feature, tested on its own ──
+// 0 divergence, 1 liquidity grab, 2 zone touch on 5m/15m zones, 3 zone touch on 1H/4H/Daily zones, 4 squeeze break.
+var int[] evTyp = array.new_int()
+var bool[] evLong = array.new_bool()
+var float[] evStop = array.new_float()
+var float[] evTgt = array.new_float()
+var int[] evAge = array.new_int()
+var float[] evCost = array.new_float()
+var int[] fN = array.new_int(5, 0)
+var int[] fW = array.new_int(5, 0)
+var float[] fR = array.new_float(5, 0.0)
+
+evAdd(int k, bool isLong) =>
+    array.push(evTyp, k)
+    array.push(evLong, isLong)
+    array.push(evStop, isLong ? close - edgeStopAtr * atr : close + edgeStopAtr * atr)
+    array.push(evTgt, isLong ? close + edgeTgtAtr * atr : close - edgeTgtAtr * atr)
+    array.push(evAge, 0)
+    array.push(evCost, spreadPips * pip / (edgeStopAtr * atr))
+    true
+
+if barstate.isconfirmed and array.size(evTyp) > 0
+    for i = array.size(evTyp) - 1 to 0
+        isL = array.get(evLong, i)
+        k = array.get(evTyp, i)
+        stopped = isL ? low <= array.get(evStop, i) : high >= array.get(evStop, i)
+        hit = isL ? high >= array.get(evTgt, i) : low <= array.get(evTgt, i)
+        age = array.get(evAge, i) + 1
+        bool gone = false
+        if stopped
+            array.set(fN, k, array.get(fN, k) + 1)
+            array.set(fR, k, array.get(fR, k) - 1.0 - array.get(evCost, i))
+            gone := true
+        else if hit
+            array.set(fN, k, array.get(fN, k) + 1)
+            array.set(fW, k, array.get(fW, k) + 1)
+            array.set(fR, k, array.get(fR, k) + edgeTgtAtr / edgeStopAtr - array.get(evCost, i))
+            gone := true
+        else if age >= edgeExpiry
+            gone := true
+        else
+            array.set(evAge, i, age)
+        if gone
+            array.remove(evTyp, i)
+            array.remove(evLong, i)
+            array.remove(evStop, i)
+            array.remove(evTgt, i)
+            array.remove(evAge, i)
+            array.remove(evCost, i)
+
+// Zone touch: price enters a zone from outside and the same candle closes back out the right way. Zones come from the
+// last closed bar of their timeframe (see key reaction zones above), so none of them can be from the future.
+lowPrev = low[1]
+highPrev = high[1]
+f_zDem(float t, float b) => not na(t) and not na(b) and low <= t and lowPrev > t and close > b and close > open
+f_zSup(float t, float b) => not na(t) and not na(b) and high >= b and highPrev < b and close < t and close < open
+zoneBuyL = f_zDem(kz5m0, kz5m1) or f_zDem(kz5m4, kz5m5) or f_zDem(kz15m0, kz15m1) or f_zDem(kz15m4, kz15m5)
+zoneSellL = f_zSup(kz5m8, kz5m9) or f_zSup(kz5m12, kz5m13) or f_zSup(kz15m8, kz15m9) or f_zSup(kz15m12, kz15m13)
+zoneBuyH = f_zDem(kz1H0, kz1H1) or f_zDem(kz1H4, kz1H5) or f_zDem(kz4H0, kz4H1) or f_zDem(kz4H4, kz4H5) or f_zDem(kzDaily0, kzDaily1) or f_zDem(kzDaily4, kzDaily5)
+zoneSellH = f_zSup(kz1H8, kz1H9) or f_zSup(kz1H12, kz1H13) or f_zSup(kz4H8, kz4H9) or f_zSup(kz4H12, kz4H13) or f_zSup(kzDaily8, kzDaily9) or f_zSup(kzDaily12, kzDaily13)
+
+// Squeeze break: after 6+ coiled bars, the first close beyond the coil's high or low.
+var bool sqFired = false
+sqHiPrev = ta.highest(high, 6)[1]
+sqLoPrev = ta.lowest(low, 6)[1]
+sqBuy = xSqRun[1] >= 6 and not sqFired and close > sqHiPrev
+sqSell = xSqRun[1] >= 6 and not sqFired and close < sqLoPrev
+if barstate.isconfirmed
+    if sqBuy or sqSell
+        sqFired := true
+    if xSqRun == 0
+        sqFired := false
+
+bool inWin = time >= startTest and time <= endTest
+if barstate.isconfirmed and inWin and not na(atr)
+    if xBullDiv
+        evAdd(0, true)
+    if xBearDiv
+        evAdd(0, false)
+    if xGrabBuy
+        evAdd(1, true)
+    if xGrabSell
+        evAdd(1, false)
+    if zoneBuyL
+        evAdd(2, true)
+    if zoneSellL
+        evAdd(2, false)
+    if zoneBuyH
+        evAdd(3, true)
+    if zoneSellH
+        evAdd(3, false)
+    if sqBuy
+        evAdd(4, true)
+    if sqSell
+        evAdd(4, false)
+
+// ── 3. The table ──
+epos = switch edgePosition
+    "Bottom left" => position.bottom_left
+    "Top right" => position.top_right
+    "Top left" => position.top_left
+    => position.bottom_right
+var table edgeTbl = table.new(epos, 4, 16, bgcolor = color.new(color.black, 15), frame_color = color.new(color.gray, 50), frame_width = 1)
+
+f_rcol(float avg, int n) => n < 30 ? color.gray : avg > 0.1 ? color.lime : avg < -0.1 ? color.red : color.white
+f_r(float x) => (x >= 0 ? "+" : "") + str.tostring(x, "0.00") + "R"
+
+eRow(int row, string nm, int n, int w, float rsum) =>
+    float avg = n > 0 ? rsum / n : 0.0
+    color col = n > 0 ? f_rcol(avg, n) : color.gray
+    table.cell(edgeTbl, 0, row, nm, text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
+    table.cell(edgeTbl, 1, row, str.tostring(n) + (n < 30 ? " ?" : ""), text_color = color.gray, text_size = size.tiny)
+    table.cell(edgeTbl, 2, row, n > 0 ? str.tostring(100.0 * w / n, "0") + "%" : "--", text_color = col, text_size = size.tiny)
+    table.cell(edgeTbl, 3, row, n > 0 ? f_r(avg) : "--", text_color = col, text_size = size.tiny)
+    true
+
+if barstate.islast
+    edgeTbl.clear(0, 0, 3, 15)
+    if showEdge
+        table.cell(edgeTbl, 0, 0, "EDGE LAB " + timeframe.period + (timeframe.isminutes ? "m" : "") + " · " + str.tostring(sdpCalls) + " signals", text_color = color.white, text_size = size.tiny, text_halign = text.align_left, tooltip = "avg R = profit per trade measured in stop distances, after " + str.tostring(spreadPips, "0.0") + " pips costs. Above 0 makes money. Win % alone can mislead. Half + BE = half off at TP1, stop to entry, rest to TP2. Feature rows test each extra on its own: stop " + str.tostring(edgeStopAtr, "0.0") + " ATR, target " + str.tostring(edgeTgtAtr, "0.0") + " ATR, so they need about " + str.tostring(100.0 * edgeStopAtr / (edgeStopAtr + edgeTgtAtr), "0") + "% wins to break even.")
+        table.cell(edgeTbl, 1, 0, "n", text_color = color.gray, text_size = size.tiny)
+        table.cell(edgeTbl, 2, 0, "win", text_color = color.gray, text_size = size.tiny)
+        table.cell(edgeTbl, 3, 0, "avg R", text_color = color.gray, text_size = size.tiny)
+        eRow(1, "SDP, half at TP1 + BE", int(array.get(b3, 0)), int(array.get(b3, 1)), array.get(b3, 2))
+        eRow(2, "SDP, run to TP2", n2, w2, r2)
+        eRow(3, "SDP, exit at TP1", n1, w1, r1)
+        table.cell(edgeTbl, 0, 4, "Worst losing run · drop", text_color = color.white, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(edgeTbl, 1, 4, str.tostring(array.get(b3, 6), "0") + " L", text_color = color.orange, text_size = size.tiny)
+        table.cell(edgeTbl, 3, 4, "-" + str.tostring(array.get(b3, 4), "0.0") + "R", text_color = color.orange, text_size = size.tiny)
+        eRow(5, "Divergence", array.get(fN, 0), array.get(fW, 0), array.get(fR, 0))
+        eRow(6, "Liquidity grab", array.get(fN, 1), array.get(fW, 1), array.get(fR, 1))
+        eRow(7, "Zone touch 5m-15m", array.get(fN, 2), array.get(fW, 2), array.get(fR, 2))
+        eRow(8, "Zone touch 1H+", array.get(fN, 3), array.get(fW, 3), array.get(fR, 3))
+        eRow(9, "Squeeze break", array.get(fN, 4), array.get(fW, 4), array.get(fR, 4))
+    if showSes
+        table.cell(edgeTbl, 0, 10, "SDP by session (half + BE)", text_color = color.aqua, text_size = size.tiny, text_halign = text.align_left)
+        for s = 0 to 3
+            eRow(11 + s, array.get(sesNames, s) + (s == sesNow ? "  ◀ now" : ""), array.get(sesN, s), array.get(sesW, s), array.get(sesR, s))
+    if showEdge or showSes
+        table.cell(edgeTbl, 0, 15, "? = under 30 trades, mostly luck · tap the title for help", text_color = color.gray, text_size = size.tiny, text_halign = text.align_left)
+    // Live "is this a good time?" line in the heads-up panel, from this chart's own history.
+    if xShowPan
+        int sn = array.get(sesN, sesNow)
+        float sa = sn > 0 ? array.get(sesR, sesNow) / sn : 0.0
+        table.cell(xPan, 0, 6, "Now", text_color = color.gray, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(xPan, 1, 6, array.get(sesNames, sesNow) + (sesOK ? "" : " (signals off)") + " · SDP " + (sn > 0 ? f_r(sa) : "--") + " over " + str.tostring(sn), text_color = sn < 30 ? color.gray : f_rcol(sa, sn), text_size = size.tiny, text_halign = text.align_right)
