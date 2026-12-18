@@ -1854,6 +1854,21 @@ async def broker_health_loop():
         print("HAZWAY_BROKER_HEALTH",json.dumps(broker_public_status()),flush=True)
         await asyncio.sleep(30)
 
+@app.get("/api/disk")
+def api_disk():
+    """What is using the volume: free space plus the biggest files beside the database."""
+    import shutil
+    root = os.path.dirname(os.path.abspath(DB_PATH)); du = shutil.disk_usage(root); files = []
+    for base, _dirs, names in os.walk(root):
+        for n in names:
+            p = os.path.join(base, n)
+            try: files.append((os.path.getsize(p), os.path.relpath(p, root)))
+            except OSError: pass
+    files.sort(reverse=True)
+    mb = lambda b: round(b / 2**20, 1)
+    return {"folder": root, "total_mb": mb(du.total), "used_mb": mb(du.used), "free_mb": mb(du.free),
+            "biggest_files_mb": [{"file": f, "mb": mb(sz)} for sz, f in files[:15]]}
+
 @app.get("/api/live-quote")
 async def live_quote(request: Request, display: bool = False, tf: int = 5):
     # Lightweight endpoint: no database work or provider request per browser poll.
