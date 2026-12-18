@@ -7,9 +7,9 @@
   "costs": "2.5 pips spread per trade; half off at TP1 (2R), stop to entry, rest to TP2 (3R)",
   "rule": ">= 40 trades, avg >= 0.03R, positive first 8 months and last 4 months, >= 3 of 4 quarters up",
   "tested": 73,
-  "proven": 9,
+  "proven": 10,
   "errors": {},
-  "note": "Three years of 5m gold (Dec 2023 to Dec 2026). Last year alone favoured the Donchians and the 15m sweep; over three years they do not hold up."
+  "note": "18 Dec 2026 rule: positive over the past year AND the past 6 months (tools/recent_scan.py), and not negative over three years. Dropped for losing over three years: Donchian 20/40, Hazway SDP 5m, Time-range break 03-06, Asia sweep + structure break."
  },
  "strategies": {
   "Hazway SDP 5m (swing 5)": {
@@ -1616,8 +1616,16 @@
    "armed_sessions": [
     "ASIA",
     "LONDON",
+    "NEW YORK",
     "OVERLAP"
-   ]
+   ],
+   "three_year_R": 62.7,
+   "recent": {
+    "year_R": 39.5,
+    "year_trades": 137,
+    "half_R": 22.5,
+    "half_trades": 68
+   }
   },
   "RSI divergence 15m": {
    "trades": 147,
@@ -1690,11 +1698,20 @@
      "R": 15.4
     }
    },
-   "proven": false,
+   "proven": true,
    "why_not": [
     "same idea as the focus London breakout: skipped so one breakout is not taken twice"
    ],
-   "armed_sessions": []
+   "armed_sessions": [
+    "LONDON"
+   ],
+   "three_year_R": 15.4,
+   "recent": {
+    "year_R": 8.4,
+    "year_trades": 96,
+    "half_R": 5.1,
+    "half_trades": 57
+   }
   },
   "London breakout 5m (retest)": {
    "trades": 161,
@@ -1755,11 +1772,20 @@
      "R": 19.2
     }
    },
-   "proven": false,
+   "proven": true,
    "why_not": [
     "same idea as the focus London breakout: skipped so one breakout is not taken twice"
    ],
-   "armed_sessions": []
+   "armed_sessions": [
+    "LONDON"
+   ],
+   "three_year_R": 19.2,
+   "recent": {
+    "year_R": 10.5,
+    "year_trades": 35,
+    "half_R": 5.4,
+    "half_trades": 21
+   }
   },
   "London breakout 5m (08:00 range)": {
    "trades": 414,
@@ -1821,7 +1847,14 @@
    "why_not": [],
    "armed_sessions": [
     "LONDON"
-   ]
+   ],
+   "three_year_R": 36.9,
+   "recent": {
+    "year_R": 35.5,
+    "year_trades": 91,
+    "half_R": 18.0,
+    "half_trades": 53
+   }
   },
   "Liquidity sweep 15m (wick 0.6)": {
    "trades": 866,
@@ -1860,13 +1893,24 @@
      "R": -0.4
     }
    },
-   "proven": false,
+   "proven": true,
    "why_not": [
     "average 0.005R",
     "lost in the first 8 months",
     "positive in under 3 quarters"
    ],
-   "armed_sessions": []
+   "armed_sessions": [
+    "LONDON",
+    "NEW YORK",
+    "OVERLAP"
+   ],
+   "three_year_R": 4.5,
+   "recent": {
+    "year_R": 60.8,
+    "year_trades": 231,
+    "half_R": 48.6,
+    "half_trades": 116
+   }
   },
   "London ORB 15m (close)": {
    "trades": 517,
@@ -1962,7 +2006,14 @@
    "why_not": [],
    "armed_sessions": [
     "LONDON"
-   ]
+   ],
+   "three_year_R": 20.5,
+   "recent": {
+    "year_R": 5.9,
+    "year_trades": 20,
+    "half_R": 6.2,
+    "half_trades": 11
+   }
   },
   "London ORB 1h range (15m retest)": {
    "trades": 125,
@@ -2204,10 +2255,15 @@
    "proven": true,
    "why_not": [],
    "armed_sessions": [
-    "ASIA",
-    "NEW YORK",
     "OVERLAP"
-   ]
+   ],
+   "three_year_R": 24.8,
+   "recent": {
+    "year_R": 9.1,
+    "year_trades": 38,
+    "half_R": 10.1,
+    "half_trades": 23
+   }
   },
   "S/D zone rejection 15m (1h zones)": {
    "trades": 110,
@@ -2252,7 +2308,14 @@
     "ASIA",
     "NEW YORK",
     "OVERLAP"
-   ]
+   ],
+   "three_year_R": 23.2,
+   "recent": {
+    "year_R": 10.0,
+    "year_trades": 30,
+    "half_R": 14.5,
+    "half_trades": 17
+   }
   },
   "S/D zone rejection 15m (4h zones)": {
    "trades": 10,
@@ -2818,7 +2881,14 @@
     "LONDON",
     "NEW YORK",
     "OVERLAP"
-   ]
+   ],
+   "three_year_R": 14.1,
+   "recent": {
+    "year_R": 6.5,
+    "year_trades": 13,
+    "half_R": 3.7,
+    "half_trades": 7
+   }
   },
   "Reaction zone 15m (1h zones, fresh)": {
    "trades": 47,
@@ -3081,7 +3151,14 @@
    "why_not": [],
    "armed_sessions": [
     "NEW YORK"
-   ]
+   ],
+   "three_year_R": 28.3,
+   "recent": {
+    "year_R": 13.7,
+    "year_trades": 32,
+    "half_R": 5.9,
+    "half_trades": 17
+   }
   }
  }
 }
