@@ -39,7 +39,7 @@ class Game(unittest.TestCase):
 
     def test_empty(self):
         g = C.game([])
-        g.pop("goals"); g.pop("session")
+        g.pop("goals"); g.pop("session"); g.pop("ghost")
         self.assertEqual(g, {"month": [], "week": {"n": 0, "r": 0, "best": 0, "worst": 0}, "form": [], "streak": 0, "closed": 0, "wins": 0, "r": 0, "trades": []})
 
 
