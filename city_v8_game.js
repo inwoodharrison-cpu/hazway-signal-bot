@@ -385,13 +385,13 @@ body.hz-quiet #hzLookBtn,body.mobile-ui #hzLookBtn{display:none}
 
   // Looks: try the city a different way. Camera height and distance, light and colour mood. Nothing else changes.
   const LOOKS = [
-    ['Default', 'The city as it is', 170, 82, 'auto', ''],
-    ['High map', 'Almost straight down, like a strategy game', 45, 235, 'day', 'saturate(1.1)'],
-    ['Street level', 'Low and close, like you are in it', 105, 12, 'dusk', 'contrast(1.08) saturate(1.15)'],
-    ['Neon night', 'Dark, vivid and glowing', 150, 70, 'night', 'saturate(1.45) contrast(1.12) hue-rotate(-8deg)'],
-    ['Golden hour', 'Warm low sun', 190, 55, 'dusk', 'sepia(.18) saturate(1.25)'],
-    ['Cold blue', 'Cool, calm and clinical', 175, 100, 'night', 'hue-rotate(28deg) saturate(.95) brightness(1.06)'],
-    ['Close and cinematic', 'Tighter, like a film shot', 95, 42, 'dusk', 'contrast(1.1) saturate(1.2)']
+    ['Default', 'The city as it is', 185, 108, 'auto', ''],
+    ['High map', 'Almost straight down, like a strategy game', 50, 260, 'day', 'saturate(1.1)'],
+    ['Street level', 'Low and close, like you are in it', 120, 16, 'dusk', 'contrast(1.08) saturate(1.15)'],
+    ['Neon night', 'Dark, vivid and glowing', 160, 80, 'night', 'saturate(1.45) contrast(1.12) hue-rotate(-8deg)'],
+    ['Golden hour', 'Warm low sun', 200, 60, 'dusk', 'sepia(.18) saturate(1.25)'],
+    ['Cold blue', 'Cool, calm and clinical', 190, 120, 'night', 'hue-rotate(28deg) saturate(.95) brightness(1.06)'],
+    ['Close and cinematic', 'Tighter, like a film shot', 105, 48, 'dusk', 'contrast(1.1) saturate(1.2)']
   ];
   const bigCanvas = () => [...document.querySelectorAll('canvas')].sort((a, b) => b.width * b.height - a.width * a.height)[0];
   function setLighting(mode) {
