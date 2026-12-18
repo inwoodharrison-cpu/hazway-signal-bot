@@ -71,6 +71,16 @@ def remember_scanner(S):
     except Exception as exc:
         print("HAZWAY_CHART_CACHE_ERROR",type(exc).__name__,flush=True)
 
+async def _with_cross_markets(c):
+    """Add DXY, silver and volume to the 5m candles. Never slows or breaks the scan: a slow or failed fetch
+    leaves those fields NaN (so any check that needs them fails closed)."""
+    try:
+        import cross_markets as CM
+        await asyncio.wait_for(asyncio.to_thread(CM.refresh, time.time()), timeout=8)
+        return CM.enrich(c)
+    except Exception:
+        return c
+
 async def live_candles(S):
     global TD_SCAN_ATTEMPT
     # A live scan never waits for a research/futures download.
@@ -82,6 +92,7 @@ async def live_candles(S):
             snap=None
             S.mark("listener","failed",f"feed selection error: {type(exc).__name__}",feed=False)
         if snap:
+            snap["fives"]=await _with_cross_markets(snap["fives"])
             LAST.update(at=time.time(),c=snap["fives"],c1=snap["minutes"],err=None,source="spot",
                         provider=snap["provider"],provider_label=snap["source"],
                         daily=snap["daily"],c5_long=snap["fives_long"])
@@ -1067,6 +1078,11 @@ async def health_loop(S):
             for k, a in S.AGENTS.items():
                 if k == "health": continue  # do not recursively report our own previous fault
                 if a.get("status") == "failed" and "error" in (a.get("note") or ""): problems.append((k, f"{k}: {a['note'][:100]}"))
+            try:
+                import shutil
+                du = shutil.disk_usage(os.path.dirname(os.path.abspath(S.DB_PATH)))
+                if du.free < 100 * 2**20: problems.append(("disk", f"Disk almost full: {du.free // 2**20} MB free of {du.total // 2**20} MB. Calls cannot be saved when it is full"))
+            except Exception: pass
             if not S.TG_TOKEN: problems.append(("tg", "Telegram isn't connected, so calls can't be posted"))
             if not open_:
                 sent["stream_stale_checks"] = 0
@@ -1079,8 +1095,14 @@ async def health_loop(S):
             fn = os.path.join(bdir, f"hazway-{uk:%Y%m%d}.db")
             if uk.hour >= 3 and not os.path.exists(fn):
                 os.makedirs(bdir, exist_ok=True)
-                src = sqlite3.connect(S.DB_PATH); dst = sqlite3.connect(fn); src.backup(dst); dst.close(); src.close()
-                for old in sorted(f for f in os.listdir(bdir) if f.startswith("hazway-"))[:-7]: os.remove(os.path.join(bdir, old))
+                # A backup must never fill the volume the live database writes to: make room first (keep the
+                # newest 2), and only copy if the free space is at least twice the database size.
+                for old in sorted(f for f in os.listdir(bdir) if f.startswith("hazway-"))[:-2]: os.remove(os.path.join(bdir, old))
+                import shutil
+                if shutil.disk_usage(bdir).free >= 2 * os.path.getsize(S.DB_PATH):
+                    src = sqlite3.connect(S.DB_PATH); dst = sqlite3.connect(fn); src.backup(dst); dst.close(); src.close()
+                else:
+                    problems.append(("disk", "Disk nearly full: skipped tonight's backup so the live database keeps room to write"))
                 if not problems:
                     S.mark("health", "ok", f"database backed up ({uk:%d %b}); health checks clear")
         except Exception as e:

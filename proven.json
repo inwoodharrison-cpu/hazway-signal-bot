@@ -1,0 +1,3221 @@
+{
+ "meta": {
+  "built": "2026-12-18",
+  "from": "2023-12-19",
+  "to": "2026-12-17",
+  "data": "Dukascopy XAU/USD 5m bid, with XAG/USD and DOLLAR.IDX",
+  "costs": "2.5 pips spread per trade; half off at TP1 (2R), stop to entry, rest to TP2 (3R)",
+  "rule": ">= 40 trades, avg >= 0.03R, positive first 8 months and last 4 months, >= 3 of 4 quarters up",
+  "tested": 73,
+  "proven": 15,
+  "errors": {},
+  "note": "18 Dec 2026 rule (as asked): every strategy positive over the past year AND the past 6 months (tools/recent_scan.py) is armed in the sessions where it earned R. Donchian 20/40, Hazway SDP 5m, Asia sweep and Time-range 03-06 lose over three years: watch them."
+ },
+ "strategies": {
+  "Hazway SDP 5m (swing 5)": {
+   "trades": 1753,
+   "total_R": -140.6,
+   "avg_R": -0.08,
+   "win_rate": 0.323,
+   "quarters": [
+    -32.1,
+    -49.4,
+    -17.4,
+    -41.8
+   ],
+   "quarter_trades": [
+    585,
+    526,
+    388,
+    254
+   ],
+   "first8m_R": -72.1,
+   "last4m_R": -68.5,
+   "sessions": {
+    "LONDON": {
+     "trades": 799,
+     "R": -29.0
+    },
+    "OVERLAP": {
+     "trades": 454,
+     "R": -46.5
+    },
+    "NEW YORK": {
+     "trades": 500,
+     "R": -65.1
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.08R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Hazway SDP 5m (swing 7)": {
+   "trades": 1124,
+   "total_R": -60.1,
+   "avg_R": -0.053,
+   "win_rate": 0.329,
+   "quarters": [
+    -13.2,
+    -38.3,
+    -22.9,
+    14.3
+   ],
+   "quarter_trades": [
+    402,
+    332,
+    247,
+    143
+   ],
+   "first8m_R": -71.4,
+   "last4m_R": 11.3,
+   "sessions": {
+    "LONDON": {
+     "trades": 499,
+     "R": -14.3
+    },
+    "OVERLAP": {
+     "trades": 338,
+     "R": -30.3
+    },
+    "NEW YORK": {
+     "trades": 287,
+     "R": -15.5
+    }
+   },
+   "proven": true,
+   "why_not": [
+    "average -0.053R",
+    "lost in the first 8 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": [
+    "NEW YORK",
+    "OVERLAP"
+   ],
+   "three_year_R": -60.1,
+   "recent": {
+    "year_R": 10.3,
+    "year_trades": 183,
+    "half_R": 24.2,
+    "half_trades": 107
+   }
+  },
+  "EMA pullback 5m (21/55)": {
+   "trades": 8098,
+   "total_R": -452.3,
+   "avg_R": -0.056,
+   "win_rate": 0.333,
+   "quarters": [
+    -188.3,
+    -91.6,
+    -54.5,
+    -117.9
+   ],
+   "quarter_trades": [
+    2146,
+    2113,
+    1963,
+    1876
+   ],
+   "first8m_R": -277.1,
+   "last4m_R": -175.3,
+   "sessions": {
+    "ASIA": {
+     "trades": 3076,
+     "R": -106.9
+    },
+    "LONDON": {
+     "trades": 1949,
+     "R": -135.0
+    },
+    "OVERLAP": {
+     "trades": 1272,
+     "R": -73.7
+    },
+    "NEW YORK": {
+     "trades": 1801,
+     "R": -136.7
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.056R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "EMA pullback 5m (34/89)": {
+   "trades": 6388,
+   "total_R": -315.6,
+   "avg_R": -0.049,
+   "win_rate": 0.335,
+   "quarters": [
+    -223.6,
+    16.2,
+    -37.8,
+    -70.4
+   ],
+   "quarter_trades": [
+    1700,
+    1680,
+    1545,
+    1463
+   ],
+   "first8m_R": -175.5,
+   "last4m_R": -140.1,
+   "sessions": {
+    "ASIA": {
+     "trades": 2406,
+     "R": -142.4
+    },
+    "LONDON": {
+     "trades": 1592,
+     "R": -67.5
+    },
+    "NEW YORK": {
+     "trades": 1330,
+     "R": -98.9
+    },
+    "OVERLAP": {
+     "trades": 1060,
+     "R": -6.8
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.049R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Donchian breakout 5m (20)": {
+   "trades": 7051,
+   "total_R": -703.0,
+   "avg_R": -0.1,
+   "win_rate": 0.326,
+   "quarters": [
+    -235.4,
+    -89.5,
+    -237.9,
+    -140.2
+   ],
+   "quarter_trades": [
+    1553,
+    1804,
+    1829,
+    1865
+   ],
+   "first8m_R": -489.9,
+   "last4m_R": -213.1,
+   "sessions": {
+    "ASIA": {
+     "trades": 2575,
+     "R": -117.2
+    },
+    "LONDON": {
+     "trades": 1579,
+     "R": -183.3
+    },
+    "OVERLAP": {
+     "trades": 1577,
+     "R": -154.2
+    },
+    "NEW YORK": {
+     "trades": 1320,
+     "R": -248.4
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.1R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Donchian breakout 5m (40)": {
+   "trades": 5394,
+   "total_R": -424.2,
+   "avg_R": -0.079,
+   "win_rate": 0.331,
+   "quarters": [
+    -141.0,
+    -68.7,
+    -57.9,
+    -156.6
+   ],
+   "quarter_trades": [
+    1197,
+    1419,
+    1343,
+    1435
+   ],
+   "first8m_R": -239.2,
+   "last4m_R": -185.0,
+   "sessions": {
+    "ASIA": {
+     "trades": 1999,
+     "R": -64.7
+    },
+    "LONDON": {
+     "trades": 1204,
+     "R": -163.0
+    },
+    "OVERLAP": {
+     "trades": 1328,
+     "R": -85.3
+    },
+    "NEW YORK": {
+     "trades": 863,
+     "R": -111.2
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.079R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "RSI(2) reversion 5m (5/95)": {
+   "trades": 3783,
+   "total_R": -593.6,
+   "avg_R": -0.157,
+   "win_rate": 0.308,
+   "quarters": [
+    -192.3,
+    -194.9,
+    -109.6,
+    -96.8
+   ],
+   "quarter_trades": [
+    834,
+    938,
+    942,
+    1069
+   ],
+   "first8m_R": -471.7,
+   "last4m_R": -121.9,
+   "sessions": {
+    "LONDON": {
+     "trades": 863,
+     "R": -104.1
+    },
+    "OVERLAP": {
+     "trades": 626,
+     "R": -112.3
+    },
+    "NEW YORK": {
+     "trades": 889,
+     "R": -137.8
+    },
+    "ASIA": {
+     "trades": 1405,
+     "R": -239.4
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.157R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "RSI(2) reversion 5m (10/90)": {
+   "trades": 6664,
+   "total_R": -676.7,
+   "avg_R": -0.102,
+   "win_rate": 0.328,
+   "quarters": [
+    -226.1,
+    -260.9,
+    -166.6,
+    -23.1
+   ],
+   "quarter_trades": [
+    1480,
+    1680,
+    1647,
+    1857
+   ],
+   "first8m_R": -629.7,
+   "last4m_R": -47.0,
+   "sessions": {
+    "LONDON": {
+     "trades": 1505,
+     "R": -96.0
+    },
+    "OVERLAP": {
+     "trades": 1133,
+     "R": -117.9
+    },
+    "NEW YORK": {
+     "trades": 1566,
+     "R": -172.3
+    },
+    "ASIA": {
+     "trades": 2460,
+     "R": -290.6
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.102R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Bollinger squeeze 5m": {
+   "trades": 1537,
+   "total_R": -132.2,
+   "avg_R": -0.086,
+   "win_rate": 0.327,
+   "quarters": [
+    -60.5,
+    -23.1,
+    5.9,
+    -54.5
+   ],
+   "quarter_trades": [
+    369,
+    380,
+    399,
+    389
+   ],
+   "first8m_R": -88.1,
+   "last4m_R": -44.1,
+   "sessions": {
+    "ASIA": {
+     "trades": 774,
+     "R": -84.1
+    },
+    "LONDON": {
+     "trades": 277,
+     "R": 1.6
+    },
+    "NEW YORK": {
+     "trades": 342,
+     "R": -25.2
+    },
+    "OVERLAP": {
+     "trades": 144,
+     "R": -24.5
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.086R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Prev-day high/low sweep 5m": {
+   "trades": 1968,
+   "total_R": -106.1,
+   "avg_R": -0.054,
+   "win_rate": 0.339,
+   "quarters": [
+    -17.2,
+    -25.8,
+    -14.0,
+    -48.9
+   ],
+   "quarter_trades": [
+    539,
+    490,
+    433,
+    506
+   ],
+   "first8m_R": -60.1,
+   "last4m_R": -46.0,
+   "sessions": {
+    "OVERLAP": {
+     "trades": 451,
+     "R": -74.0
+    },
+    "NEW YORK": {
+     "trades": 356,
+     "R": -41.7
+    },
+    "LONDON": {
+     "trades": 431,
+     "R": -24.4
+    },
+    "ASIA": {
+     "trades": 730,
+     "R": 34.0
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.054R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "MACD trend 5m": {
+   "trades": 2363,
+   "total_R": -41.7,
+   "avg_R": -0.018,
+   "win_rate": 0.337,
+   "quarters": [
+    -75.8,
+    2.9,
+    65.4,
+    -34.2
+   ],
+   "quarter_trades": [
+    706,
+    653,
+    529,
+    475
+   ],
+   "first8m_R": -25.3,
+   "last4m_R": -16.4,
+   "sessions": {
+    "ASIA": {
+     "trades": 1039,
+     "R": -90.7
+    },
+    "LONDON": {
+     "trades": 567,
+     "R": 70.5
+    },
+    "NEW YORK": {
+     "trades": 433,
+     "R": -52.3
+    },
+    "OVERLAP": {
+     "trades": 324,
+     "R": 30.8
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.018R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Hazway SDP 15m (swing 5)": {
+   "trades": 172,
+   "total_R": 2.3,
+   "avg_R": 0.014,
+   "win_rate": 0.349,
+   "quarters": [
+    1.5,
+    5.7,
+    -1.5,
+    -3.3
+   ],
+   "quarter_trades": [
+    72,
+    48,
+    35,
+    17
+   ],
+   "first8m_R": 7.0,
+   "last4m_R": -4.6,
+   "sessions": {
+    "LONDON": {
+     "trades": 99,
+     "R": 1.8
+    },
+    "OVERLAP": {
+     "trades": 58,
+     "R": -4.3
+    },
+    "NEW YORK": {
+     "trades": 15,
+     "R": 4.8
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average 0.014R",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Hazway SDP 15m (swing 7)": {
+   "trades": 130,
+   "total_R": -0.1,
+   "avg_R": -0.0,
+   "win_rate": 0.346,
+   "quarters": [
+    2.7,
+    6.9,
+    -9.8,
+    0.2
+   ],
+   "quarter_trades": [
+    53,
+    36,
+    24,
+    17
+   ],
+   "first8m_R": 3.1,
+   "last4m_R": -3.2,
+   "sessions": {
+    "LONDON": {
+     "trades": 79,
+     "R": 6.3
+    },
+    "OVERLAP": {
+     "trades": 39,
+     "R": -13.0
+    },
+    "NEW YORK": {
+     "trades": 12,
+     "R": 6.6
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.0R",
+    "lost in the last 4 months"
+   ],
+   "armed_sessions": []
+  },
+  "EMA pullback 15m (21/55)": {
+   "trades": 2430,
+   "total_R": -58.8,
+   "avg_R": -0.024,
+   "win_rate": 0.336,
+   "quarters": [
+    -75.2,
+    1.4,
+    48.9,
+    -34.0
+   ],
+   "quarter_trades": [
+    787,
+    702,
+    549,
+    392
+   ],
+   "first8m_R": -36.6,
+   "last4m_R": -22.2,
+   "sessions": {
+    "LONDON": {
+     "trades": 636,
+     "R": 55.5
+    },
+    "NEW YORK": {
+     "trades": 419,
+     "R": -41.4
+    },
+    "ASIA": {
+     "trades": 999,
+     "R": -80.8
+    },
+    "OVERLAP": {
+     "trades": 376,
+     "R": 7.8
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.024R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "EMA pullback 15m (34/89)": {
+   "trades": 1808,
+   "total_R": -10.7,
+   "avg_R": -0.006,
+   "win_rate": 0.343,
+   "quarters": [
+    -4.5,
+    -10.8,
+    38.6,
+    -33.9
+   ],
+   "quarter_trades": [
+    574,
+    534,
+    400,
+    300
+   ],
+   "first8m_R": 41.3,
+   "last4m_R": -52.0,
+   "sessions": {
+    "LONDON": {
+     "trades": 442,
+     "R": 65.1
+    },
+    "ASIA": {
+     "trades": 805,
+     "R": -46.6
+    },
+    "OVERLAP": {
+     "trades": 276,
+     "R": 30.5
+    },
+    "NEW YORK": {
+     "trades": 285,
+     "R": -59.7
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.006R",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Donchian breakout 15m (20)": {
+   "trades": 3259,
+   "total_R": -107.9,
+   "avg_R": -0.033,
+   "win_rate": 0.338,
+   "quarters": [
+    -129.5,
+    9.8,
+    -17.2,
+    28.9
+   ],
+   "quarter_trades": [
+    871,
+    911,
+    776,
+    701
+   ],
+   "first8m_R": -142.7,
+   "last4m_R": 34.8,
+   "sessions": {
+    "LONDON": {
+     "trades": 736,
+     "R": -110.7
+    },
+    "OVERLAP": {
+     "trades": 809,
+     "R": -29.3
+    },
+    "NEW YORK": {
+     "trades": 475,
+     "R": -54.3
+    },
+    "ASIA": {
+     "trades": 1239,
+     "R": 86.4
+    }
+   },
+   "proven": true,
+   "why_not": [
+    "average -0.033R",
+    "lost in the first 8 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": [
+    "ASIA",
+    "OVERLAP"
+   ],
+   "three_year_R": -107.9,
+   "recent": {
+    "year_R": 37.2,
+    "year_trades": 894,
+    "half_R": 29.8,
+    "half_trades": 512
+   }
+  },
+  "Donchian breakout 15m (40)": {
+   "trades": 2449,
+   "total_R": -46.1,
+   "avg_R": -0.019,
+   "win_rate": 0.343,
+   "quarters": [
+    -77.9,
+    -3.8,
+    14.1,
+    21.5
+   ],
+   "quarter_trades": [
+    656,
+    697,
+    583,
+    513
+   ],
+   "first8m_R": -86.7,
+   "last4m_R": 40.7,
+   "sessions": {
+    "OVERLAP": {
+     "trades": 662,
+     "R": -29.6
+    },
+    "NEW YORK": {
+     "trades": 380,
+     "R": -39.1
+    },
+    "ASIA": {
+     "trades": 858,
+     "R": 55.3
+    },
+    "LONDON": {
+     "trades": 549,
+     "R": -32.6
+    }
+   },
+   "proven": true,
+   "why_not": [
+    "average -0.019R",
+    "lost in the first 8 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": [
+    "ASIA"
+   ],
+   "three_year_R": -46.1,
+   "recent": {
+    "year_R": 40.6,
+    "year_trades": 645,
+    "half_R": 33.7,
+    "half_trades": 370
+   }
+  },
+  "RSI(2) reversion 15m (5/95)": {
+   "trades": 1560,
+   "total_R": -66.6,
+   "avg_R": -0.043,
+   "win_rate": 0.331,
+   "quarters": [
+    -35.7,
+    -66.6,
+    44.0,
+    -8.3
+   ],
+   "quarter_trades": [
+    425,
+    414,
+    351,
+    370
+   ],
+   "first8m_R": -76.7,
+   "last4m_R": 10.1,
+   "sessions": {
+    "NEW YORK": {
+     "trades": 279,
+     "R": 2.3
+    },
+    "ASIA": {
+     "trades": 687,
+     "R": -64.4
+    },
+    "LONDON": {
+     "trades": 341,
+     "R": -32.3
+    },
+    "OVERLAP": {
+     "trades": 253,
+     "R": 27.7
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.043R",
+    "lost in the first 8 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "RSI(2) reversion 15m (10/90)": {
+   "trades": 3039,
+   "total_R": -201.7,
+   "avg_R": -0.066,
+   "win_rate": 0.324,
+   "quarters": [
+    -73.3,
+    -48.1,
+    19.9,
+    -100.3
+   ],
+   "quarter_trades": [
+    831,
+    841,
+    674,
+    693
+   ],
+   "first8m_R": -87.6,
+   "last4m_R": -114.1,
+   "sessions": {
+    "NEW YORK": {
+     "trades": 551,
+     "R": -46.9
+    },
+    "ASIA": {
+     "trades": 1344,
+     "R": -63.6
+    },
+    "LONDON": {
+     "trades": 674,
+     "R": -99.1
+    },
+    "OVERLAP": {
+     "trades": 470,
+     "R": 7.9
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.066R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Bollinger squeeze 15m": {
+   "trades": 372,
+   "total_R": 11.1,
+   "avg_R": 0.03,
+   "win_rate": 0.363,
+   "quarters": [
+    2.0,
+    5.6,
+    9.4,
+    -5.9
+   ],
+   "quarter_trades": [
+    133,
+    94,
+    88,
+    57
+   ],
+   "first8m_R": 21.1,
+   "last4m_R": -10.0,
+   "sessions": {
+    "LONDON": {
+     "trades": 78,
+     "R": 4.0
+    },
+    "ASIA": {
+     "trades": 224,
+     "R": -8.8
+    },
+    "OVERLAP": {
+     "trades": 57,
+     "R": 9.4
+    },
+    "NEW YORK": {
+     "trades": 13,
+     "R": 6.5
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "lost in the last 4 months"
+   ],
+   "armed_sessions": []
+  },
+  "Prev-day high/low sweep 15m": {
+   "trades": 1479,
+   "total_R": -31.4,
+   "avg_R": -0.021,
+   "win_rate": 0.338,
+   "quarters": [
+    33.8,
+    -4.4,
+    2.6,
+    -63.4
+   ],
+   "quarter_trades": [
+    462,
+    392,
+    307,
+    318
+   ],
+   "first8m_R": 37.4,
+   "last4m_R": -68.8,
+   "sessions": {
+    "OVERLAP": {
+     "trades": 299,
+     "R": -41.3
+    },
+    "NEW YORK": {
+     "trades": 273,
+     "R": -11.1
+    },
+    "LONDON": {
+     "trades": 334,
+     "R": 11.1
+    },
+    "ASIA": {
+     "trades": 573,
+     "R": 9.9
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.021R",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "MACD trend 15m": {
+   "trades": 413,
+   "total_R": -51.4,
+   "avg_R": -0.124,
+   "win_rate": 0.293,
+   "quarters": [
+    -17.4,
+    -44.0,
+    21.7,
+    -11.7
+   ],
+   "quarter_trades": [
+    160,
+    120,
+    96,
+    37
+   ],
+   "first8m_R": -31.8,
+   "last4m_R": -19.6,
+   "sessions": {
+    "LONDON": {
+     "trades": 116,
+     "R": -26.4
+    },
+    "OVERLAP": {
+     "trades": 64,
+     "R": -7.3
+    },
+    "ASIA": {
+     "trades": 192,
+     "R": -30.2
+    },
+    "NEW YORK": {
+     "trades": 41,
+     "R": 12.4
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.124R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Hazway SDP 1h (swing 5)": {
+   "trades": 14,
+   "total_R": 10.6,
+   "avg_R": 0.754,
+   "win_rate": 0.571,
+   "quarters": [
+    4.2,
+    2.4,
+    1.4,
+    2.5
+   ],
+   "quarter_trades": [
+    8,
+    3,
+    2,
+    1
+   ],
+   "first8m_R": 8.1,
+   "last4m_R": 2.5,
+   "sessions": {
+    "NEW YORK": {
+     "trades": 2,
+     "R": -2.1
+    },
+    "LONDON": {
+     "trades": 7,
+     "R": 5.3
+    },
+    "OVERLAP": {
+     "trades": 5,
+     "R": 7.3
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "only 14 trades"
+   ],
+   "armed_sessions": []
+  },
+  "Hazway SDP 1h (swing 7)": {
+   "trades": 9,
+   "total_R": 0.6,
+   "avg_R": 0.07,
+   "win_rate": 0.556,
+   "quarters": [
+    -1.2,
+    1.9,
+    -1.0,
+    1.0
+   ],
+   "quarter_trades": [
+    5,
+    2,
+    1,
+    1
+   ],
+   "first8m_R": -0.3,
+   "last4m_R": 1.0,
+   "sessions": {
+    "OVERLAP": {
+     "trades": 3,
+     "R": 2.8
+    },
+    "LONDON": {
+     "trades": 3,
+     "R": -1.1
+    },
+    "NEW YORK": {
+     "trades": 3,
+     "R": -1.1
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "only 9 trades",
+    "lost in the first 8 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "EMA pullback 1h (21/55)": {
+   "trades": 126,
+   "total_R": 11.7,
+   "avg_R": 0.093,
+   "win_rate": 0.365,
+   "quarters": [
+    -6.1,
+    -9.4,
+    23.3,
+    3.8
+   ],
+   "quarter_trades": [
+    60,
+    38,
+    23,
+    5
+   ],
+   "first8m_R": 5.4,
+   "last4m_R": 6.3,
+   "sessions": {
+    "LONDON": {
+     "trades": 39,
+     "R": -5.4
+    },
+    "NEW YORK": {
+     "trades": 11,
+     "R": 1.2
+    },
+    "ASIA": {
+     "trades": 65,
+     "R": 13.2
+    },
+    "OVERLAP": {
+     "trades": 11,
+     "R": 2.7
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "EMA pullback 1h (34/89)": {
+   "trades": 81,
+   "total_R": -4.2,
+   "avg_R": -0.051,
+   "win_rate": 0.346,
+   "quarters": [
+    -14.5,
+    -2.6,
+    14.0,
+    -1.0
+   ],
+   "quarter_trades": [
+    43,
+    18,
+    19,
+    1
+   ],
+   "first8m_R": -4.6,
+   "last4m_R": 0.4,
+   "sessions": {
+    "LONDON": {
+     "trades": 21,
+     "R": -4.2
+    },
+    "ASIA": {
+     "trades": 39,
+     "R": -7.4
+    },
+    "OVERLAP": {
+     "trades": 15,
+     "R": 0.6
+    },
+    "NEW YORK": {
+     "trades": 6,
+     "R": 6.8
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.051R",
+    "lost in the first 8 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Donchian breakout 1h (20)": {
+   "trades": 498,
+   "total_R": -39.4,
+   "avg_R": -0.079,
+   "win_rate": 0.317,
+   "quarters": [
+    -29.6,
+    1.6,
+    -10.4,
+    -1.1
+   ],
+   "quarter_trades": [
+    194,
+    201,
+    100,
+    3
+   ],
+   "first8m_R": -42.3,
+   "last4m_R": 2.8,
+   "sessions": {
+    "OVERLAP": {
+     "trades": 162,
+     "R": -19.2
+    },
+    "ASIA": {
+     "trades": 139,
+     "R": 1.1
+    },
+    "LONDON": {
+     "trades": 125,
+     "R": 1.5
+    },
+    "NEW YORK": {
+     "trades": 72,
+     "R": -22.8
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.079R",
+    "lost in the first 8 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Donchian breakout 1h (40)": {
+   "trades": 387,
+   "total_R": -27.4,
+   "avg_R": -0.071,
+   "win_rate": 0.323,
+   "quarters": [
+    -11.0,
+    -4.0,
+    -11.2,
+    -1.1
+   ],
+   "quarter_trades": [
+    147,
+    162,
+    75,
+    3
+   ],
+   "first8m_R": -27.7,
+   "last4m_R": 0.4,
+   "sessions": {
+    "ASIA": {
+     "trades": 112,
+     "R": -3.0
+    },
+    "LONDON": {
+     "trades": 100,
+     "R": 6.8
+    },
+    "OVERLAP": {
+     "trades": 118,
+     "R": -11.3
+    },
+    "NEW YORK": {
+     "trades": 57,
+     "R": -19.9
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.071R",
+    "lost in the first 8 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "RSI(2) reversion 1h (5/95)": {
+   "trades": 306,
+   "total_R": -90.3,
+   "avg_R": -0.295,
+   "win_rate": 0.239,
+   "quarters": [
+    -57.3,
+    -46.6,
+    13.6,
+    0.0
+   ],
+   "quarter_trades": [
+    183,
+    80,
+    43,
+    0
+   ],
+   "first8m_R": -89.3,
+   "last4m_R": -1.0,
+   "sessions": {
+    "LONDON": {
+     "trades": 94,
+     "R": -26.2
+    },
+    "OVERLAP": {
+     "trades": 59,
+     "R": -28.4
+    },
+    "NEW YORK": {
+     "trades": 16,
+     "R": -2.5
+    },
+    "ASIA": {
+     "trades": 137,
+     "R": -33.3
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.295R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "RSI(2) reversion 1h (10/90)": {
+   "trades": 605,
+   "total_R": -140.3,
+   "avg_R": -0.232,
+   "win_rate": 0.261,
+   "quarters": [
+    -81.1,
+    -70.4,
+    8.8,
+    2.4
+   ],
+   "quarter_trades": [
+    322,
+    174,
+    104,
+    5
+   ],
+   "first8m_R": -139.6,
+   "last4m_R": -0.7,
+   "sessions": {
+    "LONDON": {
+     "trades": 170,
+     "R": -27.2
+    },
+    "OVERLAP": {
+     "trades": 100,
+     "R": -46.0
+    },
+    "NEW YORK": {
+     "trades": 50,
+     "R": -14.0
+    },
+    "ASIA": {
+     "trades": 285,
+     "R": -53.1
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.232R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Bollinger squeeze 1h": {
+   "trades": 16,
+   "total_R": -6.1,
+   "avg_R": -0.38,
+   "win_rate": 0.25,
+   "quarters": [
+    -1.9,
+    -3.1,
+    -1.0,
+    0.0
+   ],
+   "quarter_trades": [
+    10,
+    5,
+    1,
+    0
+   ],
+   "first8m_R": -6.1,
+   "last4m_R": 0,
+   "sessions": {
+    "LONDON": {
+     "trades": 6,
+     "R": -1.3
+    },
+    "ASIA": {
+     "trades": 5,
+     "R": 0.3
+    },
+    "NEW YORK": {
+     "trades": 1,
+     "R": -1.0
+    },
+    "OVERLAP": {
+     "trades": 4,
+     "R": -4.1
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "only 16 trades",
+    "average -0.38R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Prev-day high/low sweep 1h": {
+   "trades": 645,
+   "total_R": 3.3,
+   "avg_R": 0.005,
+   "win_rate": 0.347,
+   "quarters": [
+    16.8,
+    -22.2,
+    27.6,
+    -18.8
+   ],
+   "quarter_trades": [
+    256,
+    186,
+    133,
+    70
+   ],
+   "first8m_R": 3.6,
+   "last4m_R": -0.2,
+   "sessions": {
+    "OVERLAP": {
+     "trades": 103,
+     "R": -14.4
+    },
+    "NEW YORK": {
+     "trades": 112,
+     "R": -18.3
+    },
+    "LONDON": {
+     "trades": 159,
+     "R": 20.4
+    },
+    "ASIA": {
+     "trades": 271,
+     "R": 15.7
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average 0.005R",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "MACD trend 1h": {
+   "trades": 10,
+   "total_R": 0.6,
+   "avg_R": 0.063,
+   "win_rate": 0.4,
+   "quarters": [
+    1.7,
+    -1.0,
+    -0.1,
+    0.0
+   ],
+   "quarter_trades": [
+    7,
+    1,
+    2,
+    0
+   ],
+   "first8m_R": 0.6,
+   "last4m_R": 0,
+   "sessions": {
+    "LONDON": {
+     "trades": 2,
+     "R": -0.1
+    },
+    "ASIA": {
+     "trades": 4,
+     "R": -2.1
+    },
+    "OVERLAP": {
+     "trades": 3,
+     "R": 3.9
+    },
+    "NEW YORK": {
+     "trades": 1,
+     "R": -1.0
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "only 10 trades",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "VWAP pullback 5m": {
+   "trades": 1223,
+   "total_R": -113.2,
+   "avg_R": -0.093,
+   "win_rate": 0.325,
+   "quarters": [
+    -45.0,
+    -23.5,
+    -58.9,
+    14.2
+   ],
+   "quarter_trades": [
+    321,
+    319,
+    320,
+    263
+   ],
+   "first8m_R": -107.3,
+   "last4m_R": -5.9,
+   "sessions": {
+    "LONDON": {
+     "trades": 304,
+     "R": -30.8
+    },
+    "ASIA": {
+     "trades": 513,
+     "R": -16.6
+    },
+    "OVERLAP": {
+     "trades": 258,
+     "R": -19.4
+    },
+    "NEW YORK": {
+     "trades": 148,
+     "R": -46.4
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.093R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "RSI divergence 5m": {
+   "trades": 791,
+   "total_R": -57.5,
+   "avg_R": -0.073,
+   "win_rate": 0.331,
+   "quarters": [
+    -15.2,
+    -17.8,
+    -16.9,
+    -7.6
+   ],
+   "quarter_trades": [
+    211,
+    233,
+    200,
+    147
+   ],
+   "first8m_R": -61.1,
+   "last4m_R": 3.6,
+   "sessions": {
+    "NEW YORK": {
+     "trades": 125,
+     "R": 9.2
+    },
+    "ASIA": {
+     "trades": 325,
+     "R": -49.5
+    },
+    "OVERLAP": {
+     "trades": 135,
+     "R": -9.2
+    },
+    "LONDON": {
+     "trades": 206,
+     "R": -8.1
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.073R",
+    "lost in the first 8 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "VWAP pullback 15m": {
+   "trades": 566,
+   "total_R": 62.7,
+   "avg_R": 0.111,
+   "win_rate": 0.35,
+   "quarters": [
+    6.1,
+    -5.6,
+    44.6,
+    17.6
+   ],
+   "quarter_trades": [
+    166,
+    158,
+    147,
+    95
+   ],
+   "first8m_R": 23.2,
+   "last4m_R": 39.5,
+   "sessions": {
+    "ASIA": {
+     "trades": 187,
+     "R": 33.8
+    },
+    "OVERLAP": {
+     "trades": 121,
+     "R": 28.1
+    },
+    "NEW YORK": {
+     "trades": 85,
+     "R": -4.4
+    },
+    "LONDON": {
+     "trades": 173,
+     "R": 5.2
+    }
+   },
+   "proven": true,
+   "why_not": [],
+   "armed_sessions": [
+    "ASIA",
+    "LONDON",
+    "NEW YORK",
+    "OVERLAP"
+   ],
+   "three_year_R": 62.7,
+   "recent": {
+    "year_R": 39.5,
+    "year_trades": 137,
+    "half_R": 22.5,
+    "half_trades": 68
+   }
+  },
+  "RSI divergence 15m": {
+   "trades": 147,
+   "total_R": -7.0,
+   "avg_R": -0.047,
+   "win_rate": 0.32,
+   "quarters": [
+    10.1,
+    0.5,
+    -14.1,
+    -3.4
+   ],
+   "quarter_trades": [
+    47,
+    44,
+    44,
+    12
+   ],
+   "first8m_R": -2.9,
+   "last4m_R": -4.1,
+   "sessions": {
+    "NEW YORK": {
+     "trades": 20,
+     "R": -3.6
+    },
+    "ASIA": {
+     "trades": 53,
+     "R": 16.3
+    },
+    "OVERLAP": {
+     "trades": 29,
+     "R": -2.2
+    },
+    "LONDON": {
+     "trades": 45,
+     "R": -17.4
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.047R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "London breakout 5m (Asia range)": {
+   "trades": 422,
+   "total_R": 15.4,
+   "avg_R": 0.036,
+   "win_rate": 0.36,
+   "quarters": [
+    10.2,
+    5.6,
+    -14.3,
+    13.9
+   ],
+   "quarter_trades": [
+    131,
+    116,
+    95,
+    80
+   ],
+   "first8m_R": 7.0,
+   "last4m_R": 8.4,
+   "sessions": {
+    "LONDON": {
+     "trades": 422,
+     "R": 15.4
+    }
+   },
+   "proven": true,
+   "why_not": [
+    "same idea as the focus London breakout: skipped so one breakout is not taken twice"
+   ],
+   "armed_sessions": [
+    "LONDON"
+   ],
+   "three_year_R": 15.4,
+   "recent": {
+    "year_R": 8.4,
+    "year_trades": 96,
+    "half_R": 5.1,
+    "half_trades": 57
+   }
+  },
+  "London breakout 5m (retest)": {
+   "trades": 161,
+   "total_R": -18.6,
+   "avg_R": -0.116,
+   "win_rate": 0.311,
+   "quarters": [
+    -9.9,
+    -6.1,
+    4.2,
+    -6.8
+   ],
+   "quarter_trades": [
+    47,
+    49,
+    32,
+    33
+   ],
+   "first8m_R": -11.4,
+   "last4m_R": -7.3,
+   "sessions": {
+    "LONDON": {
+     "trades": 161,
+     "R": -18.6
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.116R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "London breakout 15m (close)": {
+   "trades": 319,
+   "total_R": 19.2,
+   "avg_R": 0.06,
+   "win_rate": 0.354,
+   "quarters": [
+    5.8,
+    9.9,
+    -3.1,
+    6.7
+   ],
+   "quarter_trades": [
+    122,
+    100,
+    67,
+    30
+   ],
+   "first8m_R": 8.7,
+   "last4m_R": 10.5,
+   "sessions": {
+    "LONDON": {
+     "trades": 319,
+     "R": 19.2
+    }
+   },
+   "proven": true,
+   "why_not": [
+    "same idea as the focus London breakout: skipped so one breakout is not taken twice"
+   ],
+   "armed_sessions": [
+    "LONDON"
+   ],
+   "three_year_R": 19.2,
+   "recent": {
+    "year_R": 10.5,
+    "year_trades": 35,
+    "half_R": 5.4,
+    "half_trades": 21
+   }
+  },
+  "London breakout 5m (08:00 range)": {
+   "trades": 414,
+   "total_R": 15.3,
+   "avg_R": 0.037,
+   "win_rate": 0.377,
+   "quarters": [
+    17.6,
+    1.9,
+    -4.4,
+    0.2
+   ],
+   "quarter_trades": [
+    119,
+    112,
+    90,
+    93
+   ],
+   "first8m_R": 22.9,
+   "last4m_R": -7.7,
+   "sessions": {
+    "LONDON": {
+     "trades": 414,
+     "R": 15.3
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "lost in the last 4 months"
+   ],
+   "armed_sessions": []
+  },
+  "London breakout 15m (midpoint stop)": {
+   "trades": 384,
+   "total_R": 36.9,
+   "avg_R": 0.096,
+   "win_rate": 0.393,
+   "quarters": [
+    7.4,
+    5.9,
+    -9.9,
+    33.6
+   ],
+   "quarter_trades": [
+    115,
+    106,
+    87,
+    76
+   ],
+   "first8m_R": 1.5,
+   "last4m_R": 35.5,
+   "sessions": {
+    "LONDON": {
+     "trades": 384,
+     "R": 36.9
+    }
+   },
+   "proven": true,
+   "why_not": [],
+   "armed_sessions": [
+    "LONDON"
+   ],
+   "three_year_R": 36.9,
+   "recent": {
+    "year_R": 35.5,
+    "year_trades": 91,
+    "half_R": 18.0,
+    "half_trades": 53
+   }
+  },
+  "Liquidity sweep 15m (wick 0.6)": {
+   "trades": 866,
+   "total_R": 4.5,
+   "avg_R": 0.005,
+   "win_rate": 0.345,
+   "quarters": [
+    -38.3,
+    -13.1,
+    -14.3,
+    70.2
+   ],
+   "quarter_trades": [
+    239,
+    246,
+    211,
+    170
+   ],
+   "first8m_R": -56.4,
+   "last4m_R": 60.9,
+   "sessions": {
+    "OVERLAP": {
+     "trades": 451,
+     "R": -2.9
+    },
+    "LONDON": {
+     "trades": 349,
+     "R": 2.8
+    },
+    "NEW YORK": {
+     "trades": 56,
+     "R": 5.0
+    },
+    "ASIA": {
+     "trades": 10,
+     "R": -0.4
+    }
+   },
+   "proven": true,
+   "why_not": [
+    "average 0.005R",
+    "lost in the first 8 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": [
+    "LONDON",
+    "NEW YORK",
+    "OVERLAP"
+   ],
+   "three_year_R": 4.5,
+   "recent": {
+    "year_R": 60.8,
+    "year_trades": 231,
+    "half_R": 48.6,
+    "half_trades": 116
+   }
+  },
+  "London ORB 15m (close)": {
+   "trades": 517,
+   "total_R": -34.7,
+   "avg_R": -0.067,
+   "win_rate": 0.333,
+   "quarters": [
+    8.3,
+    -11.9,
+    -27.4,
+    -3.7
+   ],
+   "quarter_trades": [
+    171,
+    138,
+    111,
+    97
+   ],
+   "first8m_R": -14.0,
+   "last4m_R": -20.7,
+   "sessions": {
+    "LONDON": {
+     "trades": 517,
+     "R": -34.7
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.067R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "London ORB 15m (retest)": {
+   "trades": 157,
+   "total_R": 8.4,
+   "avg_R": 0.053,
+   "win_rate": 0.357,
+   "quarters": [
+    8.4,
+    -7.6,
+    2.3,
+    5.2
+   ],
+   "quarter_trades": [
+    32,
+    44,
+    39,
+    42
+   ],
+   "first8m_R": 15.0,
+   "last4m_R": -6.7,
+   "sessions": {
+    "LONDON": {
+     "trades": 157,
+     "R": 8.4
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "lost in the last 4 months"
+   ],
+   "armed_sessions": []
+  },
+  "London ORB 1h range (15m close)": {
+   "trades": 178,
+   "total_R": 20.5,
+   "avg_R": 0.115,
+   "win_rate": 0.388,
+   "quarters": [
+    9.0,
+    3.7,
+    -2.3,
+    10.1
+   ],
+   "quarter_trades": [
+    81,
+    47,
+    36,
+    14
+   ],
+   "first8m_R": 14.6,
+   "last4m_R": 5.9,
+   "sessions": {
+    "LONDON": {
+     "trades": 178,
+     "R": 20.5
+    }
+   },
+   "proven": true,
+   "why_not": [],
+   "armed_sessions": [
+    "LONDON"
+   ],
+   "three_year_R": 20.5,
+   "recent": {
+    "year_R": 5.9,
+    "year_trades": 20,
+    "half_R": 6.2,
+    "half_trades": 11
+   }
+  },
+  "London ORB 1h range (15m retest)": {
+   "trades": 125,
+   "total_R": -15.9,
+   "avg_R": -0.127,
+   "win_rate": 0.32,
+   "quarters": [
+    -0.7,
+    -11.2,
+    -10.4,
+    6.4
+   ],
+   "quarter_trades": [
+    30,
+    32,
+    30,
+    33
+   ],
+   "first8m_R": -16.9,
+   "last4m_R": 1.0,
+   "sessions": {
+    "LONDON": {
+     "trades": 125,
+     "R": -15.9
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.127R",
+    "lost in the first 8 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "London ORB 1h range (1h close)": {
+   "trades": 120,
+   "total_R": 3.6,
+   "avg_R": 0.03,
+   "win_rate": 0.375,
+   "quarters": [
+    -3.1,
+    4.9,
+    -1.5,
+    3.3
+   ],
+   "quarter_trades": [
+    54,
+    35,
+    24,
+    7
+   ],
+   "first8m_R": -1.2,
+   "last4m_R": 4.7,
+   "sessions": {
+    "LONDON": {
+     "trades": 120,
+     "R": 3.6
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "lost in the first 8 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Asia breakout 5m (tight stop)": {
+   "trades": 402,
+   "total_R": -10.8,
+   "avg_R": -0.027,
+   "win_rate": 0.351,
+   "quarters": [
+    9.3,
+    -4.8,
+    -8.2,
+    -7.1
+   ],
+   "quarter_trades": [
+    123,
+    115,
+    84,
+    80
+   ],
+   "first8m_R": 1.9,
+   "last4m_R": -12.7,
+   "sessions": {
+    "LONDON": {
+     "trades": 402,
+     "R": -10.8
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.027R",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Asia breakout 5m (wide stop)": {
+   "trades": 165,
+   "total_R": -24.1,
+   "avg_R": -0.146,
+   "win_rate": 0.291,
+   "quarters": [
+    -5.1,
+    -12.7,
+    -6.2,
+    0.0
+   ],
+   "quarter_trades": [
+    84,
+    56,
+    25,
+    0
+   ],
+   "first8m_R": -23.1,
+   "last4m_R": -1.0,
+   "sessions": {
+    "LONDON": {
+     "trades": 165,
+     "R": -24.1
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.146R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "NY opening range 5m (candle stop)": {
+   "trades": 651,
+   "total_R": -26.6,
+   "avg_R": -0.041,
+   "win_rate": 0.344,
+   "quarters": [
+    -23.8,
+    -5.6,
+    -6.9,
+    9.7
+   ],
+   "quarter_trades": [
+    160,
+    162,
+    162,
+    167
+   ],
+   "first8m_R": -26.0,
+   "last4m_R": -0.5,
+   "sessions": {
+    "OVERLAP": {
+     "trades": 651,
+     "R": -26.6
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.041R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "NY opening range 5m (wide stop)": {
+   "trades": 594,
+   "total_R": -61.2,
+   "avg_R": -0.103,
+   "win_rate": 0.311,
+   "quarters": [
+    -16.5,
+    -23.4,
+    -2.3,
+    -18.9
+   ],
+   "quarter_trades": [
+    172,
+    159,
+    145,
+    118
+   ],
+   "first8m_R": -31.6,
+   "last4m_R": -29.6,
+   "sessions": {
+    "OVERLAP": {
+     "trades": 594,
+     "R": -61.2
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.103R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "S/D zone rejection 5m (1h zones)": {
+   "trades": 144,
+   "total_R": 24.8,
+   "avg_R": 0.172,
+   "win_rate": 0.382,
+   "quarters": [
+    -6.7,
+    11.8,
+    11.4,
+    8.3
+   ],
+   "quarter_trades": [
+    55,
+    28,
+    29,
+    32
+   ],
+   "first8m_R": 13.3,
+   "last4m_R": 11.5,
+   "sessions": {
+    "OVERLAP": {
+     "trades": 57,
+     "R": 21.0
+    },
+    "LONDON": {
+     "trades": 28,
+     "R": -9.3
+    },
+    "ASIA": {
+     "trades": 44,
+     "R": 9.2
+    },
+    "NEW YORK": {
+     "trades": 15,
+     "R": 3.9
+    }
+   },
+   "proven": true,
+   "why_not": [],
+   "armed_sessions": [
+    "OVERLAP"
+   ],
+   "three_year_R": 24.8,
+   "recent": {
+    "year_R": 9.1,
+    "year_trades": 38,
+    "half_R": 10.1,
+    "half_trades": 23
+   }
+  },
+  "S/D zone rejection 15m (1h zones)": {
+   "trades": 110,
+   "total_R": 23.2,
+   "avg_R": 0.211,
+   "win_rate": 0.4,
+   "quarters": [
+    3.0,
+    10.3,
+    0.6,
+    9.3
+   ],
+   "quarter_trades": [
+    43,
+    21,
+    24,
+    22
+   ],
+   "first8m_R": 9.7,
+   "last4m_R": 13.5,
+   "sessions": {
+    "OVERLAP": {
+     "trades": 46,
+     "R": 13.2
+    },
+    "LONDON": {
+     "trades": 20,
+     "R": -4.8
+    },
+    "NEW YORK": {
+     "trades": 12,
+     "R": 10.5
+    },
+    "ASIA": {
+     "trades": 32,
+     "R": 4.4
+    }
+   },
+   "proven": true,
+   "why_not": [],
+   "armed_sessions": [
+    "ASIA",
+    "NEW YORK",
+    "OVERLAP"
+   ],
+   "three_year_R": 23.2,
+   "recent": {
+    "year_R": 10.0,
+    "year_trades": 30,
+    "half_R": 14.5,
+    "half_trades": 17
+   }
+  },
+  "S/D zone rejection 15m (4h zones)": {
+   "trades": 10,
+   "total_R": 1.2,
+   "avg_R": 0.115,
+   "win_rate": 0.5,
+   "quarters": [
+    0.8,
+    2.4,
+    -2.1,
+    0.0
+   ],
+   "quarter_trades": [
+    7,
+    1,
+    2,
+    0
+   ],
+   "first8m_R": 1.2,
+   "last4m_R": 0,
+   "sessions": {
+    "NEW YORK": {
+     "trades": 6,
+     "R": -0.7
+    },
+    "OVERLAP": {
+     "trades": 1,
+     "R": 0.9
+    },
+    "ASIA": {
+     "trades": 3,
+     "R": 0.9
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "only 10 trades",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Liquidity sweep 5m": {
+   "trades": 10178,
+   "total_R": -1134.5,
+   "avg_R": -0.111,
+   "win_rate": 0.326,
+   "quarters": [
+    -263.3,
+    -292.3,
+    -360.3,
+    -218.5
+   ],
+   "quarter_trades": [
+    1933,
+    2456,
+    2674,
+    3115
+   ],
+   "first8m_R": -769.3,
+   "last4m_R": -365.2,
+   "sessions": {
+    "ASIA": {
+     "trades": 3546,
+     "R": -419.4
+    },
+    "LONDON": {
+     "trades": 2382,
+     "R": -204.5
+    },
+    "OVERLAP": {
+     "trades": 2161,
+     "R": -244.2
+    },
+    "NEW YORK": {
+     "trades": 2089,
+     "R": -266.3
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.111R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Liquidity sweep 15m": {
+   "trades": 4855,
+   "total_R": -247.6,
+   "avg_R": -0.051,
+   "win_rate": 0.338,
+   "quarters": [
+    -141.6,
+    -68.2,
+    7.5,
+    -45.3
+   ],
+   "quarter_trades": [
+    1204,
+    1254,
+    1191,
+    1206
+   ],
+   "first8m_R": -196.4,
+   "last4m_R": -51.3,
+   "sessions": {
+    "ASIA": {
+     "trades": 1924,
+     "R": -209.0
+    },
+    "OVERLAP": {
+     "trades": 986,
+     "R": -30.7
+    },
+    "NEW YORK": {
+     "trades": 862,
+     "R": 5.6
+    },
+    "LONDON": {
+     "trades": 1083,
+     "R": -13.5
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.051R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Liquidity sweep 1h": {
+   "trades": 860,
+   "total_R": -63.6,
+   "avg_R": -0.074,
+   "win_rate": 0.322,
+   "quarters": [
+    -34.4,
+    -31.1,
+    16.9,
+    -15.0
+   ],
+   "quarter_trades": [
+    301,
+    236,
+    194,
+    129
+   ],
+   "first8m_R": -64.9,
+   "last4m_R": 1.2,
+   "sessions": {
+    "ASIA": {
+     "trades": 365,
+     "R": -58.9
+    },
+    "NEW YORK": {
+     "trades": 99,
+     "R": 3.4
+    },
+    "LONDON": {
+     "trades": 224,
+     "R": 11.9
+    },
+    "OVERLAP": {
+     "trades": 172,
+     "R": -20.0
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.074R",
+    "lost in the first 8 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Sweep into S/D zone 5m (1h zones)": {
+   "trades": 7609,
+   "total_R": -852.4,
+   "avg_R": -0.112,
+   "win_rate": 0.328,
+   "quarters": [
+    -132.6,
+    -222.3,
+    -307.6,
+    -189.9
+   ],
+   "quarter_trades": [
+    806,
+    1955,
+    2115,
+    2733
+   ],
+   "first8m_R": -551.0,
+   "last4m_R": -301.5,
+   "sessions": {
+    "LONDON": {
+     "trades": 1759,
+     "R": -110.4
+    },
+    "OVERLAP": {
+     "trades": 1572,
+     "R": -216.9
+    },
+    "ASIA": {
+     "trades": 2687,
+     "R": -324.0
+    },
+    "NEW YORK": {
+     "trades": 1591,
+     "R": -201.0
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.112R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Sweep into S/D zone 15m (1h zones)": {
+   "trades": 3495,
+   "total_R": -205.7,
+   "avg_R": -0.059,
+   "win_rate": 0.335,
+   "quarters": [
+    -62.4,
+    -88.2,
+    -2.5,
+    -52.5
+   ],
+   "quarter_trades": [
+    449,
+    992,
+    970,
+    1084
+   ],
+   "first8m_R": -165.1,
+   "last4m_R": -40.7,
+   "sessions": {
+    "NEW YORK": {
+     "trades": 621,
+     "R": 1.2
+    },
+    "ASIA": {
+     "trades": 1392,
+     "R": -158.8
+    },
+    "OVERLAP": {
+     "trades": 708,
+     "R": -51.7
+    },
+    "LONDON": {
+     "trades": 774,
+     "R": 3.6
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.059R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Sweep into S/D zone 15m (4h zones)": {
+   "trades": 2979,
+   "total_R": -121.9,
+   "avg_R": -0.041,
+   "win_rate": 0.341,
+   "quarters": [
+    -38.6,
+    -29.7,
+    -33.3,
+    -20.3
+   ],
+   "quarter_trades": [
+    383,
+    825,
+    797,
+    974
+   ],
+   "first8m_R": -75.6,
+   "last4m_R": -46.3,
+   "sessions": {
+    "OVERLAP": {
+     "trades": 605,
+     "R": -24.8
+    },
+    "ASIA": {
+     "trades": 1187,
+     "R": -97.1
+    },
+    "LONDON": {
+     "trades": 663,
+     "R": 4.3
+    },
+    "NEW YORK": {
+     "trades": 524,
+     "R": -4.3
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.041R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Key zone bounce 5m": {
+   "trades": 220,
+   "total_R": -42.0,
+   "avg_R": -0.191,
+   "win_rate": 0.286,
+   "quarters": [
+    -12.7,
+    -2.6,
+    -12.7,
+    -14.0
+   ],
+   "quarter_trades": [
+    45,
+    48,
+    49,
+    78
+   ],
+   "first8m_R": -20.4,
+   "last4m_R": -21.6,
+   "sessions": {
+    "OVERLAP": {
+     "trades": 63,
+     "R": -16.2
+    },
+    "NEW YORK": {
+     "trades": 32,
+     "R": -22.4
+    },
+    "ASIA": {
+     "trades": 82,
+     "R": 5.1
+    },
+    "LONDON": {
+     "trades": 43,
+     "R": -8.6
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.191R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Key zone bounce 15m": {
+   "trades": 227,
+   "total_R": -16.5,
+   "avg_R": -0.073,
+   "win_rate": 0.317,
+   "quarters": [
+    -18.5,
+    17.4,
+    -6.5,
+    -8.8
+   ],
+   "quarter_trades": [
+    60,
+    61,
+    59,
+    47
+   ],
+   "first8m_R": 4.8,
+   "last4m_R": -21.3,
+   "sessions": {
+    "ASIA": {
+     "trades": 94,
+     "R": 4.5
+    },
+    "LONDON": {
+     "trades": 47,
+     "R": -13.6
+    },
+    "OVERLAP": {
+     "trades": 52,
+     "R": -0.9
+    },
+    "NEW YORK": {
+     "trades": 34,
+     "R": -6.5
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.073R",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "SDP V4 retest 5m": {
+   "trades": 45,
+   "total_R": 11.4,
+   "avg_R": 0.254,
+   "win_rate": 0.4,
+   "quarters": [
+    3.4,
+    5.3,
+    5.3,
+    -2.5
+   ],
+   "quarter_trades": [
+    12,
+    5,
+    17,
+    11
+   ],
+   "first8m_R": 13.5,
+   "last4m_R": -2.1,
+   "sessions": {
+    "NEW YORK": {
+     "trades": 2,
+     "R": -2.1
+    },
+    "LONDON": {
+     "trades": 15,
+     "R": 5.2
+    },
+    "ASIA": {
+     "trades": 16,
+     "R": 8.2
+    },
+    "OVERLAP": {
+     "trades": 12,
+     "R": 0.1
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "lost in the last 4 months"
+   ],
+   "armed_sessions": []
+  },
+  "SDP V4 retest 15m": {
+   "trades": 7,
+   "total_R": 6.5,
+   "avg_R": 0.929,
+   "win_rate": 0.714,
+   "quarters": [
+    3.4,
+    2.7,
+    0.4,
+    0.0
+   ],
+   "quarter_trades": [
+    2,
+    2,
+    3,
+    0
+   ],
+   "first8m_R": 6.5,
+   "last4m_R": 0,
+   "sessions": {
+    "LONDON": {
+     "trades": 4,
+     "R": 4.1
+    },
+    "ASIA": {
+     "trades": 1,
+     "R": 1.0
+    },
+    "OVERLAP": {
+     "trades": 2,
+     "R": 1.4
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "only 7 trades",
+    "lost in the last 4 months"
+   ],
+   "armed_sessions": []
+  },
+  "SDP V4 retest 1h": {
+   "trades": 0,
+   "total_R": 0.0,
+   "avg_R": 0.0,
+   "win_rate": null,
+   "quarters": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "quarter_trades": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "first8m_R": 0,
+   "last4m_R": 0,
+   "sessions": {},
+   "proven": false,
+   "why_not": [
+    "only 0 trades",
+    "average 0.0R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Reaction zone 5m (1h zones, fresh)": {
+   "trades": 61,
+   "total_R": 14.1,
+   "avg_R": 0.231,
+   "win_rate": 0.426,
+   "quarters": [
+    -2.2,
+    5.3,
+    3.9,
+    7.2
+   ],
+   "quarter_trades": [
+    18,
+    19,
+    15,
+    9
+   ],
+   "first8m_R": 7.6,
+   "last4m_R": 6.5,
+   "sessions": {
+    "NEW YORK": {
+     "trades": 14,
+     "R": 1.9
+    },
+    "OVERLAP": {
+     "trades": 12,
+     "R": 3.6
+    },
+    "LONDON": {
+     "trades": 13,
+     "R": 3.0
+    },
+    "ASIA": {
+     "trades": 22,
+     "R": 5.6
+    }
+   },
+   "proven": true,
+   "why_not": [],
+   "armed_sessions": [
+    "ASIA",
+    "LONDON",
+    "NEW YORK",
+    "OVERLAP"
+   ],
+   "three_year_R": 14.1,
+   "recent": {
+    "year_R": 6.5,
+    "year_trades": 13,
+    "half_R": 3.7,
+    "half_trades": 7
+   }
+  },
+  "Reaction zone 15m (1h zones, fresh)": {
+   "trades": 47,
+   "total_R": -6.3,
+   "avg_R": -0.134,
+   "win_rate": 0.277,
+   "quarters": [
+    -5.8,
+    3.5,
+    -0.5,
+    -3.4
+   ],
+   "quarter_trades": [
+    9,
+    12,
+    14,
+    12
+   ],
+   "first8m_R": -2.2,
+   "last4m_R": -4.1,
+   "sessions": {
+    "OVERLAP": {
+     "trades": 10,
+     "R": 0.1
+    },
+    "NEW YORK": {
+     "trades": 10,
+     "R": -6.9
+    },
+    "LONDON": {
+     "trades": 11,
+     "R": -5.9
+    },
+    "ASIA": {
+     "trades": 16,
+     "R": 6.4
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.134R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Reaction zone 15m (4h zones, fresh)": {
+   "trades": 8,
+   "total_R": 0.7,
+   "avg_R": 0.088,
+   "win_rate": 0.375,
+   "quarters": [
+    0.0,
+    1.3,
+    2.5,
+    -3.1
+   ],
+   "quarter_trades": [
+    0,
+    4,
+    1,
+    3
+   ],
+   "first8m_R": 1.3,
+   "last4m_R": -0.6,
+   "sessions": {
+    "OVERLAP": {
+     "trades": 1,
+     "R": 1.0
+    },
+    "LONDON": {
+     "trades": 4,
+     "R": -0.7
+    },
+    "NEW YORK": {
+     "trades": 1,
+     "R": 2.5
+    },
+    "ASIA": {
+     "trades": 2,
+     "R": -2.1
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "only 8 trades",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Reaction zone 15m (1h zones, 2 visits)": {
+   "trades": 92,
+   "total_R": -6.0,
+   "avg_R": -0.066,
+   "win_rate": 0.315,
+   "quarters": [
+    -0.9,
+    6.6,
+    -8.6,
+    -3.2
+   ],
+   "quarter_trades": [
+    23,
+    23,
+    27,
+    19
+   ],
+   "first8m_R": 0.9,
+   "last4m_R": -6.9,
+   "sessions": {
+    "NEW YORK": {
+     "trades": 20,
+     "R": -3.3
+    },
+    "OVERLAP": {
+     "trades": 24,
+     "R": -2.9
+    },
+    "LONDON": {
+     "trades": 18,
+     "R": -5.7
+    },
+    "ASIA": {
+     "trades": 30,
+     "R": 5.8
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.066R",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Strong level bounce 5m": {
+   "trades": 12394,
+   "total_R": -1072.7,
+   "avg_R": -0.087,
+   "win_rate": 0.333,
+   "quarters": [
+    -192.7,
+    -277.0,
+    -396.4,
+    -206.6
+   ],
+   "quarter_trades": [
+    2036,
+    2897,
+    3223,
+    4238
+   ],
+   "first8m_R": -679.5,
+   "last4m_R": -393.2,
+   "sessions": {
+    "LONDON": {
+     "trades": 2599,
+     "R": -249.8
+    },
+    "NEW YORK": {
+     "trades": 2068,
+     "R": -132.0
+    },
+    "ASIA": {
+     "trades": 4408,
+     "R": -427.8
+    },
+    "OVERLAP": {
+     "trades": 3319,
+     "R": -263.2
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.087R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Strong level bounce 15m": {
+   "trades": 12904,
+   "total_R": -836.6,
+   "avg_R": -0.065,
+   "win_rate": 0.331,
+   "quarters": [
+    -209.5,
+    -333.6,
+    -186.2,
+    -107.3
+   ],
+   "quarter_trades": [
+    2192,
+    3299,
+    3310,
+    4103
+   ],
+   "first8m_R": -618.6,
+   "last4m_R": -218.1,
+   "sessions": {
+    "ASIA": {
+     "trades": 4871,
+     "R": -312.7
+    },
+    "LONDON": {
+     "trades": 2827,
+     "R": -188.2
+    },
+    "OVERLAP": {
+     "trades": 2919,
+     "R": -166.9
+    },
+    "NEW YORK": {
+     "trades": 2287,
+     "R": -168.8
+    }
+   },
+   "proven": false,
+   "why_not": [
+    "average -0.065R",
+    "lost in the first 8 months",
+    "lost in the last 4 months",
+    "positive in under 3 quarters"
+   ],
+   "armed_sessions": []
+  },
+  "Liquidity sweep 15m (wick 0.6, 17-21 UTC)": {
+   "trades": 98,
+   "total_R": 28.3,
+   "avg_R": 0.289,
+   "win_rate": 0.429,
+   "quarters": [
+    -5.4,
+    6.2,
+    16.5,
+    11.0
+   ],
+   "quarter_trades": [
+    17,
+    30,
+    25,
+    26
+   ],
+   "first8m_R": 14.6,
+   "last4m_R": 13.7,
+   "sessions": {
+    "NEW YORK": {
+     "trades": 91,
+     "R": 28.6
+    },
+    "ASIA": {
+     "trades": 7,
+     "R": -0.3
+    }
+   },
+   "proven": true,
+   "why_not": [],
+   "armed_sessions": [
+    "NEW YORK"
+   ],
+   "three_year_R": 28.3,
+   "recent": {
+    "year_R": 13.7,
+    "year_trades": 32,
+    "half_R": 5.9,
+    "half_trades": 17
+   }
+  },
+  "Asia sweep + structure break 5m": {
+   "proven": true,
+   "armed_sessions": [
+    "LONDON"
+   ],
+   "three_year_R": null,
+   "recent": {
+    "year_R": 5.7,
+    "year_trades": 41,
+    "half_R": 6.7,
+    "half_trades": 26
+   }
+  },
+  "Time-range break 15m (03-06 UTC, mid stop)": {
+   "proven": true,
+   "armed_sessions": [
+    "ASIA",
+    "LONDON",
+    "OVERLAP"
+   ],
+   "three_year_R": null,
+   "recent": {
+    "year_R": 14.0,
+    "year_trades": 63,
+    "half_R": 4.4,
+    "half_trades": 34
+   }
+  }
+ }
+}

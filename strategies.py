@@ -66,6 +66,18 @@ def resample(c, tf):
     g.columns = ["open", "high", "low", "close", "time", "n"]
     # Reject incomplete buckets anywhere in history, not just the latest one.
     g = g[g.n == tf // 5]
+    # Cross-market values (cross_markets.enrich) ride along: volume adds up, silver and dollar take the last bar.
+    # A bucket with any missing 5-minute value stays missing (NaN) so strategies that need it fail closed.
+    extras = [k for k in ("vol", "xag", "dxy") if k in d.columns]
+    if extras:
+        r = d.resample(f"{tf}min", label="left", closed="left")
+        for k in extras:
+            if k == "vol":
+                g[k] = r[k].apply(lambda s: s.sum() if s.notna().all() else float("nan")).reindex(g.index)
+            else:
+                g[k] = r[k].apply(lambda s: s.iloc[-1] if len(s) else float("nan")).reindex(g.index)
+        return [{"time": int(r_.time), "open": r_.open, "high": r_.high, "low": r_.low, "close": r_.close,
+                 **{k: getattr(r_, k) for k in extras}} for r_ in g.itertuples()]
     return [{"time": int(r.time), "open": r.open, "high": r.high, "low": r.low, "close": r.close} for r in g.itertuples()]
 
 # 1) Hazway SDP: trendline sweep + structure flip
@@ -471,6 +483,203 @@ def rsi_divergence(c, k=3, look=40, n=14):
             last_high = p
     return spaced([s for s in sig if s])
 
+
+# ── V7 INDICATOR STRATEGIES (Dec 2026) ──────────────────────────────────────────
+# Python versions of what the owner's TradingView indicator (Hazway SDP V7) draws, so the
+# tournament can test them on the same data as everything else. Every function only looks at
+# bars that have already closed: a signal is stamped on the bar that confirms it.
+
+def _hour_trend(c, tf):
+    """1-hour close vs 1-hour 50 EMA, as the indicator reads it: from the last fully CLOSED hour.
+    Returns +1 / -1 / 0 per bar of c (tf-minute bars, 'time' = start of the last 5-min candle)."""
+    opens = [x["time"] + 300 - tf * 60 for x in c]
+    hours, closes = [], []
+    for x, o in zip(c, opens):
+        h = o // 3600
+        if hours and hours[-1] == h: closes[-1] = x["close"]
+        else: hours.append(h); closes.append(x["close"])
+    ema = pd.Series(closes).ewm(span=50, adjust=False).mean().values
+    pos = {h: k for k, h in enumerate(hours)}
+    out = []
+    for o in opens:
+        k = pos.get(o // 3600 - 1)          # the hour before the one this bar opens in
+        out.append(0 if k is None or k < 50 else (1 if closes[k] > ema[k] else -1))
+    return out
+
+def _v4_checks(full, long, i, trend, C, O, e20, a, H, L, dxy1, de1, xag1, se1, volok):
+    """The indicator's seven confirmations for the bar at i. See sdp_v4_retest."""
+    if long:
+        c = (trend[i] == 1, C[i] > e20[i], C[i] - O[i] > 0.4 * a[i])
+        if not full: return all(c)
+        cross = (dxy1[i] < de1[i], xag1[i] > se1[i])
+        score = sum(c) + sum(cross) + bool(volok[i]) + (C[i] > H[i - 1])
+    else:
+        c = (trend[i] == -1, C[i] < e20[i], O[i] - C[i] > 0.4 * a[i])
+        if not full: return all(c)
+        cross = (dxy1[i] > de1[i], xag1[i] < se1[i])
+        score = sum(c) + sum(cross) + bool(volok[i]) + (C[i] < L[i - 1])
+    return bool(c[0]) and any(cross) and score >= 5
+
+def sdp_v4_retest(c, p=5, tf=15, max_pips=100, expiry=60):
+    """Hazway SDP V4/V7 entry rules. A strong close through the last swing high (low) freezes the impulse;
+    the entry level is the Fibonacci retracement (50-88.2%) that sits inside a same-side supply/demand zone,
+    preferring levels that also sit in a fair value gap. After price touches that level, enter on the first
+    close back beyond the level and the previous candle, within 5 bars, with the 1H trend. The indicator's own
+    60-pip stop limit leaves almost no setups at today's gold prices, so the bot uses its 100-pip ceiling.
+    With cross-market data on the candles (cross_markets.enrich: dxy, xag, vol) it scores the same 7 checks as the
+    indicator (1H trend, dollar falling/rising, silver rising/falling, volume above its 20-bar average, 20 EMA side,
+    close beyond the previous candle, body > 0.4 ATR), needs 5 of 7 and the dollar or silver to agree. A missing
+    value fails that check, so a feed gap means no signal. Candles with no such keys (old tests) use the four
+    price-only checks and need all four."""
+    d = frame(c); a = atr(d).values; e20 = d.close.ewm(span=20, adjust=False).mean().values
+    full = "dxy" in d.columns and "xag" in d.columns and "vol" in d.columns
+    if full:
+        dxy1 = d.dxy.shift(1).values; de1 = d.dxy.ewm(span=20, adjust=False).mean().shift(1).values
+        xag1 = d.xag.shift(1).values; se1 = d.xag.ewm(span=20, adjust=False).mean().shift(1).values
+        volok = (d.vol > d.vol.rolling(20).mean()).values
+    O, H, L, C, T = d.open.values, d.high.values, d.low.values, d.close.values, d.time.values
+    trend = _hour_trend(c, tf); n = len(d)
+    ratios = (0.5, 0.618, 0.66, 0.71, 0.786, 0.882)
+    zones, gaps = [], []                     # zones: [top, bot, demand]; gaps: [top, bot, up]
+    hi = lo = None; sig = []; last = -10 ** 9
+    armed = touched = False; bull = False; aHi = aLo = sel = zstop = react = None; setup = touch_i = 0
+    for i in range(2 * p + 2, n):
+        if np.isnan(a[i]): continue
+        hi_prev, lo_prev = hi, lo
+        c0 = i - p                                                   # pivot candidate, confirmed now
+        if H[c0] == H[c0 - p:i + 1].max() and H[c0] > H[c0 - p:c0].max():
+            hi = H[c0]
+            if hi - C[i] > 1.5 * a[i]: zones = _v7_zone(zones, hi, max(O[c0], C[c0]), False)
+        if L[c0] == L[c0 - p:i + 1].min() and L[c0] < L[c0 - p:c0].min():
+            lo = L[c0]
+            if C[i] - lo > 1.5 * a[i]: zones = _v7_zone(zones, min(O[c0], C[c0]), lo, True)
+        zones = [z for z in zones if not (C[i] < z[1] if z[2] else C[i] > z[0])][-5:]
+        if L[i] > H[i - 2]: gaps.append([L[i], H[i - 2], True])
+        elif H[i] < L[i - 2]: gaps.append([L[i - 2], H[i], False])
+        gaps = [g for g in gaps if not (L[i] <= g[1] if g[2] else H[i] >= g[0])][-5:]
+        # setup expiry, then a new structure break
+        if armed and (i - setup > expiry or (L[i] <= aLo if bull else H[i] >= aHi)): armed = False
+        up = hi_prev is not None and lo_prev is not None and C[i] > hi_prev and C[i - 1] <= hi_prev and C[i] - O[i] > 0.6 * a[i] and C[i] - lo_prev > 2 * a[i]
+        dn = hi_prev is not None and lo_prev is not None and C[i] < lo_prev and C[i - 1] >= lo_prev and O[i] - C[i] > 0.6 * a[i] and hi_prev - C[i] > 2 * a[i]
+        if up or dn:
+            bull = up; aHi, aLo = (H[i], lo_prev) if bull else (hi_prev, L[i])
+            setup = i; sel = zstop = None; touched = False; best = -1.0
+            for r in ratios:
+                f = aHi - (aHi - aLo) * r if bull else aLo + (aHi - aLo) * r
+                for z in zones:
+                    if z[2] == bull and z[1] - 0.15 * a[i] <= f <= z[0] + 0.15 * a[i]:
+                        sc = 3.0 - abs(f - (z[0] + z[1]) / 2) / a[i]
+                        sc += sum(1 for g in gaps if g[2] == bull and g[1] - 0.2 * a[i] <= f <= g[0] + 0.2 * a[i])
+                        if sc > best: best, sel, zstop = sc, f, (z[1] if bull else z[0])
+            armed = sel is not None
+        if armed and i > setup and not touched and (L[i] <= sel if bull else H[i] >= sel):
+            touched, touch_i, react = True, i, (L[i] if bull else H[i])
+        if armed and touched:
+            react = min(react, L[i]) if bull else max(react, H[i])
+            if i - touch_i > 5 or (C[i] < zstop if bull else C[i] > zstop): armed = False
+        if not (armed and touched and i > touch_i and i - last > 10): continue
+        if bull and C[i] > sel and C[i] > H[i - 1] and _v4_checks(full, True, i, trend, C, O, e20, a, H, L, *( (dxy1, de1, xag1, se1, volok) if full else (None,) * 5)):
+            sl = min(zstop, react) - 0.15 * a[i]
+            if (C[i] - sl) / PIP <= max_pips:
+                sig.append(make(T[i], "BUY", C[i], sl)); last = i; armed = False
+        elif not bull and C[i] < sel and C[i] < L[i - 1] and _v4_checks(full, False, i, trend, C, O, e20, a, H, L, *( (dxy1, de1, xag1, se1, volok) if full else (None,) * 5)):
+            sl = max(zstop, react) + 0.15 * a[i]
+            if (sl - C[i]) / PIP <= max_pips:
+                sig.append(make(T[i], "SELL", C[i], sl)); last = i; armed = False
+    return [s for s in sig if s]
+
+def _v7_zone(zones, top, bot, dem):
+    """Add a zone, merging any overlapping zone of the same side (as the indicator does)."""
+    keep = []
+    for z in zones:
+        if z[2] == dem and top >= z[1] and bot <= z[0]: top, bot = max(top, z[0]), min(bot, z[1])
+        else: keep.append(z)
+    return keep + [[top, bot, dem]]
+
+def reaction_zone(c, tf=15, ztf=60, touches=0):
+    """The indicator's KEY REACTION ZONES: on the zone timeframe, a candle closes beyond the last 10 bars with a
+    body over 1.2 ATR; the last opposite-colour candle before it (within 6 bars, range under 3 ATR) is the zone.
+    It dies when a zone-timeframe candle closes through it, after its second visit, or when 3 newer zones of the
+    same side exist. Trade: a bar enters the zone from outside and closes back out the right way (a reaction
+    candle), stop beyond that candle (60 to 100 pips: 1H zones are often wider than the bot's stop limit). touches=0 trades only the first visit (fresh); touches=1 also trades the second."""
+    b = _bars_up(c, tf, ztf) if ztf > tf else c
+    if len(b) < 30: return []
+    hb = frame(b); ha = atr(hb).values
+    BO, BH, BL, BC, BT = hb.open.values, hb.high.values, hb.low.values, hb.close.values, hb.time.values
+    zs = []
+    for i in range(11, len(b)):
+        if np.isnan(ha[i]): continue
+        for dem in (True, False):
+            brk = BC[i] > BH[i - 10:i].max() and BC[i] - BO[i] > 1.2 * ha[i] if dem else BC[i] < BL[i - 10:i].min() and BO[i] - BC[i] > 1.2 * ha[i]
+            if not brk: continue
+            for k in range(1, 7):
+                j = i - k
+                if (BC[j] < BO[j]) if dem else (BC[j] > BO[j]):
+                    if BH[j] - BL[j] <= 3 * ha[i]: zs.append({"dem": dem, "top": BH[j], "bot": BL[j], "known": BT[i], "i": i})
+                    break
+    for side in (True, False):                                       # replaced by the 3rd newer zone of its side
+        same = [z for z in zs if z["dem"] == side]
+        for k, z in enumerate(same): z["until"] = same[k + 3]["known"] if k + 3 < len(same) else 10 ** 12
+    for z in zs:                                                     # killed by a zone-timeframe close through it
+        z["dead"] = next((BT[j] for j in range(z["i"] + 1, len(b)) if (BC[j] < z["bot"] if z["dem"] else BC[j] > z["top"])), 10 ** 12)
+    d = frame(c); a = atr(d).values; O, H, L, C, T = d.open.values, d.high.values, d.low.values, d.close.values, d.time.values
+    import bisect
+    sig = []
+    for z in zs:
+        end = min(z["until"], z["dead"]); visits = 0
+        for i in range(max(1, bisect.bisect_right(T, z["known"])), len(d)):
+            if T[i] > end: break
+            if z["dem"] and L[i] <= z["top"] and L[i - 1] > z["top"]:
+                if visits <= touches and C[i] > z["bot"] and C[i] > O[i] and not np.isnan(a[i]):
+                    sl = min(C[i] - 60 * PIP, L[i] - 0.2 * a[i])          # candle stop, never closer than 60 pips
+                    if (C[i] - sl) / PIP <= 100: sig.append(make(T[i], "BUY", C[i], sl))
+                visits += 1
+            elif not z["dem"] and H[i] >= z["bot"] and H[i - 1] < z["bot"]:
+                if visits <= touches and C[i] < z["top"] and C[i] < O[i] and not np.isnan(a[i]):
+                    sl = max(C[i] + 60 * PIP, H[i] + 0.2 * a[i])
+                    if (sl - C[i]) / PIP <= 100: sig.append(make(T[i], "SELL", C[i], sl))
+                visits += 1
+            if visits >= 2: break
+    return spaced([s for s in sig if s])
+
+def strong_level(c, piv=12, gap=2.0):
+    """The indicator's STRONG LEVELS: swing highs/lows (12 bars each side) that were followed by a move of 3+ ATR.
+    Levels within $2 merge and count as another touch; a level is strong at 2+ touches or one 6+ ATR reaction.
+    Trade: price comes up to a strong level from one side, pokes it and closes back (a rejection), with the stop
+    just beyond the candle. One trade per level per 6 hours."""
+    d = frame(c); a = atr(d).values; O, H, L, C, T = d.open.values, d.high.values, d.low.values, d.close.values, d.time.values
+    lv_p, lv_n, lv_r = [], [], []                                    # price, touches, best reaction (in ATR)
+    used = {}; sig = []
+    for i in range(2 * piv + 1, len(d)):
+        if np.isnan(a[i]): continue
+        p0 = i - piv
+        if H[p0] == H[p0 - piv:i + 1].max():
+            mv = (H[p0] - L[i - 11:i + 1].min()) / a[i]
+            if mv >= 3: _v7_level(lv_p, lv_n, lv_r, H[p0], mv)
+        if L[p0] == L[p0 - piv:i + 1].min():
+            mv = (H[i - 11:i + 1].max() - L[p0]) / a[i]
+            if mv >= 3: _v7_level(lv_p, lv_n, lv_r, L[p0], mv)
+        if not lv_p: continue
+        P = np.array(lv_p); strong = (np.array(lv_n) >= 2) | (np.array(lv_r) >= 6)
+        res = strong & (H[i] >= P) & (C[i] < P) & (C[i - 1] < P) & (O[i] < P)
+        sup = strong & (L[i] <= P) & (C[i] > P) & (C[i - 1] > P) & (O[i] > P)
+        for k in np.where(res | sup)[0]:
+            key = round(P[k], 1)
+            if T[i] - used.get(key, -10 ** 12) < 6 * 3600: continue
+            used[key] = T[i]
+            s = make(T[i], "SELL", C[i], H[i] + 0.2 * a[i]) if res[k] else make(T[i], "BUY", C[i], L[i] - 0.2 * a[i])
+            if s: sig.append(s)
+            break
+    return spaced(sig)
+
+def _v7_level(lp, ln, lr, price, mv, tol=2.0):
+    for k, p in enumerate(lp):
+        if abs(p - price) <= tol:
+            ln[k] += 1; lr[k] = max(lr[k], mv); return
+    lp.append(price); ln.append(1); lr.append(mv)
+    if len(lp) > 250: lp.pop(0); ln.pop(0); lr.pop(0)
+
+
 TF = {1: "1m", 5: "5m", 15: "15m", 60: "1h"}
 LINEUP = {}   # name -> (function, params, timeframe in minutes)
 for tf, lab in TF.items():
@@ -518,6 +727,159 @@ for etf in (5, 15):
 
 # live since 13 Dec 2026: walk-forward over 26 weeks with the strict council, +51.5R vs +45R, worst drawdown 5.3% vs 8.7%
 LINEUP.update(ZONE_LINEUP)
+
+# V7 indicator strategies (18 Dec 2026): in the line-up so the BACKTESTER and VAULT test them like everything else.
+# Paper scanning stays limited to paper_lineup.FOCUS, so nothing here posts a signal on its own.
+V7_LINEUP = {}
+for tf in (5, 15, 60):
+    V7_LINEUP[f"SDP V4 retest {TF[tf]}"] = (sdp_v4_retest, {"tf": tf}, tf)
+for etf, ztf in ((5, 60), (15, 60), (15, 240)):
+    V7_LINEUP[f"Reaction zone {TF[etf]} ({'1h' if ztf == 60 else '4h'} zones, fresh)"] = (reaction_zone, {"tf": etf, "ztf": ztf}, etf)
+V7_LINEUP["Reaction zone 15m (1h zones, 2 visits)"] = (reaction_zone, {"tf": 15, "ztf": 60, "touches": 1}, 15)
+for tf in (5, 15):
+    V7_LINEUP[f"Strong level bounce {TF[tf]}"] = (strong_level, {}, tf)
+LINEUP.update(V7_LINEUP)
+# ── Strategies from the 18 Dec 2026 research round (public gold write-ups, each tested here on three years) ──
+def _closes_day(T):
+    """UTC day number and hour a bar closed in (bar time is the start of its last 5-minute candle)."""
+    t = np.asarray(T, dtype=np.int64) + 300
+    return t // 86400, (t // 3600) % 24
+
+def time_range_break(c, start=3, end=6, until=17, stop="mid"):
+    """Time-range breakout: the high/low between `start` and `end` UTC freezes; the first 15m close beyond it before
+    `until` UTC is the entry (one buy and one sell a day at most). Stop at the middle of the range ("mid") or the far
+    side ("far"). Public write-ups of this idea hold up in out-of-sample gold tests."""
+    d = frame(c); H, L, C, T = d.high.values, d.low.values, d.close.values, d.time.values
+    day, hr = _closes_day(T); out = []
+    for dd in np.unique(day):
+        idx = np.where(day == dd)[0]
+        rng = [i for i in idx if start <= hr[i] < end]; trade = [i for i in idx if end <= hr[i] < until]
+        if len(rng) < max(2, (end - start) * 2) or not trade: continue
+        hi, lo = max(H[i] for i in rng), min(L[i] for i in rng); done = set()
+        for i in trade:
+            side = "BUY" if C[i] > hi else "SELL" if C[i] < lo else None
+            if side and side not in done:
+                done.add(side)
+                sl = (hi + lo) / 2 if stop == "mid" else (lo if side == "BUY" else hi)
+                x = make(T[i], side, C[i], sl)
+                if x: out.append(x)
+    return sorted(out, key=lambda x: x["time"])
+
+def prev_day_break(c, buf=0.3, until=20):
+    """Yesterday's high/low break: the first 15m close beyond the previous UTC day's high (low) is taken in that
+    direction, stop just inside the level (below the break candle's low) with a 0.3 ATR buffer."""
+    d = frame(c); a = atr(d).values; O, H, L, C, T = d.open.values, d.high.values, d.low.values, d.close.values, d.time.values
+    day, hr = _closes_day(T); out = []; days = np.unique(day); prev = {}
+    for k, dd in enumerate(days[1:], 1):
+        pi = np.where(day == days[k - 1])[0]
+        if len(pi) < 40: continue
+        prev[dd] = (max(H[i] for i in pi), min(L[i] for i in pi))
+    for dd, (ph, pl) in prev.items():
+        done = set()
+        for i in np.where(day == dd)[0]:
+            if hr[i] >= until or np.isnan(a[i]): continue
+            if C[i] > ph and "BUY" not in done:
+                done.add("BUY"); x = make(T[i], "BUY", C[i], min(L[i], ph) - buf * a[i])
+                if x: out.append(x)
+            elif C[i] < pl and "SELL" not in done:
+                done.add("SELL"); x = make(T[i], "SELL", C[i], max(H[i], pl) + buf * a[i])
+                if x: out.append(x)
+    return sorted(out, key=lambda x: x["time"])
+
+def fvg_retest(c, disp=1.0, wait=12, trend=50):
+    """Fair value gap retest: three candles leave a gap (candle 1's high below candle 3's low for a buy) with a
+    displacement middle candle of at least `disp` ATR and price on the right side of its `trend` EMA. Price must come
+    back into the gap within `wait` bars and close back out of it (bullish for a buy); stop beyond the gap's far edge
+    with a 0.2 ATR buffer. Each gap is used once and dies when a close goes through it."""
+    d = frame(c); a = atr(d).values; e = d.close.ewm(span=trend, adjust=False).mean().values
+    O, H, L, C, T = d.open.values, d.high.values, d.low.values, d.close.values, d.time.values
+    out = []; gaps = []                                              # [top, bot, up, born, dead]
+    for i in range(trend, len(d)):
+        if np.isnan(a[i]): continue
+        if i >= 2:
+            body = abs(C[i - 1] - O[i - 1])
+            if L[i] > H[i - 2] and C[i - 1] > O[i - 1] and body >= disp * a[i] and C[i] > e[i]: gaps.append([L[i], H[i - 2], True, i])
+            elif H[i] < L[i - 2] and C[i - 1] < O[i - 1] and body >= disp * a[i] and C[i] < e[i]: gaps.append([L[i - 2], H[i], False, i])
+        keep = []
+        for g in gaps:
+            top, bot, up, born = g
+            if i == born or i - born > wait: 
+                if i - born <= wait: keep.append(g)
+                continue
+            if (C[i] < bot) if up else (C[i] > top): continue         # closed through: dead
+            entered = (L[i] <= top) if up else (H[i] >= bot)
+            if entered:
+                if up and C[i] > top and C[i] > O[i]:
+                    x = make(T[i], "BUY", C[i], bot - 0.2 * a[i])
+                    if x: out.append(x)
+                    continue
+                if (not up) and C[i] < bot and C[i] < O[i]:
+                    x = make(T[i], "SELL", C[i], top + 0.2 * a[i])
+                    if x: out.append(x)
+                    continue
+            keep.append(g)
+        gaps = keep[-6:]
+    return spaced(out, gap=4 * 900)
+
+def asia_sweep_bos(c, hours=(7, 10), look=6):
+    """Judas-swing model: the 00:00-07:00 UTC range is swept at the London open (price pokes beyond its high or low),
+    then a 5m candle closes through the lowest low (highest high) of the last `look` bars: the structure break the other
+    way. Stop beyond the sweep extreme with a 0.2 ATR buffer. One trade a day per side."""
+    d = frame(c); a = atr(d).values; H, L, C, T = d.high.values, d.low.values, d.close.values, d.time.values
+    day, hr = _closes_day(T); out = []
+    for dd in np.unique(day):
+        idx = np.where(day == dd)[0]; asia = [i for i in idx if hr[i] < 7]
+        if len(asia) < 40: continue
+        hi, lo = max(H[i] for i in asia), min(L[i] for i in asia); swept_hi = swept_lo = None; done = set()
+        for i in idx:
+            if not (hours[0] <= hr[i] < hours[1]) or i < look or np.isnan(a[i]): continue
+            if H[i] > hi: swept_hi = max(swept_hi or 0, H[i])
+            if L[i] < lo: swept_lo = min(swept_lo or 1e12, L[i])
+            if swept_hi and "SELL" not in done and C[i] < L[i - look:i].min() and C[i] < hi:
+                done.add("SELL"); x = make(T[i], "SELL", C[i], swept_hi + 0.2 * a[i])
+                if x: out.append(x)
+            if swept_lo and "BUY" not in done and C[i] > H[i - look:i].max() and C[i] > lo:
+                done.add("BUY"); x = make(T[i], "BUY", C[i], swept_lo - 0.2 * a[i])
+                if x: out.append(x)
+    return sorted(out, key=lambda x: x["time"])
+
+def camarilla_bounce(c, level=3):
+    """Camarilla pivots from the previous UTC day (R/S levels at close +- 1.1 x range / 12, /6, /4, /2 for 1-4):
+    a 15m bar pokes beyond the level (R3/S3 by default) and closes back inside it: a reversal off the level.
+    Stop beyond the bar's extreme with a 0.3 ATR buffer."""
+    d = frame(c); a = atr(d).values; O, H, L, C, T = d.open.values, d.high.values, d.low.values, d.close.values, d.time.values
+    day, hr = _closes_day(T); out = []; days = np.unique(day); frac = {1: 12, 2: 6, 3: 4, 4: 2}[level]
+    for k in range(1, len(days)):
+        pi = np.where(day == days[k - 1])[0]
+        if len(pi) < 40: continue
+        ph, pl, pc = max(H[i] for i in pi), min(L[i] for i in pi), C[pi[-1]]
+        r3, s3 = pc + 1.1 * (ph - pl) / frac, pc - 1.1 * (ph - pl) / frac
+        for i in np.where(day == days[k])[0]:
+            if np.isnan(a[i]): continue
+            if L[i] < s3 and C[i] > s3 and C[i] > O[i]:
+                x = make(T[i], "BUY", C[i], L[i] - 0.3 * a[i])
+                if x: out.append(x)
+            elif H[i] > r3 and C[i] < r3 and C[i] < O[i]:
+                x = make(T[i], "SELL", C[i], H[i] + 0.3 * a[i])
+                if x: out.append(x)
+    return spaced(sorted(out, key=lambda x: x["time"]), gap=4 * 900)
+
+RESEARCH_LINEUP = {}
+for _a, _b in ((1, 4), (3, 6), (0, 3), (5, 8)):
+    RESEARCH_LINEUP[f"Time-range break 15m ({_a:02d}-{_b:02d} UTC, mid stop)"] = (time_range_break, {"start": _a, "end": _b}, 15)
+RESEARCH_LINEUP["Time-range break 15m (03-06 UTC, far stop)"] = (time_range_break, {"start": 3, "end": 6, "stop": "far"}, 15)
+RESEARCH_LINEUP["Prev-day break 15m"] = (prev_day_break, {}, 15)
+RESEARCH_LINEUP["FVG retest 15m"] = (fvg_retest, {}, 15)
+RESEARCH_LINEUP["FVG retest 5m"] = (fvg_retest, {}, 5)
+RESEARCH_LINEUP["FVG retest 1h"] = (fvg_retest, {}, 60)
+RESEARCH_LINEUP["Asia sweep + structure break 5m"] = (asia_sweep_bos, {}, 5)
+RESEARCH_LINEUP["Camarilla R3/S3 bounce 15m"] = (camarilla_bounce, {}, 15)
+RESEARCH_LINEUP["Camarilla R4/S4 bounce 15m"] = (camarilla_bounce, {"level": 4}, 15)
+LINEUP.update(RESEARCH_LINEUP)
+
+# The focus sweep trades 07:00-17:00 UTC. The same rule over 17:00-21:00 UTC (late New York) is tested on its own, so it
+# adds signals without repeating the focus ones.
+LINEUP["Liquidity sweep 15m (wick 0.6, 17-21 UTC)"] = (sweep_wick, {"hours": (17, 21)}, 15)
 class _All(dict):
     """Every strategy the tests can use, always current (the Optimizer adds ⚡ strategies to LINEUP while running)."""
     def __getitem__(self, k): return LINEUP[k] if k in LINEUP else ZONE_LINEUP[k]
@@ -592,6 +954,14 @@ DESC = {
     "S/D zone rejection": "Price came back into a fresh supply/demand zone and was rejected out of it: trading the reaction.",
     "Liquidity sweep": "Price ran a recent swing high/low (where stops sit) and snapped back inside: the trapped side fuels the reversal.",
     "Sweep into S/D zone": "A liquidity sweep that happened inside a higher-timeframe supply/demand zone: two reasons for the same reversal.",
+    "SDP V4 retest": "Strong break of structure, then a pull-back into the Fibonacci level that sits in a supply/demand zone, and a close back out with the 1H trend.",
+    "Time-range break": "A fixed morning range (UTC hours in the name) freezes; the first 15m close beyond it is the entry, stop at the middle of the range.",
+    "Prev-day break": "First 15m close beyond yesterday's high or low, taken in that direction, stop just inside the level.",
+    "FVG retest": "A displacement candle leaves a fair value gap with the trend; price returns into the gap and closes back out of it.",
+    "Asia sweep": "London sweeps the Asian range high or low, then breaks structure the other way: trapped traders fuel the reversal.",
+    "Camarilla": "Price pokes beyond a Camarilla level from yesterday's range and closes back inside: a bounce off the level.",
+    "Reaction zone": "Last opposite candle before a strong breakout on the higher timeframe; price came back into it and was rejected straight out.",
+    "Strong level bounce": "A level price has turned at twice or with a big move; price poked it and closed back: the level held again.",
     "Key zone bounce": "Several key levels stack in one zone (yesterday's/last week's high or low, round numbers) and price rejected it.",
 }
 

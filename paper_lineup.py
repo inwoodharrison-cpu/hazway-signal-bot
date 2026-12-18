@@ -75,9 +75,36 @@ def r_of(status, setup=None, r_out=None):
 
 
 def as_tested(sig, mode):
-    """True for a focus strategy in paper mode: it is taken with its own tested stop and targets."""
+    """True for a focus or proven strategy in paper mode: it is taken with its own tested stop and targets."""
     import os
-    return mode=="paper" and os.getenv("HAZWAY_FOCUS","1")=="1" and sig.get("strat") in FOCUS
+    return mode=="paper" and os.getenv("HAZWAY_FOCUS","1")=="1" and (sig.get("strat") in FOCUS or sig.get("strat") in _proven_names())
+
+_PROVEN_CACHE = {}
+def _proven_names():
+    """Names in proven.json that are armed somewhere (file read once per change)."""
+    import os
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "proven.json")
+    try: m = os.path.getmtime(path)
+    except OSError: return set()
+    if _PROVEN_CACHE.get("m") != m:
+        _PROVEN_CACHE["m"] = m
+        try:
+            res = __import__("json").load(open(path)).get("strategies") or {}
+            _PROVEN_CACHE["n"] = {n for n, v in res.items() if v.get("proven") and v.get("armed_sessions") and n not in FOCUS}
+        except Exception: _PROVEN_CACHE["n"] = set()
+    return _PROVEN_CACHE["n"]
+
+def proven_extra(lineup, path=None):
+    """Strategies beyond FOCUS that passed tools/proven_scan.py (a year of gold, spread paid, positive in the first 8
+    months AND the last 4, 3 of 4 quarters up), each armed only in the sessions where it earned its R.
+    They use the generic 2R/3R plan the scan was run with, and still need the Head Trader's 8/10. Missing or
+    unreadable proven.json means no extras (fail closed)."""
+    import json, os
+    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), "proven.json")
+    try: res = json.load(open(path)).get("strategies") or {}
+    except Exception: return {}
+    return {n: list(v.get("armed_sessions") or []) for n, v in res.items()
+            if v.get("proven") and v.get("armed_sessions") and n in lineup and n not in FOCUS}
 
 def focus(settings, strategies_module, mode):
     import os
@@ -85,6 +112,7 @@ def focus(settings, strategies_module, mode):
     strategies_module.register_tuned([("donchian",(50,),15)])
     names=[n for n in FOCUS if n in strategies_module.LINEUP]
     if len(names)!=len(FOCUS): return settings
-    modes={**(settings.get("entry_mode") or {}),**{n:"market" for n in names}}
-    return {**settings,"by_session":{s:list(names) for s in strategies_module.SESSIONS},"entry_mode":modes,
-            "paper_focus":list(names)}
+    extra=proven_extra(strategies_module.LINEUP)
+    modes={**(settings.get("entry_mode") or {}),**{n:"market" for n in names+list(extra)}}
+    by={s:list(names)+[n for n,ss in extra.items() if s in ss] for s in strategies_module.SESSIONS}
+    return {**settings,"by_session":by,"entry_mode":modes,"paper_focus":list(names),"paper_proven":extra}

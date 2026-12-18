@@ -34,6 +34,11 @@ def requirements(fn, params):
         "key_zone": ["At least two key levels cluster within programmed tolerance", "Open outside, wick into, close outside same side", "Zone not used in prior six hours"],
         "sdp_sweep": ["Confirmed trendline pivot and sweep within lookback", "Close crosses opposite confirmed structure", "Programmed SDP London-clock session"],
         "london_range_mid": ["Complete 00:00-07:00 UK range", "First 15m close outside the range before 10:00 UK with a body of at least half the candle"],
+        "vwap_pullback": ["Warm-up bars of the day done and the last 6 closes all on one side of the day's VWAP", "Bar dips back to VWAP and closes away from it in the trend direction, in the candle's direction"],
+        "sweep_wick": ["Confirmed swing high/low from the last 40 bars swept", "Close back inside the swing with a rejection wick of at least 0.6 ATR", "Closed inside the programmed 07:00-17:00 UTC window"],
+        "reaction_zone": ["Strong higher-timeframe breakout candle leaves a zone (last opposite-coloured candle before it)", "Fresh zone: not yet closed through and not yet revisited", "Price enters the zone from outside and closes back out the right way (reaction candle)"],
+        "asia_sweep_bos": ["Complete 00:00-07:00 UTC Asian range", "Range high/low swept inside the programmed London-open window", "Close breaks the last 6 bars' structure the other way and back inside the range"],
+        "time_range_break": ["Complete frozen programmed UTC range", "First 15m close beyond the range before the programmed cut-off, one per side per day"],
         "ny_orb": ["08:20 ET candle sets non-doji direction", "Existing detector requires a subsequent bar"],
     }
     if fn in ("london_breakout", "london_orb"):
