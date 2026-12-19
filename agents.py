@@ -71,9 +71,20 @@ def remember_scanner(S):
     except Exception as exc:
         print("HAZWAY_CHART_CACHE_ERROR",type(exc).__name__,flush=True)
 
+async def _refresh_intermarket():
+    """Silver, platinum, dollar, euro and yen for the intermarket read: live quotes every 10s and closed bars every minute,
+    both in a background thread, so a scan never waits for them."""
+    try:
+        import intermarket as IM
+        IM.kick(time.time())
+        INTEL["intermarket"] = IM.board(market_open=market_status()[0])
+    except Exception:
+        pass
+
 async def _with_cross_markets(c):
     """Add DXY, silver and volume to the 5m candles. Never slows or breaks the scan: a slow or failed fetch
     leaves those fields NaN (so any check that needs them fails closed)."""
+    await _refresh_intermarket()
     try:
         import cross_markets as CM
         await asyncio.wait_for(asyncio.to_thread(CM.refresh, time.time()), timeout=8)
@@ -1259,6 +1270,22 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
         if cv:
             votes.append(cv); sc = min(10, sc + 2); parts["Confirmation"] = 2
             S.mark("analyst", "ok", f"{sig['side']} @ {sig['entry']}: extra confirmation · {cv['reason']}"[:160], feed=False, chat=True, recipient="head")
+    # Intermarket read (silver, platinum, dollar, euro, yen). Always recorded on the signal so the live results can be graded.
+    # Study on 1,761 past trades: agreement did NOT improve results, so by default it never changes the vote or the score.
+    # INTERMARKET_MODE=confirm turns on the same additive-only rule as confluence (one extra vote, +1 score, paper mode only).
+    try:
+        import intermarket as IM
+        ima = IM.assess(sig["side"], c)
+        if ima:
+            sig["intermarket"] = {k: ima[k] for k in ("grade", "support", "oppose", "total", "status", "lines", "divergence", "at")}
+            sig["intermarket"]["basis"] = {k: (r or {}).get("basis") for k, r in (ima.get("reads") or {}).items()}
+            if getattr(S, "SIGNAL_MODE", None) == "paper" and os.environ.get("INTERMARKET_MODE", "record") == "confirm" and ima["grade"] == "CONFIRMED":
+                iv = IM.vote(sig, c)
+                if iv:
+                    votes.append(iv); sc = min(10, sc + 1); parts["Intermarket"] = 1
+                    S.mark("macro", "ok", f"{sig['side']} @ {sig['entry']}: intermarket confirmed · {iv['reason']}"[:160], feed=False, chat=True, recipient="head")
+    except Exception:
+        pass
     d = CO.decide(sig, votes, reg, st.get("agent_accuracy") or {})
     review = strong_review(sig, votes, d, sc, st["min_score"])
     sig["strong_review"] = review

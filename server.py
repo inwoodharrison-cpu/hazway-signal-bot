@@ -2804,6 +2804,13 @@ def city_v7_preview():
     return HTMLResponse(hazway_brand.page((HERE / "city_v7.html").read_text(),"city"),
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
+# HAZWAY COMMAND: premium 3D front end with every city feature; reads the same read-only APIs.
+@app.get("/command")
+@app.get("/command/")
+def command_page():
+    return HTMLResponse(hazway_brand.page((HERE / "command.html").read_text(),"city"),
+                        headers={"Cache-Control": "no-store"})
+
 # Isolated V8 preview; it consumes the existing read-only state endpoint.
 @app.get("/city-v10")
 @app.get("/city-v10/")
