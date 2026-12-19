@@ -72,11 +72,12 @@ def remember_scanner(S):
         print("HAZWAY_CHART_CACHE_ERROR",type(exc).__name__,flush=True)
 
 async def _refresh_intermarket():
-    """Silver, platinum, dollar, euro and yen for the intermarket read. Never slows or breaks the scan."""
+    """Silver, platinum, dollar, euro and yen for the intermarket read: live quotes every 10s and closed bars every minute,
+    both in a background thread, so a scan never waits for them."""
     try:
         import intermarket as IM
-        await asyncio.wait_for(asyncio.to_thread(IM.refresh, time.time()), timeout=3)
-        INTEL["intermarket"] = IM.board()
+        IM.kick(time.time())
+        INTEL["intermarket"] = IM.board(market_open=market_status()[0])
     except Exception:
         pass
 
@@ -1277,6 +1278,7 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
         ima = IM.assess(sig["side"], c)
         if ima:
             sig["intermarket"] = {k: ima[k] for k in ("grade", "support", "oppose", "total", "status", "lines", "divergence", "at")}
+            sig["intermarket"]["basis"] = {k: (r or {}).get("basis") for k, r in (ima.get("reads") or {}).items()}
             if getattr(S, "SIGNAL_MODE", None) == "paper" and os.environ.get("INTERMARKET_MODE", "record") == "confirm" and ima["grade"] == "CONFIRMED":
                 iv = IM.vote(sig, c)
                 if iv:

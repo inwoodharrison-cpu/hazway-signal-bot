@@ -72,3 +72,52 @@ def test_refresh_survives_a_failed_download():
     assert IM.refresh(now=1e9, force=True, fetcher=boom) is False
     ok = IM.refresh(now=1e9 + 5000, force=True, fetcher=lambda n: {"silver": {T0: 1.0, T0 + 300: 1.1}, "dxy": {}})
     assert ok and IM.STATE["missing"] and "silver" in IM.STATE["series"]
+
+
+class _TS:
+    def __init__(self, ts): self.ts = ts
+    def timestamp(self): return self.ts
+
+class _T:
+    def __init__(self, ts, bid, ask): self.timestamp, self.bid, self.ask = _TS(ts), bid, ask
+
+def test_live_tick_is_used_only_when_fresh_and_sane():
+    IM.LIVE.clear()
+    s = ser(.0006); now = now_of(s)
+    assert IM.ingest_tick("silver", now - 5, 100.0, 100.02, now)
+    assert not IM.ingest_tick("silver", now + 60, 100.0, 100.02, now)        # from the future
+    assert not IM.ingest_tick("silver", now - 1, 100.0, 105.0, now)          # absurd spread
+    assert not IM.ingest_tick("silver", now - 20, 100.0, 100.02, now)        # older than what we hold
+    live = IM.LIVE["silver"]
+    assert IM.direction(s, now, live)["basis"] == "live tick"
+    assert IM.direction(s, now + 200, live)["basis"] == "closed 5m bar"      # quote has aged out: back to closed bars
+    assert IM.feed_status("silver", now, True)["state"] == "LIVE"
+    assert IM.feed_status("silver", now + 120, True)["state"] == "RECENT"
+    assert IM.feed_status("silver", now + 900, True)["state"] == "STALE"
+    assert IM.feed_status("silver", now + 900, False)["state"] == "CLOSED"
+    assert IM.feed_status("dxy", now)["state"] == "NO DATA"
+    IM.LIVE.clear()
+
+def test_live_price_moves_the_read_ahead_of_the_bar():
+    IM.LIVE.clear()
+    s = ser(0.0, noise=0.0002); now = now_of(s)
+    assert IM.direction(s, now)["dir"] == 0
+    IM.ingest_tick("silver", now - 2, s.c[-1] * 1.01, s.c[-1] * 1.0101, now)      # +1% in the forming bar
+    assert IM.direction(s, now, IM.LIVE["silver"])["dir"] == 1
+    IM.LIVE.clear()
+
+def test_poll_ticks_keeps_going_when_one_market_fails():
+    IM.LIVE.clear(); now = 1_800_000_000
+    def getter(sym, n):
+        if sym == "XAG-USD": raise RuntimeError("down")
+        return _T(now - 3, 10.0, 10.01)
+    assert IM.poll_ticks(now, getter) == len(IM.MARKETS) - 1 and "silver" not in IM.LIVE and "dxy" in IM.LIVE
+    IM.LIVE.clear()
+
+def test_refresh_tops_up_instead_of_redownloading():
+    IM.STATE.update(at=0, attempt=0, ok=False, maps={}, series={})
+    calls = []
+    def f(n, hours=None):
+        calls.append(hours); return {"silver": {T0 + 300 * (len(calls) + i): 1.0 + i for i in range(3)}}
+    IM.refresh(now=T0 + 10000, force=True, fetcher=f); IM.refresh(now=T0 + 10100, force=True, fetcher=f)
+    assert calls == [None, IM.TOP_UP_HOURS] and len(IM.STATE["maps"]["silver"]) > 3
