@@ -22,8 +22,8 @@ class DappaTests(unittest.TestCase):
         for name in SG.DAPPA_LINEUP: self.assertNotIn(name, paper_lineup.FOCUS)
 
     def test_no_lookahead_and_stops(self):
-        c = candles(); name = "Dappzway Prime 15m (12h break + retest)"
-        kw = dict(min_score=6, london=False, adx_gate=False)
+        c = candles(); name = "Dappzway Prime 15m (all six setups)"
+        kw = dict(min_score=6, london=False, adx_gate=False, setups="ABCDEF")
         full = dappa.dappa_prime(c, tf=15, **kw)
         self.assertTrue(full, "relaxed settings should produce signals on synthetic data")
         for cut in (12000, 20000, 27000):

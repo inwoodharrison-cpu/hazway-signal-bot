@@ -885,10 +885,12 @@ LINEUP["Liquidity sweep 15m (wick 0.6, 17-21 UTC)"] = (sweep_wick, {"hours": (17
 # paper_lineup.FOCUS, so nothing here posts a signal until the owner adds it after the backtest gate.
 import dappa as _dappa
 DAPPA_LINEUP = {
-    "Dappzway Prime 5m (12h break + retest)": (_dappa.dappa_prime, {"tf": 5}, 5),
-    "Dappzway Prime 15m (12h break + retest)": (_dappa.dappa_prime, {"tf": 15}, 15),
-    "Dappzway Prime 1h (12h break + retest, Donchian)": (_dappa.dappa_prime, {"tf": 60, "use_d": True}, 60),
+    "Dappzway Prime 5m (all six setups)": (_dappa.dappa_prime, {"tf": 5, "setups": "ABCDEF"}, 5),
+    "Dappzway Prime 15m (all six setups)": (_dappa.dappa_prime, {"tf": 15, "setups": "ABCDEF"}, 15),
+    "Dappzway Prime 1h (all six setups)": (_dappa.dappa_prime, {"tf": 60, "setups": "ABCDEF"}, 60),
 }
+for _k, _nm in _dappa.SETUP_NAMES.items():
+    DAPPA_LINEUP[f"Dappzway Prime 15m setup {_k} ({_nm})"] = (_dappa.dappa_prime, {"tf": 15, "setups": _k}, 15)
 LINEUP.update(DAPPA_LINEUP)
 
 class _All(dict):

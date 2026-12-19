@@ -83,17 +83,22 @@ def _bias_score(O, H, L, C):
     return v
 
 
-def _day_dir(T, tf, O, H, L, C):
-    """Daily trend per bar from the last CLOSED UTC day: +1 up, -1 down, 0 neutral (needs 3 of 6 votes)."""
+def _htf_dir(T, tf, O, H, L, C, period=86400):
+    """Trend per bar from the last CLOSED higher-timeframe candle (a UTC day by default, 3600 = the 1H candle):
+    +1 up, -1 down, 0 neutral (needs 3 of 6 votes)."""
     opens = np.asarray(T, dtype=np.int64) + 300 - tf * 60
-    day = opens // 86400
+    day = opens // period
     df = pd.DataFrame({"day": day, "o": O, "h": H, "l": L, "c": C})
     g = df.groupby("day", sort=True).agg(o=("o", "first"), h=("h", "max"), l=("l", "min"), c=("c", "last"))
     sc = _bias_score(g.o.values, g.h.values, g.l.values, g.c.values)
     dd = np.where(sc >= 3, 1, np.where(sc <= -3, -1, 0))
     days = g.index.values
-    pos = np.searchsorted(days, day, side="left") - 1      # last day strictly before this bar's day
+    pos = np.searchsorted(days, day, side="left") - 1      # last candle strictly before this bar's
     return np.where(pos >= 0, dd[np.clip(pos, 0, len(dd) - 1)], 0)
+
+
+def _day_dir(T, tf, O, H, L, C):
+    return _htf_dir(T, tf, O, H, L, C, 86400)
 
 
 def _confirm(O, H, L, C, i, strong=0.7, wick=1.5):
@@ -117,8 +122,19 @@ def _max_stop(tf):
     return 15.0 if s <= 300 else 20.0 if s <= 1800 else 25.0 if s <= 3600 else 40.0 if s <= 14400 else 60.0
 
 
-def dappa_prime(c, tf=15, use_a=True, use_d=False, london=None, adx_gate=None, min_score=MIN_SCORE):
-    """c = tf-minute candles (bot shape). london / adx_gate = None follows the indicator's auto preset."""
+SWEEP_LOOK, F_LOOK, OB_LOOK, DISP = 3, 12, 20, 1.0
+LON_MIN_PCT, LON_MAX_PCT = 0.30, 1.60
+ALL_SETUPS = "ABCDEF"
+SETUP_NAMES = {"A": "12h break + retest", "B": "Donchian break + retest", "C": "London breakout of the Asian range",
+               "D": "Donchian breakout", "E": "Sweep + reclaim", "F": "BOS pullback into the OB"}
+
+
+def dappa_prime(c, tf=15, setups="A", london=None, adx_gate=None, min_score=MIN_SCORE, use_a=None, use_d=None):
+    """c = tf-minute candles (bot shape). setups = letters of Dappa's six setups to trade (A-F).
+    london / adx_gate = None follows the indicator's auto preset."""
+    if use_a is not None or use_d is not None:      # older call style
+        setups = ("A" if use_a is not False else "") + ("D" if use_d else "")
+    on = set(setups.upper())
     n = len(c)
     if n < 400: return []
     secs = tf * 60
@@ -132,7 +148,8 @@ def dappa_prime(c, tf=15, use_a=True, use_d=False, london=None, adx_gate=None, m
     atr = _atr_rma(H, L, C, 14); atr_avg = pd.Series(atr).rolling(100).mean().values
     s = pd.Series(C); e50 = s.ewm(span=50, adjust=False).mean().values; e200 = s.ewm(span=200, adjust=False).mean().values
     stdir = _supertrend(H, L, C); _, _, adx = _dmi(H, L, C)
-    dday = _day_dir(T, secs // 60, O, H, L, C)
+    dday = _day_dir(T, tf, O, H, L, C)
+    h1dir = _htf_dir(T, tf, O, H, L, C, 3600) if secs < 3600 else _htf_dir(T, tf, O, H, L, C, secs)
     W = max(4, min(1440, int(round(12 * 3600.0 / secs))))
     wHi = pd.Series(H).rolling(W).max().values; wLo = pd.Series(L).rolling(W).min().values
     sv = pd.Series(vol).rolling(W).sum().values; spv = pd.Series(vol * (H + L + C) / 3).rolling(W).sum().values
@@ -148,46 +165,90 @@ def dappa_prime(c, tf=15, use_a=True, use_d=False, london=None, adx_gate=None, m
     nfp = (dow == 5) & (dom <= 7) & (hm >= 12 * 60 + 15) & (hm <= 14 * 60 + 45)
     dc_hi = pd.Series(H).rolling(DC).max().shift(1).values; dc_lo = pd.Series(L).rolling(DC).min().shift(1).values
     max_stop = _max_stop(tf)
+    inAR = hour < 7; inLW = (hour >= 7) & (hour < 10)       # Asian range 00-07 UTC, breakout window 07-10 UTC
 
-    # structure: last swing break inside the 12h window
     lastSH = lastSL = np.nan; shBar = slBar = -1; shBroken = slBroken = True; structDir = 0; lastBrk = -1
-    # setup A state
-    upL = dnL = np.nan; upB = dnB = -10 ** 9; upU = dnU = True
-    sig, last = [], -10 ** 9; usedA = {}
+    NEG = -10 ** 9
+    brk = {k: dict(upL=np.nan, upB=NEG, upU=True, dnL=np.nan, dnB=NEG, dnU=True) for k in "AB"}
+    arHiC = arLoC = arHi = arLo = np.nan; arId = -2
+    swLoLvl = swLoWick = swHiLvl = swHiWick = np.nan; swLoBar = swHiBar = NEG; swLoId = swHiId = -2
+    fUpTop = fUpBot = fDnTop = fDnBot = np.nan; fUpBar = fDnBar = None
+    sig, last = [], NEG; used = {}
+
+    def step_brk(st, hiL, loL, ready, i, tol):
+        if ready and C[i] > hiL and (st["upU"] or i - st["upB"] > RETEST_LOOK): st["upL"], st["upB"], st["upU"] = hiL, i, False
+        if ready and C[i] < loL and (st["dnU"] or i - st["dnB"] > RETEST_LOOK): st["dnL"], st["dnB"], st["dnU"] = loL, i, False
+        if not st["upU"] and C[i] < st["upL"] - tol: st["upU"] = True
+        if not st["dnU"] and C[i] > st["dnL"] + tol: st["dnU"] = True
+        upLive = not st["upU"] and i - st["upB"] <= RETEST_LOOK; dnLive = not st["dnU"] and i - st["dnB"] <= RETEST_LOOK
+        return (upLive and i > st["upB"] and L[i] <= st["upL"] + tol and C[i] > st["upL"],
+                dnLive and i > st["dnB"] and H[i] >= st["dnL"] - tol and C[i] < st["dnL"])
+
     for i in range(1, n):
         ph = H[i - SW] if i >= 2 * SW and H[i - SW] > H[i - 2 * SW:i - SW].max() and H[i - SW] >= H[i - SW + 1:i + 1].max() else np.nan
         pl = L[i - SW] if i >= 2 * SW and L[i - SW] < L[i - 2 * SW:i - SW].min() and L[i - SW] <= L[i - SW + 1:i + 1].min() else np.nan
         if not np.isnan(ph): lastSH, shBar, shBroken = ph, i - SW, False
         if not np.isnan(pl): lastSL, slBar, slBroken = pl, i - SW, False
         wStart = i - W + 1
+        a = atr[i]
         if not shBroken and not np.isnan(lastSH) and C[i] > lastSH:
             shBroken = True
-            if shBar >= wStart: structDir, lastBrk = 1, i
+            if shBar >= wStart:
+                structDir, lastBrk = 1, i; fDnBar = None
+                if C[i] > O[i] and C[i] - O[i] >= DISP * a:           # strong break: remember the order block it left
+                    for k in range(1, OB_LOOK + 1):
+                        if i - k >= 0 and C[i - k] < O[i - k]: fUpTop, fUpBot, fUpBar = H[i - k], L[i - k], i; break
         if not slBroken and not np.isnan(lastSL) and C[i] < lastSL:
             slBroken = True
-            if slBar >= wStart: structDir, lastBrk = -1, i
-        a = atr[i]
+            if slBar >= wStart:
+                structDir, lastBrk = -1, i; fUpBar = None
+                if C[i] < O[i] and O[i] - C[i] >= DISP * a:
+                    for k in range(1, OB_LOOK + 1):
+                        if i - k >= 0 and C[i - k] > O[i - k]: fDnTop, fDnBot, fDnBar = H[i - k], L[i - k], i; break
+        # Asian range bookkeeping (C)
+        if inAR[i]:
+            if i == 0 or not inAR[i - 1]: arHiC, arLoC, arHi, arLo = H[i], L[i], np.nan, np.nan
+            else: arHiC, arLoC = max(arHiC, H[i]), min(arLoC, L[i])
+        elif inAR[i - 1]: arHi, arLo, arId = arHiC, arLoC, i
+        # sweeps (E)
+        wready = i >= W + 1 and not np.isnan(wHi[i - 1])
+        if wready and L[i] < wLo[i - 1]:
+            if i - swLoBar > SWEEP_LOOK: swLoLvl, swLoWick, swLoId = wLo[i - 1], L[i], i
+            else: swLoWick = min(swLoWick, L[i])
+            swLoBar = i
+        if wready and H[i] > wHi[i - 1]:
+            if i - swHiBar > SWEEP_LOOK: swHiLvl, swHiWick, swHiId = wHi[i - 1], H[i], i
+            else: swHiWick = max(swHiWick, H[i])
+            swHiBar = i
+        if fUpBar is not None and C[i] < fUpBot and i > fUpBar: pass            # (cleared after the trigger test below)
         if i < 201 or i < W + 1 or np.isnan(a) or np.isnan(atr_avg[i]) or np.isnan(vwap[i]): continue
         tol = RETEST_TOL * a
-        # setup A: break of the previous candle's 12h range, retest that holds
-        pHi, pLo = wHi[i - 1], wLo[i - 1]
-        if C[i] > pHi and (upU or i - upB > RETEST_LOOK): upL, upB, upU = pHi, i, False
-        if C[i] < pLo and (dnU or i - dnB > RETEST_LOOK): dnL, dnB, dnU = pLo, i, False
-        if not upU and C[i] < upL - tol: upU = True
-        if not dnU and C[i] > dnL + tol: dnU = True
-        upLive = not upU and i - upB <= RETEST_LOOK; dnLive = not dnU and i - dnB <= RETEST_LOOK
-        aB = use_a and upLive and i > upB and L[i] <= upL + tol and C[i] > upL
-        aS = use_a and dnLive and i > dnB and H[i] >= dnL - tol and C[i] < dnL
-        dB = use_d and not np.isnan(dc_hi[i]) and C[i] > dc_hi[i] and C[i - 1] <= dc_hi[i - 1]
-        dS = use_d and not np.isnan(dc_lo[i]) and C[i] < dc_lo[i] and C[i - 1] >= dc_lo[i - 1]
-        if not (aB or aS or dB or dS): continue
-        # filters
+        aB = aS = bB = bS = False
+        if "A" in on or "A" not in on:       # state must advance every bar even when only read by another setup
+            aB, aS = step_brk(brk["A"], wHi[i - 1], wLo[i - 1], True, i, tol)
+        if "B" in on and not np.isnan(dc_hi[i]):
+            bB, bS = step_brk(brk["B"], dc_hi[i], dc_lo[i], i > DC + 1, i, tol)
+        aB, aS = aB and "A" in on, aS and "A" in on
+        dB = "D" in on and not np.isnan(dc_hi[i]) and C[i] > dc_hi[i] and C[i - 1] <= dc_hi[i - 1]
+        dS = "D" in on and not np.isnan(dc_lo[i]) and C[i] < dc_lo[i] and C[i - 1] >= dc_lo[i - 1]
+        arPct = (arHi - arLo) / C[i] * 100.0 if not np.isnan(arHi) else np.nan
+        arOK = not np.isnan(arPct) and LON_MIN_PCT <= arPct <= LON_MAX_PCT
+        cB = "C" in on and inLW[i] and arOK and C[i] > arHi
+        cS = "C" in on and inLW[i] and arOK and C[i] < arLo
+        eB = "E" in on and i - swLoBar <= SWEEP_LOOK and C[i] > swLoLvl and h1dir[i] == 1
+        eS = "E" in on and i - swHiBar <= SWEEP_LOOK and C[i] < swHiLvl and h1dir[i] == -1
+        fB = fS = False
+        if "F" in on:
+            fB = fUpBar is not None and i > fUpBar and i - fUpBar <= F_LOOK and L[i] <= fUpTop and C[i] > fUpBot
+            fS = fDnBar is not None and i > fDnBar and i - fDnBar <= F_LOOK and H[i] >= fDnBot and C[i] < fDnTop
+        if fUpBar is not None and i - fUpBar <= F_LOOK and C[i] < fUpBot: fUpBar = None if not fB else fUpBar
+        if fDnBar is not None and i - fDnBar <= F_LOOK and C[i] > fDnTop: fDnBar = None if not fS else fDnBar
+        if not (aB or aS or bB or bS or cB or cS or dB or dS or eB or eS or fB or fS): continue
         ratio = a / atr_avg[i] if atr_avg[i] > 0 else np.nan
         if not sess_ok[i] or nfp[i] or (not np.isnan(ratio) and (ratio < VOL_MIN or ratio > VOL_MAX or ratio > SPIKE)): continue
         if adx_gate and adx[i] < ADX_MIN: continue
         if i - last <= COOLDOWN: continue
         cfB, cfS, hfB, hfS = _confirm(O, H, L, C, i)
-        # context checks
         slope = vwap[i] - vwap[i - 6] if i >= 6 else np.nan
         vwDir = 0 if np.isnan(slope) else 1 if slope > 0.15 * a else -1 if slope < -0.15 * a else 0
         ms = structDir if lastBrk >= wStart else 0
@@ -199,22 +260,30 @@ def dappa_prime(c, tf=15, use_a=True, use_d=False, london=None, adx_gate=None, m
         dOkB = dday[i] != -1; dOkS = dday[i] != 1            # hard filter, neutral allows both sides
         l3, h3 = L[max(0, i - 2):i + 1].min(), H[max(0, i - 2):i + 1].max()
         cand = []
-        if aB and cfB and dOkB and upB != usedA.get("B"): cand.append((2 + ctxB, 1, "A", min(l3, upL), upB))
-        if dB and hfB and dOkB: cand.append((2 + ctxB, 1, "D", min(L[i], L[i - 1]), i))
-        if aS and cfS and dOkS and dnB != usedA.get("S"): cand.append((2 + ctxS, -1, "A", max(h3, dnL), dnB))
-        if dS and hfS and dOkS: cand.append((2 + ctxS, -1, "D", max(H[i], H[i - 1]), i))
+        def add(trig, conf, ok, kind, side, anc, evid, ctx):
+            if trig and conf and ok and used.get((kind, side)) != evid: cand.append((2 + ctx, side, kind, anc, evid))
+        st = brk["A"]; sb = brk["B"]
+        add(aB, cfB, dOkB, "A", 1, min(l3, st["upL"]), st["upB"], ctxB); add(aS, cfS, dOkS, "A", -1, max(h3, st["dnL"]), st["dnB"], ctxS)
+        add(bB, cfB, dOkB, "B", 1, min(l3, sb["upL"]), sb["upB"], ctxB); add(bS, cfS, dOkS, "B", -1, max(h3, sb["dnL"]), sb["dnB"], ctxS)
+        if cB or cS:
+            mid = (arHi + arLo) / 2.0
+            ancCB = mid if C[i] - arLo > max_stop else arLo; ancCS = mid if arHi - C[i] > max_stop else arHi
+            add(cB, hfB, dOkB, "C", 1, ancCB, arId, ctxB); add(cS, hfS, dOkS, "C", -1, ancCS, arId, ctxS)
+        add(dB, hfB, dOkB, "D", 1, min(L[i], L[i - 1]), i, ctxB); add(dS, hfS, dOkS, "D", -1, max(H[i], H[i - 1]), i, ctxS)
+        add(eB, cfB, dOkB, "E", 1, swLoWick, swLoId, ctxB); add(eS, cfS, dOkS, "E", -1, swHiWick, swHiId, ctxS)
+        add(fB, cfB, dOkB, "F", 1, fUpBot, fUpBar, ctxB); add(fS, cfS, dOkS, "F", -1, fDnTop, fDnBar, ctxS)
         cand = [x for x in cand if x[0] >= min_score]
         if not cand: continue
         bs = max((x[0] for x in cand if x[1] == 1), default=0); ss = max((x[0] for x in cand if x[1] == -1), default=0)
         if bs == ss: continue
-        best = max((x for x in cand if x[1] == (1 if bs > ss else -1)), key=lambda x: (x[0], x[2] == "A"))
+        best = max((x for x in cand if x[1] == (1 if bs > ss else -1)), key=lambda x: (x[0], x[2] in "AB"))
         _, side, kind, anc, evid = best
-        if kind == "A": usedA["B" if side == 1 else "S"] = evid
+        used[(kind, side)] = evid
         e = C[i]; sl = anc - side * SL_BUF * a
         if (e - sl) * side < SL_MIN * a: sl = e - side * SL_MIN * a
         if (e - sl) * side > max_stop: continue
         m = SG.make(T[i], "BUY" if side == 1 else "SELL", e, sl)
-        if m: sig.append(m); last = i
+        if m: m["dappa_setup"] = kind; sig.append(m); last = i
     return sig
 
 

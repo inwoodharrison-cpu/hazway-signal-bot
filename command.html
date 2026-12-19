@@ -150,7 +150,7 @@ const price = () => { const q = (mode === 'replay' ? replay?.snap?.replayPrice :
 /* ---------- renderer ---------- */
 let renderer;
 try { renderer = new THREE.WebGLRenderer({antialias:true, powerPreference:'high-performance'}); } catch (e) { $('nogl').style.display = 'flex'; throw e; }
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
 $('stage').appendChild(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x03060d); scene.fog = new THREE.FogExp2(0x03060d, .0105);
@@ -288,7 +288,7 @@ PODS.forEach((pod, pi) => {
 });
 const hitMeshes = Object.values(avatars).flatMap(a => a.hit);
 /* ---------- Blender operators: 24 unique rigged models (idle / work / gesture / walk / sit / stand) ---------- */
-const AGENT_LOD = (matchMedia('(pointer:coarse)').matches || innerWidth < 900) ? 'mobile' : 'desktop';
+const AGENT_LOD = (matchMedia('(pointer:coarse)').matches || innerWidth < 900 || (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4) ? 'mobile' : 'desktop';
 const gltfLoader = new GLTFLoader();
 function attachModel(a) {
   gltfLoader.load(`/static/agents/${AGENT_LOD}/${a.k}.glb`, gltf => {
@@ -543,7 +543,23 @@ let tickItems = ''; function renderTicker() {
 
 /* ---------- radio ---------- */
 const radio = $('radioEl'), STN = ['trap', 'drill', 'late-night']; let stIdx = -1;
-$('bRadio').onclick = () => { stIdx++; if (stIdx >= STN.length) { stIdx = -1; radio.pause(); $('bRadio').setAttribute('aria-pressed', false); $('bRadio').textContent = 'Radio'; $('hint').textContent = ''; return; } radio.src = '/city-v9/radio/' + STN[stIdx] + '.wav'; radio.volume = .5; radio.play().then(() => { $('bRadio').setAttribute('aria-pressed', true); $('bRadio').textContent = 'Radio · ' + STN[stIdx]; $('hint').textContent = 'Now playing: ' + STN[stIdx]; }).catch(() => { $('hint').textContent = demo ? 'Radio plays on the live bot site' : 'Tap again to allow audio'; stIdx = -1; }); };
+const builtIn = () => { stIdx++; if (stIdx >= STN.length) { stIdx = -1; radio.pause(); $('hint').textContent = ''; return; } radio.src = '/city-v9/radio/' + STN[stIdx] + '.wav'; radio.volume = .5; radio.play().then(() => { $('hint').textContent = 'Now playing: ' + STN[stIdx]; }).catch(() => { $('hint').textContent = 'Tap again to allow audio'; stIdx = -1; }); };
+/* Spotify: official embedded player. Signed in to Spotify in this browser = full tracks; signed out = 30 s previews. */
+const SPOT = [['Top Hits', '37i9dQZF1DXcBWIGoYBM5M'], ['RapCaviar', '37i9dQZF1DX0XUsuxWHRQd'], ['Lofi Beats', '37i9dQZF1DWWQRwui0ExPn'], ['Deep Focus', '37i9dQZF1DWZeKCadgRdKQ']];
+let spotPanel = null;
+function spotId(v) { const m = String(v || '').match(/(playlist|album|artist|show)[\/:]([A-Za-z0-9]{10,30})/); return m ? m[1] + '/' + m[2] : /^[A-Za-z0-9]{22}$/.test(String(v).trim()) ? 'playlist/' + String(v).trim() : null; }
+function spotLoad(path) { const f = spotPanel.querySelector('iframe'); f.src = 'https://open.spotify.com/embed/' + path + '?utm_source=generator&theme=0'; try { localStorage.setItem('hzspot', path); } catch (e) {} }
+$('bRadio').onclick = () => {
+  if (spotPanel) { const on = spotPanel.style.display === 'none'; spotPanel.style.display = on ? 'block' : 'none'; $('bRadio').setAttribute('aria-pressed', on); return; }
+  radio.pause(); spotPanel = document.createElement('div');
+  spotPanel.style.cssText = 'position:fixed;right:16px;bottom:62px;width:360px;max-width:calc(100vw - 32px);z-index:40;padding:10px;border-radius:14px;background:rgba(8,12,24,.94);border:1px solid var(--line);box-shadow:0 10px 40px rgba(0,0,0,.55)';
+  spotPanel.innerHTML = '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">' + SPOT.map(([n, id]) => `<button class="vb" data-p="playlist/${id}">${n}</button>`).join('') + '<button class="vb" data-b="1">Built-in</button><button class="vb" data-x="1" style="margin-left:auto" aria-label="Hide radio">✕</button></div><iframe title="Spotify" width="100%" height="352" style="border:0;border-radius:12px" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe><div style="display:flex;gap:6px;margin-top:8px"><input id="spotIn" placeholder="Paste any Spotify playlist link" style="flex:1;min-width:0;background:#0b1526;color:#E8F1FF;border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:12px"><button class="vb" id="spotGo">Play</button></div><div style="font-size:11px;color:#8FA3BF;margin-top:6px">Log in to Spotify in this browser for full songs (Premium plays with no ads).</div>';
+  document.body.appendChild(spotPanel);
+  spotPanel.onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.p) spotLoad(b.dataset.p); else if (b.dataset.b) builtIn(); else if (b.dataset.x) { spotPanel.style.display = 'none'; $('bRadio').setAttribute('aria-pressed', false); } };
+  $('spotGo').onclick = () => { const id = spotId($('spotIn').value); if (id) spotLoad(id); else toast('That does not look like a Spotify link', 'warn'); };
+  let first = 'playlist/' + SPOT[0][1]; try { first = localStorage.getItem('hzspot') || first; } catch (e) {}
+  spotLoad(first); $('bRadio').setAttribute('aria-pressed', true); $('bRadio').textContent = 'Radio';
+};
 
 /* ---------- replay ---------- */
 const rb = $('replaybar');
@@ -915,9 +931,13 @@ Object.keys(THEMES).forEach(n => { const b = document.createElement('button'); b
 tbtn('▶ Tour', 'Director mode: auto-cycle the camera (T)', () => tour(!touring));
 tbtn('⌘K', 'Command palette (Ctrl/Cmd+K or /)', () => palette(true));
 tbtn('📷', 'Save screenshot (P)', shotPng);
-const qb = tbtn('HQ', 'Quality: HQ / Balanced / Low', () => quality((QL + 1) % 3));
+const qb = tbtn('HQ', 'Quality: HQ / Balanced / Low (auto-lowers if your screen lags)', () => { autoQ = false; try { localStorage.setItem('hzq', (QL + 1) % 3); } catch (e) {} quality((QL + 1) % 3); });
 tbtn('⛶', 'Fullscreen (F)', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.());
-let QL = 0; function quality(l) { QL = l; qb.textContent = ['HQ', 'MID', 'LOW'][l]; renderer.setPixelRatio(l === 0 ? Math.min(devicePixelRatio, 2) : l === 1 ? 1 : .65); bloom.enabled = l < 2; fxPass.enabled = l < 2; renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); }
+let QL = 0; function quality(l) { QL = l; qb.textContent = ['HQ', 'MID', 'LOW'][l]; renderer.setPixelRatio(l === 0 ? Math.min(devicePixelRatio, 1.5) : l === 1 ? 1 : .65); bloom.enabled = l < 2; fxPass.enabled = l < 2; renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); }
+
+/* auto quality: if the frame rate stays low, step down one level (a manual click turns this off) */
+let autoQ = true; try { const q0 = localStorage.getItem('hzq'); if (q0 !== null) { autoQ = false; quality(+q0 || 0); } } catch (e) {}
+{ let f = 0, t0 = performance.now(), warm = 0; const loop = now => { f++; if (now - t0 >= 2000) { const fps = f * 1000 / (now - t0); f = 0; t0 = now; if (++warm > 1 && autoQ && !document.hidden && fps < 38 && QL < 2) { quality(QL + 1); toast('Lowered graphics quality to keep it smooth (' + Math.round(fps) + ' fps). Tap the HQ button to change.', 'warn', 'Auto quality'); } } requestAnimationFrame(loop); }; requestAnimationFrame(loop); }
 function shotPng() { composer.render(); const a = document.createElement('a'); a.download = 'hazway-command-' + Date.now() + '.png'; a.href = renderer.domElement.toDataURL('image/png'); a.click(); toast('Screenshot saved', 'info'); }
 /* director tour */
 let touring = false, tourT = null, tourI = 0; const TOUR = ['overview', 'brain', 'cmd', 'intel', 'flow', 'risk', 'lab', 'sky'];
