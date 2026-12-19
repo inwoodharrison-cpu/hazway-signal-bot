@@ -123,9 +123,10 @@ let pollTick = 0;
 function useDemo() { demo = true; D.state = DEMO.state; D.desk = DEMO.desk; D.transfers = DEMO.transfers; D.candles = DEMO.candles; D.lab = DEMO.lab; D.quote = {quote:DEMO.state.quote}; $('demo').style.display = 'inline-flex'; }
 const snap = () => mode === 'replay' ? replay?.snap : mode === 'training' ? (trainingSnap || D.state) : D.state;
 
+const forceWork = {};
 /* agents: same rules the city uses, so a veto or a news blackout reads as a decision, not a fault */
 function agentInfo(key) {
-  const s = snap() || {}, a = s.agents?.[key] || null, status = a?.status || 'unknown', note = String(a?.note || '');
+  const s = snap() || {}, a = s.agents?.[key] || null, fw = (forceWork[key] || 0) > Date.now(), status = fw ? 'running' : (a?.status || 'unknown'), note = String(a?.note || '');
   const clock = Date.parse(s.server_time), last = Date.parse(a?.last || a?.at);
   const age = Number.isFinite(clock) && Number.isFinite(last) ? Math.max(0, (clock - last) / 1000) : null;
   const safety = status === 'failed' && (/\bveto\b|\bblocked\b|\bblackout\b|\bSKIP\b|\bno green light\b/i.test(note) || (key === 'news' && s.news?.blackout === true));
@@ -259,7 +260,7 @@ PODS.forEach((pod, pi) => {
     const orbit = new THREE.Group(); orbit.position.y = 2.2; av.add(orbit); for (let q = 0; q < 3; q++) { const c = new THREE.Mesh(new THREE.BoxGeometry(.14, .14, .14), new THREE.MeshBasicMaterial({color:col, toneMapped:false})); c.position.set(Math.cos(q * TAU / 3) * 1, 0, Math.sin(q * TAU / 3) * 1); orbit.add(c); }
     av.scale.setScalar(1.05);
     const hit = [body, head.children[0]]; hit.forEach(m => m.userData.agent = k);
-    const lb = label('', pod.col); lb.near = 30;
+    const lb = label('', pod.col); lb.near = 75;
     avatars[k] = {arms, tab, halo, k, av, body, head, orbit, hover, beam, chest, visor, pack, metal, col, pod, lb, hit, i, state:'unknown', baseCol:col.clone()};
   });
 });
@@ -313,13 +314,32 @@ const HN = {working:'Working', reported:'Reported', decision:'Decision', attenti
 const MAXP = 120, pkt = new THREE.InstancedMesh(new THREE.SphereGeometry(.22, 10, 10), new THREE.MeshBasicMaterial({color:0xffffff, toneMapped:false}), MAXP);
 pkt.instanceMatrix.setUsage(THREE.DynamicDrawUsage); pkt.count = 0; pkt.frustumCulled = false; scene.add(pkt);
 const packets = []; const seen = new Set(); const dm = new THREE.Object3D();
-function spawnPacket(from, to, col) {
+function spawnPacket(from, to, col, label) {
   const A = avatars[from], B = avatars[to]; if (!A && !B) return; const pa = A?.pod, pb = B?.pod;
-  const ca = podObjs.find(p => p.pod === pa)?.curve, cb = podObjs.find(p => p.pod === pb)?.curve; if (packets.length > MAXP - 2) packets.shift();
-  packets.push({ca, cb, t:0, sp:.25 + Math.random() * .1, col:new THREE.Color(col || '#5CE1FF'), same:ca === cb});
+  const ca = podObjs.find(p => p.pod === pa)?.curve, cb = podObjs.find(p => p.pod === pb)?.curve; if (!ca && !cb) return; if (packets.length > MAXP - 2) { const o = packets.shift(); o.el?.remove(); }
+  let el = null; if (label && packets.filter(p => p.el).length < 6) { el = document.createElement('div'); el.className = 'lab'; el.style.cssText = 'display:none;color:#07101f;background:' + (col || '#5CE1FF') + ';padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:700'; el.textContent = label; labelsEl.appendChild(el); }
+  packets.push({ca:ca || cb, cb:cb || ca, t:0, sp:.17 + Math.random() * .05, col:new THREE.Color(col || '#5CE1FF'), same:(ca || cb) === (cb || ca), el});
+}
+/* ---- live activity: every transfer and chat line becomes a bubble over the agent, a labelled packet, a feed row and the headline ---- */
+const ACT = [], bubbles = [], seenAct = new Set();
+const ECOL = s => s === 'ok' ? '#34D399' : (s === 'failed' || s === 'error') ? '#FB7185' : s === 'running' ? '#5CE1FF' : '#F5C451';
+const nowEl = document.createElement('div'); nowEl.className = 'hud glass'; nowEl.style.cssText = 'left:50%;top:76px;transform:translateX(-50%);padding:7px 16px;z-index:9;display:flex;gap:10px;align-items:center;font-size:12.5px;max-width:min(760px,44vw);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:999px'; nowEl.innerHTML = '<i class="dot" style="color:var(--cy)"></i><span id="nowtx" style="overflow:hidden;text-overflow:ellipsis">Watching the desk…</span>'; document.body.appendChild(nowEl);
+const nm = k => (snap()?.agents?.[k]?.name || String(k || '').toUpperCase()).replace(/ ·.*$/, '');
+function emitEvent(e, quiet) {
+  ACT.unshift(e); if (ACT.length > 80) ACT.pop(); if (quiet) return;
+  const col = ECOL(e.status), txt = String(e.note || '').replace(/\s+/g, ' '), a = avatars[e.agent];
+  $('nowtx').innerHTML = `<b style="color:${col}">${esc(nm(e.agent))}</b>${e.recipient ? ` → <b>${esc(nm(e.recipient))}</b>` : ''} <span style="color:var(--mut)">${esc(txt.slice(0, 110))}</span>`;
+  forceWork[e.agent] = Date.now() + 3500; if (e.recipient) forceWork[e.recipient] = Date.now() + 2500;
+  if (a) { a.kick = 1; const el = document.createElement('div'); el.className = 'lab'; el.style.cssText = `background:rgba(6,14,28,.92);border:1px solid ${col};border-radius:10px;padding:5px 9px;max-width:210px;white-space:normal;text-align:left;font-size:11px;color:#E8F1FF;box-shadow:0 0 14px ${col}55`; el.innerHTML = `<b style="color:${col}">${esc(nm(e.agent))}</b> ${esc(txt.slice(0, 90))}`; labelsEl.appendChild(el); bubbles.push({el, k:e.agent, until:performance.now() + 7000}); while (bubbles.length > 6) bubbles.shift().el.remove(); }
+  if (e.recipient) spawnPacket(e.agent, e.recipient, col, e.kind ? String(e.kind).replace(/_/g, ' ') : ''); else spawnPacket(e.agent, 'head', col);
+}
+function renderAct() {
+  const el = $('act'); if (!el) return; el.innerHTML = ACT.slice(0, 40).map(e => `<div class="row" data-ag="${esc(e.agent)}" style="cursor:pointer;padding:5px 0"><span style="max-width:78%"><b style="color:${ECOL(e.status)}">${esc(nm(e.agent))}</b>${e.recipient ? ' → ' + esc(nm(e.recipient)) : ''}<br><span style="color:var(--mut);font-size:11px">${esc(String(e.note || '').slice(0, 96))}</span></span><span class="m" style="color:var(--mut);font-size:10.5px">${esc(String(e.t || '').slice(11, 16))}</span></div>`).join('') || '<p style="color:var(--mut)">Nothing yet.</p>'; el.querySelectorAll('[data-ag]').forEach(r => r.onclick = () => focusAgent(r.dataset.ag));
 }
 function ingestTransfers() {
-  const ts = D.transfers?.transfers || snap()?.transfers || []; ts.slice(0, 30).reverse().forEach(t => { if (seen.has(t.id)) return; seen.add(t.id); if (seen.size > 400) seen.delete(seen.values().next().value); if (!firstLoad) spawnPacket(t.agent, t.recipient, t.status === 'ok' ? '#34D399' : '#F5C451'); });
+  const items = [...(D.transfers?.transfers || snap()?.transfers || []), ...(D.transfers?.chat || snap()?.chat || [])].filter(t => t && t.id).sort((a, b) => String(a.t).localeCompare(String(b.t)));
+  items.slice(-60).forEach(t => { if (seenAct.has(t.id)) return; seenAct.add(t.id); if (seenAct.size > 600) seenAct.delete(seenAct.values().next().value); emitEvent(t, firstLoad); });
+  if (firstLoad) renderAct(); else renderAct();
 }
 let firstLoad = true;
 
@@ -334,7 +354,7 @@ const rain = new THREE.Points(rg, new THREE.PointsMaterial({color:0x9fc6ff, size
 let nextBolt = 0;
 
 /* ---------- UI: chips, views, panels ---------- */
-const VIEWS = {overview:{p:[52,34,58], t:[0,6,0], n:'Overview'}, brain:{p:[0,13,17], t:[0,8,0], n:'Brain'}, sky:{p:[0,24,36], t:[0,22,0], n:'Sky board'}};
+const VIEWS = {overview:{p:[50,40,62], t:[0,-2,0], n:'Overview'}, brain:{p:[0,13,17], t:[0,8,0], n:'Brain'}, sky:{p:[0,24,36], t:[0,22,0], n:'Sky board'}};
 PODS.forEach((pd, i) => { const po = podObjs[i]; VIEWS[pd.id] = {p:[po.g.position.x * 2.1, 15, po.g.position.z * 2.1], t:[po.g.position.x, 3, po.g.position.z], n:pd.name.split(' ')[0] === 'STRATEGY' ? 'Lab' : pd.name.split(' ')[0][0] + pd.name.split(' ')[0].slice(1).toLowerCase()}; });
 const vbox = $('views'); let curView = 'overview', tween = null;
 Object.entries(VIEWS).forEach(([k, v]) => { const b = document.createElement('button'); b.className = 'vb'; b.textContent = v.n; b.dataset.v = k; b.setAttribute('aria-pressed', k === 'overview'); b.onclick = () => go(k); vbox.appendChild(b); });
@@ -498,15 +518,15 @@ function frame() {
     const col = new THREE.Color(HC[a.state] || '#5b6b82'), on = a.state === 'working' || a.state === 'decision', off = a.state === 'offline' || a.state === 'unknown', pulse = .5 + .5 * Math.sin(t * (on ? 5 : 1.5) + a.i);
     a.metal.emissive.lerp(col, .1); a.metal.emissiveIntensity = off ? .05 : .2 + (on ? .5 * pulse : .12) + (hoverK === a.k ? .6 : 0) + (pingAgent === a.k ? pingT * 1.5 : 0);
     a.visor.material.color.lerp(col, .15); a.chest.material.color.lerp(col, .15); a.hover.material.color.lerp(col, .15); a.beam.material.color.lerp(col, .15); a.beam.material.opacity = off ? .02 : .06 + .06 * pulse;
-    a.orbit.rotation.y += dt * (on ? 3 : .8); a.av.position.y = .8 + Math.sin(t * 1.3 + a.i) * .07 + (on ? Math.abs(Math.sin(t * 5 + a.i)) * .05 : 0);
+    a.orbit.rotation.y += dt * (on ? 3 : .8); a.kick = Math.max(0, (a.kick || 0) - dt * 1.6); a.av.position.y = .8 + Math.sin(t * 1.3 + a.i) * .07 + (on ? Math.abs(Math.sin(t * 5 + a.i)) * .05 : 0) + Math.sin(a.kick * Math.PI) * .9;
     a.head.rotation.y = Math.sin(t * .7 + a.i) * (on ? .45 : .2); a.head.rotation.x = off ? .35 : 0;
     a.arms.forEach((ar, q) => { ar.rotation.x = on ? -.9 + Math.sin(t * 9 + q * 2 + a.i) * .22 : -.25 + Math.sin(t * 1.2 + q) * .04; }); a.tab.material.opacity = off ? .05 : .16 + (on ? .18 * pulse : 0); a.tab.material.color.lerp(col, .15); a.halo.material.color.lerp(col, .15); a.halo.rotation.z += dt * (on ? 2.5 : .5);
   });
   if (pingT > 0) pingT = Math.max(0, pingT - dt);
   // packets
-  let n = 0; for (let i = packets.length - 1; i >= 0; i--) { const p = packets[i]; p.t += dt * p.sp; if (p.t >= 1) { packets.splice(i, 1); continue; }
+  let n = 0; for (let i = packets.length - 1; i >= 0; i--) { const p = packets[i]; p.t += dt * p.sp; if (p.t >= 1) { p.el?.remove(); packets.splice(i, 1); continue; }
     if (p.same || !p.cb) { p.ca.getPoint(p.t < .5 ? 1 - p.t * 2 : (p.t - .5) * 2, tmp); } else if (p.t < .5) p.ca.getPoint(1 - p.t * 2, tmp); else p.cb.getPoint((p.t - .5) * 2, tmp);
-    dm.position.copy(tmp); dm.scale.setScalar(.8 + .5 * Math.sin(p.t * Math.PI)); dm.updateMatrix(); pkt.setMatrixAt(n, dm.matrix); pkt.setColorAt(n, p.col); n++; }
+    dm.position.copy(tmp); dm.scale.setScalar(1.5 + .9 * Math.sin(p.t * Math.PI)); if (p.el) { const q = tmp.clone().project(camera); p.el.style.display = q.z < 1 ? 'block' : 'none'; p.el.style.transform = `translate(-50%,-150%) translate(${q.x * innerWidth / 2 + innerWidth / 2}px,${-q.y * innerHeight / 2 + innerHeight / 2}px)`; } dm.updateMatrix(); pkt.setMatrixAt(n, dm.matrix); pkt.setColorAt(n, p.col); n++; }
   pkt.count = n; pkt.instanceMatrix.needsUpdate = true; if (pkt.instanceColor) pkt.instanceColor.needsUpdate = true;
   if (!reduce && Math.random() < dt * .35 && !packets.length) { const ks = Object.keys(avatars); spawnPacket(ks[Math.random() * ks.length | 0], 'head', '#5CE1FF'); }
   // storm
@@ -516,7 +536,8 @@ function frame() {
   controls.update();
   // labels
   const hw = innerWidth / 2, hh = innerHeight / 2; labelList.forEach(o => { tmp.copy(o.pos); tmp.project(camera); const d = camera.position.distanceTo(o.pos), vis = tmp.z < 1 && d < o.near && Math.abs(tmp.x) < 1.1; o.el.style.display = vis ? 'block' : 'none'; if (vis) o.el.style.transform = `translate(-50%,-100%) translate(${tmp.x * hw + hw}px,${-tmp.y * hh + hh}px)`; });
-  Object.values(avatars).forEach(a => { const w = a.av.getWorldPosition(tmp); a.lb.pos.copy(w).y += 4.1; const i = agentInfo(a.k); const nm = `<b>${esc(i.name)}</b><span style="color:${HC[a.state]}">${esc(i.task)}</span>`; if (a.lb.html !== nm) { a.lb.el.innerHTML = nm; a.lb.html = nm; } });
+  Object.values(avatars).forEach(a => { const w = a.av.getWorldPosition(tmp); a.lb.pos.copy(w).y += 4.1; const i = agentInfo(a.k); const nm = `<i class="dot" style="color:${HC[a.state]};width:6px;height:6px;margin-right:4px"></i><b>${esc(i.name.slice(0, 14))}</b>`; if (a.lb.html !== nm) { a.lb.el.innerHTML = nm; a.lb.html = nm; } });
+  const nowT = performance.now(); for (let b = bubbles.length - 1; b >= 0; b--) { const bb = bubbles[b]; if (nowT > bb.until) { bb.el.remove(); bubbles.splice(b, 1); continue; } const av = avatars[bb.k]; av.av.getWorldPosition(tmp); tmp.y += 5.6 + b * .0; const q = tmp.project(camera); bb.el.style.display = q.z < 1 ? 'block' : 'none'; bb.el.style.opacity = Math.min(1, (bb.until - nowT) / 800); bb.el.style.transform = `translate(-50%,-100%) translate(${q.x * hw + hw}px,${-q.y * hh + hh}px)`; }
   composer.render();
 }
 let force0 = true;
@@ -529,15 +550,15 @@ window.__cmd = {go, banner, setStorm:v => stormPreview = v, focusAgent, shotFram
 const CH = {tf:5, on:{ema:true, vwap:true, zones:true, fib:true, lv:true, calls:true, grabs:true, swings:false, div:true, sq:true, hud:true, edge:false}, data:null, cs:[], open:true, big:false, view:null, mouse:null, A:null, e50:[], e200:[], vw:[], rp:null};
 const TFS = [[1, '1M'], [5, '5M'], [15, '15M'], [60, '1H'], [240, '4H']];
 const pn = document.createElement('div'); pn.id = 'chartpn'; pn.className = 'hud glass';
-pn.style.cssText = 'left:366px;right:386px;bottom:64px;height:370px;z-index:8;display:flex;flex-direction:column;padding:0;overflow:hidden;transition:height .35s,top .35s';
-pn.innerHTML = `<div id="chhead" style="display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap"><b style="letter-spacing:.14em;font-size:12px;color:var(--gold)">XAUUSD</b><span id="chpx" class="m" style="font-size:15px;font-weight:700"></span><span id="chpl" class="m" style="font-size:12px"></span><span id="chtf" style="display:flex;gap:2px"></span><span id="chind" style="display:flex;gap:4px;flex-wrap:wrap;margin-left:6px"></span><span style="flex:1"></span><span id="chfeed" style="color:var(--mut);font-size:11px"></span><button class="vb" id="chbig" aria-label="Expand chart">⤢</button><button class="vb" id="chx" aria-label="Hide chart">▾</button></div><div id="chwrap" style="position:relative;flex:1;min-height:0"><canvas id="chov" style="position:absolute;inset:0;cursor:crosshair;touch-action:none"></canvas><div id="chtip" style="position:absolute;left:10px;top:6px;font-size:11px;color:#9fb4d0;pointer-events:none"></div></div>`;
+pn.style.cssText = 'left:366px;right:386px;bottom:64px;height:300px;z-index:8;display:flex;flex-direction:column;padding:0;overflow:hidden;transition:height .35s,top .35s';
+pn.innerHTML = `<div id="chhead" style="display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:nowrap"><b style="letter-spacing:.14em;font-size:12px;color:var(--gold)">XAUUSD</b><span id="chpx" class="m" style="font-size:15px;font-weight:700"></span><span id="chpl" class="m" style="font-size:12px"></span><span id="chtf" style="display:flex;gap:2px"></span><span id="chind" style="display:flex;gap:3px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-left:6px;flex:1;min-width:0"></span><span id="chfeed" style="display:none"></span><button class="vb" id="chbig" aria-label="Expand chart">⤢</button><button class="vb" id="chx" aria-label="Hide chart">▾</button></div><div id="chwrap" style="position:relative;flex:1;min-height:0"><canvas id="chov" style="position:absolute;inset:0;cursor:crosshair;touch-action:none"></canvas><div id="chtip" style="position:absolute;left:10px;top:6px;font-size:11px;color:#9fb4d0;pointer-events:none"></div></div>`;
 document.body.appendChild(pn);
 const tfBox = $('chtf'), indBox = $('chind'), cv = $('chov');
 TFS.forEach(([m, n]) => { const b = document.createElement('button'); b.className = 'vb'; b.textContent = n; b.dataset.tf = m; b.style.padding = '4px 9px'; b.setAttribute('aria-pressed', m === CH.tf); b.onclick = () => { CH.tf = m; CH.view = null; [...tfBox.children].forEach(x => x.setAttribute('aria-pressed', +x.dataset.tf === m)); loadChart(true); }; tfBox.appendChild(b); });
 const INDL = {ema:'EMA 50/200', vwap:'VWAP', zones:'Supply/Demand', fib:'Fib', lv:'Levels', calls:'Calls', grabs:'Grabs', div:'RSI div', sq:'Squeeze', swings:'Swings', hud:'Heads-up', edge:'Edge lab'};
-Object.entries(INDL).forEach(([k, n]) => { const b = document.createElement('button'); b.className = 'vb'; b.textContent = n; b.style.cssText = 'padding:3px 8px;font-size:11px'; b.setAttribute('aria-pressed', CH.on[k]); b.onclick = () => { CH.on[k] = !CH.on[k]; b.setAttribute('aria-pressed', CH.on[k]); paintChart(); }; indBox.appendChild(b); });
-$('chx').onclick = () => { CH.open = !CH.open; pn.style.height = CH.open ? (CH.big ? '' : '370px') : '40px'; $('chwrap').style.display = CH.open ? 'block' : 'none'; $('chx').textContent = CH.open ? '▾' : '▴'; setTimeout(sizeChart, 380); };
-$('chbig').onclick = () => { CH.big = !CH.big; pn.style.top = CH.big ? '82px' : ''; pn.style.height = CH.big ? 'auto' : '370px'; setTimeout(sizeChart, 380); };
+Object.entries(INDL).forEach(([k, n]) => { const b = document.createElement('button'); b.className = 'vb'; b.textContent = n; b.style.cssText = 'padding:3px 7px;font-size:10.5px;white-space:nowrap'; b.setAttribute('aria-pressed', CH.on[k]); b.onclick = () => { CH.on[k] = !CH.on[k]; b.setAttribute('aria-pressed', CH.on[k]); paintChart(); }; indBox.appendChild(b); });
+$('chx').onclick = () => { CH.open = !CH.open; pn.style.height = CH.open ? (CH.big ? '' : '300px') : '40px'; $('chwrap').style.display = CH.open ? 'block' : 'none'; $('chx').textContent = CH.open ? '▾' : '▴'; setTimeout(sizeChart, 380); };
+$('chbig').onclick = () => { CH.big = !CH.big; pn.style.top = CH.big ? '82px' : ''; pn.style.height = CH.big ? 'auto' : '300px'; setTimeout(sizeChart, 380); };
 const bC = document.createElement('button'); bC.className = 'vb'; bC.id = 'bChart'; bC.textContent = 'Chart'; bC.setAttribute('aria-pressed', true); bC.onclick = () => { const v = pn.style.display === 'none'; pn.style.display = v ? 'flex' : 'none'; bC.setAttribute('aria-pressed', v); if (v) setTimeout(sizeChart, 50); }; $('bReplay').parentNode.prepend(bC);
 
 const ema = (cs, n) => { const k = 2 / (n + 1); let e = null; return cs.map(c => { e = e == null ? c.close : c.close * k + e * (1 - k); return {time:c.time, value:e}; }); };
@@ -664,7 +685,7 @@ function hudDraw() {
 
 /* ================= chart replay with speed controls (like the Desk) ================= */
 const rpBar = document.createElement('div'); rpBar.style.cssText = 'position:absolute;left:50%;bottom:34px;transform:translateX(-50%);display:none;gap:6px;align-items:center;background:rgba(5,11,24,.9);border:1px solid var(--line);border-radius:999px;padding:5px 10px;font-size:12px;z-index:3'; rpBar.innerHTML = `<button class="vb" id="rpP" style="padding:3px 9px">❚❚</button><button class="vb" id="rpS" style="padding:3px 9px">Step ›</button>${[1, 4, 15, 60].map(s => `<button class="vb" data-sp="${s}" style="padding:3px 8px" aria-pressed="${s === 4}">${s}×</button>`).join('')}<span id="rpL" class="m" style="color:var(--mut)"></span><button class="vb" id="rpX" style="padding:3px 9px">Exit</button>`; $('chwrap').appendChild(rpBar);
-const bRp = document.createElement('button'); bRp.className = 'vb'; bRp.textContent = '▶ Replay'; bRp.style.cssText = 'padding:3px 8px;font-size:11px'; indBox.appendChild(bRp);
+const bRp = document.createElement('button'); bRp.className = 'vb'; bRp.textContent = '▶ Replay'; bRp.style.cssText = 'padding:3px 7px;font-size:10.5px;white-space:nowrap'; indBox.appendChild(bRp);
 let rpTimer = null, rpSpeed = 4, rpPlay = true;
 function rpTick() { clearInterval(rpTimer); if (!CH.rp) return; rpTimer = setInterval(() => { if (!rpPlay || !CH.rp) return; if (CH.rp.i >= CH.data.candles.length) { rpPlay = false; $('rpP').textContent = '▶'; return; } CH.rp.i++; paintChart(false); $('rpL').textContent = new Date(CH.data.candles[CH.rp.i - 1].time * 1000).toISOString().slice(5, 16).replace('T', ' '); }, 1000 / rpSpeed); }
 bRp.onclick = () => { if (CH.rp) return; CH.rp = {i:Math.max(60, CH.data.candles.length - 90)}; CH.view = null; rpPlay = true; rpBar.style.display = 'flex'; $('rpP').textContent = '❚❚'; paintChart(true); rpTick(); };
@@ -674,6 +695,18 @@ rpBar.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => { rpSpeed = +
 $('rpX').onclick = () => { clearInterval(rpTimer); CH.rp = null; rpBar.style.display = 'none'; loadChart(true); paintChart(true); };
 
 startChart();
+
+/* ================= live activity layout: feed on the left, replay bar moved, demo keeps the scene alive ================= */
+(function () {
+  const left = $('left'), first = left.querySelector('.h'); const hh = document.createElement('div'); hh.className = 'h'; hh.innerHTML = 'Live activity <span id="actn" class="m" style="color:var(--cy)"></span>'; const act = document.createElement('div'); act.id = 'act'; act.className = 'scroll'; act.style.cssText = 'height:250px;flex:none'; left.insertBefore(hh, first); left.insertBefore(act, first); $('why').style.minHeight = '90px';
+  $('replaybar').style.top = '124px'; renderAct();
+})();
+let demoIdx = 0, demoFeed = null;
+setInterval(() => {
+  if (!demo || mode !== 'live') return; if (!demoFeed) demoFeed = [...(DEMO.transfers.transfers || []), ...(DEMO.transfers.chat || [])].filter(t => t.agent).sort((a, b) => String(a.t).localeCompare(String(b.t)));
+  const src = demoFeed[demoIdx++ % demoFeed.length]; const e = {...src, id:'demo-' + demoIdx, t:new Date().toISOString()}; seenAct.add(e.id); emitEvent(e, false); renderAct(); $('actn').textContent = '· demo replay of real events';
+}, 3200);
+setInterval(() => { if ($('actn') && !demo) $('actn').textContent = '· live'; }, 4000);
 
 </script>
 </body></html>
