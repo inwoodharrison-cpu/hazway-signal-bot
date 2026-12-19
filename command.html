@@ -972,8 +972,132 @@ function dtShow(i) {
 }
 function dtEnd(done) { if (dtEl) { dtEl.remove(); dtEl = null; } dtI = -1; try { localStorage.setItem('hz_dappa_tour_done', '1'); } catch (e) {} if (done) try { go('overview'); } catch (e) {} }
 addEventListener('keydown', e => { if (dtI < 0) return; if (e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); dtShow(dtI + 1); } else if (e.key === 'ArrowLeft') dtShow(dtI - 1); else if (e.key === 'Escape') dtEnd(false); });
-{ const b = document.createElement('button'); b.className = 'vb'; b.textContent = '?'; b.title = 'Guided tour for Dappa'; b.setAttribute('aria-label', 'Guided tour'); b.onclick = () => dtShow(0); $('tools')?.appendChild(b); }
-if (IS_DAPPA) { let done = false; try { done = localStorage.getItem('hz_dappa_tour_done') === '1'; } catch (e) {} if (!done) setTimeout(() => dtShow(0), 3500); }
+{ const b = document.createElement('button'); b.className = 'vb'; b.textContent = '?'; b.title = 'Guided tour for Dappa'; b.setAttribute('aria-label', 'Guided tour'); b.onclick = () => cinIntro(); $('tools')?.appendChild(b); }
+/* auto-start replaced by the cinematic intro below */
+
+/* ---------- cinematic tour: the Head Trader shows Dappa around, hands-free, with captions and optional voice ---------- */
+const AG = {
+ head:'That is me, the Head Trader. I weigh every vote and make the final call.',
+ manager:'The Trade Manager looks after open trades. It takes half off at the first target, moves the stop to entry, and runs the rest to the second target.',
+ notifier:'Telegram posts every call with its entry, stop and targets.',
+ health:'Health is the watchdog. It checks every feed and alerts you if anything stops.',
+ doctor:'The Doctor fixes problems by itself, such as restarting a stuck feed.',
+ listener:'The Scanner runs every strategy on every new candle and finds the setups.',
+ structure:'Structure reads the trend and the breaks of structure on four timeframes.',
+ liquidity:'Liquidity tracks the highs and lows where stops sit, and spots when they get swept.',
+ smc:'SMC finds order blocks and fair value gaps, the zones price likes to react from.',
+ atlas:'The Level Mapper plots day and week highs and lows, round numbers and the bigger trend.',
+ regime:'Regime calls the market trending, ranging, volatile or quiet, so each strategy is used in the right weather.',
+ macro:'Inverse Watch follows the dollar, yields, yen and franc, which usually move against gold.',
+ etf:'ETF Flows follows gold funds like GLD and IAU, buying or selling.',
+ tide:'The Fund Tracker reads how the big funds are positioned, and warns when a side is crowded.',
+ crowd:'Crowd reads retail positioning. At extremes the crowd is usually wrong, so it leans against it.',
+ news:'News Watch reads the economic calendar and headlines, and stands us aside around big releases.',
+ copy:'Copy Scout follows outside traders, and only trusts the ones with a proven record.',
+ risk:'The Risk Guard checks stop size and the daily and weekly loss limits. It can veto any trade.',
+ analyst:'The Scorer rates each setup out of ten on a checklist.',
+ archive:'The Trade Tracker records every result and teaches the agents whose votes were right.',
+ coach:'The Coach writes the weekly report every Sunday.',
+ researcher:'The Backtester replays every strategy on recent gold and ranks them.',
+ optimizer:'The Optimizer sweeps thousands of setting combinations and hands the best to the Backtester.',
+ vault:'The Validator re-tests everything on a full year of real gold. It is the gatekeeper.',
+ dappa:'And this one is yours. The Dappzway agent reads your eight context checks on every scan and stamps them on every signal.'
+};
+const SCENES = [
+ {v:'overview', f:'head', t:'Welcome', start:'market', lines:['Welcome Dappa, to the Dappzway Command Core.', 'I am the Head Trader. I make the final call on every trade, and I will show you around. Just sit back and watch. Nothing here needs clicking.']},
+ {v:'overview', t:'The market is open', lines:['The market has just opened, so you will see this place the way it looks when it is working. This is Hazway Command, a live control room for a gold signal bot. Every robot is an agent with one job. When an agent works it lights up, and its messages fly along these glowing cables to me, in the middle.', 'Right now the whole system runs on paper. No real money is traded.'],
+  ev:[{at:1500, agent:'health', recipient:'head', note:'All data feeds green. Gold stream live.', kind:'status'}, {at:4000, agent:'listener', recipient:'head', note:'Bell rings. Scanning every strategy on XAUUSD.', kind:'status'}]},
+ {v:'intel', t:'1 · Finding a setup', lines:['First, Market Intel, where setups are found. The Scanner watches gold candles all day and runs every strategy in the line-up. Whenever one fires, it hands me a setup: a side, an entry, a stop and targets. Let me show you who is in here.'],
+  agents:['listener','structure','liquidity','smc','atlas','regime'],
+  ev:[{at:2500, agent:'listener', recipient:'head', note:'Dappzway Prime 15m found a SELL setup. The 12h low broke, the retest held, and the confirmation candle closed.', kind:'setup'}, {at:12000, agent:'structure', recipient:'head', note:'H1 down, M15 down, break of structure confirmed.', kind:'evidence'}, {at:22000, agent:'liquidity', recipient:'head', note:'Highs swept above, liquidity sits below.', kind:'evidence'}, {at:30000, agent:'regime', recipient:'head', note:'Trending market, this strategy suits it.', kind:'evidence'}]},
+ {v:'flow', t:'2 · The wider picture', lines:['Next, Flow and Sentiment. These agents do not find trades. They tell us whether the wind is with a setup, or against it.'],
+  agents:['macro','etf','tide','crowd','news','copy'],
+  ev:[{at:5000, agent:'macro', recipient:'head', note:'Dollar and yields leaning against gold.', kind:'evidence'}, {at:12000, agent:'etf', recipient:'head', note:'Gold ETFs are selling.', kind:'evidence'}, {at:26000, agent:'news', recipient:'head', note:'No high-impact news in the next hour.', kind:'evidence'}]},
+ {v:'brain', f:'head', t:'3 · The vote', lines:['Now the important part. When a setup arrives, every agent votes: buy, sell or neutral, with a confidence. I weigh the votes, and an agent with a better track record gets more say.', 'If support is about eighty percent or more, I take the trade with one percent risk. Between seventy five and eighty, I take it with half. Below that, I wait or skip.'], burst:true},
+ {v:'risk', t:'4 · The safety checks', lines:['Before anything goes out, it has to get past Risk and Review. It can be stopped here.'],
+  agents:['risk','analyst','archive','coach'],
+  ev:[{at:2500, agent:'risk', recipient:'head', note:'Rules pass. Stop size, daily limit and news window are all clear.', kind:'check'}, {at:12000, agent:'analyst', recipient:'head', note:'Setup scored 8 out of 10.', kind:'score'}]},
+ {v:'cmd', t:'5 · Making the call', lines:['Everything agrees, so I take it. Watch the board.'], start:'trade',
+  agents:['head','notifier','manager','health','doctor'], hooks:{manager:'tp1'},
+  ev:[{at:1500, agent:'head', recipient:'notifier', note:'TAKE. SELL, support 82 percent, 1 percent risk.', kind:'decision'}, {at:4000, agent:'notifier', recipient:'head', note:'Telegram call sent with entry, stop and targets.', kind:'post'}, {at:9000, agent:'head', recipient:'manager', note:'Manage this trade to the plan.', kind:'handoff'}]},
+ {v:'lab', t:'6 · The gatekeeper', lines:['Nothing gets to post on hope. This is the Strategy Lab. A strategy must be profitable over a full year, and in enough quarters, before it can be armed.'],
+  agents:['researcher','optimizer','vault'], hooks:{vault:'win'},
+  ev:[{at:14000, agent:'vault', recipient:'head', note:'Strategy passed the one year check.', kind:'validation'}]},
+ {v:'dappa', f:'dappa', t:'Your desk', lines:['And now, your desk, Dappa. Your Prime engine is here as nine strategies: all six of your setups, on five, fifteen and sixty minutes, each with your filters.'], agents:['dappa'],
+  ev:[{at:9000, agent:'dappa', recipient:'head', note:'7 of 8 context checks agree with SELL.', kind:'context'}]},
+ {v:'dappa', f:'dappa', t:'Your eight checks', lines:['On every scan it reads: the daily trend, the twelve hour VWAP and its slope, the twelve hour open, the last break of structure, the fifty and two hundred averages, SuperTrend, and whether the range is stretched.']},
+ {v:'dappa', f:'dappa', t:'Your rules', lines:['The tests use your own exits: the first target at the nearest level at least half an R away, the second at the next level, thirty, twenty and fifty percent, breakeven at minus point one R, then a swing trail. And your own costs.']},
+ {v:'lab', t:'Honest status', lines:['Now, the honest status. Our first full-year tests of the port came out flat to negative, and two setups never fired. Your chart shows twenty seven trades in twelve weeks, far more than we found. So we do not believe the port matches your indicator yet. Nothing is armed, and nothing is posting.']},
+ {v:'dappa', f:'dappa', t:'Where you come in', lines:['This is where you come in. Send us screenshots of your fifteen minute chart in UTC, with the badges, or your alert messages, and tell us any rule we got wrong. We will check it candle by candle until it matches.']},
+ {v:'overview', f:'head', t:'Over to you', lines:['When this ends, everything is yours to click. Click a robot for its notes, use the buttons at the top, Replay, Chart, Radio, and Control K to jump anywhere. Thank you for watching, Dappa. This is your core too.']}
+];
+let cin = null, cinUI = null;
+const cinSleep = ms => new Promise(res => { const t0 = Date.now(); const id = setInterval(() => { if (!cin || cin.abort || (!cin.paused && Date.now() - t0 >= ms)) { clearInterval(id); res(); } }, 80); });
+function cinEl() {
+  if (cinUI) return cinUI; const d = document.createElement('div');
+  d.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:85;font-family:system-ui,sans-serif';
+  d.innerHTML = '<div id="cinT" style="position:absolute;top:84px;left:50%;transform:translateX(-50%);padding:6px 16px;border-radius:999px;background:rgba(8,12,24,.85);border:1px solid #E879F9;color:#E879F9;letter-spacing:.14em;font-size:12px;font-weight:700"></div>' +
+    '<div id="cinS" style="position:absolute;left:50%;bottom:70px;transform:translateX(-50%);width:min(820px,calc(100vw - 28px));padding:14px 20px;border-radius:14px;background:rgba(5,8,18,.88);border:1px solid rgba(232,121,249,.5);color:#F2F7FF;font-size:clamp(14px,1.7vw,19px);line-height:1.5;text-align:center;box-shadow:0 12px 40px rgba(0,0,0,.6)"></div>' +
+    '<div style="position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(255,255,255,.08)"><i id="cinP" style="display:block;height:100%;width:0;background:#E879F9"></i></div>' +
+    '<div style="position:absolute;right:14px;bottom:16px;display:flex;gap:6px;pointer-events:auto"><button class="vb" id="cinPause">Pause</button><button class="vb" id="cinSkip">Skip scene</button><button class="vb" id="cinVoice"></button><button class="vb" id="cinClose">Close</button></div>';
+  document.body.appendChild(d); cinUI = d; return d;
+}
+function cinSpeak(text) {
+  return new Promise(res => {
+    if (!cin.voice || !('speechSynthesis' in window)) return res(false);
+    try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); const vs = speechSynthesis.getVoices();
+      u.voice = vs.find(v => /en-GB/i.test(v.lang) && /male|daniel|google uk english male/i.test(v.name)) || vs.find(v => /en-GB/i.test(v.lang)) || vs.find(v => /^en/i.test(v.lang)) || null; u.rate = .97; u.pitch = .9;
+      let done = false; const fin = ok => { if (!done) { done = true; res(ok); } }; u.onend = () => fin(true); u.onerror = () => fin(false); setTimeout(() => fin(false), text.length * 95 + 4000); speechSynthesis.speak(u); } catch (e) { res(false); }
+  });
+}
+async function cinLine(text) {
+  $('cinS').textContent = text; if (avatars.head) { forceWork.head = Date.now() + 6000; avatars.head.kick = 1; }
+  for (;;) {
+    const spoke = await cinSpeak(text); if (!spoke) await cinSleep(Math.max(3500, text.length * 62));
+    while (cin && cin.paused && !cin.abort) await cinSleep(200);
+    if (!cin || cin.abort || !cin.redo) break; cin.redo = false;
+  }
+}
+async function cinRun() {
+  if (touring) tour(false); const total = SCENES.reduce((a, c) => a + c.lines.length + (c.agents ? c.agents.length : 0), 0); let n = 0; const tm = window.__cmd.tm;
+  const prog = () => { n++; $('cinP').style.width = Math.min(100, 100 * n / total) + '%'; };
+  for (let si = 0; si < SCENES.length && cin && !cin.abort; si++) {
+    const sc = SCENES[si]; cin.skip = false; $('cinT').textContent = sc.t.toUpperCase();
+    if (sc.start === 'market') { try { tm.start(); } catch (e) {} } if (sc.start === 'trade') { try { tm.trade(); } catch (e) {} }
+    try { go(sc.v); } catch (e) {} if (sc.f) setTimeout(() => { try { if (cin && !cin.abort) focusAgent(sc.f); } catch (e) {} }, 900);
+    (sc.ev || []).forEach(e => setTimeout(() => { if (cin && !cin.abort && !cin.skip) emitEvent({id:'tour-' + Date.now() + Math.random(), t:new Date().toISOString(), agent:e.agent, recipient:e.recipient, status:'ok', note:e.note, kind:e.kind}); }, e.at));
+    if (sc.burst) for (let i = 0; i < 14; i++) setTimeout(() => { if (cin && !cin.abort) spawnPacket(PODS[i % PODS.length].agents[0], 'head', ['#34D399', '#FB7185', '#B28CFF'][i % 3]); }, 3000 + i * 260);
+    for (const ln of sc.lines) { if (!cin || cin.abort || cin.skip) break; await cinLine(ln); prog(); }
+    for (const k of (sc.agents || [])) {
+      if (!cin || cin.abort || cin.skip) break; try { focusAgent(k); pingAgent = k; pingT = 4; } catch (e) {}
+      const hk = sc.hooks && sc.hooks[k]; if (hk) { try { tm[hk](); } catch (e) {} }
+      const am = avatars[k] && avatars[k].model; try { am && am.play('Gesture', .2); } catch (e) {}
+      await cinLine(AG[k] || ''); prog(); try { am && am.play('Idle', .3); } catch (e) {}
+    }
+    if (cin && !cin.abort) await cinSleep(600);
+  }
+  const ok = cin && !cin.abort; cinStop(); if (ok) { try { localStorage.setItem('hz_dappa_tour_done', '1'); } catch (e) {} try { go('overview'); } catch (e) {} toast('That was the tour. Everything is clickable now. Press ? to watch it again.', 'info', 'Tour finished'); }
+}
+function cinStop() { if (cin) cin.abort = true; cin = null; try { window.__cmd.tm.end(); } catch (e) {} try { speechSynthesis.cancel(); } catch (e) {} if (cinUI) { cinUI.remove(); cinUI = null; } const w = $('cinIntro'); if (w) w.remove(); }
+function cinStart(voice) {
+  const w = $('cinIntro'); if (w) w.remove(); if (dtEl) dtEl.remove(), dtEl = null, dtI = -1;
+  cin = {abort:false, paused:false, voice, skip:false, redo:false}; cinEl();
+  const vb = $('cinVoice'); const sync = () => { vb.textContent = cin.voice ? 'Voice: on' : 'Voice: off'; }; sync();
+  $('cinPause').onclick = () => { cin.paused = !cin.paused; $('cinPause').textContent = cin.paused ? 'Play' : 'Pause'; try { cin.paused ? speechSynthesis.cancel() : (cin.redo = true); } catch (e) {} };
+  $('cinSkip').onclick = () => { cin.skip = true; try { speechSynthesis.cancel(); } catch (e) {} };
+  vb.onclick = () => { cin.voice = !cin.voice; sync(); if (!cin.voice) try { speechSynthesis.cancel(); } catch (e) {} };
+  $('cinClose').onclick = () => cinStop();
+  cinRun();
+}
+function cinIntro() {
+  if (cin) return; if ($('cinIntro')) return; if (dtEl) dtEnd(false);
+  const w = document.createElement('div'); w.id = 'cinIntro';
+  w.style.cssText = 'position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,rgba(40,12,60,.88),rgba(3,5,12,.96));color:#F2F7FF;text-align:center;padding:20px';
+  w.innerHTML = '<div style="max-width:620px"><div style="letter-spacing:.3em;font-size:12px;color:#E879F9;margin-bottom:14px">HAZWAY × DAPPZWAY</div><div style="font-size:clamp(26px,5vw,46px);font-weight:800;line-height:1.15;margin-bottom:14px">Welcome Dappa to the Dappzway Command Core</div><div style="color:#B9C7DE;font-size:16px;line-height:1.6;margin-bottom:26px">A hands-free guided tour, about ten minutes, running as if the market is open. The Head Trader shows you around and explains how the bot finds, checks and calls a trade, and where your strategies fit in. Just watch.</div><div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="vb" id="ciV" style="background:#E879F9;color:#10061a;font-weight:800;padding:12px 22px;font-size:15px">▶ Watch the tour (with voice)</button><button class="vb" id="ciN" style="padding:12px 18px;font-size:14px">Watch with captions only</button><button class="vb" id="ciS" style="padding:12px 18px;font-size:14px">Step through instead</button></div><div style="margin-top:18px"><button class="vb" id="ciX" style="font-size:12px">Skip for now</button></div></div>';
+  document.body.appendChild(w);
+  $('ciV').onclick = () => cinStart(true); $('ciN').onclick = () => cinStart(false); $('ciS').onclick = () => { w.remove(); dtShow(0); }; $('ciX').onclick = () => { w.remove(); try { localStorage.setItem('hz_dappa_tour_done', '1'); } catch (e) {} };
+}
+if (IS_DAPPA) { let done = false; try { done = localStorage.getItem('hz_dappa_tour_done') === '1'; } catch (e) {} if (!done) setTimeout(cinIntro, 3000); }
 /* director tour */
 let touring = false, tourT = null, tourI = 0; const TOUR = ['overview', 'brain', 'cmd', 'intel', 'flow', 'risk', 'lab', 'sky'];
 function tour(on) { touring = on; clearInterval(tourT); if (on) { const step = () => { const k = TOUR[tourI++ % TOUR.length]; VIEWS[k] ? go(k) : 0; }; step(); tourT = setInterval(step, 7000); toast('Director mode on — any key stops it', 'info'); } }
@@ -1233,10 +1357,30 @@ Object.assign(window.__cmd, {emit: e => emitEvent(e, false)});
       await sleep(9000); endSim('Simulation finished');
     } catch (e) { if (e) console.error("SIMERR", e.message || e, e.stack); if (run === me) endSim(); }
   }
+  /* tour market: holds the page in a simulated OPEN market (agents live, price moving) while the guided tour runs; the tour scripts the events */
+  const TM = {
+    start() {
+      if (run) return; const base = JSON.parse(JSON.stringify(D.state || {})); base.signals = (base.signals || []).filter(s => s.status !== 'OPEN' && s.status !== 'TP1');
+      const st = JSON.parse(JSON.stringify(base)); st.market = {...(st.market || {}), open: true, note: 'SIMULATED · London session open'};
+      Object.values(st.agents || {}).forEach(a => { if (!a) return; if (a.status === 'idle' || a.status === 'unknown') a.status = 'ok'; if (/market closed|reopens/i.test(a.note || '')) a.note = 'Live · simulated London session'; a.last = new Date().toISOString(); });
+      const q = {price: 3672.1, status: 'SIMULATED', source: 'simulation', streaming: true};
+      run = {abort: false, real: {state: D.state, quote: D.quote}, tour: true}; const me = run; TM.st = st; TM.q = q; TM.base = 3672.1;
+      simHold = {st, q}; frameHooks.push(() => { if (me.abort) return; D.state = st; D.quote = {quote: q}; });
+      D.state = st; D.quote = {quote: q}; onData(true);
+      TM.tick = setInterval(() => { if (me.abort) return clearInterval(TM.tick); TM.t = (TM.t || 0) + .1; q.price = +(TM.base + (TM.off || 0) + Math.sin(TM.t * 2.3) * .35).toFixed(2); }, 100);
+      banner('MARKET OPEN', 'Simulated London session', 'info');
+    },
+    trade() { if (!run || !TM.st) return; const E = 3672.1; TM.off = 0;
+      TM.st.signals.unshift({id: 9002, received: new Date().toISOString(), side: 'SELL', entry: E, sl: 3681.3, tp1: 3653.7, tp2: 3626.1, risk_pips: 92, setup: 'Dappzway Prime 15m · SIMULATED', verdict: 'STRATEGY DIRECT', status: 'OPEN', symbol: 'XAUUSD'});
+      onData(true); banner('TRADE CALLED', 'SELL XAUUSD · entry ' + E + ' · SL 3681.3', 'info'); },
+    tp1() { if (!run || !TM.st?.signals?.[0]) return; TM.off = -19; TM.st.signals[0].status = 'TP1'; onData(true); banner('TP1 HIT', 'Half banked · stop to entry', 'win'); },
+    win() { if (!run || !TM.st?.signals?.[0]) return; TM.off = -46; TM.st.signals[0].status = 'WIN'; TM.st.signals[0].outcome = 'TP2'; onData(true); banner('TARGET HIT', 'SELL · simulated', 'win'); },
+    end() { clearInterval(TM.tick); if (run && run.tour) endSim('Back to live data'); }
+  };
   addEventListener('keydown', e => { if (e.target.matches?.('input,select')) return; if (e.key === 'Escape' && run) endSim(); else if ((e.key === 'm' || e.key === 'M') && !e.metaKey && !e.ctrlKey) simulate(); });
   const b = document.createElement('button'); b.className = 'vb'; b.textContent = '▶ Open'; b.title = 'Simulate a market open: agents wake up and a trade comes in (M)'; b.style.cssText += ';border-color:rgba(var(--cyr),.25)'; b.onclick = () => simulate().catch(e => console.error("SIMERR", e?.message, e?.stack));
   const tl = document.getElementById('tools'); tl && tl.insertBefore(b, tl.children[4] || null);
-  Object.assign(window.__cmd, {dbg: () => ({run: !!run, open: D.state?.market?.open, sig: D.state?.signals?.[0]?.status, mode, demo, chips: document.getElementById("chips").innerText.slice(0,20)}), simulateOpen: () => { simulate().catch(e => console.error("SIMERR", e?.message, e?.stack)); }});
+  Object.assign(window.__cmd, {tm: TM, dbg: () => ({run: !!run, open: D.state?.market?.open, sig: D.state?.signals?.[0]?.status, mode, demo, chips: document.getElementById("chips").innerText.slice(0,20)}), simulateOpen: () => { simulate().catch(e => console.error("SIMERR", e?.message, e?.stack)); }});
 })();
 
 /* ================= ALERTS: sound + desktop notification for calls, targets and stops ================= */
