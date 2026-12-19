@@ -16,6 +16,11 @@ points agree and no more than 1 disagrees. It is DIVERGENT when 4 or more disagr
 Same rules as confluence.py: it can only ADD support (one extra council vote and +1 on the score, paper mode only).
 It never vetoes, never lowers a score and never lowers the 8/10 minimum. A divergent read is recorded and shown, nothing more.
 
+Data source: OANDA first (the same token and account as the gold feed, read-only pricing and candles), Dukascopy only for a
+market OANDA cannot supply. OANDA has no dollar index, so the dollar is built from OANDA's own EUR, JPY, GBP, CAD, SEK and CHF
+quotes with the official ICE DXY formula (it tracks the real index within about 0.3%, and only its moves are used). A market never
+mixes sources: if its source changes, its history is rebuilt from the new source, and every market reports which source it uses.
+
 Honesty rules (the same as cross_markets.py):
   * only bars that have fully closed are read, never the bar in progress
   * a market whose last closed bar is older than 15 minutes is "unknown", never guessed
@@ -34,6 +39,10 @@ MARKETS = {
     "eurusd":   dict(sym="EUR-USD",        rel=+1, w=1, name="EUR/USD"),
     "usdjpy":   dict(sym="USD-JPY",        rel=-1, w=1, name="USD/JPY"),
 }
+OANDA_MAP = {"silver": "XAG_USD", "platinum": "XPT_USD", "eurusd": "EUR_USD", "usdjpy": "USD_JPY"}
+DXY_PAIRS = {"EUR_USD": -0.576, "USD_JPY": 0.136, "GBP_USD": -0.119, "USD_CAD": 0.091, "USD_SEK": 0.042, "USD_CHF": 0.036}
+DXY_CONST = 50.14348112
+OANDA_BACKOFF = 300       # after an OANDA failure, wait 5 minutes before trying it again (Dukascopy covers meanwhile)
 BAR = 300
 FRESH_BARS = 3            # newest closed bar may be at most 3 bars (15 min) old
 MIN_Z = 0.5               # last hour must move at least half a typical hour
@@ -48,7 +57,7 @@ TICK_EVERY = 10           # live quotes are polled every 10 seconds
 LIVE_MAX_AGE = 60         # a quote older than this is not "live"
 RECENT_MAX_AGE = 300
 
-STATE = {"at": 0.0, "ok": False, "err": None, "series": {}, "maps": {}, "attempt": 0.0, "missing": []}
+STATE = {"at": 0.0, "ok": False, "err": None, "series": {}, "maps": {}, "attempt": 0.0, "missing": [], "src": {}, "oanda_bad_until": 0.0, "oanda_err": None}
 LIVE = {}                  # key -> {"bid","ask","mid","ts","got"}  newest tick per market
 TICKS = {"at": 0.0, "running": False, "err": None, "polls": 0}
 _LOCK = threading.Lock()
@@ -161,25 +170,162 @@ def _lib():
     return D
 
 
-def fetch(now=None, days=HISTORY_DAYS, hours=None):
-    """Download the five 5m series (the last `hours` hours if given, else `days` days). One market failing does not lose the others."""
+def dxy_value(px):
+    """Official ICE DXY basket formula from the six pair prices (dict by OANDA name), or None if one is missing."""
+    try:
+        v = DXY_CONST
+        for pair, w in DXY_PAIRS.items():
+            v *= float(px[pair]) ** w
+        return v if math.isfinite(v) and v > 0 else None
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def oanda_cfg():
+    """(root, token, account) for read-only OANDA calls, from the same settings as the gold feed; None if not usable."""
+    import os
+    try:
+        import broker_feed as BF
+        env = BF.BROKER.environment
+        tok = BF.clean_token(os.getenv("OANDA_PRACTICE_TOKEN") or os.getenv("OANDA_API_TOKEN") or "")
+        acct = BF.clean_account(os.getenv("OANDA_PRACTICE_ACCOUNT_ID") or os.getenv("OANDA_ACCOUNT_ID") or "")
+        if not (env and tok and acct):
+            return None
+        return BF.HOSTS[env][0], tok, acct
+    except Exception:
+        return None
+
+
+def _oanda_get(path, params, cfg=None):
+    import httpx
+    root, tok, _ = cfg or oanda_cfg()
+    r = httpx.get(root + path, params=params, headers={"Authorization": "Bearer " + tok}, timeout=12)
+    r.raise_for_status()
+    return r.json()
+
+
+def _oanda_closes(payload):
+    """{bar_start: mid close} from an OANDA candles payload; completed, sane bars only."""
+    out = {}
+    import datetime as dt
+    for x in (payload or {}).get("candles", []):
+        try:
+            if x.get("complete") is not True:
+                continue
+            t = int(dt.datetime.fromisoformat(x["time"].replace("Z", "+00:00")).timestamp())
+            o, h, l, c = (float(x["mid"][k]) for k in ("o", "h", "l", "c"))
+            if t % BAR or not all(math.isfinite(v) and v > 0 for v in (o, h, l, c)) or not l <= min(o, c) <= max(o, c) <= h:
+                continue
+            out[t] = c
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    return out
+
+
+def oanda_fetch(now, count_by_key, getter=None):
+    """Closed 5m mid closes from OANDA for the markets in count_by_key. {key: {bar_start: close}}; raises if OANDA fails outright."""
+    getter = getter or _oanda_get
+    need = {}
+    for k, n in count_by_key.items():
+        if k == "dxy":
+            for pair in DXY_PAIRS: need[pair] = max(need.get(pair, 0), n)
+        elif k in OANDA_MAP:
+            need[OANDA_MAP[k]] = max(need.get(OANDA_MAP[k], 0), n)
+    raw = {}
+    for pair, n in need.items():
+        try:
+            raw[pair] = _oanda_closes(getter(f"/instruments/{pair}/candles", {"price": "M", "granularity": "M5", "count": min(5000, n)}))
+        except Exception:
+            raw[pair] = {}                      # one instrument not available on this account does not lose the others
+    if not any(raw.values()):
+        raise RuntimeError("OANDA returned no candles")
+    out = {}
+    for k in count_by_key:
+        if k == "dxy":
+            common = set.intersection(*(set(raw[p]) for p in DXY_PAIRS)) if all(raw.get(p) for p in DXY_PAIRS) else set()
+            out[k] = {t: v for t in sorted(common) if (v := dxy_value({p: raw[p][t] for p in DXY_PAIRS})) is not None}
+        else:
+            out[k] = raw.get(OANDA_MAP.get(k), {})
+    return out
+
+
+def oanda_quotes(now, getter=None, cfg=None):
+    """One pricing call for every OANDA-sourced instrument. Returns {key: (ts, bid, ask)}; the dollar is built from its six pairs."""
+    cfg = cfg or oanda_cfg()
+    if getter is None:
+        getter = lambda path, params: _oanda_get(path, params, cfg)
+    names = sorted(set(OANDA_MAP.values()) | set(DXY_PAIRS))
+    data = getter(f"/accounts/{cfg[2] if cfg else ''}/pricing", {"instruments": ",".join(names)})
+    import datetime as dt
+    got = {}
+    for p in (data or {}).get("prices", []):
+        try:
+            if p.get("status") != "tradeable":
+                continue
+            ts = dt.datetime.fromisoformat(p["time"].replace("Z", "+00:00")).timestamp()
+            got[p["instrument"]] = (ts, float(p["bids"][0]["price"]), float(p["asks"][0]["price"]))
+        except (KeyError, IndexError, TypeError, ValueError):
+            continue
+    out = {k: got[v] for k, v in OANDA_MAP.items() if v in got}
+    if all(p in got for p in DXY_PAIRS):
+        mids = {p: (got[p][1] + got[p][2]) / 2 for p in DXY_PAIRS}
+        v = dxy_value(mids)
+        if v:
+            out["dxy"] = (min(got[p][0] for p in DXY_PAIRS), v, v)      # oldest component time: the index is only as fresh as its stalest pair
+    return out
+
+
+def _duka_fetch(keys, now, days=None, hours=None):
     import datetime as dt
     D = _lib()
-    now = time.time() if now is None else now
     end = dt.datetime.fromtimestamp(now, dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(hours=1)
-    start = end - (dt.timedelta(hours=hours) if hours else dt.timedelta(days=days))
+    start = end - (dt.timedelta(hours=hours) if hours else dt.timedelta(days=days or HISTORY_DAYS))
     out = {}
-    for k, m in MARKETS.items():
+    for k in keys:
         try:
-            rows = D.fetch_candles(m["sym"], 5, D.TimeUnit.MINUTE, D.OfferSide.BID, start, end)
+            rows = D.fetch_candles(MARKETS[k]["sym"], 5, D.TimeUnit.MINUTE, D.OfferSide.BID, start, end)
             out[k] = {int(b.timestamp.timestamp()): float(b.close) for b in rows}
         except Exception:
             out[k] = {}
     return out
 
 
+def fetch(now=None, days=HISTORY_DAYS, hours=None, oanda_getter=None, duka=None):
+    """Closed 5m bars for the five markets: OANDA first, Dukascopy for any market OANDA cannot supply.
+    A market whose source changed (or that has no history yet) gets a full download from its source; the rest only the last
+    few hours. Records which source each market used in STATE["src_new"]."""
+    now = time.time() if now is None else now
+    duka = duka or _duka_fetch
+    full_n = min(5000, int(days * 288) + 12)
+    top_n = int(TOP_UP_HOURS * 12) + 4
+    out, src = {}, {}
+    cfg = oanda_cfg() if oanda_getter is None else True
+    if cfg and now >= STATE["oanda_bad_until"]:
+        counts = {k: (top_n if hours and STATE["maps"].get(k) and STATE["src"].get(k) == "OANDA" else full_n) for k in MARKETS}
+        try:
+            got = oanda_fetch(now, counts, oanda_getter)
+            for k, v in got.items():
+                if v:
+                    out[k] = v; src[k] = "OANDA"
+            STATE["oanda_err"] = None
+        except Exception as exc:
+            STATE["oanda_bad_until"] = now + OANDA_BACKOFF
+            STATE["oanda_err"] = type(exc).__name__
+    rest = [k for k in MARKETS if k not in out]
+    if rest:
+        full = [k for k in rest if not hours or not STATE["maps"].get(k) or STATE["src"].get(k) != "Dukascopy"]
+        part = [k for k in rest if k not in full]
+        if full: out.update(duka(full, now, days=days))
+        if part: out.update(duka(part, now, hours=hours))
+        for k in rest:
+            if out.get(k): src[k] = "Dukascopy"
+    STATE["src_new"] = src
+    return out
+
+
 def refresh(now=None, force=False, fetcher=fetch):
-    """Keep the closed-bar history current. First call downloads days of history; later calls only the last few hours and merge."""
+    """Keep the closed-bar history current. First call downloads days of history; later calls only the last few hours and merge.
+    A market whose source changed is rebuilt from the new source alone (never spliced)."""
     now = time.time() if now is None else now
     if not force and now - STATE["at"] < REFRESH_S:
         return STATE["ok"]
@@ -189,17 +335,24 @@ def refresh(now=None, force=False, fetcher=fetch):
         if not force and now - STATE["attempt"] < 20:
             return STATE["ok"]
         STATE["attempt"] = now
+        STATE["src_new"] = {}
         have = STATE["maps"]
         raw = fetcher(now) if not have else fetcher(now, hours=TOP_UP_HOURS)
-        maps = {k: dict(have.get(k, {})) for k in MARKETS}
+        srcs = STATE.get("src_new") or {}
+        maps, newsrc = {k: dict(have.get(k, {})) for k in MARKETS}, dict(STATE["src"])
         for k, v in (raw or {}).items():
-            if v: maps[k].update(v)
+            if not v:
+                continue
+            sk = srcs.get(k, "Dukascopy")
+            if newsrc.get(k) not in (None, sk):
+                maps[k] = {}                       # different source: start that market's history again
+            maps[k].update(v); newsrc[k] = sk
         keep_from = now - (HISTORY_DAYS + 1) * 86400
         maps = {k: {t: c for t, c in v.items() if t >= keep_from} for k, v in maps.items() if v}
         if "silver" not in maps:
             raise RuntimeError("silver series came back empty")
         series = {k: Series.from_map(v) for k, v in maps.items()}
-        STATE.update(at=now, ok=True, err=None, maps=maps, series=series, missing=[k for k in MARKETS if k not in series])
+        STATE.update(at=now, ok=True, err=None, maps=maps, series=series, src=newsrc, missing=[k for k in MARKETS if k not in series])
     except Exception as exc:
         STATE.update(ok=False, err=type(exc).__name__)
     finally:
@@ -207,7 +360,7 @@ def refresh(now=None, force=False, fetcher=fetch):
     return STATE["ok"]
 
 
-def ingest_tick(key, ts, bid, ask, now=None):
+def ingest_tick(key, ts, bid, ask, now=None, src=None):
     """Store a live quote if it is sane. Returns True if kept."""
     now = time.time() if now is None else now
     try:
@@ -219,7 +372,7 @@ def ingest_tick(key, ts, bid, ask, now=None):
         old = LIVE.get(key)
         if old and ts < old["ts"]:
             return False
-        LIVE[key] = {"bid": bid, "ask": ask, "mid": (bid + ask) / 2, "ts": ts, "got": now}
+        LIVE[key] = {"bid": bid, "ask": ask, "mid": (bid + ask) / 2, "ts": ts, "got": now, "src": src or STATE["src"].get(key) or "Dukascopy"}
         return True
     except (TypeError, ValueError):
         return False
@@ -233,14 +386,25 @@ def _last_tick(sym, now):
     return ticks[-1] if ticks else None
 
 
-def poll_ticks(now=None, getter=_last_tick):
-    """One live-quote pass over all five markets (blocking). A failed market keeps its last quote, which then ages out honestly."""
+def poll_ticks(now=None, getter=_last_tick, oanda_getter=None):
+    """One live-quote pass. Markets sourced from OANDA are read with one OANDA pricing call, the rest from Dukascopy ticks (blocking).
+    A failed market keeps its last quote, which then ages out honestly (LIVE -> RECENT -> STALE)."""
     now = time.time() if now is None else now
     n = 0
+    on = [k for k in MARKETS if STATE["src"].get(k) == "OANDA"]
+    if on and (oanda_getter or oanda_cfg()):
+        try:
+            for k, (ts, bid, ask) in oanda_quotes(now, oanda_getter).items():
+                if k in on and ingest_tick(k, ts, bid, ask, now, "OANDA"):
+                    n += 1
+        except Exception as exc:
+            TICKS["err"] = "oanda " + type(exc).__name__
     for k, m in MARKETS.items():
+        if k in on:
+            continue
         try:
             t = getter(m["sym"], now)
-            if t is not None and ingest_tick(k, t.timestamp.timestamp(), t.bid, t.ask, now):
+            if t is not None and ingest_tick(k, t.timestamp.timestamp(), t.bid, t.ask, now, "Dukascopy"):
                 n += 1
         except Exception as exc:
             TICKS["err"] = type(exc).__name__
@@ -319,11 +483,12 @@ def board(now=None, series=None, market_open=None):
             fs = feed_status(k, now, market_open)
             rows.append({"key": k, "name": m["name"], "relation": "with gold" if m["rel"] > 0 else "against gold", "weight": m["w"],
                          "dir": r["dir"], "chg1h_pct": r["chg1h"], "chg4h_pct": r["chg4h"], "for_gold": bias,
-                         "price": fs["price"], "feed": fs["state"], "age_s": fs["age_s"], "basis": r.get("basis")})
+                         "price": fs["price"], "feed": fs["state"], "age_s": fs["age_s"], "basis": r.get("basis"),
+                         "source": (STATE["src"].get(k) or "—") + (" (synthetic basket)" if k == "dxy" and STATE["src"].get(k) == "OANDA" else "")})
         buy = evaluate("BUY", reads); sell = evaluate("SELL", reads)
         lean = "BUY" if buy["support"] - buy["oppose"] >= 3 else "SELL" if sell["support"] - sell["oppose"] >= 3 else "NONE"
         return {"at": int(now), "ok": STATE["ok"], "err": STATE["err"], "markets": rows, "buy": buy["grade"], "sell": sell["grade"],
-                "lean": lean, "source": "Dukascopy live ticks + closed 5m bars", "tick_polls": TICKS["polls"]}
+                "lean": lean, "source": ", ".join(sorted(set(STATE["src"].values()))) or "none yet", "oanda_err": STATE["oanda_err"], "tick_polls": TICKS["polls"]}
     except Exception:
         return {"at": int(time.time()), "ok": False, "markets": []}
 

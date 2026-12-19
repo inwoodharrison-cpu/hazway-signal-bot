@@ -121,3 +121,103 @@ def test_refresh_tops_up_instead_of_redownloading():
         calls.append(hours); return {"silver": {T0 + 300 * (len(calls) + i): 1.0 + i for i in range(3)}}
     IM.refresh(now=T0 + 10000, force=True, fetcher=f); IM.refresh(now=T0 + 10100, force=True, fetcher=f)
     assert calls == [None, IM.TOP_UP_HOURS] and len(IM.STATE["maps"]["silver"]) > 3
+
+
+# ── OANDA as the first source ──────────────────────────────────
+def _iso(t):
+    import datetime as dt
+    return dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat().replace("+00:00", ".000000000Z")
+
+def _candles(t0, closes, complete=True):
+    return {"candles": [{"time": _iso(t0 + 300 * i), "complete": complete if i < len(closes) - 1 or complete else False,
+                         "mid": {"o": c, "h": c * 1.0001, "l": c * .9999, "c": c}} for i, c in enumerate(closes)]}
+
+PAIR0 = {"XAG_USD": 42.0, "XPT_USD": 1300.0, "EUR_USD": 1.0664, "USD_JPY": 161.87, "GBP_USD": 1.2764, "USD_CAD": 1.4428, "USD_SEK": 10.55, "USD_CHF": .8695}
+
+def fake_oanda(n=80, drop=()):
+    calls = []
+    def getter(path, params):
+        calls.append(path)
+        pair = path.split("/")[2]
+        if pair in drop: return {"candles": []}
+        return _candles(T0, [PAIR0[pair] * (1 + .0001 * i) for i in range(n)])
+    return getter, calls
+
+def test_dxy_formula_matches_the_real_index_closely():
+    px = {"EUR_USD": 1.066415, "USD_JPY": 161.8725, "GBP_USD": 1.27636, "USD_CAD": 1.44281, "USD_SEK": 10.55152, "USD_CHF": .869535}
+    assert abs(IM.dxy_value(px) - 106.1465) < 0.5
+    assert IM.dxy_value({"EUR_USD": 1.0}) is None
+    px2 = dict(px, EUR_USD=px["EUR_USD"] * 1.01)
+    assert IM.dxy_value(px2) < IM.dxy_value(px)                                # a stronger euro means a weaker dollar
+
+def test_oanda_candles_only_complete_sane_bars():
+    p = _candles(T0, [100, 101, 102], complete=True); p["candles"][-1]["complete"] = False
+    p["candles"][0]["mid"]["h"] = 90                                            # impossible bar
+    assert IM._oanda_closes(p) == {T0 + 300: 101}
+
+def test_oanda_fetch_builds_all_five_markets_including_the_dollar():
+    g, calls = fake_oanda()
+    out = IM.oanda_fetch(T0, {k: 80 for k in IM.MARKETS}, g)
+    assert set(out) == set(IM.MARKETS) and all(len(v) == 80 for v in out.values())
+    assert len(calls) == len(set(calls)) == 8                                   # eight instruments, each asked once
+    assert out["dxy"][T0] > 0
+
+def test_refresh_prefers_oanda_and_labels_the_source():
+    IM.STATE.update(at=0, attempt=0, ok=False, maps={}, series={}, src={}, oanda_bad_until=0)
+    g, _ = fake_oanda()
+    IM.refresh(now=T0 + 80 * 300, force=True, fetcher=lambda n, hours=None: IM.fetch(n, hours=hours, oanda_getter=g, duka=lambda *a, **k: (_ for _ in ()).throw(AssertionError("Dukascopy used"))))
+    assert IM.STATE["ok"] and set(IM.STATE["src"].values()) == {"OANDA"} and set(IM.STATE["series"]) == set(IM.MARKETS)
+
+def test_a_market_oanda_lacks_falls_back_to_dukascopy_alone():
+    IM.STATE.update(at=0, attempt=0, ok=False, maps={}, series={}, src={}, oanda_bad_until=0)
+    g, _ = fake_oanda(drop=("XPT_USD",))
+    duka = lambda keys, now, days=None, hours=None: {k: {T0 + 300 * i: 1300.0 + i for i in range(80)} for k in keys}
+    IM.refresh(now=T0 + 80 * 300, force=True, fetcher=lambda n, hours=None: IM.fetch(n, hours=hours, oanda_getter=g, duka=duka))
+    assert IM.STATE["src"]["platinum"] == "Dukascopy" and IM.STATE["src"]["silver"] == "OANDA"
+
+def test_oanda_failure_backs_off_and_dukascopy_covers():
+    IM.STATE.update(at=0, attempt=0, ok=False, maps={}, series={}, src={}, oanda_bad_until=0, oanda_err=None)
+    def bad(path, params): raise RuntimeError("401")
+    duka = lambda keys, now, days=None, hours=None: {k: {T0 + 300 * i: 50.0 + i for i in range(80)} for k in keys}
+    IM.refresh(now=T0 + 80 * 300, force=True, fetcher=lambda n, hours=None: IM.fetch(n, hours=hours, oanda_getter=bad, duka=duka))
+    assert set(IM.STATE["src"].values()) == {"Dukascopy"} and IM.STATE["oanda_err"] == "RuntimeError" and IM.STATE["oanda_bad_until"] > T0
+
+def test_a_source_switch_rebuilds_that_markets_history_never_splices():
+    IM.STATE.update(at=0, attempt=0, ok=True, maps={"silver": {T0 + 300 * i: 40.0 for i in range(100)}}, series={}, src={"silver": "Dukascopy"})
+    seen = {}
+    def f(n, hours=None):
+        IM.STATE["src_new"] = {"silver": "OANDA"}; return {"silver": {T0 + 300 * 200: 42.0}}
+    IM.refresh(now=T0 + 90000, force=True, fetcher=f)
+    assert list(IM.STATE["maps"]["silver"]) == [T0 + 300 * 200] and IM.STATE["src"]["silver"] == "OANDA"
+
+def test_oanda_quotes_one_call_and_dollar_from_six_pairs():
+    now = 1_800_000_000
+    prices = [{"instrument": p, "status": "tradeable", "time": _iso(now - 2), "bids": [{"price": str(v)}], "asks": [{"price": str(v * 1.00005)}]} for p, v in PAIR0.items()]
+    calls = []
+    def g(path, params): calls.append((path, params)); return {"prices": prices}
+    q = IM.oanda_quotes(now, g, ("root", "tok", "ACC"))
+    assert len(calls) == 1 and set(q) == set(IM.MARKETS) and 100 < q["dxy"][1] < 112
+    prices[3]["status"] = "non-tradeable"                                          # USD_JPY halted: the dollar can't be built, yen is dropped
+    q = IM.oanda_quotes(now, g, ("root", "tok", "ACC"))
+    assert "usdjpy" not in q and "dxy" not in q and "silver" in q
+
+def test_poll_ticks_uses_oanda_for_oanda_markets_and_dukascopy_for_the_rest():
+    IM.LIVE.clear(); now = 1_800_000_000
+    IM.STATE["src"] = {"silver": "OANDA", "dxy": "OANDA", "eurusd": "OANDA", "usdjpy": "OANDA", "platinum": "Dukascopy"}
+    prices = [{"instrument": p, "status": "tradeable", "time": _iso(now - 2), "bids": [{"price": str(v)}], "asks": [{"price": str(v * 1.00005)}]} for p, v in PAIR0.items()]
+    n = IM.poll_ticks(now, lambda sym, t: _T(now - 3, 1300.0, 1300.5), oanda_getter=lambda path, params: {"prices": prices})
+    assert n == 5 and IM.LIVE["silver"]["src"] == "OANDA" and IM.LIVE["platinum"]["src"] == "Dukascopy"
+    IM.LIVE.clear(); IM.STATE["src"] = {}
+
+
+def test_one_missing_oanda_instrument_does_not_lose_the_rest_but_total_failure_raises():
+    def g(path, params):
+        if "XPT" in path: raise RuntimeError("400")
+        return _candles(T0, [PAIR0[path.split("/")[2]]] * 80)
+    out = IM.oanda_fetch(T0, {k: 80 for k in IM.MARKETS}, g)
+    assert out["platinum"] == {} and out["silver"]
+    try:
+        IM.oanda_fetch(T0, {"silver": 80}, lambda p, q: (_ for _ in ()).throw(RuntimeError("401")))
+        assert False
+    except RuntimeError:
+        pass
