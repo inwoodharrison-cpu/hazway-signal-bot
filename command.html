@@ -119,9 +119,10 @@ async function poll() {
     if (!pollTick || pollTick % 30 === 0) { const m = await safe('/api/markets', null, 30000); if (m?.markets) D.markets = m.markets; }
     if (!pollTick) { const w = await safe('/api/walkforward', null, 30000); if (w?.result) D.wf = w.result; }
   }
+  if (simHold) { D.state = simHold.st; D.quote = {quote: simHold.q}; }
   pollTick++; onData();
 }
-let pollTick = 0;
+let pollTick = 0, simHold = null;
 function useDemo() { demo = true; D.state = DEMO.state; D.desk = DEMO.desk; D.transfers = DEMO.transfers; D.candles = DEMO.candles; D.lab = DEMO.lab; D.quote = {quote:DEMO.state.quote}; $('demo').style.display = 'inline-flex'; }
 const snap = () => mode === 'replay' ? replay?.snap : mode === 'training' ? (trainingSnap || D.state) : D.state;
 
@@ -1034,7 +1035,7 @@ Object.assign(window.__cmd, {emit: e => emitEvent(e, false)});
     <div class="big" style="color:${col}">${r == null ? '— R' : (r >= 0 ? '+' : '') + r.toFixed(2) + ' R'}</div>
     <div class="bar"><i style="left:${pos(t.sl)}%;background:#FB7185"></i><i style="left:${pos(t.entry)}%"></i><i style="left:${pos(t.tp1 ?? t.entry)}%;background:#34D399"></i>${p != null ? `<u style="left:${pos(p)}%"></u>` : ''}</div>`;
   }
-  function stop() { if (!on) return; on = false; document.body.classList.remove('cam'); controls.enabled = true; toast?.('Trade Cam off', 'info'); }
+  function stop() { if (!on) return; on = false; document.body.classList.remove('cam'); controls.enabled = true; window.__noCamToast || toast?.('Trade Cam off', 'info'); }
   function start(pv) {
     if (on) return stop();
     const t = openTrade(); if (!t && !pv) { toast('No open trade right now — showing a preview', 'info', 'Trade Cam'); pv = true; }
@@ -1059,6 +1060,68 @@ Object.assign(window.__cmd, {emit: e => emitEvent(e, false)});
   const b = document.createElement('button'); b.className = 'vb'; b.textContent = '🎬 Cam'; b.title = 'Trade Cam: cinematic follow of the open trade (C)'; b.style.cssText += ';border-color:rgba(var(--cyr),.25)'; b.onclick = () => start();
   const tl = document.getElementById('tools'); tl && tl.insertBefore(b, tl.children[4] || null);
   Object.assign(window.__cmd, {tradeCam: start});
+})();
+
+/* ================= SIMULATED MARKET OPEN: scripted session, a trade comes in, Trade Cam follows it ================= */
+(function () {
+  let run = null; const sleep = ms => new Promise(r => setTimeout(r, ms / (window.__simSpeed || 1)));
+  function endSim(msg) {
+    if (!run) return; run.abort = true; const r = run; run = null;
+    simHold = null; D.state = r.real.state; D.quote = r.real.quote; if (document.body.classList.contains('cam')) { window.__noCamToast = 1; window.__cmd.tradeCam(); window.__noCamToast = 0; }
+    onData(true); toast(msg || 'Simulation ended — back to ' + (demo ? 'demo' : 'live') + ' data', 'info', 'Simulation');
+  }
+  async function simulate() {
+    if (run) return endSim();
+    if (touring) tour(false);
+    const base = JSON.parse(JSON.stringify(D.state)); base.signals = (base.signals || []).filter(s => s.status !== 'OPEN' && s.status !== 'TP1');
+    const st = JSON.parse(JSON.stringify(base)); st.market = {...(st.market || {}), open: true, note: 'SIMULATED · London session open'};
+    const E0 = 3672.1, SL = 3662.9, TP1 = 3690.5, TP2 = 3718.1;
+    const q = {price: E0 - 1.4, status: 'SIMULATED', source: 'simulation', streaming: true};
+    run = {abort: false, real: {state: D.state, quote: D.quote}}; const me = run;
+    simHold = {st, q}; frameHooks.push(() => { if (me.abort) return; D.state = st; D.quote = {quote: q}; });
+    D.state = st; D.quote = {quote: q}; onData(true); go('overview');
+    const ev = (agent, recipient, note, status) => emitEvent({agent, recipient, status: status || 'ok', note, id: 'sim-' + Math.random(), t: new Date().toISOString()}, false);
+    const gate = async n => { if (window.__simGate === n) { window.__simPaused = n; while (window.__simPaused && !me.abort) await new Promise(r => setTimeout(r, 200)); } };
+    let sn = 0; const step = async (ms, fn) => { await sleep(ms); if (me.abort) throw 0; sn++; fn(); renderAct(); await gate(sn); };
+    try {
+      banner('MARKET OPEN', 'Simulated session · London', 'info'); toast('Simulated market open — press Esc to stop', 'info', 'Simulation');
+      for (let i = 0; i < 12; i++) setTimeout(() => !me.abort && spawnPacket(PODS[i % 5].agents[0], 'head', '#B28CFF'), i * 140);
+      await step(2500, () => ev('listener', 'head', 'Bell rings. Feeds are live, scanning 15 strategies on XAUUSD.'));
+      await step(2000, () => ev('health', 'head', 'All data feeds green, OANDA stream 12 ms, no stale markets.'));
+      await step(2000, () => ev('news', 'head', 'No red-flag releases for the next 3 hours. Calendar clear.', 'ok'));
+      await step(2000, () => ev('macro', 'head', 'Dollar index down 0.07 percent on the hour, a tailwind for gold.'));
+      await step(2000, () => ev('regime', 'head', 'Trend regime, ADX 31, volatility normal.'));
+      await step(2200, () => { window.__cmd.setStorm(true); ev('news', 'risk', 'Headline spike: US yields drop sharply, gold bid.', 'warn'); });
+      await step(3500, () => { window.__cmd.setStorm(false); ev('risk', 'head', 'Spike absorbed. Spread normal again, trading allowed.'); });
+      await step(2000, () => ev('liquidity', 'head', 'Sell-side liquidity swept below 3668, reclaimed with displacement.'));
+      await step(2000, () => ev('smc', 'structure', 'Bullish order block 3669 to 3671 unmitigated, price is inside it.'));
+      await step(2200, () => ev('structure', 'head', 'H4 trend UP, M15 range break up. Entry zone holds above 3672.'));
+      await step(2200, () => ev('atlas', 'head', 'Prev-day high 3706 is 31 dollars above, room for TP1.'));
+      await step(2200, () => ev('head', 'risk', 'Council: 9 of 10 agree, score 9/10. Asking risk to size it.'));
+      await step(2200, () => ev('risk', 'head', 'Rules pass. 92 pip stop inside the cap, 0.5 percent risk.'));
+      await step(2200, () => {
+        st.signals.unshift({id: 9001, received: new Date().toISOString(), side: 'BUY', entry: E0, sl: SL, tp1: TP1, tp2: TP2, risk_pips: 92, setup: 'STRATEGY DIRECT · Donchian breakout 15m (50) ⚡ · SIMULATED', verdict: 'STRATEGY DIRECT', status: 'OPEN', symbol: 'XAUUSD'});
+        q.price = E0; onData(true); banner('TRADE CALLED', 'BUY XAUUSD · entry ' + E0 + ' · SL ' + SL, 'info');
+        ev('head', 'manager', 'APPROVED. BUY XAUUSD at ' + E0 + ', stop ' + SL + ', TP1 ' + TP1 + '.'); ev('manager', 'copy', 'Order staged for paper account.'); ev('notifier', 'head', 'Telegram call sent with entry, stop and targets.');
+        for (let i = 0; i < 16; i++) setTimeout(() => !me.abort && spawnPacket(PODS[i % 5].agents[0], 'head', '#34D399'), i * 80);
+      });
+      await sleep(2500); if (me.abort) throw 0; if (!document.body.classList.contains('cam')) window.__cmd.tradeCam();
+      const path = [[0, -2.4], [4, 3.2], [8, -4.0], [13, 6.5], [17, 3.0], [22, 11.5], [27, 17.5], [32, 24.5]], T0 = performance.now(); let hit = false;
+      while (!me.abort) {
+        const s = (performance.now() - T0) / 1000; let i = 0; while (i < path.length - 2 && s > path[i + 1][0]) i++;
+        const [a, b] = [path[i], path[i + 1]], u = Math.max(0, Math.min(1, (s - a[0]) / (b[0] - a[0] || 1))); q.price = +(E0 + a[1] + (b[1] - a[1]) * u + Math.sin(s * 7) * .25).toFixed(2);
+        if (!hit && q.price >= TP1) { hit = true; st.signals[0].status = 'TP1'; ev('manager', 'head', 'TP1 reached. Stop moved to break-even.'); banner('TP1 HIT', 'Stop to break-even · +2.0R', 'win'); }
+        if (!window.__gated && s > 9) { window.__gated = 1; await gate('cam'); } if (s > 34) break; await sleep(100);
+      }
+      if (me.abort) throw 0;
+      st.signals[0].status = 'WIN'; st.signals[0].outcome = 'TP2'; q.price = TP2; ev('manager', 'head', 'Trade closed at target. +5.0R on paper.'); ev('coach', 'head', 'Clean execution, no tilt flags. Logging to the journal.'); banner('TARGET HIT', 'BUY · +5.0R · simulated', 'win'); onData(true);
+      await sleep(9000); endSim('Simulation finished');
+    } catch (e) { if (e) console.error("SIMERR", e.message || e, e.stack); if (run === me) endSim(); }
+  }
+  addEventListener('keydown', e => { if (e.target.matches?.('input,select')) return; if (e.key === 'Escape' && run) endSim(); else if ((e.key === 'm' || e.key === 'M') && !e.metaKey && !e.ctrlKey) simulate(); });
+  const b = document.createElement('button'); b.className = 'vb'; b.textContent = '▶ Open'; b.title = 'Simulate a market open: agents wake up and a trade comes in (M)'; b.style.cssText += ';border-color:rgba(var(--cyr),.25)'; b.onclick = () => simulate().catch(e => console.error("SIMERR", e?.message, e?.stack));
+  const tl = document.getElementById('tools'); tl && tl.insertBefore(b, tl.children[4] || null);
+  Object.assign(window.__cmd, {dbg: () => ({run: !!run, open: D.state?.market?.open, sig: D.state?.signals?.[0]?.status, mode, demo, chips: document.getElementById("chips").innerText.slice(0,20)}), simulateOpen: () => { simulate().catch(e => console.error("SIMERR", e?.message, e?.stack)); }});
 })();
 
 </script>
