@@ -500,7 +500,7 @@ def _vault():
         except Exception: pass
     return {"strategies": {}}
 
-def validate_year(progress=None):
+def validate_year(progress=None, only=None):
     """Re-run every strategy over the last 12 months of real XAU/USD spot (Dukascopy, 5-min), quarter by quarter.
     Prices are rebased month by month to today's level so pip-based stops mean the same thing all year."""
     import feeds, strategies as SG
@@ -515,8 +515,9 @@ def validate_year(progress=None):
         part = d[(d.index >= a - pd.DateOffset(months=1)) & (d.index < b)]
         cc = [{"time": int(t.timestamp()), "open": o, "high": h, "low": l, "close": x} for t, o, h, l, x in zip(part.index, part.open, part.high, part.low, part.close)]
         lab = f"Q{q+1} {a:%b %Y}"; res[lab] = {}
-        for i, name in enumerate(SG.LINEUP):
-            if progress: progress(f"1-year check on spot gold: {lab}, {name} ({i + 1}/{len(SG.LINEUP)})")
+        names = [n for n in SG.LINEUP if only is None or n in only]
+        for i, name in enumerate(names):
+            if progress: progress(f"1-year check on spot gold: {lab}, {name} ({i + 1}/{len(names)})")
             try: rt = [(r, t) for r, t in sim(cc, SG.signals(name, cc)) if t >= int(a.timestamp())]
             except Exception: rt = []
             ses = {}
@@ -524,7 +525,7 @@ def validate_year(progress=None):
                 s_ = SG.session_of(t); x = ses.setdefault(s_, [0, 0.0]); x[0] += 1; x[1] += r
             res[lab][name] = (len(rt), float(sum(r for r, _ in rt)), ses)
     vault = {}
-    for name in SG.LINEUP:
+    for name in [n for n in SG.LINEUP if only is None or n in only]:
         yrs = {y: {"trades": res[y][name][0], "R": round(res[y][name][1], 1)} for y in res}
         tot = sum(v["R"] for v in yrs.values()); n = sum(v["trades"] for v in yrs.values())
         act = [v for v in yrs.values() if v["trades"] >= 5]; up = sum(v["R"] > 0 for v in act)
@@ -551,12 +552,23 @@ def vault_ok(name, session=None):
 
 async def vault_loop(S):
     global VAULT
+    import strategies as SG
     await asyncio.sleep(30)
     while True:
         built = (VAULT.get("meta") or {}).get("built") or "2000-01-01"
         fresh = "Dukascopy" in ((VAULT.get("meta") or {}).get("data") or "")
         try: age = (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(built)).days
         except Exception: age = 99
+        missing = [n for n in SG.LINEUP if n not in (VAULT.get("strategies") or {})] if fresh and age < 7 else []
+        if missing and len(missing) <= 20:      # new line-up strategies: test only those now, keep the rest of the year's results
+            try:
+                S.mark("vault", "running", f"1-year test for {len(missing)} new strategies…")
+                v = await asyncio.to_thread(validate_year, lambda m: S.mark("vault", "running", m, feed=False), set(missing))
+                VAULT = {"meta": VAULT.get("meta"), "strategies": {**VAULT["strategies"], **v["strategies"]}}
+                p = os.path.join(os.path.dirname(os.path.abspath(S.DB_PATH)), "vault_live.json")
+                json.dump(VAULT, open(p, "w")); S.mark("vault", "ok", f"1-year test added for {len(missing)} new strategies")
+            except Exception as e:
+                S.mark("vault", "failed", f"new-strategy test failed: {str(e)[:100]}"); await asyncio.sleep(3600)
         if not fresh or age >= 7:      # weekly: re-run the 1-year test on real spot data
             try:
                 S.mark("vault", "running", "rebuilding the 1-year test on real spot gold…")
