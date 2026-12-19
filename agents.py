@@ -330,6 +330,7 @@ def sim(c, sigs, be50=False):
     idx = {x["time"]: i for i, x in enumerate(c)}; Rs = []
     for s in sigs:
         if s["time"] not in idx: continue
+        if "own_R" in s: Rs.append((s["own_R"], s["time"])); continue      # strategy carries its own trade management (Dappzway)
         i0 = idx[s["time"]]; buy = s["side"] == "BUY"; e, sl = s["entry"], s["sl"]; risk = abs(e - sl)
         stop, half, pnl, done, size, be = sl, False, 0.0, False, 1.0, False
         trig = e + BE50[0] if buy else e - BE50[0]

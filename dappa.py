@@ -123,13 +123,59 @@ def _max_stop(tf):
 
 
 SWEEP_LOOK, F_LOOK, OB_LOOK, DISP = 3, 12, 20, 1.0
+# Dappa's own trade management (indicator defaults): TP1 nearest level >= 0.5R, TP2 next level >= 0.5R beyond,
+# 30% / 20% / 50% runner, stop to entry -0.1R after TP1, then behind each new swing (-0.1 ATR); cost $0.30 + $0.10.
+TP1_R, TP2_GAP, P1, P2, BE_BUF, TRAIL_ATR, COST_PX, RN_STEP, MAX_HOLD = 0.5, 0.5, 0.30, 0.20, 0.1, 0.1, 0.40, 25.0, 500
 LON_MIN_PCT, LON_MAX_PCT = 0.30, 1.60
 ALL_SETUPS = "ABCDEF"
 SETUP_NAMES = {"A": "12h break + retest", "B": "Donchian break + retest", "C": "London breakout of the Asian range",
                "D": "Donchian breakout", "E": "Sweep + reclaim", "F": "BOS pullback into the OB"}
 
 
-def dappa_prime(c, tf=15, setups="A", london=None, adx_gate=None, min_score=MIN_SCORE, use_a=None, use_d=None):
+def _targets(d, e, risk, lv):
+    """TP1 = nearest level at least TP1_R away, else TP1_R; TP2 = nearest level at least TP2_GAP R beyond TP1, else max(2R, r1 + 1R)."""
+    t1 = None
+    for x in lv:
+        if x is None or np.isnan(x): continue
+        r = (x - e) * d / risk
+        if r >= TP1_R and (t1 is None or abs(x - e) < abs(t1 - e)): t1 = x
+    if t1 is None: t1 = e + d * TP1_R * risk
+    r1 = (t1 - e) * d / risk; t2 = None
+    for x in lv:
+        if x is None or np.isnan(x): continue
+        r = (x - e) * d / risk
+        if r >= r1 + TP2_GAP and (t2 is None or abs(x - e) < abs(t2 - e)): t2 = x
+    if t2 is None: t2 = e + d * max(2.0, r1 + 1.0) * risk
+    return t1, t2
+
+
+def _manage(d, e, sl, t1, t2, i, O, H, L, C, atr, PH, PL):
+    """Dappa's trade engine from the candle after entry. Returns (net R after costs, exit bar index)."""
+    risk = (e - sl) * d; cur = sl; hit1 = hit2 = False; real = 0.0
+    n = len(C); end = min(n - 1, i + MAX_HOLD)
+    for j in range(i + 1, end + 1):
+        stop_hit = L[j] <= cur if d == 1 else H[j] >= cur
+        rem = 1.0 - (P1 if hit1 else 0.0) - (P2 if hit2 else 0.0)
+        if stop_hit:
+            real += rem * (cur - e) * d / risk
+            return real - COST_PX / risk, j
+        if not hit1 and (H[j] >= t1 if d == 1 else L[j] <= t1):
+            hit1 = True; real += P1 * (t1 - e) * d / risk
+            be = e - d * BE_BUF * risk
+            if (be - cur) * d > 0: cur = be
+        if hit1 and not hit2 and (H[j] >= t2 if d == 1 else L[j] <= t2):
+            hit2 = True; real += P2 * (t2 - e) * d / risk
+        if hit1 and 1.0 - P1 - (P2 if hit2 else 0.0) > 1e-4:           # runner: stop follows each new swing
+            if d == 1 and not np.isnan(PL[j]) and PL[j] - TRAIL_ATR * atr[j] > cur and PL[j] < C[j]: cur = PL[j] - TRAIL_ATR * atr[j]
+            if d == -1 and not np.isnan(PH[j]) and PH[j] + TRAIL_ATR * atr[j] < cur and PH[j] > C[j]: cur = PH[j] + TRAIL_ATR * atr[j]
+        elif hit1 and hit2 and 1.0 - P1 - P2 <= 1e-4:
+            return real - COST_PX / risk, j
+    rem = 1.0 - (P1 if hit1 else 0.0) - (P2 if hit2 else 0.0)
+    real += rem * (C[end] - e) * d / risk
+    return real - COST_PX / risk, end
+
+
+def dappa_prime(c, tf=15, setups="A", london=None, adx_gate=None, min_score=MIN_SCORE, use_a=None, use_d=None, exits="bot"):
     """c = tf-minute candles (bot shape). setups = letters of Dappa's six setups to trade (A-F).
     london / adx_gate = None follows the indicator's auto preset."""
     if use_a is not None or use_d is not None:      # older call style
@@ -165,6 +211,18 @@ def dappa_prime(c, tf=15, setups="A", london=None, adx_gate=None, min_score=MIN_
     nfp = (dow == 5) & (dom <= 7) & (hm >= 12 * 60 + 15) & (hm <= 14 * 60 + 45)
     dc_hi = pd.Series(H).rolling(DC).max().shift(1).values; dc_lo = pd.Series(L).rolling(DC).min().shift(1).values
     max_stop = _max_stop(tf)
+    own = exits == "own"
+    sv2 = pd.Series(vol * ((H + L + C) / 3) ** 2).rolling(W).sum().values
+    sd12 = np.sqrt(np.maximum(sv2 / sv - vwap ** 2, 0.0))
+    dayk = opens // 86400
+    dd = pd.DataFrame({"k": dayk, "h": H, "l": L}).groupby("k").agg(h=("h", "max"), l=("l", "min"))
+    pk = np.searchsorted(dd.index.values, dayk, side="left") - 1
+    pdh = np.where(pk >= 0, dd.h.values[np.clip(pk, 0, len(dd) - 1)], np.nan); pdl = np.where(pk >= 0, dd.l.values[np.clip(pk, 0, len(dd) - 1)], np.nan)
+    PH = np.full(n, np.nan); PL = np.full(n, np.nan)
+    for j in range(2 * SW, n):
+        if H[j - SW] > H[j - 2 * SW:j - SW].max() and H[j - SW] >= H[j - SW + 1:j + 1].max(): PH[j] = H[j - SW]
+        if L[j - SW] < L[j - 2 * SW:j - SW].min() and L[j - SW] <= L[j - SW + 1:j + 1].min(): PL[j] = L[j - SW]
+    busy_until = -1
     inAR = hour < 7; inLW = (hour >= 7) & (hour < 10)       # Asian range 00-07 UTC, breakout window 07-10 UTC
 
     lastSH = lastSL = np.nan; shBar = slBar = -1; shBroken = slBroken = True; structDir = 0; lastBrk = -1
@@ -247,7 +305,7 @@ def dappa_prime(c, tf=15, setups="A", london=None, adx_gate=None, min_score=MIN_
         ratio = a / atr_avg[i] if atr_avg[i] > 0 else np.nan
         if not sess_ok[i] or nfp[i] or (not np.isnan(ratio) and (ratio < VOL_MIN or ratio > VOL_MAX or ratio > SPIKE)): continue
         if adx_gate and adx[i] < ADX_MIN: continue
-        if i - last <= COOLDOWN: continue
+        if i - last <= COOLDOWN or (own and i <= busy_until + COOLDOWN): continue
         cfB, cfS, hfB, hfS = _confirm(O, H, L, C, i)
         slope = vwap[i] - vwap[i - 6] if i >= 6 else np.nan
         vwDir = 0 if np.isnan(slope) else 1 if slope > 0.15 * a else -1 if slope < -0.15 * a else 0
@@ -283,7 +341,17 @@ def dappa_prime(c, tf=15, setups="A", london=None, adx_gate=None, min_score=MIN_
         if (e - sl) * side < SL_MIN * a: sl = e - side * SL_MIN * a
         if (e - sl) * side > max_stop: continue
         m = SG.make(T[i], "BUY" if side == 1 else "SELL", e, sl)
-        if m: m["dappa_setup"] = kind; sig.append(m); last = i
+        if m:
+            m["dappa_setup"] = kind
+            if own:
+                rup = np.ceil(e / RN_STEP) * RN_STEP; rup = rup + RN_STEP if rup <= e else rup
+                rdn = np.floor(e / RN_STEP) * RN_STEP; rdn = rdn - RN_STEP if rdn >= e else rdn
+                lv = [vwap[i], (wHi[i] + wLo[i]) / 2, wHi[i], wLo[i], vwap[i] + sd12[i], vwap[i] - sd12[i], vwap[i] + 2 * sd12[i], vwap[i] - 2 * sd12[i], pdh[i], pdl[i], rup, rdn]
+                risk = (e - sl) * side; t1, t2 = _targets(side, e, risk, lv)
+                net, xb = _manage(side, e, sl, t1, t2, i, O, H, L, C, atr, PH, PL)
+                m["tp1"], m["tp2"], m["own_R"], m["exit_plan"] = round(float(t1), 2), round(float(t2), 2), round(float(net), 3), "dappa"
+                busy_until = xb
+            sig.append(m); last = i
     return sig
 
 
