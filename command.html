@@ -934,10 +934,10 @@ tbtn('⌘K', 'Command palette (Ctrl/Cmd+K or /)', () => palette(true));
 tbtn('📷', 'Save screenshot (P)', shotPng);
 const qb = tbtn('HQ', 'Quality: HQ / Balanced / Low (auto-lowers if your screen lags)', () => { autoQ = false; try { localStorage.setItem('hzq', (QL + 1) % 3); } catch (e) {} quality((QL + 1) % 3); });
 tbtn('⛶', 'Fullscreen (F)', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.());
-let QL = 0; function quality(l) { QL = l; qb.textContent = ['HQ', 'MID', 'LOW'][l]; renderer.setPixelRatio(l === 0 ? Math.min(devicePixelRatio, 1.5) : l === 1 ? 1 : .65); bloom.enabled = l < 2; fxPass.enabled = l < 2; renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); }
+let QL = 0; function quality(l) { QL = l; qb.textContent = ['HQ', 'MID', 'LOW'][l]; { const W = innerWidth * innerHeight, cap = [3.2e6, 1.5e6, .8e6][l], base = l === 0 ? Math.min(devicePixelRatio, 1.5) : l === 1 ? 1 : .65; renderer.setPixelRatio(Math.max(.5, Math.min(base, Math.sqrt(cap / W)))); const ms = l === 0 ? 4 : 0; [composer.renderTarget1, composer.renderTarget2, rt].forEach(r => { if (r && r.samples !== ms) { r.samples = ms; r.dispose(); } }); } bloom.enabled = l < 2; fxPass.enabled = l < 2; renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); }
 
 /* auto quality: if the frame rate stays low, step down one level (a manual click turns this off) */
-let autoQ = true; try { const q0 = localStorage.getItem('hzq'); if (q0 !== null) { autoQ = false; quality(+q0 || 0); } } catch (e) {}
+let autoQ = true; try { const q0 = localStorage.getItem('hzq'); if (q0 !== null) { autoQ = false; quality(+q0 || 0); } else if (innerWidth * innerHeight * Math.min(devicePixelRatio, 1.5) ** 2 > 2.4e6) quality(1); } catch (e) {}
 { let f = 0, t0 = performance.now(), warm = 0; const loop = now => { f++; if (now - t0 >= 2000) { const fps = f * 1000 / (now - t0); f = 0; t0 = now; if (++warm > 1 && autoQ && !document.hidden && fps < 38 && QL < 2) { quality(QL + 1); toast('Lowered graphics quality to keep it smooth (' + Math.round(fps) + ' fps). Tap the HQ button to change.', 'warn', 'Auto quality'); } } requestAnimationFrame(loop); }; requestAnimationFrame(loop); }
 function shotPng() { composer.render(); const a = document.createElement('a'); a.download = 'hazway-command-' + Date.now() + '.png'; a.href = renderer.domElement.toDataURL('image/png'); a.click(); toast('Screenshot saved', 'info'); }
 
@@ -1111,7 +1111,8 @@ function cinIntro() {
   document.body.appendChild(w);
   $('ciV').onclick = () => cinStart(true); $('ciN').onclick = () => cinStart(false); $('ciS').onclick = () => { w.remove(); dtShow(0); }; $('ciX').onclick = () => { w.remove(); try { localStorage.setItem('hz_dappa_tour_done', '1'); } catch (e) {} };
 }
-if (IS_DAPPA) { let done = false; try { done = localStorage.getItem('hz_dappa_tour_done') === '1'; } catch (e) {} if (!done) setTimeout(cinIntro, 3000); }
+if (IS_DAPPA) { let done = false; try { done = localStorage.getItem('hz_dappa_tour_done') === '1'; } catch (e) {} if (/[?&]tour=/.test(location.search)) done = false; if (!done) setTimeout(cinIntro, 3000); }
+{ const tb = tbtn('▶ Tour', 'Watch the guided tour', () => cinIntro()); }
 /* director tour */
 let touring = false, tourT = null, tourI = 0; const TOUR = ['overview', 'brain', 'cmd', 'intel', 'flow', 'risk', 'lab', 'sky'];
 function tour(on) { touring = on; clearInterval(tourT); if (on) { const step = () => { const k = TOUR[tourI++ % TOUR.length]; VIEWS[k] ? go(k) : 0; }; step(); tourT = setInterval(step, 7000); toast('Director mode on — any key stops it', 'info'); } }
