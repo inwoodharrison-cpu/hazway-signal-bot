@@ -349,7 +349,7 @@ function emitEvent(e, quiet) {
   const col = ECOL(e.status), txt = String(e.note || '').replace(/\s+/g, ' '), a = avatars[e.agent];
   $('nowtx').innerHTML = `<b style="color:${col}">${esc(nm(e.agent))}</b>${e.recipient ? ` → <b>${esc(nm(e.recipient))}</b>` : ''} <span style="color:var(--mut)">${esc(txt.slice(0, 110))}</span>`;
   forceWork[e.agent] = Date.now() + 3500; if (e.recipient) forceWork[e.recipient] = Date.now() + 2500;
-  if (a) { a.kick = 1; const el = document.createElement('div'); el.className = 'lab'; el.style.cssText = `background:rgba(6,14,28,.92);border:1px solid ${col};border-radius:10px;padding:5px 9px;max-width:210px;white-space:normal;text-align:left;font-size:11px;color:#E8F1FF;box-shadow:0 0 14px ${col}55`; el.innerHTML = `<b style="color:${col}">${esc(nm(e.agent))}</b> ${esc(txt.slice(0, 90))}`; labelsEl.appendChild(el); bubbles.push({el, k:e.agent, until:performance.now() + 7000}); while (bubbles.length > 6) bubbles.shift().el.remove(); }
+  if (a) { a.kick = 1; pushComms(e, col, txt); }
   window.__onEvent?.(e, col);
   if (e.recipient) spawnPacket(e.agent, e.recipient, col, e.kind ? String(e.kind).replace(/_/g, ' ') : ''); else spawnPacket(e.agent, 'head', col);
 }
@@ -930,6 +930,55 @@ fitMobile();
 const topEl = $('topbar'), vwEl = $('views'), vAnchor = vwEl.nextElementSibling;
 function placeViews() { const m = innerWidth < 820; if (m && vwEl.parentNode !== document.body) document.body.appendChild(vwEl); else if (!m && vwEl.parentNode === document.body) topEl.insertBefore(vwEl, vAnchor); }
 addEventListener('resize', placeViews); placeViews();
+
+/* ================= COMMS: per-station message stacks (never overlap), typewriter text, tether to the speaker ================= */
+const cst = document.createElement('style'); cst.textContent = `
+.cb{position:relative;overflow:hidden;border-radius:10px;border:1px solid var(--c);border-left:3px solid var(--c);padding:6px 9px 9px;font-size:11px;background:linear-gradient(135deg,rgba(8,14,30,.95),rgba(12,20,40,.88));box-shadow:0 0 16px color-mix(in srgb,var(--c) 35%,transparent);backdrop-filter:blur(6px);animation:cbin .35s cubic-bezier(.2,.9,.2,1) both;transition:opacity .35s,transform .35s}
+.cb.out{opacity:0;transform:translateY(-8px) scale(.96)}
+.cb .hd{display:flex;gap:6px;align-items:center;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--c);font-weight:700}
+.cb .bd{width:15px;height:15px;border-radius:50%;display:grid;place-items:center;font-size:9px;background:var(--c);color:#04101f;box-shadow:0 0 8px var(--c)}
+.cb .to{color:var(--mut);font-weight:500;letter-spacing:.06em}
+.cb .tx{margin-top:3px;color:#E8F1FF;line-height:1.35;min-height:1.35em;word-break:break-word}
+.cb .tx::after{content:"▍";color:var(--c);animation:blink .8s steps(2) infinite;margin-left:1px}.cb.done .tx::after{content:""}
+.cb .life{position:absolute;left:0;bottom:0;height:2px;width:100%;background:var(--c);transform-origin:left;opacity:.8}
+@keyframes cbin{from{opacity:0;transform:translateX(-14px) scale(.94)}to{opacity:1;transform:none}}@keyframes blink{50%{opacity:0}}
+@media (max-width:820px){.comms{width:170px!important}.cb{font-size:10px;padding:5px 7px 8px}}`; document.head.appendChild(cst);
+const tetherSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); tetherSvg.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:3'; document.body.insertBefore(tetherSvg, labelsEl.nextSibling);
+const COMMS = {}; PODS.forEach(p => { const el = document.createElement('div'); el.className = 'comms'; el.style.cssText = 'position:absolute;left:0;top:0;width:240px;display:flex;flex-direction:column;gap:6px;pointer-events:none;will-change:transform'; labelsEl.appendChild(el); const ln = document.createElementNS('http://www.w3.org/2000/svg', 'line'); ln.setAttribute('stroke-width', '1.5'); ln.setAttribute('stroke-dasharray', '4 4'); ln.style.opacity = 0; tetherSvg.appendChild(ln); COMMS[p.id] = {el, q:[], items:[], ln, off:0, p}; });
+const MAXSHOW = () => innerWidth < 820 ? 2 : 3;
+function pushComms(e, col, txt) { const p = podOf[e.agent] || PODS[0], c = COMMS[p.id]; if (!c) return; c.q.push({e, col, txt: String(txt || '').slice(0, 112)}); while (c.q.length > 8) c.q.shift(); }
+function spawnComms(c, m) { const el = document.createElement('div'); el.className = 'cb'; el.style.setProperty('--c', m.col); const name = nm(m.e.agent); el.innerHTML = `<div class="hd"><span class="bd">${esc(name.slice(0, 1))}</span><span>${esc(name)}</span>${m.e.recipient ? `<span class="to">→ ${esc(nm(m.e.recipient))}</span>` : ''}</div><div class="tx"></div><div class="life"></div>`; c.el.appendChild(el); const life = Math.min(9000, Math.max(4200, 3600 + m.txt.length * 42)), born = performance.now(); const life1 = el.querySelector('.life'); life1.animate([{transform:'scaleX(1)'}, {transform:'scaleX(0)'}], {duration: life, fill:'forwards', easing:'linear'}); const it = {el, tx: el.querySelector('.tx'), txt: m.txt, born, until: born + life, agent: m.e.agent, col: m.col}; c.items.push(it); c.last = it; }
+function dropComms(c, it) { it.el.classList.add('out'); setTimeout(() => it.el.remove(), 360); c.items = c.items.filter(x => x !== it); }
+const _cv = new THREE.Vector3(), _cw = new THREE.Vector3();
+frameHooks.push(() => {
+  const now = performance.now(), hw2 = innerWidth / 2, hh2 = innerHeight / 2, rects = [];
+  for (const k in COMMS) {
+    const c = COMMS[k];
+    for (const it of [...c.items]) if (now > it.until) dropComms(c, it);
+    // a new line goes in when there is room; if full, only after the oldest has been readable for 2.8s, then it makes way
+    while (c.q.length) { if (c.items.length >= MAXSHOW()) { const o = c.items[0]; if (now - o.born < 2800) break; dropComms(c, o); } spawnComms(c, c.q.shift()); if (c.items.length >= MAXSHOW()) break; }
+    for (const it of c.items) { const n = Math.min(it.txt.length, Math.floor((now - it.born) / 16)); if (it.shown !== n) { it.shown = n; it.tx.textContent = it.txt.slice(0, n); if (n >= it.txt.length) it.el.classList.add('done'); } }
+    const po = podObjs.find(p => p.pod.id === k); if (!po) continue;
+    po.g.getWorldPosition(_cv); _cv.y += 11.5; _cv.project(camera);
+    const on = c.items.length && _cv.z < 1; c.el.style.display = on ? 'flex' : 'none';
+    c.x = _cv.x * hw2 + hw2; c.y = -_cv.y * hh2 + hh2; c.on = !!on;
+    if (on) rects.push(c);
+  }
+  // stacks from neighbouring stations must not cover each other either: nudge the later one upward
+  rects.sort((a, b) => a.x - b.x);
+  const W = innerWidth < 820 ? 170 : 240;
+  for (const c of rects) { c.h = c.el.offsetHeight || 60; c.want = 0; }
+  for (let i = 0; i < rects.length; i++) for (let j = 0; j < i; j++) { const c = rects[i], b = rects[j]; if (Math.abs(c.x - b.x) >= W + 8) continue; const cb = c.y - c.want, ct = cb - c.h, bb = b.y - b.want, bt = bb - b.h; if (ct < bb + 8 && bt < cb + 8) c.want = c.y - (bt - 8); }
+  for (const c of rects) { c.off += (c.want - c.off) * .15; c.el.style.transform = `translate(-50%,-100%) translate(${Math.round(Math.max(W / 2 + 6, Math.min(innerWidth - W / 2 - 6, c.x)))}px,${Math.round(Math.max(c.h + 70, c.y - c.off))}px)`; }
+  // tether: dashed line from the newest message to the agent who sent it
+  for (const k in COMMS) {
+    const c = COMMS[k], it = c.last, ln = c.ln;
+    if (!c.on || !it || !c.items.includes(it) || !avatars[it.agent]) { ln.style.opacity = 0; continue; }
+    avatars[it.agent].av.getWorldPosition(_cw); _cw.y += 4.6; _cw.project(camera);
+    const r = it.el.getBoundingClientRect(); ln.setAttribute('x1', r.left + r.width / 2); ln.setAttribute('y1', r.bottom); ln.setAttribute('x2', _cw.x * hw2 + hw2); ln.setAttribute('y2', -_cw.y * hh2 + hh2); ln.setAttribute('stroke', it.col); ln.style.opacity = Math.max(0, Math.min(.75, (it.until - now) / 900));
+  }
+});
+Object.assign(window.__cmd, {emit: e => emitEvent(e, false)});
 
 </script>
 </body></html>
