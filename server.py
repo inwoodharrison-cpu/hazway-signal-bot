@@ -2598,6 +2598,17 @@ def hz_static(ext: str):
     if ext not in ("css", "js"): raise HTTPException(404)
     return FileResponse(HERE / "static" / f"hz.{ext}", media_type="text/css" if ext == "css" else "application/javascript", headers={"Cache-Control": "no-store"})
 
+# Command page operators: 24 rigged GLB characters built in Blender (explicit names only).
+_COMMAND_AGENTS = {"head","risk","manager","coach","vault","researcher","structure","liquidity","smc","atlas","analyst","regime","macro","optimizer","news","doctor","listener","copy","crowd","tide","etf","health","notifier","archive"}
+@app.get("/static/agents/{lod}/{name}.glb")
+def command_agent_model(lod: str, name: str):
+    if lod not in {"desktop", "mobile"} or name not in _COMMAND_AGENTS:
+        return JSONResponse({"error": "Asset not found"}, status_code=404)
+    path = HERE / "hazway_agents" / lod / (name + ".glb")
+    if not path.is_file():
+        return JSONResponse({"error": "Asset not found"}, status_code=404)
+    return FileResponse(path, media_type="model/gltf-binary", headers={"Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff"})
+
 # Visual asset delivery only: explicit names, no arbitrary file paths.
 @app.get("/static/hazway-assets/{lod}/{name}.glb")
 def hazway_visual_asset(lod: str, name: str):
