@@ -149,7 +149,7 @@ const scene = new THREE.Scene(); scene.background = new THREE.Color(0x03060d); s
 const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, .1, 400); camera.position.set(52, 34, 58);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.dampingFactor = .06; controls.maxPolarAngle = Math.PI * .495; controls.minDistance = 6; controls.maxDistance = 140; controls.target.set(0, 6, 0);
-const composer = new EffectComposer(renderer); composer.addPass(new RenderPass(scene, camera));
+const rt = new THREE.WebGLRenderTarget(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio(), {type:THREE.HalfFloatType, samples:4}); const composer = new EffectComposer(renderer, rt); composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .55, .6, .62); composer.addPass(bloom); composer.addPass(new OutputPass());
 const mood = {col:new THREE.Color('#5CE1FF'), target:new THREE.Color('#5CE1FF')};
 
@@ -250,13 +250,16 @@ PODS.forEach((pod, pi) => {
     const visor = new THREE.Mesh(new THREE.BoxGeometry(.5, .11, .2), new THREE.MeshBasicMaterial({color:col, toneMapped:false})); visor.position.set(0, .03, .3); head.add(visor);
     [-1, 1].forEach(s => { const sh = new THREE.Mesh(new THREE.BoxGeometry(.22, .2, .5), metal); sh.position.set(s * .52, 2.1, 0); av.add(sh); });
     const pack = new THREE.Mesh(new THREE.BoxGeometry(.5, .8, .18), new THREE.MeshBasicMaterial({color:col, toneMapped:false, transparent:true, opacity:.7})); pack.position.set(0, 1.7, -.44); av.add(pack);
+    const arms = [-1, 1].map(sd => { const pv = new THREE.Group(); pv.position.set(sd * .56, 2.2, 0); const ar = new THREE.Mesh(new THREE.CapsuleGeometry(.1, .75, 6, 12), metal); ar.position.set(0, -.42, .1); ar.rotation.x = -.5; pv.add(ar); const hd = new THREE.Mesh(new THREE.SphereGeometry(.12, 12, 12), new THREE.MeshBasicMaterial({color:col, toneMapped:false})); hd.position.set(0, -.82, .38); pv.add(hd); av.add(pv); return pv; });
+    const tab = new THREE.Mesh(new THREE.PlaneGeometry(1.1, .7), new THREE.MeshBasicMaterial({color:col, transparent:true, opacity:.22, side:THREE.DoubleSide, blending:THREE.AdditiveBlending, depthWrite:false, toneMapped:false})); tab.position.set(0, 1.7, .95); tab.rotation.x = -.35; av.add(tab); const tabF = new THREE.LineSegments(new THREE.EdgesGeometry(tab.geometry), new THREE.LineBasicMaterial({color:col, toneMapped:false})); tabF.position.copy(tab.position); tabF.rotation.copy(tab.rotation); av.add(tabF);
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(.46, .025, 8, 40), new THREE.MeshBasicMaterial({color:col, toneMapped:false, transparent:true, opacity:.8})); halo.position.y = 3.35; halo.rotation.x = Math.PI / 2; av.add(halo);
     const hover = new THREE.Mesh(new THREE.TorusGeometry(.7, .05, 8, 40), new THREE.MeshBasicMaterial({color:col, toneMapped:false})); hover.rotation.x = Math.PI / 2; hover.position.y = .12; av.add(hover);
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(.5, .75, 3.6, 24, 1, true), new THREE.MeshBasicMaterial({color:col, transparent:true, opacity:.09, depthWrite:false, blending:THREE.AdditiveBlending, side:THREE.DoubleSide, toneMapped:false})); beam.position.y = 1.9; av.add(beam);
     const orbit = new THREE.Group(); orbit.position.y = 2.2; av.add(orbit); for (let q = 0; q < 3; q++) { const c = new THREE.Mesh(new THREE.BoxGeometry(.14, .14, .14), new THREE.MeshBasicMaterial({color:col, toneMapped:false})); c.position.set(Math.cos(q * TAU / 3) * 1, 0, Math.sin(q * TAU / 3) * 1); orbit.add(c); }
     av.scale.setScalar(1.05);
     const hit = [body, head.children[0]]; hit.forEach(m => m.userData.agent = k);
     const lb = label('', pod.col); lb.near = 30;
-    avatars[k] = {k, av, body, head, orbit, hover, beam, chest, visor, pack, metal, col, pod, lb, hit, i, state:'unknown', baseCol:col.clone()};
+    avatars[k] = {arms, tab, halo, k, av, body, head, orbit, hover, beam, chest, visor, pack, metal, col, pod, lb, hit, i, state:'unknown', baseCol:col.clone()};
   });
 });
 const hitMeshes = Object.values(avatars).flatMap(a => a.hit);
@@ -479,7 +482,7 @@ renderer.domElement.addEventListener('pointermove', e => { mp.set(e.clientX / in
 let down = null; renderer.domElement.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
 renderer.domElement.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5 && hoverK) focusAgent(hoverK); down = null; });
 addEventListener('keydown', e => { if (e.target.matches('input,select')) return; if (e.key === 'Escape') $('insp').style.display = 'none'; const k = e.key.toLowerCase(); if (k === 's') { stormPreview = !stormPreview; } if (k === 'o') banner('TARGET HIT', 'Preview · SELL Donchian breakout 15m', 'win'); if (k === 'l') banner('STOPPED OUT', 'Preview', 'loss'); const num = +e.key; if (num >= 1 && num <= Object.keys(VIEWS).length) go(Object.keys(VIEWS)[num - 1]); });
-addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); });
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); if (typeof sizeChart === 'function') sizeChart(); });
 
 /* ---------- loop ---------- */
 const clock = new THREE.Clock(), tmp = new THREE.Vector3(); let acc = 0, panelAcc = 0;
@@ -496,6 +499,7 @@ function frame() {
     a.visor.material.color.lerp(col, .15); a.chest.material.color.lerp(col, .15); a.hover.material.color.lerp(col, .15); a.beam.material.color.lerp(col, .15); a.beam.material.opacity = off ? .02 : .06 + .06 * pulse;
     a.orbit.rotation.y += dt * (on ? 3 : .8); a.av.position.y = .8 + Math.sin(t * 1.3 + a.i) * .07 + (on ? Math.abs(Math.sin(t * 5 + a.i)) * .05 : 0);
     a.head.rotation.y = Math.sin(t * .7 + a.i) * (on ? .45 : .2); a.head.rotation.x = off ? .35 : 0;
+    a.arms.forEach((ar, q) => { ar.rotation.x = on ? -.9 + Math.sin(t * 9 + q * 2 + a.i) * .22 : -.25 + Math.sin(t * 1.2 + q) * .04; }); a.tab.material.opacity = off ? .05 : .16 + (on ? .18 * pulse : 0); a.tab.material.color.lerp(col, .15); a.halo.material.color.lerp(col, .15); a.halo.rotation.z += dt * (on ? 2.5 : .5);
   });
   if (pingT > 0) pingT = Math.max(0, pingT - dt);
   // packets
@@ -523,7 +527,7 @@ window.__cmd = {go, banner, setStorm:v => stormPreview = v, focusAgent, shotFram
 
 /* ================= LIVE CHART (TradingView Lightweight Charts) with the Hazway SDP overlay ================= */
 const LWC_URL = window.__LWC_URL || 'https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js';
-const CH = {tf:5, on:{ema:true, vwap:true, zones:true, fib:true, lv:true, calls:true, grabs:true, swings:false}, data:null, chart:null, ser:null, e50:null, e200:null, vw:null, lines:[], open:true, big:false, cv:null};
+const CH = {tf:5, on:{ema:true, vwap:true, zones:true, fib:true, lv:true, calls:true, grabs:true, swings:false, div:true, sq:true, hud:true, edge:false}, data:null, chart:null, ser:null, e50:null, e200:null, vw:null, lines:[], open:true, big:false, cv:null};
 const TFS = [[1, '1M'], [5, '5M'], [15, '15M'], [60, '1H'], [240, '4H']];
 const pn = document.createElement('div'); pn.id = 'chartpn'; pn.className = 'hud glass';
 pn.style.cssText = 'left:366px;right:386px;bottom:64px;height:370px;z-index:8;display:flex;flex-direction:column;padding:0;overflow:hidden;transition:height .35s,top .35s';
@@ -531,8 +535,8 @@ pn.innerHTML = `<div id="chhead" style="display:flex;align-items:center;gap:8px;
 document.body.appendChild(pn);
 const tfBox = $('chtf'), indBox = $('chind');
 TFS.forEach(([m, n]) => { const b = document.createElement('button'); b.className = 'vb'; b.textContent = n; b.dataset.tf = m; b.style.padding = '4px 9px'; b.setAttribute('aria-pressed', m === CH.tf); b.onclick = () => { CH.tf = m; [...tfBox.children].forEach(x => x.setAttribute('aria-pressed', +x.dataset.tf === m)); loadChart(true); }; tfBox.appendChild(b); });
-const INDL = {ema:'EMA 50/200', vwap:'VWAP', zones:'Supply/Demand', fib:'Fib', lv:'Levels', calls:'Calls', grabs:'Grabs', swings:'Swings'};
-Object.entries(INDL).forEach(([k, n]) => { const b = document.createElement('button'); b.className = 'vb'; b.textContent = n; b.style.cssText = 'padding:3px 8px;font-size:11px'; b.setAttribute('aria-pressed', CH.on[k]); b.onclick = () => { CH.on[k] = !CH.on[k]; b.setAttribute('aria-pressed', CH.on[k]); paintChart(); }; indBox.appendChild(b); });
+const INDL = {ema:'EMA 50/200', vwap:'VWAP', zones:'Supply/Demand', fib:'Fib', lv:'Levels', calls:'Calls', grabs:'Grabs', div:'RSI div', sq:'Squeeze', swings:'Swings', hud:'Heads-up', edge:'Edge lab'};
+Object.entries(INDL).forEach(([k, n]) => { const b = document.createElement('button'); b.className = 'vb'; b.textContent = n; b.style.cssText = 'padding:3px 8px;font-size:11px'; b.setAttribute('aria-pressed', CH.on[k]); b.onclick = () => { CH.on[k] = !CH.on[k]; b.setAttribute('aria-pressed', CH.on[k]); paintChart(); hudDraw(); }; indBox.appendChild(b); });
 $('chx').onclick = () => { CH.open = !CH.open; pn.style.height = CH.open ? (CH.big ? '' : '370px') : '40px'; $('chwrap').style.display = CH.open ? 'block' : 'none'; $('chx').textContent = CH.open ? '▾' : '▴'; setTimeout(sizeChart, 380); };
 $('chbig').onclick = () => { CH.big = !CH.big; pn.style.top = CH.big ? '82px' : ''; pn.style.height = CH.big ? 'auto' : '370px'; setTimeout(sizeChart, 380); };
 const bC = document.createElement('button'); bC.className = 'vb'; bC.id = 'bChart'; bC.textContent = 'Chart'; bC.setAttribute('aria-pressed', true); bC.onclick = () => { const v = pn.style.display === 'none'; pn.style.display = v ? 'flex' : 'none'; bC.setAttribute('aria-pressed', v); if (v) setTimeout(sizeChart, 50); }; $('bReplay').parentNode.prepend(bC);
@@ -551,7 +555,7 @@ async function initChart() {
 }
 function sizeChart() { if (!CH.chart) return; const w = $('chwrap'); const r = w.getBoundingClientRect(); if (r.width < 10) return; CH.chart.resize(r.width, r.height); CH.cv.width = r.width * devicePixelRatio; CH.cv.height = r.height * devicePixelRatio; CH.cv.style.width = r.width + 'px'; CH.cv.style.height = r.height + 'px'; drawOverlay(); }
 async function loadChart(fit) {
-  if (!CH.chart) return; let d = null;
+  if (!CH.chart || CH.rp) return; let d = null;
   if (!demo) d = await safe('/api/chart?tf=' + CH.tf, null, 12000);
   if (!d?.candles?.length) { if (CH.tf === 5 || demo) d = DEMO.chart; else if (!CH.data) d = DEMO.chart; }
   if (!d?.candles?.length) return; const same = CH.data && CH.data.tf === CH.tf; CH.data = {...d, tf:CH.tf}; paintChart(fit || !same);
@@ -561,7 +565,7 @@ const ema = (cs, n) => { const k = 2 / (n + 1); let e = null; return cs.map(c =>
 function vwapSeries(cs) { let day = null, s = 0, n = 0; return cs.map(c => { const d = Math.floor(c.time / 86400); if (d !== day) { day = d; s = 0; n = 0; } s += (c.high + c.low + c.close) / 3; n++; return {time:c.time, value:s / n}; }); }
 function swings(cs, p = 5) { const hi = [], lo = []; for (let i = p; i < cs.length - p; i++) { let h = true, l = true; for (let j = 1; j <= p; j++) { if (cs[i].high <= cs[i - j].high || cs[i].high < cs[i + j].high) h = false; if (cs[i].low >= cs[i - j].low || cs[i].low > cs[i + j].low) l = false; } if (h) hi.push({i, t:cs[i].time, v:cs[i].high}); if (l) lo.push({i, t:cs[i].time, v:cs[i].low}); } return {hi, lo}; }
 function paintChart(fit) {
-  const d = CH.data; if (!d || !CH.ser) return; const cs = d.candles.filter(c => c && c.time).sort((a, b) => a.time - b.time);
+  const d = CH.data; if (!d || !CH.ser) return; let cs = d.candles.filter(c => c && c.time).sort((a, b) => a.time - b.time); if (CH.rp) cs = cs.slice(0, CH.rp.i);
   CH.ser.setData(cs); CH.e50.setData(CH.on.ema ? ema(cs, 50) : []); CH.e200.setData(CH.on.ema ? ema(cs, 200) : []); CH.vw.setData(CH.on.vwap ? vwapSeries(cs) : []);
   CH.lines.forEach(l => CH.ser.removePriceLine(l)); CH.lines = []; const pl = (price, color, title, style = 2, w = 1) => CH.lines.push(CH.ser.createPriceLine({price, color, lineWidth:w, lineStyle:style, axisLabelVisible:true, title}));
   const t = openTrade() || (d.called || []).find(c => !c.r_out && !CLOSED[c.status]); const lastSig = t || null;
@@ -569,7 +573,10 @@ function paintChart(fit) {
   const sw = swings(cs, 5);
   if (CH.on.lv) { const pd = {}; cs.forEach(c => { const day = Math.floor(c.time / 86400); (pd[day] = pd[day] || {h:-1e9, l:1e9}); pd[day].h = Math.max(pd[day].h, c.high); pd[day].l = Math.min(pd[day].l, c.low); }); const days = Object.keys(pd).map(Number).sort((a, b) => a - b); if (days.length > 1) { const y = pd[days[days.length - 2]]; pl(y.h, '#F5C451', 'PDH', 1); pl(y.l, '#F5C451', 'PDL', 1); } (d.levels || []).slice(0, 8).forEach(l => l.price && pl(l.price, 'rgba(245,196,81,.55)', String(l.name || '').slice(0, 14), 3)); }
   if (CH.on.fib && sw.hi.length && sw.lo.length) { const H = sw.hi[sw.hi.length - 1], Lo = sw.lo[sw.lo.length - 1], bull = Lo.i < H.i, a = bull ? Lo.v : H.v, b = bull ? H.v : Lo.v; [[.5, 'rgba(139,124,255,.5)'], [.618, 'rgba(139,124,255,.9)'], [.705, 'rgba(139,124,255,.9)'], [.786, 'rgba(139,124,255,.5)']].forEach(([r, c]) => pl(b + (a - b) * r, c, `FIB ${r}`, 1)); CH.fibLeg = [H, Lo]; } else CH.fibLeg = null;
+  const A = analyse(cs); CH.A = A; if (CH.on.lv) A.levels.forEach(l => pl(l.price, l.res ? 'rgba(251,113,133,.7)' : 'rgba(52,211,153,.7)', (l.res ? 'R ' : 'S ') + l.touches + 'x', 0));
   const mk = [];
+  if (CH.on.div) A.divs.forEach(m => mk.push({time:m.time, position:m.bull ? 'belowBar' : 'aboveBar', color:m.bull ? '#34D399' : '#FB7185', shape:m.bull ? 'arrowUp' : 'arrowDown', text:'DIV'}));
+  if (CH.on.sq) A.sqBreaks.forEach(m => mk.push({time:m.time, position:m.up ? 'belowBar' : 'aboveBar', color:'#5CE1FF', shape:'circle', text:'SQ'}));
   if (CH.on.calls) { (d.markers || []).forEach(m => mk.push({time:m.time, position:m.position || 'aboveBar', color:m.color || '#F5C451', shape:m.shape || 'circle', text:m.text || ''})); (d.called || []).forEach(c => c.time && mk.push({time:c.time, position:c.side === 'BUY' ? 'belowBar' : 'aboveBar', color:c.side === 'BUY' ? '#34D399' : '#FB7185', shape:c.side === 'BUY' ? 'arrowUp' : 'arrowDown', text:c.side + ' ' + String(c.setup || '').replace('STRATEGY DIRECT · ', '').slice(0, 22)})); }
   if (CH.on.grabs) for (let i = 10; i < cs.length; i++) { const c = cs[i], rg = c.high - c.low || 1; let ph = -1e9, pl2 = 1e9; for (let j = 1; j <= 10; j++) { ph = Math.max(ph, cs[i - j].high); pl2 = Math.min(pl2, cs[i - j].low); } if (c.high > ph && c.close < ph && (c.high - Math.max(c.open, c.close)) / rg > .6) mk.push({time:c.time, position:'aboveBar', color:'#a78bfa', shape:'square', text:'GRAB'}); else if (c.low < pl2 && c.close > pl2 && (Math.min(c.open, c.close) - c.low) / rg > .6) mk.push({time:c.time, position:'belowBar', color:'#a78bfa', shape:'square', text:'GRAB'}); }
   if (CH.on.swings) { sw.hi.slice(-12).forEach(s => mk.push({time:s.t, position:'aboveBar', color:'#9fb4d0', shape:'circle', text:''})); sw.lo.slice(-12).forEach(s => mk.push({time:s.t, position:'belowBar', color:'#9fb4d0', shape:'circle', text:''})); }
@@ -582,6 +589,7 @@ function drawOverlay() {
   const cv = CH.cv, d = CH.data; if (!cv || !CH.chart) return; const x = cv.getContext('2d'), dpr = devicePixelRatio; x.setTransform(dpr, 0, 0, dpr, 0, 0); const W = cv.width / dpr, H = cv.height / dpr; x.clearRect(0, 0, W, H); if (!d) return;
   const ts = CH.chart.timeScale(), X = t => ts.timeToCoordinate(t), Y = p => CH.ser.priceToCoordinate(p), right = W - 62;
   if (CH.on.zones) (d.zones || []).forEach(z => { if (z.tf && z.tf < CH.tf) return; const y1 = Y(z.top), y2 = Y(z.bottom); if (y1 == null || y2 == null) return; let x1 = X(z.start); if (x1 == null) x1 = 0; if (x1 > right) return; const dem = z.type === 'demand', col = dem ? '52,211,153' : '251,113,133'; x.fillStyle = `rgba(${col},${z.fresh ? .16 : .08})`; x.strokeStyle = `rgba(${col},.55)`; x.lineWidth = 1; x.fillRect(Math.max(0, x1), y1, right - Math.max(0, x1), y2 - y1); x.strokeRect(Math.max(0, x1) + .5, y1 + .5, right - Math.max(0, x1), y2 - y1); x.fillStyle = `rgba(${col},.9)`; x.font = '10px ui-monospace'; x.fillText((dem ? 'DEMAND' : 'SUPPLY') + (z.fresh ? ' · fresh' : ''), Math.max(4, x1 + 4), y1 + 11); });
+  if (CH.on.sq && CH.A) CH.A.sqBands.forEach(b => { const a = X(b.from), c2 = X(b.to); if (a == null && c2 == null) return; const xa = a ?? 0, xb = c2 ?? right; x.fillStyle = 'rgba(92,150,255,.10)'; x.fillRect(Math.max(0, xa), 0, Math.max(2, xb - xa), H - 26); x.fillStyle = 'rgba(92,225,255,.7)'; x.font = '9px ui-monospace'; x.fillText('SQUEEZE', Math.max(2, xa) + 2, 12); });
   if (CH.on.fib && CH.fibLeg) { const [h, l] = CH.fibLeg, a = X(h.t), b = X(l.t), ya = Y(h.v), yb = Y(l.v); if ([a, b, ya, yb].every(v => v != null)) { x.strokeStyle = 'rgba(139,124,255,.6)'; x.setLineDash([4, 4]); x.beginPath(); x.moveTo(b, yb); x.lineTo(a, ya); x.stroke(); x.setLineDash([]); } }
 }
 initChart();
@@ -595,6 +603,57 @@ bSim.onclick = () => { if (simBusy) return; simBusy = true; bSim.setAttribute('a
     const [k, txt] = SIM[i++]; prev = k; avatars[k].state = 'working'; $('hint').textContent = `Simulation ${i}/${SIM.length}: ${txt}`; spawnPacket(k, 'head', '#F5C451'); if (k !== 'head') spawnPacket('head', k, '#5CE1FF'); setTimeout(step, 750); };
   step(); };
 addEventListener('keydown', e => { if (e.target.matches('input,select')) return; if (e.key === 'c') bC.click(); if (e.key === 'm') bSim.click(); });
+
+
+/* ================= Hazway V7 extras ported to the page: RSI divergence, squeeze, strong levels, heads-up panel, Edge lab ================= */
+function rsiArr(cs, n = 14) { const out = Array(cs.length).fill(null); let g = 0, l = 0; for (let i = 1; i < cs.length; i++) { const ch = cs[i].close - cs[i - 1].close, up = Math.max(ch, 0), dn = Math.max(-ch, 0); if (i <= n) { g += up / n; l += dn / n; if (i === n) out[i] = 100 - 100 / (1 + g / (l || 1e-9)); } else { g = (g * (n - 1) + up) / n; l = (l * (n - 1) + dn) / n; out[i] = 100 - 100 / (1 + g / (l || 1e-9)); } } return out; }
+function analyse(cs) {
+  const N = cs.length, A = {divs:[], sqBands:[], sqBreaks:[], levels:[], rsi:null, sqRun:0, ev:[], e200:null, atr:null};
+  if (N < 40) return A; const rs = rsiArr(cs), e200 = ema(cs, 200).map(o => o.value); A.rsi = rs[N - 1]; A.e200 = e200[N - 1];
+  const tr = cs.map((c, i) => Math.max(c.high - c.low, i ? Math.abs(c.high - cs[i - 1].close) : 0, i ? Math.abs(c.low - cs[i - 1].close) : 0)), atr = tr.map((_, i) => i < 14 ? null : tr.slice(i - 13, i + 1).reduce((a, b) => a + b, 0) / 14); A.atr = atr[N - 1];
+  // RSI divergence with the trend (pivot 5/5, within 60 bars, RSI<40 / >60, versus the 200 EMA)
+  let pRL = null, pRH = null; for (let i = 10; i < N - 5; i++) { const c = i + 5; let isL = true, isH = true; for (let j = 1; j <= 5; j++) { if (rs[i] == null || rs[i - j] == null || rs[i + j] == null) { isL = isH = false; break; } if (rs[i] >= rs[i - j] || rs[i] > rs[i + j]) isL = false; if (rs[i] <= rs[i - j] || rs[i] < rs[i + j]) isH = false; }
+    if (isL) { if (pRL && i - pRL.i < 60 && cs[i].low < pRL.lo && rs[i] > pRL.r && rs[i] < 40 && cs[c].close > e200[c]) { A.divs.push({time:cs[i].time, bull:true, ci:c}); } pRL = {i, r:rs[i], lo:cs[i].low}; }
+    if (isH) { if (pRH && i - pRH.i < 60 && cs[i].high > pRH.hi && rs[i] < pRH.r && rs[i] > 60 && cs[c].close < e200[c]) { A.divs.push({time:cs[i].time, bull:false, ci:c}); } pRH = {i, r:rs[i], hi:cs[i].high}; } }
+  // squeeze: 2*stdev(20) < 1.5*sma(TR,20) held for 6+ bars
+  let run = 0, start = -1; const sqOn = []; for (let i = 0; i < N; i++) { let on = false; if (i >= 19) { const w = cs.slice(i - 19, i + 1).map(c => c.close), m = w.reduce((a, b) => a + b, 0) / 20, sd = Math.sqrt(w.reduce((a, b) => a + (b - m) ** 2, 0) / 20), t20 = tr.slice(i - 19, i + 1).reduce((a, b) => a + b, 0) / 20; on = 2 * sd < 1.5 * t20; } sqOn.push(on);
+    if (on) { if (run === 0) start = i; run++; } else { if (run >= 6) { A.sqBands.push({from:cs[start].time, to:cs[i - 1].time}); const hi = Math.max(...cs.slice(start, i).map(c => c.high)), lo = Math.min(...cs.slice(start, i).map(c => c.low)); if (cs[i].close > hi) A.sqBreaks.push({time:cs[i].time, up:true, ci:i}); else if (cs[i].close < lo) A.sqBreaks.push({time:cs[i].time, up:false, ci:i}); } run = 0; } }
+  if (run >= 6) A.sqBands.push({from:cs[start].time, to:cs[N - 1].time}); A.sqRun = sqOn[N - 1] ? run : 0;
+  // strong levels: cluster swing highs and lows ($5 apart at least), keep 2+ touches, nearest 3 each side
+  const sw = swings(cs, 5), pts = [...sw.hi.map(s => s.v), ...sw.lo.map(s => s.v)].sort((a, b) => a - b), cl = []; pts.forEach(v => { const c = cl[cl.length - 1]; if (c && v - c.max < 5) { c.n++; c.max = v; c.sum += v; } else cl.push({n:1, max:v, sum:v}); });
+  const px = cs[N - 1].close, strong = cl.filter(c => c.n >= 2).map(c => ({price:c.sum / c.n, touches:c.n, res:c.sum / c.n > px})); A.levels = [...strong.filter(l => l.res).sort((a, b) => a.price - b.price).slice(0, 3), ...strong.filter(l => !l.res).sort((a, b) => b.price - a.price).slice(0, 3)];
+  // Edge lab: every feature event, entered on the signal close, 1 ATR stop, 1.5 ATR target, 48 bars, stop first, 2.5 pip cost
+  const ev = (name, dir, i) => { const a = atr[i]; if (!a || i + 2 >= N) return; const e = cs[i].close, stop = dir > 0 ? e - a : e + a, tgt = dir > 0 ? e + 1.5 * a : e - 1.5 * a, cost = .25 / a; for (let j = i + 1; j < Math.min(N, i + 49); j++) { const hitS = dir > 0 ? cs[j].low <= stop : cs[j].high >= stop, hitT = dir > 0 ? cs[j].high >= tgt : cs[j].low <= tgt; if (hitS) return A.ev.push({name, r:-1 - cost}); if (hitT) return A.ev.push({name, r:1.5 - cost}); } };
+  A.divs.forEach(d => ev('RSI divergence', d.bull ? 1 : -1, Math.min(N - 1, d.ci))); A.sqBreaks.forEach(b => ev('Squeeze break', b.up ? 1 : -1, b.ci));
+  for (let i = 10; i < N; i++) { const c = cs[i], rg = c.high - c.low || 1; let ph = -1e9, pl2 = 1e9; for (let j = 1; j <= 10; j++) { ph = Math.max(ph, cs[i - j].high); pl2 = Math.min(pl2, cs[i - j].low); } if (c.high > ph && c.close < ph && (c.high - Math.max(c.open, c.close)) / rg > .6) ev('Liquidity grab', -1, i); else if (c.low < pl2 && c.close > pl2 && (Math.min(c.open, c.close) - c.low) / rg > .6) ev('Liquidity grab', 1, i); }
+  (CH.data?.zones || []).forEach(z => { const si = cs.findIndex(c => c.time >= z.start); if (si < 0) return; for (let i = si + 2; i < N; i++) if (cs[i].low <= z.top && cs[i].high >= z.bottom) { ev('Zone touch', z.type === 'demand' ? 1 : -1, i); break; } });
+  return A;
+}
+/* heads-up panel + Edge lab, drawn as DOM on the chart */
+const hud = document.createElement('div'); hud.style.cssText = 'position:absolute;left:10px;top:24px;font:11px ui-monospace,Menlo,monospace;background:rgba(5,11,24,.82);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:168px;pointer-events:none'; $('chwrap').appendChild(hud);
+const edge = document.createElement('div'); edge.style.cssText = 'position:absolute;right:70px;top:24px;font:11px ui-monospace,Menlo,monospace;background:rgba(5,11,24,.9);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:250px;display:none'; $('chwrap').appendChild(edge);
+function hudDraw() {
+  const A = CH.A, d = CH.data; hud.style.display = CH.on.hud && A ? 'block' : 'none'; edge.style.display = CH.on.edge && A ? 'block' : 'none'; if (!A || !d) return;
+  const cs = d.candles, px = cs[cs.length - 1].close, row = (a, b, c) => `<div style="display:flex;justify-content:space-between;gap:12px"><span style="color:#9fb4d0">${a}</span><b style="color:${c || '#E8F1FF'}">${b}</b></div>`;
+  const tr = A.e200 ? (px > A.e200 ? ['Up (above 200)', '#34D399'] : ['Down (below 200)', '#FB7185']) : ['–', '#9fb4d0'], lastDiv = A.divs[A.divs.length - 1], dist = cs.length - 1 - (lastDiv?.ci ?? -999);
+  hud.innerHTML = `<div style="color:#F5C451;letter-spacing:.12em;margin-bottom:4px">HEADS UP</div>` + row('Trend', tr[0], tr[1]) + row('RSI 14', A.rsi != null ? A.rsi.toFixed(0) : '–', A.rsi > 70 ? '#FB7185' : A.rsi < 30 ? '#34D399' : '') + row('Squeeze', A.sqRun >= 6 ? `Coiling · ${A.sqRun} bars` : 'No', A.sqRun >= 6 ? '#5CE1FF' : '#9fb4d0') + row('ATR 14', A.atr ? A.atr.toFixed(2) : '–') + row('Session', sessionNow()) + row('Last divergence', lastDiv ? `${lastDiv.bull ? 'Bull' : 'Bear'} · ${dist} bars` : 'none', lastDiv ? (lastDiv.bull ? '#34D399' : '#FB7185') : '#9fb4d0');
+  const by = {}; A.ev.forEach(e => { (by[e.name] = by[e.name] || {n:0, w:0, r:0}); by[e.name].n++; by[e.name].r += e.r; if (e.r > 0) by[e.name].w++; });
+  const rows = Object.entries(by).map(([k, v]) => `<tr><td style="padding:2px 8px 2px 0">${k}</td><td>${v.n}</td><td>${Math.round(v.w / v.n * 100)}%</td><td style="color:${v.r >= 0 ? '#34D399' : '#FB7185'}">${(v.r / v.n >= 0 ? '+' : '') + (v.r / v.n).toFixed(2)}R</td><td style="color:${v.r >= 0 ? '#34D399' : '#FB7185'}">${v.r >= 0 ? '+' : ''}${v.r.toFixed(1)}</td></tr>`).join('');
+  const ses = D.lab?.by_session || DEMO.lab?.by_session; let sesHtml = ''; if (ses && typeof ses === 'object') sesHtml = '<div style="color:#F5C451;letter-spacing:.12em;margin:8px 0 3px">BOT BY SESSION</div>' + Object.entries(ses).slice(0, 4).map(([k, v]) => `<div style="display:flex;justify-content:space-between;gap:10px"><span style="color:#9fb4d0">${esc(k)}</span><b>${esc(typeof v === 'object' ? (v.n ?? v.trades ?? '') + ' · ' + (v.total_R != null ? n2(v.total_R) + 'R' : v.avg_R != null ? n2(v.avg_R) + 'R avg' : '') : v)}</b></div>`).join('');
+  edge.innerHTML = `<div style="color:#F5C451;letter-spacing:.12em;margin-bottom:4px">EDGE LAB · ${CH.tf}M · THIS CHART</div><div style="color:#9fb4d0;margin-bottom:4px">1 ATR stop · 1.5 ATR target · costs in · stop first</div>` + (rows ? `<table style="border-collapse:collapse;width:100%"><tr style="color:#9fb4d0"><td></td><td>n</td><td>win</td><td>avg</td><td>total</td></tr>${rows}</table>` : '<div style="color:#9fb4d0">Not enough events on this view yet.</div>') + sesHtml;
+}
+const _paint = paintChart; paintChart = function (fit) { _paint(fit); hudDraw(); };
+
+/* ================= chart replay with speed controls (like the Desk) ================= */
+const rpBar = document.createElement('div'); rpBar.style.cssText = 'position:absolute;left:50%;bottom:34px;transform:translateX(-50%);display:none;gap:6px;align-items:center;background:rgba(5,11,24,.9);border:1px solid var(--line);border-radius:999px;padding:5px 10px;font-size:12px;z-index:3'; rpBar.innerHTML = `<button class="vb" id="rpP" style="padding:3px 9px">❚❚</button><button class="vb" id="rpS" style="padding:3px 9px">Step ›</button>${[1, 4, 15, 60].map(s => `<button class="vb" data-sp="${s}" style="padding:3px 8px" aria-pressed="${s === 4}">${s}×</button>`).join('')}<span id="rpL" class="m" style="color:var(--mut)"></span><button class="vb" id="rpX" style="padding:3px 9px">Exit</button>`; $('chwrap').appendChild(rpBar);
+const bRp = document.createElement('button'); bRp.className = 'vb'; bRp.textContent = '▶ Replay'; bRp.style.cssText = 'padding:3px 8px;font-size:11px'; indBox.appendChild(bRp);
+let rpTimer = null, rpSpeed = 4, rpPlay = true;
+function rpTick() { clearInterval(rpTimer); if (!CH.rp) return; rpTimer = setInterval(() => { if (!rpPlay || !CH.rp) return; if (CH.rp.i >= CH.data.candles.length) { rpPlay = false; $('rpP').textContent = '▶'; return; } CH.rp.i++; paintChart(false); $('rpL').textContent = new Date(CH.data.candles[CH.rp.i - 1].time * 1000).toISOString().slice(5, 16).replace('T', ' '); }, 1000 / rpSpeed); }
+bRp.onclick = () => { if (CH.rp) return; CH.rp = {i:Math.max(60, CH.data.candles.length - 90)}; rpPlay = true; rpBar.style.display = 'flex'; $('rpP').textContent = '❚❚'; paintChart(true); rpTick(); };
+$('rpP').onclick = () => { rpPlay = !rpPlay; $('rpP').textContent = rpPlay ? '❚❚' : '▶'; };
+$('rpS').onclick = () => { if (CH.rp && CH.rp.i < CH.data.candles.length) { CH.rp.i++; paintChart(false); } };
+rpBar.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => { rpSpeed = +b.dataset.sp; rpBar.querySelectorAll('[data-sp]').forEach(x => x.setAttribute('aria-pressed', x === b)); rpTick(); });
+$('rpX').onclick = () => { clearInterval(rpTimer); CH.rp = null; rpBar.style.display = 'none'; loadChart(true); paintChart(true); };
 
 </script>
 </body></html>
