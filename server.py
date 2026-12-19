@@ -2817,6 +2817,8 @@ def city_v7_preview():
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 # HAZWAY COMMAND: premium 3D front end with every city feature; reads the same read-only APIs.
+@app.get("/dappa")
+@app.get("/dappa/")
 @app.get("/command")
 @app.get("/command/")
 def command_page():
