@@ -97,6 +97,7 @@ AGENTS = {
     "etf":      {"name": "ETF FLOWS · GLD + IAU", "status": "idle", "last": None, "note": "GLD + IAU buying or selling pressure, hourly"},
     "health":   {"name": "HEALTH · WATCHDOG", "status": "idle", "last": None, "note": "alerts you if anything stops; nightly backups"},
     "head":     {"name": "HEAD TRADER · FINAL CALL", "status": "idle", "last": None, "note": "weighs every agent's vote: TAKE, WAIT or SKIP"},
+    "dappa":    {"name": "DAPPZWAY \u00b7 12H BREAK + RETEST DESK", "status": "idle", "last": None, "note": "Dappa XAU Prime: eight context checks, reads only until switched on"},
     "regime":   {"name": "REGIME DETECTOR · MARKET MODE", "status": "idle", "last": None, "note": "trending, ranging, volatile or quiet"},
     "optimizer":{"name": "OPTIMIZER · VECTORBT SWEEPS", "status": "idle", "last": None, "note": "tests thousands of parameter combos hourly"},
     "structure":{"name": "STRUCTURE · H4 / H1 / M15 / M5", "status": "idle", "last": None, "note": "market structure, BOS and CHoCH on four timeframes"},
@@ -219,7 +220,7 @@ def desk_transfers():
 @app.get("/api/desk/terminal")
 def desk_terminal():
     # Light workstation snapshot: only existing worker evidence, no new market requests.
-    keys=("structure","liquidity","smc","atlas","macro","etf","tide","crowd","regime","strong_review","execution_review","timeframe_review","structure_gate")
+    keys=("structure","liquidity","smc","atlas","macro","etf","tide","crowd","regime","dappa","strong_review","execution_review","timeframe_review","structure_gate")
     return JSONResponse({"server_time":now(),"build":BUILD,"agents":{k:dict(v) for k,v in AGENTS.items()},
         "intel":{k:agents.INTEL[k] for k in keys if k in agents.INTEL},
         "agent_log":{k:list(v)[:4] for k,v in AGENT_LOG.items()},
@@ -2599,7 +2600,7 @@ def hz_static(ext: str):
     return FileResponse(HERE / "static" / f"hz.{ext}", media_type="text/css" if ext == "css" else "application/javascript", headers={"Cache-Control": "no-store"})
 
 # Command page operators: 24 rigged GLB characters built in Blender (explicit names only).
-_COMMAND_AGENTS = {"head","risk","manager","coach","vault","researcher","structure","liquidity","smc","atlas","analyst","regime","macro","optimizer","news","doctor","listener","copy","crowd","tide","etf","health","notifier","archive"}
+_COMMAND_AGENTS = {"head","risk","manager","coach","vault","researcher","structure","liquidity","smc","atlas","analyst","regime","macro","optimizer","news","doctor","listener","copy","crowd","tide","etf","health","notifier","archive","dappa"}
 @app.get("/static/agents/{lod}/{name}.glb")
 def command_agent_model(lod: str, name: str):
     if lod not in {"desktop", "mobile"} or name not in _COMMAND_AGENTS:

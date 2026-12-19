@@ -84,13 +84,14 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const TAU = Math.PI * 2;
 
 /* ---------- roster ---------- */
-const ROLES = {head:'Council coordination',coach:'Performance review',listener:'Setup scanning',structure:'Market structure',liquidity:'Liquidity analysis',smc:'Order blocks and imbalances',atlas:'Key levels and trend',manager:'Position management',analyst:'Signal scoring',copy:'External call checks',crowd:'Positioning analysis',tide:'Market sentiment',researcher:'Strategy backtesting',optimizer:'Parameter optimisation',vault:'Out-of-sample validation',risk:'Risk checks',regime:'Market regime',health:'Service monitoring',doctor:'Recovery and repair',notifier:'Notification delivery',archive:'Trade review',news:'News monitoring',macro:'Macro analysis',etf:'ETF flow analysis'};
+const ROLES = {dappa:'Dappzway 12h break + retest',head:'Council coordination',coach:'Performance review',listener:'Setup scanning',structure:'Market structure',liquidity:'Liquidity analysis',smc:'Order blocks and imbalances',atlas:'Key levels and trend',manager:'Position management',analyst:'Signal scoring',copy:'External call checks',crowd:'Positioning analysis',tide:'Market sentiment',researcher:'Strategy backtesting',optimizer:'Parameter optimisation',vault:'Out-of-sample validation',risk:'Risk checks',regime:'Market regime',health:'Service monitoring',doctor:'Recovery and repair',notifier:'Notification delivery',archive:'Trade review',news:'News monitoring',macro:'Macro analysis',etf:'ETF flow analysis'};
 const PODS = [
   {id:'cmd',  name:'COMMAND DECK',     col:'#F5C451', agents:['head','manager','notifier','health','doctor']},
   {id:'intel',name:'MARKET INTEL',     col:'#B28CFF', agents:['listener','structure','liquidity','smc','atlas','regime']},
   {id:'flow', name:'FLOW & SENTIMENT', col:'#8B7CFF', agents:['macro','etf','tide','crowd','news','copy']},
   {id:'risk', name:'RISK & REVIEW',    col:'#FB7185', agents:['risk','coach','analyst','archive']},
   {id:'lab',  name:'STRATEGY LAB',     col:'#34D399', agents:['researcher','optimizer','vault']},
+  {id:'dappa',name:'DAPPZWAY DESK',       col:'#E879F9', agents:['dappa']},
 ];
 const podOf = {}; PODS.forEach(p => p.agents.forEach(a => podOf[a] = p));
 const LEVELS = [['Outpost',0],['Town',5],['City',15],['Metropolis',35],['Capital',70],['Empire',120]];

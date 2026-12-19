@@ -1286,6 +1286,18 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
                     S.mark("macro", "ok", f"{sig['side']} @ {sig['entry']}: intermarket confirmed · {iv['reason']}"[:160], feed=False, chat=True, recipient="head")
     except Exception:
         pass
+    # Dappa's eight context checks, recorded on every signal so live results can be graded.
+    # DAPPA_MODE=confirm adds one extra vote (paper mode only, additive like confluence). Default is record only.
+    try:
+        import dappa as _DP
+        dpa = _DP.assess(sig, c, LAST.get("c5_long"))
+        if dpa:
+            sig["dappa"] = dpa["record"]
+            if getattr(S, "SIGNAL_MODE", None) == "paper" and os.environ.get("DAPPA_MODE", "record") == "confirm" and dpa["vote"]:
+                votes.append(dpa["vote"]); sc = min(10, sc + 1); parts["Dappa"] = 1
+                S.mark("dappa", "ok", f"{sig['side']} @ {sig['entry']}: {dpa['vote']['reason']}"[:160], feed=False, chat=True, recipient="head")
+    except Exception:
+        pass
     d = CO.decide(sig, votes, reg, st.get("agent_accuracy") or {})
     review = strong_review(sig, votes, d, sc, st["min_score"])
     sig["strong_review"] = review
@@ -1573,6 +1585,14 @@ async def run(S):
                 INTEL["precision_regime"]={**precision_regime(LAST["c1"],cutoff),"checkpoint":cutoff//300*300}
             S.record_transfer("listener", "regime", f"Spot candle snapshot consumed: {len(c)} five-minute bars", "market_data")
             S.mark("regime", "ok", f"{INTEL['regime']['regime']} · {INTEL['regime']['why']}", feed=False)
+            try:   # DAPPA: read-only look at Dappa's eight context checks (no trades, no votes)
+                import dappa as _DP
+                _r = _DP.read(c, 15, LAST.get("c5_long"))
+                if _r:
+                    INTEL["dappa"] = {**_r, "buy_n": sum(_r["buy"]), "sell_n": sum(_r["sell"]),
+                                      "lean": "BUY" if sum(_r["buy"]) >= 7 else "SELL" if sum(_r["sell"]) >= 7 else "MIXED"}
+                    S.mark("dappa", "ok", f"Dappzway read: {INTEL['dappa']['lean']} · buy {INTEL['dappa']['buy_n']}/8 · sell {INTEL['dappa']['sell_n']}/8 · ADX {_r['adx']:.0f}", feed=False)
+            except Exception as e: S.mark("dappa", "failed", f"read error: {str(e)[:80]}", feed=False)
             try: review_trades(S)
             except Exception as e: S.mark("archive", "failed", f"review error: {str(e)[:80]}")
             bys = st.get("by_session") or {}

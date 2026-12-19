@@ -880,6 +880,17 @@ LINEUP.update(RESEARCH_LINEUP)
 # The focus sweep trades 07:00-17:00 UTC. The same rule over 17:00-21:00 UTC (late New York) is tested on its own, so it
 # adds signals without repeating the focus ones.
 LINEUP["Liquidity sweep 15m (wick 0.6, 17-21 UTC)"] = (sweep_wick, {"hours": (17, 21)}, 15)
+# ── Hazway x Dappa Command Core (19 Dec 2026): Dappa XAU Prime v14 setups A and D (see dappa.py) ──
+# In the line-up so the BACKTESTER and VAULT test them like everything else. Paper scanning stays limited to
+# paper_lineup.FOCUS, so nothing here posts a signal until the owner adds it after the backtest gate.
+import dappa as _dappa
+DAPPA_LINEUP = {
+    "Dappzway Prime 5m (12h break + retest)": (_dappa.dappa_prime, {"tf": 5}, 5),
+    "Dappzway Prime 15m (12h break + retest)": (_dappa.dappa_prime, {"tf": 15}, 15),
+    "Dappzway Prime 1h (12h break + retest, Donchian)": (_dappa.dappa_prime, {"tf": 60, "use_d": True}, 60),
+}
+LINEUP.update(DAPPA_LINEUP)
+
 class _All(dict):
     """Every strategy the tests can use, always current (the Optimizer adds ⚡ strategies to LINEUP while running)."""
     def __getitem__(self, k): return LINEUP[k] if k in LINEUP else ZONE_LINEUP[k]
@@ -960,6 +971,7 @@ DESC = {
     "FVG retest": "A displacement candle leaves a fair value gap with the trend; price returns into the gap and closes back out of it.",
     "Asia sweep": "London sweeps the Asian range high or low, then breaks structure the other way: trapped traders fuel the reversal.",
     "Camarilla": "Price pokes beyond a Camarilla level from yesterday's range and closes back inside: a bounce off the level.",
+    "Dappzway Prime": "Dappa's 12h break + retest: close beyond the 12h high/low, a retest that holds, a confirmation candle, 9-10 of 10 checks incl. the daily trend (1H also takes Donchian breakouts).",
     "Reaction zone": "Last opposite candle before a strong breakout on the higher timeframe; price came back into it and was rejected straight out.",
     "Strong level bounce": "A level price has turned at twice or with a big move; price poked it and closed back: the level held again.",
     "Key zone bounce": "Several key levels stack in one zone (yesterday's/last week's high or low, round numbers) and price rejected it.",
