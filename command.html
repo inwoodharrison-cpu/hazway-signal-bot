@@ -610,6 +610,7 @@ addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; cam
 /* ---------- loop ---------- */
 const clock = new THREE.Clock(), tmp = new THREE.Vector3(); let acc = 0, panelAcc = 0;
 function frame() {
+  if (document.body.classList.contains('cinema')) { const nw = performance.now(); if (nw - (frame._l || 0) < 31) return; frame._l = nw; }
   const dt = Math.min(clock.getDelta(), .05), t = clock.elapsedTime; bUni.time.value = t; acc += dt; panelAcc += dt;
   mood.col.lerp(mood.target, Math.min(1, dt * 2)); bUni.tint.value.copy(mood.col); brainLight.color.copy(mood.col); neuro.lines.material.color.copy(mood.col); rings.forEach(r => r.material.color.copy(mood.col)); grid.material.color.copy(mood.col).multiplyScalar(.5); bUni.flash.value = Math.max(0, bUni.flash.value - dt * .8);
   if (!reduce) { brain.rotation.y = Math.sin(t * .15) * .25; levelRings.children.forEach((r, i) => { r.rotation.z += dt * r.userData.sp; }); brain.position.y = BY + Math.sin(t * .8) * .18; }
@@ -1031,6 +1032,19 @@ const SCENES = [
  {v:'dappa', f:'dappa', t:'Where you come in', lines:['This is where you come in. Send us screenshots of your fifteen minute chart in UTC, with the badges, or your alert messages, and tell us any rule we got wrong. We will check it candle by candle until it matches.']},
  {v:'overview', f:'head', t:'Over to you', lines:['When this ends, everything is yours to click. Click a robot for its notes, use the buttons at the top, Replay, Chart, Radio, and Control K to jump anywhere. Thank you for watching, Dappa. This is your core too.']}
 ];
+
+/* tour camera: look at each desk from the inside of the ring (the holo wall is behind the crew), so nothing blocks the view */
+function cinPodCam(id) { const i = PODS.findIndex(x => x.id === id); if (i < 0) return false; const po = podObjs[i], g = po.g.position;
+  tween = {t:0, p0:camera.position.clone(), t0:controls.target.clone(), p1:new THREE.Vector3(g.x * .46, 8.5, g.z * .46), t1:new THREE.Vector3(g.x * 1.02, 3, g.z * 1.02)}; return true; }
+function cinAgentCam(k) { const a = avatars[k]; if (!a) return; const w = new THREE.Vector3(); a.av.getWorldPosition(w); const dir = w.clone().setY(0).normalize(), side = new THREE.Vector3(-dir.z, 0, dir.x);
+  tween = {t:0, p0:camera.position.clone(), t0:controls.target.clone(), p1:w.clone().sub(dir.clone().multiplyScalar(8)).add(side.multiplyScalar(2.6)).setY(4.2), t1:w.clone().setY(2.3)}; }
+let cinSaved = null;
+function cinCinema(on) {
+  let st = document.getElementById('cinCss'); if (!st) { st = document.createElement('style'); st.id = 'cinCss'; st.textContent = 'body.cinema #left,body.cinema #right,body.cinema #bottom,body.cinema #insp,body.cinema #replaybar,body.cinema #msheet{display:none!important}'; document.head.appendChild(st); }
+  const ch = $('chhead') && $('chhead').parentElement;
+  if (on) { cinSaved = {q:QL, auto:autoQ, bloom:bloom.enabled, ch:ch ? ch.style.display : ''}; autoQ = false; quality(1); bloom.enabled = false; document.body.classList.add('cinema'); if (ch) ch.style.display = 'none'; }
+  else if (cinSaved) { document.body.classList.remove('cinema'); if (ch) ch.style.display = cinSaved.ch; quality(cinSaved.q); bloom.enabled = cinSaved.bloom && cinSaved.q < 2; autoQ = cinSaved.auto; cinSaved = null; }
+}
 let cin = null, cinUI = null;
 const cinSleep = ms => new Promise(res => { const t0 = Date.now(); const id = setInterval(() => { if (!cin || cin.abort || (!cin.paused && Date.now() - t0 >= ms)) { clearInterval(id); res(); } }, 80); });
 function cinEl() {
@@ -1064,12 +1078,12 @@ async function cinRun() {
   for (let si = 0; si < SCENES.length && cin && !cin.abort; si++) {
     const sc = SCENES[si]; cin.skip = false; $('cinT').textContent = sc.t.toUpperCase();
     if (sc.start === 'market') { try { tm.start(); } catch (e) {} } if (sc.start === 'trade') { try { tm.trade(); } catch (e) {} }
-    try { go(sc.v); } catch (e) {} if (sc.f) setTimeout(() => { try { if (cin && !cin.abort) focusAgent(sc.f); } catch (e) {} }, 900);
+    try { if (!cinPodCam(sc.v)) go(sc.v); } catch (e) {} if (sc.f) setTimeout(() => { try { if (cin && !cin.abort) cinAgentCam(sc.f); } catch (e) {} }, 900);
     (sc.ev || []).forEach(e => setTimeout(() => { if (cin && !cin.abort && !cin.skip) emitEvent({id:'tour-' + Date.now() + Math.random(), t:new Date().toISOString(), agent:e.agent, recipient:e.recipient, status:'ok', note:e.note, kind:e.kind}); }, e.at));
     if (sc.burst) for (let i = 0; i < 14; i++) setTimeout(() => { if (cin && !cin.abort) spawnPacket(PODS[i % PODS.length].agents[0], 'head', ['#34D399', '#FB7185', '#B28CFF'][i % 3]); }, 3000 + i * 260);
     for (const ln of sc.lines) { if (!cin || cin.abort || cin.skip) break; await cinLine(ln); prog(); }
     for (const k of (sc.agents || [])) {
-      if (!cin || cin.abort || cin.skip) break; try { focusAgent(k); pingAgent = k; pingT = 4; } catch (e) {}
+      if (!cin || cin.abort || cin.skip) break; try { cinAgentCam(k); pingAgent = k; pingT = 4; } catch (e) {}
       const hk = sc.hooks && sc.hooks[k]; if (hk) { try { tm[hk](); } catch (e) {} }
       const am = avatars[k] && avatars[k].model; try { am && am.play('Gesture', .2); } catch (e) {}
       await cinLine(AG[k] || ''); prog(); try { am && am.play('Idle', .3); } catch (e) {}
@@ -1078,10 +1092,10 @@ async function cinRun() {
   }
   const ok = cin && !cin.abort; cinStop(); if (ok) { try { localStorage.setItem('hz_dappa_tour_done', '1'); } catch (e) {} try { go('overview'); } catch (e) {} toast('That was the tour. Everything is clickable now. Press ? to watch it again.', 'info', 'Tour finished'); }
 }
-function cinStop() { if (cin) cin.abort = true; cin = null; try { window.__cmd.tm.end(); } catch (e) {} try { speechSynthesis.cancel(); } catch (e) {} if (cinUI) { cinUI.remove(); cinUI = null; } const w = $('cinIntro'); if (w) w.remove(); }
+function cinStop() { if (cin) cin.abort = true; cin = null; try { cinCinema(false); } catch (e) {} try { window.__cmd.tm.end(); } catch (e) {} try { speechSynthesis.cancel(); } catch (e) {} if (cinUI) { cinUI.remove(); cinUI = null; } const w = $('cinIntro'); if (w) w.remove(); }
 function cinStart(voice) {
   const w = $('cinIntro'); if (w) w.remove(); if (dtEl) dtEl.remove(), dtEl = null, dtI = -1;
-  cin = {abort:false, paused:false, voice, skip:false, redo:false}; cinEl();
+  cin = {abort:false, paused:false, voice, skip:false, redo:false}; cinCinema(true); cinEl();
   const vb = $('cinVoice'); const sync = () => { vb.textContent = cin.voice ? 'Voice: on' : 'Voice: off'; }; sync();
   $('cinPause').onclick = () => { cin.paused = !cin.paused; $('cinPause').textContent = cin.paused ? 'Play' : 'Pause'; try { cin.paused ? speechSynthesis.cancel() : (cin.redo = true); } catch (e) {} };
   $('cinSkip').onclick = () => { cin.skip = true; try { speechSynthesis.cancel(); } catch (e) {} };
