@@ -504,8 +504,13 @@ def validate_year(progress=None, only=None):
     """Re-run every strategy over the last 12 months of real XAU/USD spot (Dukascopy, 5-min), quarter by quarter.
     Prices are rebased month by month to today's level so pip-based stops mean the same thing all year."""
     import feeds, strategies as SG
-    c = feeds.spot_candles(5, 400)
-    if not c: raise RuntimeError("no Dukascopy data: " + feeds.STATUS.get("spot_5m", {}).get("note", ""))
+    src = "OANDA"
+    try:
+        import oanda_history; c = oanda_history.gold_5m(365)
+    except Exception: c = []
+    if len(c) < 20000:      # OANDA not usable or too short: fall back to the old Dukascopy source, never mixed
+        src = "Dukascopy"; c = feeds.spot_candles(5, 400)
+    if not c: raise RuntimeError("no gold history: " + feeds.STATUS.get("spot_5m", {}).get("note", ""))
     d = pd.DataFrame(c); d.index = pd.to_datetime(d.time, unit="s", utc=True)
     lvl = float(d.close.iloc[-1]); k = lvl / d.close.groupby(d.index.to_period("M")).transform("mean")
     for col in ("open", "high", "low", "close"): d[col] = d[col] * k
@@ -537,7 +542,7 @@ def validate_year(progress=None, only=None):
         vault[name] = {"sessions": ses, "years": yrs, "trades": n, "total_R": round(tot, 1), "avg_R": round(tot / n, 3) if n else None,
                        "years_up": int(up), "years_active": len(act), "pass": bool(n >= 15 and tot > 0 and act and up >= len(act) / 2)}
     meta = {"built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-            "data": f"Dukascopy XAU/USD spot, 5-min, last 12 months ({len(d):,} bars), rebased monthly to {lvl:,.0f}",
+            "data": f"{src} XAU/USD spot, 5-min, last 12 months ({len(d):,} bars), rebased monthly to {lvl:,.0f}",
             "rule": "pass = at least 15 trades, profitable over the year, and up in at least half the quarters"}
     return {"meta": meta, "strategies": vault}
 VAULT = _vault()
@@ -556,7 +561,7 @@ async def vault_loop(S):
     await asyncio.sleep(30)
     while True:
         built = (VAULT.get("meta") or {}).get("built") or "2000-01-01"
-        fresh = "Dukascopy" in ((VAULT.get("meta") or {}).get("data") or "")
+        fresh = any(x in ((VAULT.get("meta") or {}).get("data") or "") for x in ("Dukascopy", "OANDA"))
         try: age = (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(built)).days
         except Exception: age = 99
         missing = [n for n in SG.LINEUP if n not in (VAULT.get("strategies") or {})] if fresh and age < 7 else []
