@@ -49,7 +49,7 @@ input[type=date],select{background:rgba(8,18,34,.8);border:1px solid var(--line)
 </div>
 <div id="replaybar" class="hud glass" style="display:none;left:50%;top:78px;transform:translateX(-50%);padding:10px 14px;z-index:11;align-items:center;gap:10px;font-size:12px"></div>
 <div id="left" class="hud glass" style="left:16px;top:82px;bottom:64px;width:330px;padding:14px 16px;z-index:9;display:flex;flex-direction:column;gap:10px">
-  <div class="h">Council · latest decision</div><div id="council"></div><div class="h" style="margin-top:6px">Why log</div><div id="why" class="scroll" style="flex:1"></div>
+  <div class="h">Council decisions</div><div id="council"></div><div class="h" style="margin-top:6px">Why log</div><div id="why" class="scroll" style="flex:1"></div>
 </div>
 <div id="right" class="hud glass" style="right:16px;top:82px;bottom:64px;width:350px;z-index:9;display:flex;flex-direction:column">
   <div role="tablist" id="tabs" style="display:flex;border-bottom:1px solid var(--line);padding:0 6px;overflow:auto"></div>
@@ -450,9 +450,15 @@ function renderCouncil() {
   const ds = D.desk?.decisions || [], d = ds[whyIdx] || ds[0], el = $('council'), why = $('why');
   if (!d) { el.innerHTML = '<p style="color:var(--mut);margin:4px 0">No council decision yet.</p>'; why.innerHTML = ''; return; }
   const vc = d.verdict === 'SKIP' ? 'var(--red)' : 'var(--grn)';
+  const idx = Math.min(whyIdx, ds.length - 1), blocker = (d.votes || []).find(v => v.veto), why1 = blocker ? blocker.agent + ' vetoed: ' + (blocker.reason || '') : (d.reasons || [])[0];
+  const nav = `<div style="display:flex;align-items:center;gap:6px;margin-bottom:8px"><button class="vb" id="dPrev" style="padding:2px 9px">◀</button><span class="m" style="font-size:11px;color:var(--mut);flex:1;text-align:center">decision ${idx + 1} of ${ds.length}${idx === 0 ? ' · latest' : ''}</span><button class="vb" id="dSkip" title="Jump to the next skipped call" style="padding:2px 9px">next skip</button><button class="vb" id="dNext" style="padding:2px 9px">▶</button></div>`;
+  const blockedBy = d.verdict === 'SKIP' && why1 ? `<div style="margin:0 0 8px;padding:7px 9px;border-radius:8px;border:1px solid rgba(251,113,133,.35);background:rgba(251,113,133,.08);font-size:12px"><b style="color:var(--red);letter-spacing:.12em;font-size:10px">WHY IT WAS SKIPPED</b><br>${esc(why1)}</div>` : '';
   const votes = d.votes || [], buy = votes.filter(v => v.dir === 'BUY').length, sell = votes.filter(v => v.dir === 'SELL').length, neu = votes.length - buy - sell;
-  el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:baseline"><b style="color:${vc};font-size:18px">${esc(d.verdict)}</b><span class="m" style="color:var(--mut)">${esc(d.side)} @ ${d.entry} · score ${d.score}</span></div><div style="color:var(--mut);font-size:12px;margin:2px 0 8px">${esc(d.strategy)}</div><div style="display:flex;height:8px;border-radius:6px;overflow:hidden;gap:2px">${[[buy, '#34D399'], [sell, '#FB7185'], [neu, '#3b4a63']].map(([n, c]) => `<i style="flex:${n};background:${c}"></i>`).join('')}</div><div style="font-size:11px;color:var(--mut);margin-top:4px">${buy} buy · ${sell} sell · ${neu} neutral${votes.some(v => v.veto) ? ' · <b style="color:var(--red)">VETO</b>' : ''}</div>`;
+  el.innerHTML = nav + blockedBy + `<div style="display:flex;justify-content:space-between;align-items:baseline"><b style="color:${vc};font-size:18px">${esc(d.verdict)}</b><span class="m" style="color:var(--mut)">${esc(d.side)} @ ${d.entry} · score ${d.score}</span></div><div style="color:var(--mut);font-size:12px;margin:2px 0 8px">${esc(d.strategy)}</div><div style="display:flex;height:8px;border-radius:6px;overflow:hidden;gap:2px">${[[buy, '#34D399'], [sell, '#FB7185'], [neu, '#3b4a63']].map(([n, c]) => `<i style="flex:${n};background:${c}"></i>`).join('')}</div><div style="font-size:11px;color:var(--mut);margin-top:4px">${buy} buy · ${sell} sell · ${neu} neutral${votes.some(v => v.veto) ? ' · <b style="color:var(--red)">VETO</b>' : ''}</div>`;
   why.innerHTML = (d.reasons || []).map(r => `<div class="row" style="cursor:default"><span>${esc(r)}</span></div>`).join('') + `<div class="h" style="margin-top:10px">Votes</div>` + votes.map(v => `<div class="row" data-ag="${esc(v.agent)}" style="cursor:pointer"><span>${esc(v.agent)}</span><span style="max-width:68%;text-align:right;color:var(--mut);font-size:11.5px"><b style="color:${v.dir === 'BUY' ? 'var(--grn)' : v.dir === 'SELL' ? 'var(--red)' : 'var(--mut)'}">${v.veto ? 'VETO ' : ''}${esc(v.dir)}</b> ${esc(v.reason || '')}</span></div>`).join('');
+  const go2 = i => { whyIdx = Math.max(0, Math.min(ds.length - 1, i)); renderCouncil(); };
+  $('dPrev').onclick = () => go2(idx + 1); $('dNext').onclick = () => go2(idx - 1);
+  $('dSkip').onclick = () => { for (let k = 1; k <= ds.length; k++) { const j = (idx + k) % ds.length; if (ds[j].verdict === 'SKIP') return go2(j); } };
   why.querySelectorAll('[data-ag]').forEach(r => { r.onmouseenter = () => { pingAgent = r.dataset.ag; pingT = 1; }; r.onclick = () => focusAgent(r.dataset.ag); });
 }
 let pingAgent = null, pingT = 0;
@@ -1122,6 +1128,43 @@ Object.assign(window.__cmd, {emit: e => emitEvent(e, false)});
   const b = document.createElement('button'); b.className = 'vb'; b.textContent = '▶ Open'; b.title = 'Simulate a market open: agents wake up and a trade comes in (M)'; b.style.cssText += ';border-color:rgba(var(--cyr),.25)'; b.onclick = () => simulate().catch(e => console.error("SIMERR", e?.message, e?.stack));
   const tl = document.getElementById('tools'); tl && tl.insertBefore(b, tl.children[4] || null);
   Object.assign(window.__cmd, {dbg: () => ({run: !!run, open: D.state?.market?.open, sig: D.state?.signals?.[0]?.status, mode, demo, chips: document.getElementById("chips").innerText.slice(0,20)}), simulateOpen: () => { simulate().catch(e => console.error("SIMERR", e?.message, e?.stack)); }});
+})();
+
+/* ================= ALERTS: sound + desktop notification for calls, targets and stops ================= */
+(function () {
+  let on = false; try { on = localStorage.getItem('cmdAlerts') === '1'; } catch (e) {}
+  let ac = null;
+  function tone(freq, t0, dur, vol = .12, type = 'sine') {
+    const o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.value = freq; o.connect(g); g.connect(ac.destination);
+    const t = ac.currentTime + t0; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + dur); o.start(t); o.stop(t + dur + .05);
+  }
+  function sound(kind) {
+    try {
+      ac = ac || new (window.AudioContext || window.webkitAudioContext)(); ac.resume?.();
+      if (kind === 'call') { tone(660, 0, .18); tone(880, .16, .18); tone(1320, .32, .35); }
+      else if (kind === 'win') { [523, 659, 784, 1046].forEach((f, i) => tone(f, i * .1, .4, .1, 'triangle')); }
+      else if (kind === 'loss') { tone(300, 0, .3, .12, 'sawtooth'); tone(220, .22, .5, .1, 'sawtooth'); }
+      else tone(740, 0, .12, .07);
+    } catch (e) {}
+  }
+  function notify(title, body) {
+    try { if (document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification(title, {body, tag: 'hazway-' + title}); } catch (e) {}
+  }
+  function fire(kind, title, msg) {
+    if (!on) return;
+    const k = kind === 'call' || /TRADE CALLED|NEW CALL/i.test(title || '') ? 'call' : kind === 'win' ? 'win' : kind === 'loss' ? 'loss' : null;
+    if (!k) return; sound(k); notify('Hazway · ' + (title || k), String(msg || '').replace(/<[^>]+>/g, ''));
+  }
+  const _t = toast; toast = function (msg, kind, title) { _t(msg, kind, title); fire(kind, title, msg); };
+  const _b = banner; banner = function (txt, sub, kind) { _b(txt, sub, kind); if (/TRADE CALLED/i.test(txt)) fire('call', txt, sub); else if (/TARGET HIT|TP1 HIT/i.test(txt)) fire('win', txt, sub); else if (/STOP|LOSS/i.test(txt)) fire('loss', txt, sub); };
+  const b = document.createElement('button'); b.className = 'vb'; b.style.cssText += ';border-color:rgba(var(--cyr),.25)'; b.title = 'Sound and desktop alerts for new calls, targets and stops (only while this page is open)';
+  const paint = () => { b.textContent = on ? '🔔 On' : '🔕 Off'; };
+  b.onclick = () => {
+    on = !on; try { localStorage.setItem('cmdAlerts', on ? '1' : '0'); } catch (e) {} paint();
+    if (on) { sound('call'); try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (e) {} toast('You will hear a chime for new calls, targets and stops while this page is open.', 'info', 'Alerts on'); }
+  };
+  paint(); const tl = document.getElementById('tools'); tl && tl.insertBefore(b, tl.children[4] || null);
+  Object.assign(window.__cmd, {alert: (k) => { const was = on; on = true; fire(k, k === 'call' ? 'New call' : k, 'test'); on = was; }});
 })();
 
 </script>
