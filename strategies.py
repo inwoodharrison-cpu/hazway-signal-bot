@@ -786,20 +786,22 @@ def prev_day_break(c, buf=0.3, until=20):
                 if x: out.append(x)
     return sorted(out, key=lambda x: x["time"])
 
-def fvg_retest(c, disp=1.0, wait=12, trend=50):
+def fvg_retest(c, disp=1.0, wait=12, trend=50, gap=0.0, hours=None, slow=None, bodypct=None):
     """Fair value gap retest: three candles leave a gap (candle 1's high below candle 3's low for a buy) with a
     displacement middle candle of at least `disp` ATR and price on the right side of its `trend` EMA. Price must come
     back into the gap within `wait` bars and close back out of it (bullish for a buy); stop beyond the gap's far edge
     with a 0.2 ATR buffer. Each gap is used once and dies when a close goes through it."""
     d = frame(c); a = atr(d).values; e = d.close.ewm(span=trend, adjust=False).mean().values
+    es = d.close.ewm(span=slow, adjust=False).mean().values if slow else None   # optional slow-trend filter
     O, H, L, C, T = d.open.values, d.high.values, d.low.values, d.close.values, d.time.values
     out = []; gaps = []                                              # [top, bot, up, born, dead]
     for i in range(trend, len(d)):
         if np.isnan(a[i]): continue
         if i >= 2:
             body = abs(C[i - 1] - O[i - 1])
-            if L[i] > H[i - 2] and C[i - 1] > O[i - 1] and body >= disp * a[i] and C[i] > e[i]: gaps.append([L[i], H[i - 2], True, i])
-            elif H[i] < L[i - 2] and C[i - 1] < O[i - 1] and body >= disp * a[i] and C[i] < e[i]: gaps.append([L[i - 2], H[i], False, i])
+            big = bodypct is None or body / max(H[i - 1] - L[i - 1], 1e-9) >= bodypct   # optional: middle candle body share of its range
+            if L[i] > H[i - 2] and (L[i] - H[i - 2]) >= gap * a[i] and big and C[i - 1] > O[i - 1] and body >= disp * a[i] and C[i] > e[i] and (es is None or C[i] > es[i]): gaps.append([L[i], H[i - 2], True, i])
+            elif H[i] < L[i - 2] and (L[i - 2] - H[i]) >= gap * a[i] and big and C[i - 1] < O[i - 1] and body >= disp * a[i] and C[i] < e[i] and (es is None or C[i] < es[i]): gaps.append([L[i - 2], H[i], False, i])
         keep = []
         for g in gaps:
             top, bot, up, born = g
@@ -808,7 +810,8 @@ def fvg_retest(c, disp=1.0, wait=12, trend=50):
                 continue
             if (C[i] < bot) if up else (C[i] > top): continue         # closed through: dead
             entered = (L[i] <= top) if up else (H[i] >= bot)
-            if entered:
+            hr = int(T[i] + 300) // 3600 % 24                          # hour (UTC) the bar closed in
+            if entered and (hours is None or hours[0] <= hr < hours[1]):
                 if up and C[i] > top and C[i] > O[i]:
                     x = make(T[i], "BUY", C[i], bot - 0.2 * a[i])
                     if x: out.append(x)
@@ -872,6 +875,8 @@ RESEARCH_LINEUP["Prev-day break 15m"] = (prev_day_break, {}, 15)
 RESEARCH_LINEUP["FVG retest 15m"] = (fvg_retest, {}, 15)
 RESEARCH_LINEUP["FVG retest 5m"] = (fvg_retest, {}, 5)
 RESEARCH_LINEUP["FVG retest 1h"] = (fvg_retest, {}, 60)
+# XAU Map v2 indicator rules: gap >= 0.5 ATR, strong middle candle (body >= 60% of range), EMA200 + EMA800 trend, 07-17 UTC.
+RESEARCH_LINEUP["FVG retest 15m (Map v2)"] = (fvg_retest, {"disp": 0.0, "gap": 0.5, "bodypct": 0.6, "hours": (7, 17), "trend": 200, "slow": 800}, 15)
 RESEARCH_LINEUP["Asia sweep + structure break 5m"] = (asia_sweep_bos, {}, 5)
 RESEARCH_LINEUP["Camarilla R3/S3 bounce 15m"] = (camarilla_bounce, {}, 15)
 RESEARCH_LINEUP["Camarilla R4/S4 bounce 15m"] = (camarilla_bounce, {"level": 4}, 15)
