@@ -40,6 +40,7 @@ def requirements(fn, params):
         "asia_sweep_bos": ["Complete 00:00-07:00 UTC Asian range", "Range high/low swept inside the programmed London-open window", "Close breaks the last 6 bars' structure the other way and back inside the range"],
         "time_range_break": ["Complete frozen programmed UTC range", "First 15m close beyond the range before the programmed cut-off, one per side per day"],
         "ny_orb": ["08:20 ET candle sets non-doji direction", "Existing detector requires a subsequent bar"],
+        "fvg_retest": ["Three-candle fair value gap with a displacement middle candle and a close on the trend side of the EMA", "Price returns into the unbroken gap within the programmed bar limit", "Directional candle closes back out of the gap"],
     }
     if fn in ("london_breakout", "london_orb"):
         out = ["Complete frozen programmed UK range", "First confirmed breakout in configured window without missing intervening bars"]
@@ -47,6 +48,11 @@ def requirements(fn, params):
             out += ["Later retest within programmed time limit without close back inside range", "Retest touches edge within tolerance and closes directionally"]
         return out
     out = rules.get(fn)
+    if fn == "fvg_retest" and out:
+        if params.get("gap"): out = out + [f"Gap of at least {params['gap']} ATR"]
+        if params.get("bodypct"): out = out + [f"Middle candle body at least {int(params['bodypct'] * 100)}% of its range"]
+        if params.get("slow"): out = out + [f"Close on the trend side of the EMA{params['slow']}"]
+        if params.get("hours"): out = out + [f"Closed inside the programmed {params['hours'][0]:02d}:00-{params['hours'][1]:02d}:00 UTC window"]
     if fn == "swing_sweep" and params.get("zone_tf"):
         out = out + ["Sweep inside previously known directional supply/demand zone"]
     return out
