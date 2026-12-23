@@ -672,7 +672,7 @@ async def publish_strategy_candidate(candidate, st):
         SD.record(sys.modules[__name__],sig,"error",type(exc).__name__)
         return False
 
-def daily_loss_block():
+def daily_loss_block(side=None):
     """Reason to hold new calls if today's closed calls (UK day) have reached the daily loss limit."""
     import city_desk
     with db() as con:
@@ -685,6 +685,11 @@ def daily_loss_block():
         return f"daily loss limit: {r['today_r']:+g}R today (limit -{r['limit_r']:g}R), no new calls until midnight UK"
     if r["week_r"] <= -r["week_limit_r"]:
         return f"weekly loss limit: {r['week_r']:+g}R this week (limit -{r['week_limit_r']:g}R), no new calls until Monday UK"
+    if side:
+        with db() as con:
+            row=con.execute("SELECT id FROM signals WHERE status IN ('OPEN','TP1') AND side=? LIMIT 1",(side,)).fetchone()
+        if row:
+            return f"one open trade per direction: {side} call #{row['id']} is still open"
     cap=city_desk.open_cap()
     with db() as con:
         n=con.execute("SELECT COUNT(*) FROM signals WHERE status IN ('OPEN','TP1')").fetchone()[0]
@@ -725,7 +730,7 @@ async def resolve_pending(minutes,stamp):
         if verdict=="cancel":
             with db() as con: _skip_pending(con,w["case_id"],sig,info)
             mark("archive","ok",f"limit order cancelled: {sig.get('strat')} · {info}",feed=False); continue
-        reason=daily_loss_block()
+        reason=daily_loss_block(sig["side"])
         if not reason:
             from desk_accountability import calendar_block
             reason=calendar_block(agents.NEWS,stamp)
@@ -787,7 +792,7 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     if calendar_reason:
         mark("risk","ok","NO TRADE · "+calendar_reason,feed=False)
         return reject(calendar_reason)
-    limit_reason=daily_loss_block()
+    limit_reason=daily_loss_block(sig.get("side"))
     if limit_reason:
         mark("risk","ok","NO TRADE · "+limit_reason,feed=False)
         return reject(limit_reason)

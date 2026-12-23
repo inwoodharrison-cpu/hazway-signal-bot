@@ -44,7 +44,9 @@ def test_proven_extra_excludes_focus_and_fails_closed(tmp_path):
 def test_repo_proven_json_is_armed_in_focus():
     ex = PL.proven_extra(SG.LINEUP)
     assert ex and all(n in SG.LINEUP and n not in PL.FOCUS for n in ex)
-    s = PL.focus({"by_session": {}}, SG, "paper")
+    from unittest import mock
+    with mock.patch.dict("os.environ", {"HAZWAY_CORE": "0"}):     # the wider line-up, kept for switching back
+        s = PL.focus({"by_session": {}}, SG, "paper")
     assert all(set(PL.FOCUS) <= set(v) for v in s["by_session"].values())
     assert any(n in s["by_session"]["ASIA"] for n in ex)
 

@@ -1,3 +1,4 @@
+from unittest import mock
 import os, sqlite3, sys, unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import paper_lineup as PL, skipped as SK, strong_policy as SP, strategies as SG
@@ -27,7 +28,10 @@ class Chase(unittest.TestCase):
 class Focus(unittest.TestCase):
     def test_paper_only_two(self):
         out = PL.focus({"by_session": {"ASIA": ["x"]}}, SG, "paper")
-        self.assertTrue(all(v[:len(PL.FOCUS)] == PL.FOCUS for v in out["by_session"].values()))   # focus first, then any proven extras
+        self.assertEqual({n for v in out["by_session"].values() for n in v}, set(PL.CORE))
+        with mock.patch.dict("os.environ", {"HAZWAY_CORE": "0"}):
+            wide = PL.focus({"by_session": {"ASIA": ["x"]}}, SG, "paper")
+        self.assertTrue(all(v[:len(PL.FOCUS)] == PL.FOCUS for v in wide["by_session"].values()))
         base = {"by_session": {"ASIA": ["x"]}}
         self.assertIs(PL.focus(base, SG, "live"), base)
 

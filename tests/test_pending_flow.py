@@ -36,7 +36,7 @@ class Flow(unittest.TestCase):
         stamp = ca + 600
         sent = []
         async def notify(*a, **k): sent.append(a)
-        with mock.patch.object(self.S, "daily_loss_block", lambda: None), mock.patch.object(self.S, "notify", notify), \
+        with mock.patch.object(self.S, "daily_loss_block", lambda *a: None), mock.patch.object(self.S, "notify", notify), \
              mock.patch("desk_accountability.calendar_block", lambda *a: None), mock.patch.object(self.S, "record_city_event", lambda *a, **k: None):
             asyncio.run(self.S.resolve_pending(minutes, stamp))
         with self.db() as con:

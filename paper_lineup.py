@@ -58,6 +58,15 @@ def effective_armed(settings, lineup):
 import paper_v2 as V2
 FOCUS=list(V2.NAMES)
 
+# Owner-approved (23 Dec 2026): paper scanning is cut to four strategies that were positive over the
+# three-year test, each only in the sessions listed. Set HAZWAY_CORE=0 to restore the wider line-up.
+CORE={
+    "VWAP pullback 15m": ("ASIA","LONDON","OVERLAP","NEW YORK"),
+    "London breakout 15m (midpoint stop)": ("LONDON",),
+    "Liquidity sweep 15m (wick 0.6, 17-21 UTC)": ("NEW YORK",),
+    "S/D zone rejection 5m (1h zones)": ("OVERLAP",),
+}
+
 TP2_R = 5.0          # runner target for the focus strategies (TP1 stays 2R, half off)
 _R_OF = {"TP2": 2.5, "BE": 1.0, "BE0": 0.0, "SL": -1.0, "TP1": 1.0}
 
@@ -112,6 +121,11 @@ def focus(settings, strategies_module, mode):
     strategies_module.register_tuned([("donchian",(50,),15)])
     names=[n for n in FOCUS if n in strategies_module.LINEUP]
     if len(names)!=len(FOCUS): return settings
+    if os.getenv("HAZWAY_CORE","1")=="1":
+        by={s:[n for n,ss in CORE.items() if s in ss and n in strategies_module.LINEUP] for s in strategies_module.SESSIONS}
+        armed=[n for n in CORE if n in strategies_module.LINEUP]
+        return {**settings,"by_session":by,"entry_mode":{**(settings.get("entry_mode") or {}),**{n:"market" for n in armed}},
+            "paper_focus":[n for n in armed if n in FOCUS],"paper_proven":{n:list(CORE[n]) for n in armed if n not in FOCUS}}
     extra=proven_extra(strategies_module.LINEUP)
     modes={**(settings.get("entry_mode") or {}),**{n:"market" for n in names+list(extra)}}
     by={s:list(names)+[n for n,ss in extra.items() if s in ss] for s in strategies_module.SESSIONS}
