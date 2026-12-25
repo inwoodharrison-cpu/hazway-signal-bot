@@ -153,3 +153,4 @@ Costs included. R per trade, with t (needs 3.5 to pass).
 - **Round two:** a linear and a tree model combining 18 to 20 of those signals, 50 cheapest markets, retrained yearly, trading only when the expected gain beat 1, 1.5 or 2.5 times the cost. 24 versions; best on 2018 to 2021 was t 1.1, and later +0.4 to +0.7. Fail.
 - **At half the cost** (a rough stand-in for a raw-spread account): still nothing over t 2.2 in the first years, and three of the four over 2 lost later. Cheaper costs alone don't rescue these.
 - The test does find an edge when one is planted in the data (`sanity.py`).
+- Checked by hand: simply holding indices scores about zero here because the price rise (4% to 16% a year) is measured after a 4% yearly financing charge (`hold.py`). Dividends paid to index buyers are not counted, which makes long index trades look slightly worse than they are.
