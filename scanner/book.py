@@ -45,6 +45,7 @@ def init(db):
         con.execute("""CREATE TABLE IF NOT EXISTS scanner_paper(id INTEGER PRIMARY KEY AUTOINCREMENT, opened REAL, sym TEXT, side TEXT, setup TEXT,
             score REAL, entry REAL, stop REAL, target REAL, rr REAL, level REAL, spread REAL, source TEXT, origin TEXT, close_by REAL, status TEXT DEFAULT 'OPEN',
             closed REAL, exit REAL, r REAL, last_bar INTEGER, live_r REAL)""")
+        if "lined" not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute("ALTER TABLE scanner_paper ADD COLUMN lined INTEGER")
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS scanner_paper_one ON scanner_paper(sym,side,setup) WHERE status='OPEN'")
         con.execute("""CREATE TABLE IF NOT EXISTS scanner_ideas(id TEXT PRIMARY KEY, created REAL, expires REAL, origin TEXT, sym TEXT, side TEXT,
             setup TEXT, score REAL, plan TEXT, kind TEXT, state TEXT, reason TEXT, decided REAL, decided_by TEXT, sent REAL, ticket TEXT, fill TEXT, ref TEXT, account TEXT)""")
@@ -97,8 +98,8 @@ def open_paper(db, card, now):
     with db() as con:
         if con.execute("SELECT 1 FROM scanner_paper WHERE sym=? AND side=? AND setup=? AND (status='OPEN' OR closed>?)", (card["sym"], card["side"], p["tag"], now - 4 * 3600)).fetchone():
             return False
-        cur = con.execute("INSERT OR IGNORE INTO scanner_paper(opened,sym,side,setup,score,entry,stop,target,rr,level,spread,source,origin,close_by,last_bar,live_r) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
-                          (now, card["sym"], card["side"], p["tag"], card["strength"], p["entry"], p["stop"], p["target"], p["rr"], p["level"], card["spread"], card["source"], card["origin"], p.get("close_by"), int(now)))
+        cur = con.execute("INSERT OR IGNORE INTO scanner_paper(opened,sym,side,setup,score,entry,stop,target,rr,level,spread,source,origin,close_by,last_bar,lined,live_r) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
+                          (now, card["sym"], card["side"], p["tag"], card["strength"], p["entry"], p["stop"], p["target"], p["rr"], p["level"], card["spread"], card["source"], card["origin"], p.get("close_by"), int(now), card.get("lined")))
         return cur.rowcount == 1
 
 
