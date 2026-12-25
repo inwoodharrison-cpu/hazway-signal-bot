@@ -108,3 +108,6 @@ The "New look" button in the header switches the Live screen between the origina
 - **Tried and left out:** market mood filter (index dips lost in all three moods before 2015); machine learning on daily bars, retrained yearly (2,416 unseen trades, +0.007R each, t 0.13, 153R worst drop); PyPortfolioOpt risk split (+38.2R with a 20.3R drop, against +41.6R and 13.7R). Indicators agree with TA-Lib to six decimals.
 - **Too many tries** (`lab.luck_bar`). The best of N worthless strategies still looks good, so a Lab strategy must also beat the score luck alone would give the best of every version tried (3.69 for 5,040) before it can be marked passed.
 - **Also tried and left out:** freqtrade's protections at its documented settings, one candle a day (all four together +26.0R with a 22.9R drop, against +41.6R and 13.7R).
+
+## Ask Hazway
+The Ask button answers typed questions in the browser from the data the page already loads. Fixed rules in `scanner.html` (`AK`), no AI, no outside service, no running cost. It only reads: it can't trade or change a setting. When it doesn't understand, it says so and offers examples. Simulated, paper and account results are always named as such.

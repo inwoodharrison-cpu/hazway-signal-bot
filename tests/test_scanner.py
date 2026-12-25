@@ -144,6 +144,14 @@ class Gates(Base):
         self.waiting(); v = B.run_gates(self.card(), self.ctx()); self.assertEqual((v["gate"], v["pass"]), (5, True)); self.assertIsNone(self.waiting())
 
 
+class Ask(unittest.TestCase):
+    def test_ask_only_reads(self):
+        page = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scanner.html")).read()
+        code = page[page.index("const AK=("):page.index("/* ═══ input ═══ */")]
+        for bad in ("post(", "fetch(", "http://", "https://", "eval(", "localStorage"): self.assertNotIn(bad, code)          # it can't trade, change a setting or call another company
+        self.assertIn("add_('aq',E(raw))", code)
+
+
 class Checks(Base):
     def test_the_reject_log_keeps_the_furthest_check_reached(self):
         v = lambda sym, gate, why, ok=False: {"origin": "scanner", "sym": sym, "side": "BUY", "verdict": {"gate": gate, "pass": ok, "why": why}}
