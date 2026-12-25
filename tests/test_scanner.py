@@ -294,6 +294,28 @@ class Service(Base):
         run(sc.private("daily loss", now=NOW)); run(sc.private("old", now=NOW - 13 * 3600)); self.assertEqual(T()["held"], 2)
         ok[0] = True; run(sc.tg_check(NOW + 10)); self.assertEqual(box, [])                                       # not asked again within the minute
         run(sc.tg_check(NOW + 60)); self.assertTrue(T()["ok"]); self.assertIn("can reach you", box[0]); self.assertEqual(box[1:], ["daily loss"]); run(sc.tg_check(NOW + 4000)); self.assertEqual(len(box), 2)
+    def test_chart_for_any_market_is_owner_only_and_fits_its_price(self):
+        from scanner import chart as CH
+        self.sc.compute(NOW, self.news); m = next(iter(self.sc.src.markets.values())); c = self.client(); u = f"/api/scanner/chart?sym={m.sym}&tf="
+        self.assertEqual(c.get(u + "60").status_code, 401); self.assertEqual(c.get("/api/scanner/gold").status_code, 401); c.cookies.set("ok", "1")
+        for tf in CH.TFS:
+            j = c.get(u + str(tf)).json(); self.assertEqual((j["sym"], j["tf"]), (m.sym, tf)); self.assertLessEqual(len(j["bars"]), CH.SHOW); self.assertEqual(j["bars"], sorted(j["bars"]))
+            for z in j["zones"]: self.assertGreater(z["top"], z["bottom"]); self.assertTrue(.3 < z["top"] / m.bars[60][-1][4] < 3)
+        self.assertEqual(c.get(u + "7").json()["tf"], 60); self.assertEqual(c.get("/api/scanner/chart?sym=NOPE").status_code, 404)
+        big = [(r[0], *(x * 1e-5 for x in r[1:5]), r[5]) for r in m.bars[60]]; a, b = CH.zones(m.bars[60]), CH.zones(big); self.assertEqual(len(a), len(b))      # tiny prices find the same zones
+        for x, y in zip(a, b): self.assertAlmostEqual(x["top"], y["top"] * 1e5, delta=x["top"] * 1e-5)
+    def test_chart_levels_use_closed_days_only(self):
+        from scanner import chart as CH
+        mon = 1797811200; d = 86400; self.assertEqual(V.dt.datetime.fromtimestamp(mon, V.dt.timezone.utc).weekday(), 0)
+        bars = [(mon + i * d, 1, 10 + i, 5 - i, 1, 1) for i in (-7, -6, -5, -4, -3, 0, 1)]; got = {x["name"]: x["price"] for x in CH.levels(bars, mon + d + 3600)}
+        self.assertEqual(got, {"Last day high": 10, "Last day low": 5, "Last week high": 7, "Last week low": 8})
+        self.assertEqual(CH.vwap([(mon, 1, 2, 2, 2, 1), (mon + 900, 1, 4, 4, 4, 3), (mon + 1800, 9, 9, 9, 9, 0)], mon + 3600), [[mon, 2], [mon + 900, 3.5]])
+    def test_gold_panel_copes_with_missing_feeds_and_bad_links(self):
+        from scanner import chart as CH
+        self.assertEqual(CH.gold(self.sc, NOW)["drivers"], []); iso = lambda t: V.dt.datetime.fromtimestamp(t, V.dt.timezone.utc).isoformat()
+        self.S.agents.INTEL = {"real_yields": {"real_10y": 2.86, "chg_5d_bp": 9, "date": "2026-12-22"}, "gld": {"tonnes": 1036.9, "chg_5d_t": 12, "date": "24-Dec-2026"}, "crowd": None}
+        self.S.agents.NEWS = {"headlines": [{"title": "A", "link": "javascript:alert(1)"}, {"title": "B", "link": "https://x"}], "risk_calendar": [{"time": iso(NOW + 9), "title": "CPI", "country": "USD"}, {"time": "bad"}, {"time": iso(NOW - 9), "title": "old"}], "city_calendar": [{"time": iso(NOW + 9), "title": "CPI", "country": "USD"}]}
+        g = CH.gold(self.sc, NOW); self.assertEqual([(d["lean"], d["day"]) for d in g["drivers"]], [("bad", "22 Dec"), ("good", "24 Dec")]); self.assertEqual([n["link"] for n in g["news"]], [None, "https://x"]); self.assertEqual([e["title"] for e in g["events"]], ["CPI"])
     def test_ask_with_a_stand_in_for_groq(self):
         import http.server, threading
         got, plan = [], []

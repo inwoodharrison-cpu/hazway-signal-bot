@@ -132,3 +132,16 @@ The scanner asks Telegram every hour (every minute while failing) whether it can
 
 ## Older pages checked (25 Dec 2026)
 `/api/city/desk` (used by Command and the City) crashed once a Liquidity sweep trade had closed that month, because that strategy had no expected result: fixed. Gold now counts as shut on Christmas Day, New Year's Day and Good Friday, so agents no longer report faults on those days.
+
+## Charts, gold panel and headlines
+- **Chart** (`scanner/chart.py`, `CH` in `scanner.html`): `GET /api/scanner/chart?sym=&tf=15|60|240|1440`, owner only. It uses candles the scanner already holds, so it costs no extra calls. It draws the gold desk's supply and demand zones (1h and 4h, prices scaled first because that finder rounds to two decimals), last closed day's and last week's high and low, 50 and 200 averages, today's VWAP (15 min only), Fib, and any open paper or MT5 trade. Refreshes every 20 seconds.
+- **Gold and News** (Markets screen): `GET /api/scanner/gold`, owner only, read from feeds the gold desk already collects. Information only; nothing in the auto trader reads it.
+- **More from Hazway** (Bots screen) links the older pages.
+
+## Four of the user's own strategies on unseen years (Dec 2017 to Dec 2023, gold, tested 25 Dec 2026, none added)
+Costs included. R per trade, with t (needs 3.5 to pass).
+- **SDP:** 5 min -0.076 (swing 5, 4,866 trades) and -0.062 (swing 7, 3,487); 15 min +0.012 (swing 5, 715) and **+0.086 (swing 7, 491 trades, +42R, t 1.2)**; 1 hour -0.195 (64) and +0.274 (27, too few). The best of six is well inside luck.
+- **SDP V4 retest:** 5 min -0.024 (111 trades); 15 min and 1 hour too few to judge.
+- **Dappzway Prime:** 5 min -0.125 (1,324), 15 min -0.201 (386), 1 hour -0.045 (59). Setups A, B and D alone all lost (-0.156 to -0.191); C and E gave almost no trades.
+- **Hazway Gold EA,** rebuilt on 5-minute candles: about 17,000 trades, 61% won, -0.04R to -0.07R each at a 2.5 pip spread and still -0.01R to -0.04R at 1.5. Assuming a tighter trail inside each candle makes it worse. A rebuild on candles is not tick-exact, so MT5's Strategy Tester on real ticks is the final word. Stop & Reverse and Straddle depend on ticks and can only be tested there.
+- The three EAs are backed up in `mt5/`.

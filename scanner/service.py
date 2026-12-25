@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 from . import alerts
 from . import ask
 from . import book as B
+from . import chart
 from . import drivers
 from . import engine as E
 from . import history
@@ -469,6 +470,18 @@ def install(S):
         if source != "backtest" and not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
         if source == "check": return JSONResponse(history.check(S.db, [(labrun.L.name(sc.lab.spec(q["id"])), q["id"], q["avg"]) for q in sc.lab.trading()]), headers=no_store)
         return JSONResponse(history.get(S.db, source), headers=no_store)
+
+    @app.get("/api/scanner/chart")
+    def scanner_chart(request: Request, sym: str = "", tf: int = 60):
+        if not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
+        got = chart.build(sc, re.sub(r"[^A-Z0-9]", "", sym.upper())[:12], tf, time.time())
+        if not got: raise HTTPException(404, "No candles for that market")
+        return JSONResponse(got, headers=no_store)
+
+    @app.get("/api/scanner/gold")
+    def scanner_gold(request: Request):
+        if not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
+        return JSONResponse(chart.gold(sc, time.time()), headers=no_store)
 
     @app.get("/api/scanner/replay")
     def scanner_replay(request: Request, date: str = ""):
