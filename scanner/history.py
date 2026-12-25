@@ -11,6 +11,7 @@ from . import book as B
 SEED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "history_seed.json")
 NY = ZoneInfo("America/New_York")
 _seed = None
+FRESH = 1798204620                    # 25 Dec 2026, 13:17 UTC: the owner asked for the live record to start clean from here. Older trades stay in MT5.
 
 
 def seed():
@@ -55,21 +56,21 @@ def mt5(db):
     for d in B.rows(db, "SELECT * FROM scanner_deals WHERE account=? ORDER BY t,ticket", (a["id"],)): by.setdefault(d["pos"], []).append(d)
     for ds in by.values():
         o, c = [d for d in ds if d["entry"] == 0], [d for d in ds if d["entry"] != 0]
-        if not c: continue                                                           # still open
+        if not c or ds[0]["t"] < FRESH: continue                                  # still open, or from before the fresh start
         f, z = o[0] if o else None, c[-1]; side = (f["side"] == "BUY") if f else z["side"] == "SELL"; magic = f["magic"] if f else z["magic"]
         idea = next((d["comment"][3:] for d in ds if d["comment"].startswith("HZS")), None)
         out.append([int(f["t"]) if f else None, int(z["t"]), z["sym"], 1 if side else -1, setups.get(idea) or B.MAGIC.get(magic, "Manual / other"), f["price"] if f else None, z["price"], round(sum(d["net"] for d in ds), 2), {4: "STOP", 5: "TARGET"}.get(z["reason"], "")])
     out.sort(key=lambda x: x[1])
     return {"source": "mt5", "unit": "money", "currency": a.get("currency"), "per_r": None, "from": out[0][1] if out else None, "to": out[-1][1] if out else None,
-            "note": f"Closed trades on your {'demo' if a.get('demo') else 'real'} account ending {a.get('tail')}, after spread, swap and commission. Up to 400 days back.", "trades": out}
+            "note": f"Closed trades on your {'demo' if a.get('demo') else 'real'} account ending {a.get('tail')}, after spread, swap and commission. Counted from 25 December 2026.", "trades": out}
 
 
 def get(db, source):
     if source == "mt5": return mt5(db)
     per = B.PAPER_BALANCE * B.rules()["risk_pct"] / 100
     if source == "paper":
-        tr = [[int(x["opened"]), int(x["closed"]), x["sym"], 1 if x["side"] == "BUY" else -1, x["setup"], x["entry"], x["exit"], round(x["r"], 3), x["status"]] for x in B.rows(db, "SELECT * FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL AND closed IS NOT NULL ORDER BY closed")]
-        return {"source": source, "unit": "R", "currency": "GBP", "per_r": per, "from": tr[0][1] if tr else None, "to": tr[-1][1] if tr else None, "note": "Every idea that passed the checks, traded on paper with live prices and spread. It is a test of all ideas at once, not one account.", "trades": tr}
+        tr = [[int(x["opened"]), int(x["closed"]), x["sym"], 1 if x["side"] == "BUY" else -1, x["setup"], x["entry"], x["exit"], round(x["r"], 3), x["status"]] for x in B.rows(db, "SELECT * FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL AND closed IS NOT NULL AND opened>=? ORDER BY closed", (FRESH,))]
+        return {"source": source, "unit": "R", "currency": "GBP", "per_r": per, "from": tr[0][1] if tr else None, "to": tr[-1][1] if tr else None, "note": "Every idea that passed the checks, traded on paper with live prices and spread. It is a test of all ideas at once, not one account. Counted from 25 December 2026.", "trades": tr}
     s = seed()
     return {"source": source, "unit": "R", "currency": "GBP", "per_r": per, "from": s["from"], "to": s["to"], "trades": s["trades"],
             "note": "Each quarter the strategies were picked from earlier prices only, then traded on 47 markets with real spreads and the live risk limits. Most were still on trial, and the news filter isn't included."}
