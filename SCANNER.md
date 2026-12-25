@@ -145,3 +145,11 @@ Costs included. R per trade, with t (needs 3.5 to pass).
 - **Dappzway Prime:** 5 min -0.125 (1,324), 15 min -0.201 (386), 1 hour -0.045 (59). Setups A, B and D alone all lost (-0.156 to -0.191); C and E gave almost no trades.
 - **Hazway Gold EA,** rebuilt on 5-minute candles: about 17,000 trades, 61% won, -0.04R to -0.07R each at a 2.5 pip spread and still -0.01R to -0.04R at 1.5. Assuming a tighter trail inside each candle makes it worse. A rebuild on candles is not tick-exact, so MT5's Strategy Tester on real ticks is the final word. Stop & Reverse and Straddle depend on ticks and can only be tested there.
 - The three EAs are backed up in `mt5/`.
+
+## Six thousand faster ideas on hourly prices (tested 25 Dec 2026, none passed)
+`tools/swarm/` (`sw_data.py` builds the data, `sweep.py`, `sweep2.py`, `look.py`, `sanity.py`). 102 markets, hourly, 2015 to 2026. Rules set first: choose on 2015 to 2021, score once on 2022 to 2026, costs and financing included.
+- **Round one, 6,514 tests** (5,812 with enough trades): daily time windows, each market's own hour-of-day habit, markets lagging their group, ranking inside a group, big moves carrying on or snapping back, US index moves leading other markets, early moves predicting late ones, trends at nine speeds, weekend gaps. **2% made money in 2015 to 2021 and none reached t 2** (luck alone would give the best of them about 3.6 if there were no costs).
+- **Before costs, 76 were strong (t over 3.6) and 59 of those stayed above 2 on the later years.** So small patterns exist, mostly hour-of-day habits in currency crosses, but each is far smaller than the spread. Some may only be the spread widening at the daily rollover.
+- **Round two:** a linear and a tree model combining 18 to 20 of those signals, 50 cheapest markets, retrained yearly, trading only when the expected gain beat 1, 1.5 or 2.5 times the cost. 24 versions; best on 2018 to 2021 was t 1.1, and later +0.4 to +0.7. Fail.
+- **At half the cost** (a rough stand-in for a raw-spread account): still nothing over t 2.2 in the first years, and three of the four over 2 lost later. Cheaper costs alone don't rescue these.
+- The test does find an edge when one is planted in the data (`sanity.py`).
