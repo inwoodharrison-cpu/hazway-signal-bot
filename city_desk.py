@@ -163,7 +163,7 @@ def session(now):
     return {"id": "quiet", "name": "Quiet hours", "until": 23}
 
 
-EXPECTED_AVG = {"Donchian": 0.42, "London breakout": 0.20, "Hazway SDP": 0.17, "VWAP pullback": 0.36, "London ORB": 0.72}
+EXPECTED_AVG = {"Donchian": 0.42, "London breakout": 0.20, "Hazway SDP": 0.17, "VWAP pullback": 0.36, "London ORB": 0.72, "Liquidity sweep": 0.44}
 
 
 def ghost(rows, now):
@@ -178,7 +178,7 @@ def ghost(rows, now):
         if not at or not name or (at.astimezone(UK).year, at.astimezone(UK).month) != key:
             continue
         dist = abs((r.get("entry") or 0) - (r.get("sl") or 0))
-        actual += _r(r) - (SPREAD / dist if dist else 0); expected += EXPECTED_AVG[name]; n += 1
+        actual += _r(r) - (SPREAD / dist if dist else 0); expected += EXPECTED_AVG.get(name, 0.0); n += 1
     return {"n": n, "actual": round(actual, 2), "expected": round(expected, 2)}
 
 

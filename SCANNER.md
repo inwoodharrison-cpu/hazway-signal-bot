@@ -129,3 +129,6 @@ The scanner asks Telegram every hour (every minute while failing) whether it can
 - **Index dips only when the VIX is 20 or higher** (Nagel 2012): 2015 to 2026 +0.27R against +0.10R (difference t 1.2), 1999 to 2014 -0.09R against -0.12R. Not a fix for the years that lost, and other cut-offs disagree.
 - **Currency carry**, ten currencies, monthly, top against bottom 2 or 3: +1.8% to +4.2% a year before the broker's overnight mark-up, -1.8% to +0.7% after it (mark-up assumed at 1.5% to 2% a year each way).
 - **When to enter index dips**, on hourly prices, 667 trades 2015 to 2026: first hour of the new day (what the bot does) +142R; waiting for a normal spread +125R; from 07:00 UTC +94R; from 14:00 UTC +23R. Being late costs far more than the wider spread, so the entry must not be delayed. Trading costs take about a fifth of the profit (34R of 176R).
+
+## Older pages checked (25 Dec 2026)
+`/api/city/desk` (used by Command and the City) crashed once a Liquidity sweep trade had closed that month, because that strategy had no expected result: fixed. Gold now counts as shut on Christmas Day, New Year's Day and Good Friday, so agents no longer report faults on those days.
