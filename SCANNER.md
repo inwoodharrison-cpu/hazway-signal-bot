@@ -154,3 +154,10 @@ Costs included. R per trade, with t (needs 3.5 to pass).
 - **At half the cost** (a rough stand-in for a raw-spread account): still nothing over t 2.2 in the first years, and three of the four over 2 lost later. Cheaper costs alone don't rescue these.
 - The test does find an edge when one is planted in the data (`sanity.py`).
 - Checked by hand: simply holding indices scores about zero here because the price rise (4% to 16% a year) is measured after a 4% yearly financing charge (`hold.py`). Dividends paid to index buyers are not counted, which makes long index trades look slightly worse than they are.
+
+## Company shares (tested 25 Dec 2026, one lead, nothing passed)
+`tools/shares/` (`get.py`, `stk.py`, `cand.py`). Daily Yahoo prices including dividends, S&P 500 members as they were on each date (list: github.com/fja05680/sp500), 760 of 1,197 past and present members have prices: about 40% of the index in 2000, 75% in 2016, 99% now. Missing ones are mostly dead or bought companies, which flatters buying dips. Entry at the next open, 0.15% round trip, 6.5% a year financing while held. Chosen on 2000 to 2015, scored once on 2016 to 2026. 338 versions; luck alone gives about t 3.0.
+- **Best: buy a sharp two-day dip (RSI2 under 10) in a top-20% 12-month winner while the S&P is above its 200-day average, sell above the 5-day average or after 10 days** (Connors; Jegadeesh and Titman). t 3.1, then 1.1 on unseen years. +7.8% a year then +4.2%, worst drop 25%, about 18 trades a week, held 4 days, losing years 2008, 2011, 2014, 2016, 2018, 2022.
+- **It lives or dies on cost** (unseen years): +7.7% a year at 0.05% a round trip, +4.2% at 0.15%, -1.0% at 0.30%. Vantage's closing quotes on 24 Dec were 0.12% wide on AMD and 0.07% on MSFT.
+- **It didn't beat owning the same shares** (t 0.0 on unseen years), nor the S&P 500 without borrowing (+14.9% a year, 38% drop, since 2016). It's a lead for paper, not a pass.
+- News gaps, falling knives, new highs, monthly winners and shorting all faded or lost on unseen years.
