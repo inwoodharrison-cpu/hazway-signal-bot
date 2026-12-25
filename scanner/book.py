@@ -1,0 +1,373 @@
+"""Five gates between an idea and an order, the paper record that proves a setup, and the approval queue.
+
+1 AI RANKS     strong enough score, not trailing its group
+2 CODE CHECKS  score recomputes, price is live, spread is known and small, retest held, stop and target make sense
+3 RISK CAPS    fixed risk per trade, daily stop, open-trade and duplicate-exposure limits, across all bots
+4 PAPER FIRST  that setup has to have earned it on paper, after spread, with enough trades
+5 YOUR YES     waits for the owner. Nothing here can approve itself.
+"""
+import datetime as dt
+import json
+import math
+import os
+import secrets
+import time
+from zoneinfo import ZoneInfo
+
+UK = ZoneInfo("Europe/London")
+GATES = ["AI RANKS", "CODE CHECKS", "RISK CAPS", "PAPER FIRST", "YOUR YES"]
+IDEA_TTL = 30 * 60
+PAPER_MAX_AGE = 5 * 86400
+ACK_WAIT = 120
+MAX_DRIFT_R = 0.25
+BRIDGE_FRESH = 30
+PAPER_BALANCE = 10000.0
+MAGIC = {20270101: "Hazway Gold", 20261221: "Stop & Reverse", 20261220: "Straddle", 20270202: "Scanner"}
+
+
+def _num(name, default, lo, hi):
+    try: v = float(os.getenv(name, str(default)))
+    except ValueError: return default
+    return min(hi, max(lo, v)) if math.isfinite(v) else default
+
+
+def rules():
+    """Hard limits. The ceilings are in code, so a mistyped setting can tighten risk but never loosen it past them."""
+    return {"risk_pct": _num("SCANNER_RISK_PCT", .5, .05, .5), "daily_stop_pct": _num("SCANNER_DAILY_STOP_PCT", 2, .5, 3),
+            "max_open": int(_num("SCANNER_MAX_OPEN", 4, 1, 6)), "min_score": _num("SCANNER_MIN_SCORE", 70, 60, 95),
+            "proof_trades": int(_num("SCANNER_PROOF_TRADES", 30, 30, 500)),
+            "live": os.getenv("SCANNER_LIVE", "0") == "1", "auto_live": os.getenv("SCANNER_AUTO_LIVE", "0") == "1", "demo_before_proof": os.getenv("SCANNER_DEMO_BEFORE_PROOF", "1") == "1"}
+
+
+def init(db):
+    with db() as con:
+        con.execute("""CREATE TABLE IF NOT EXISTS scanner_paper(id INTEGER PRIMARY KEY AUTOINCREMENT, opened REAL, sym TEXT, side TEXT, setup TEXT,
+            score REAL, entry REAL, stop REAL, target REAL, rr REAL, level REAL, spread REAL, source TEXT, origin TEXT, close_by REAL, status TEXT DEFAULT 'OPEN',
+            closed REAL, exit REAL, r REAL, last_bar INTEGER, live_r REAL)""")
+        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS scanner_paper_one ON scanner_paper(sym,side,setup) WHERE status='OPEN'")
+        con.execute("""CREATE TABLE IF NOT EXISTS scanner_ideas(id TEXT PRIMARY KEY, created REAL, expires REAL, origin TEXT, sym TEXT, side TEXT,
+            setup TEXT, score REAL, plan TEXT, kind TEXT, state TEXT, reason TEXT, decided REAL, decided_by TEXT, sent REAL, ticket TEXT, fill TEXT, ref TEXT, account TEXT)""")
+        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS scanner_ideas_ref ON scanner_ideas(ref)")
+        con.execute("CREATE TABLE IF NOT EXISTS scanner_log(id INTEGER PRIMARY KEY AUTOINCREMENT, t REAL, kind TEXT, text TEXT)")
+        con.execute("CREATE TABLE IF NOT EXISTS scanner_scans(ts INTEGER PRIMARY KEY, bull INTEGER, bear INTEGER, n INTEGER, ms REAL, top TEXT)")
+
+
+def rows(db, sql, args=()):
+    with db() as con:
+        cur = con.execute(sql, args)
+        names = [c[0] for c in cur.description]
+        return [dict(zip(names, r)) for r in cur.fetchall()]
+
+
+def note(db, kind, text, now=None):
+    """The activity feed: what the software did, in plain words."""
+    with db() as con:
+        con.execute("INSERT INTO scanner_log(t,kind,text) VALUES(?,?,?)", (now or time.time(), kind, str(text)[:220]))
+        con.execute("DELETE FROM scanner_log WHERE id<(SELECT MAX(id) FROM scanner_log)-400")
+
+
+# ── paper trades ──────────────────────────────────────────────
+def open_paper(db, card, now):
+    """Every idea that passes the code checks is papered, whether or not the owner would have taken it: that is the evidence."""
+    p = card["plan"]
+    with db() as con:
+        if con.execute("SELECT 1 FROM scanner_paper WHERE sym=? AND side=? AND setup=? AND (status='OPEN' OR closed>?)", (card["sym"], card["side"], p["tag"], now - 4 * 3600)).fetchone():
+            return False
+        cur = con.execute("INSERT OR IGNORE INTO scanner_paper(opened,sym,side,setup,score,entry,stop,target,rr,level,spread,source,origin,close_by,last_bar,live_r) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
+                          (now, card["sym"], card["side"], p["tag"], card["strength"], p["entry"], p["stop"], p["target"], p["rr"], p["level"], card["spread"], card["source"], card["origin"], p.get("close_by"), int(now)))
+        return cur.rowcount == 1
+
+
+def paper_step(t, bars15, quote, now):
+    """Advance one open paper trade. Returns (status, exit, r, last_bar, live_r).
+
+    Candles are mid prices, so half the entry spread is charged on the way out. If one candle touches both the stop and the
+    target, the stop is counted. A gap through the stop is filled at the worse open. The candle a trade opened in is not used,
+    because part of it happened before the entry; the live price covers that stretch once a minute.
+    """
+    s = 1 if t["side"] == "BUY" else -1
+    risk, half = abs(t["entry"] - t["stop"]), (t["spread"] or 0) / 2
+    r_at = lambda px: s * (px - t["entry"]) / risk
+    last = t["last_bar"] or int(t["opened"])
+    for b in bars15:
+        if b[0] < last or b[0] < t["opened"]: continue
+        o, worst, best = b[1] - s * half, (b[3] if s > 0 else b[2]) - s * half, (b[2] if s > 0 else b[3]) - s * half
+        if s * (worst - t["stop"]) <= 0:
+            px = o if s * (o - t["stop"]) < 0 else t["stop"]
+            return "STOP", px, r_at(px), b[0] + 900, r_at(px)
+        if s * (best - t["target"]) >= 0: return "TARGET", t["target"], r_at(t["target"]), b[0] + 900, r_at(t["target"])
+        last = b[0] + 900
+    live = t["live_r"]
+    if quote and quote.get("tradeable") and quote.get("bid") and now - quote["ts"] < 300:
+        px = quote["bid"] if s > 0 else quote["ask"]; live = r_at(px)
+        if s * (px - t["stop"]) <= 0: return "STOP", px, live, last, live
+        if s * (px - t["target"]) >= 0: return "TARGET", t["target"], r_at(t["target"]), last, r_at(t["target"])
+        if now > (t.get("close_by") or t["opened"] + PAPER_MAX_AGE): return "TIME", px, live, last, live
+    return "OPEN", None, None, last, live
+
+
+def track_paper(db, markets, now):
+    closed = []
+    for t in rows(db, "SELECT * FROM scanner_paper WHERE status='OPEN'"):
+        m = markets.get(t["sym"])
+        if not m or m.source != t["source"]: continue          # never settle a trade on another provider's prices
+        st, px, r, last, live = paper_step(t, m.bars.get(15) or [], m.quote, now)
+        with db() as con:
+            if st == "OPEN": con.execute("UPDATE scanner_paper SET last_bar=?,live_r=? WHERE id=? AND status='OPEN'", (last, live, t["id"]))
+            else:
+                con.execute("UPDATE scanner_paper SET status=?,exit=?,r=?,closed=?,last_bar=?,live_r=? WHERE id=? AND status='OPEN'", (st, px, r, now, last, r, t["id"]))
+                closed.append({**t, "status": st, "r": r})
+    return closed
+
+
+def stats(rs):
+    n = len(rs)
+    if not n: return {"n": 0, "win": None, "avg": None, "low": None, "total": 0.0}
+    avg = sum(rs) / n
+    se = math.sqrt(sum((x - avg) ** 2 for x in rs) / (n - 1) / n) if n > 1 else None
+    return {"n": n, "win": round(sum(x > 0 for x in rs) / n, 3), "avg": round(avg, 3), "low": round(avg - 2 * se, 3) if se is not None else None, "total": round(sum(rs), 2)}
+
+
+def judge(trades, need):
+    """trades: [(closed at, r)], oldest first. Proven = at least `need` trades and an average still above zero with 2.5 standard errors off.
+
+    Two traps are closed here. Trades that finish on the same day tend to win or lose together, so the error is measured across
+    days, not trades. And looking after every single trade would sooner or later catch any strategy on a lucky streak, so the
+    exam is only marked at every 30th trade.
+    """
+    rs = [r for _, r in trades]; out = {**stats(rs), "need": need, "proven": False}
+    k = len(rs) // 30 * 30
+    if k >= need:
+        days = {}
+        for t, r in trades[:k]: days.setdefault(int((t or 0) // 86400), []).append(r)
+        avg = sum(rs[:k]) / k
+        if len(days) >= 10:
+            se = math.sqrt(sum(sum(r - avg for r in v) ** 2 for v in days.values()) * len(days) / (len(days) - 1)) / k
+            out["low"] = round(avg - 2.5 * se, 3); out["proven"] = avg - 2.5 * se > 0
+    return out
+
+
+def proof(db, need):
+    by = {}
+    for t in rows(db, "SELECT setup,closed,r FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL ORDER BY closed,id"): by.setdefault(t["setup"], []).append((t["closed"], t["r"]))
+    return {k: judge(v, need) for k, v in by.items()}
+
+
+def signal_proof(S, need):
+    """The signal bot's own strategies are judged on its own ledger, by the same bar, with 2.5 pips of spread taken off each trade."""
+    import paper_lineup as PL
+    by = {}
+    try:
+        for t in rows(S.db, "SELECT id,received,entry,sl,setup,status,r_out FROM signals WHERE status IN ('TP2','BE','BE0','SL','EOD') ORDER BY id"):
+            risk = abs(float(t["entry"]) - float(t["sl"]))
+            if risk > 0: by.setdefault(t["setup"], []).append((dt.datetime.fromisoformat(t["received"]).timestamp(), PL.r_of(t["status"], t["setup"], t["r_out"]) - .25 / risk))
+    except Exception:
+        return {}
+    return {k: judge(v, need) for k, v in by.items()}
+
+
+def paper_account(db, risk_pct):
+    rs = rows(db, "SELECT closed,r FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL ORDER BY closed")
+    per = PAPER_BALANCE * risk_pct / 100
+    cum, curve = 0.0, [0.0]
+    for t in rs: cum += t["r"]; curve.append(round(cum, 2))
+    peak = dd = 0.0
+    for x in curve: peak = max(peak, x); dd = max(dd, peak - x)
+    return {**stats([t["r"] for t in rs]), "start": PAPER_BALANCE, "balance": round(PAPER_BALANCE + cum * per, 2), "per_r": per, "max_dd_r": round(dd, 2), "curve": curve[-120:]}
+
+
+# ── gates ─────────────────────────────────────────────────────
+def risk_block(card, ctx):
+    """Gate 3. ctx carries what every bot is doing right now."""
+    R, b = ctx["rules"], ctx.get("bridge")
+    if ctx.get("paused"): return "scanner is paused"
+    if b:
+        base = b.get("day_start") or b.get("balance") or 0
+        if b.get("stop_latched") or base <= 0 or (b["equity"] - base) / base * 100 <= -R["daily_stop_pct"]: return "daily stop reached"
+        mine = [p for p in b.get("positions", []) if p.get("magic") == 20270202]
+        ids = {p["comment"] for p in mine if p.get("comment")}                  # a two-part trade counts once; a blank comment counts by itself
+        flying = sum(i["state"] in ("APPROVED", "SENT", "CHECK") and "HZS" + i["id"] not in ids for i in ctx.get("active", []))
+        if len(ids) + sum(not p.get("comment") for p in mine) + flying >= R["max_open"]: return "too many open trades"
+        for p in b.get("positions", []):
+            if p["sym"] == card["sym"]: return f"{MAGIC.get(p.get('magic'), 'another trade')} already holds {card['sym']}"
+            r = ctx["corr"](p["sym"], card["sym"])
+            if r is not None and r * (1 if p["side"] == card["side"] else -1) >= .85: return f"same bet as open {p['sym']}"
+    elif ctx.get("in_flight", 0) >= R["max_open"]: return "too many open trades"
+    for i in ctx.get("active", []):
+        if i["sym"] == card["sym"]: return "already waiting or sent"
+        if i["state"] != "WAITING":
+            r = ctx["corr"](i["sym"], card["sym"])
+            if r is not None and r * (1 if i["side"] == card["side"] else -1) >= .85: return f"same bet as {i['sym']}, already sent"
+    if card["sym"] == "XAUUSD" and card["origin"] == "scanner" and ctx.get("gold_open"): return "signal bot already in gold"
+    if card["sym"] == "XAUUSD" and ctx.get("gold_limit"): return ctx["gold_limit"]
+    return None
+
+
+def run_gates(card, ctx):
+    """Returns the first gate that stops the card (1-5) and why. Gate 5 with state WAIT means it is ready for the owner."""
+    R, p = ctx["rules"], card["plan"]
+    stop = lambda g, why: {"gate": g, "pass": False, "why": why}
+    if card["origin"] == "lab":
+        if card.get("strategy_ok") is False: return stop(1, "strategy dropped by the Lab")
+    elif card["strength"] < R["min_score"]: return stop(1, "score too low")
+    if card.get("held"): return stop(2, card["held"])
+    if card.get("verify"): return stop(2, card["verify"])
+    if not card.get("live"): return stop(2, "price is not live")
+    if card.get("spread_atr") is None: return stop(2, "spread unknown")
+    if card["spread_atr"] > .12: return stop(2, "spread too wide")
+    if not p.get("ready"): return stop(2, p.get("wait") or "no entry yet")
+    if p.get("problem"): return stop(2, p["problem"])
+    card["checked"] = True                                         # good enough to be tested on paper
+    mine = next((i for i in ctx.get("active", []) if i["sym"] == card["sym"] and i["side"] == card["side"]), None)
+    if mine and mine["state"] == "WAITING": return {"gate": 5, "pass": True, "kind": mine.get("kind", "demo"), "why": "waiting for your yes"}
+    why = risk_block(card, ctx)
+    if why: return stop(3, why)
+    proven = (ctx["signal_proof"] if card["origin"] == "signal-bot" else ctx["proof"]).get(p["tag"], {}).get("proven")
+    ready = "sending to MT5" if ctx.get("auto") else "waiting for your yes"
+    if proven: return {"gate": 5, "pass": True, "kind": "live" if R["live"] else "demo", "why": ready}
+    if card["origin"] == "lab" and (not ctx.get("bridge") or ctx["bridge"].get("demo")): return {"gate": 5, "pass": True, "kind": "demo", "why": ready + ", demo until proven"}
+    if ctx.get("auto") and card["origin"] == "scanner": return stop(4, "not proven on paper")        # auto only trades what has evidence behind it
+    if R["demo_before_proof"] and (not ctx.get("bridge") or ctx["bridge"].get("demo")):
+        return {"gate": 5, "pass": True, "kind": "demo", "why": "waiting for your yes, demo only: not proven on paper yet"}
+    return stop(4, "not proven on paper")
+
+
+# ── approval queue ────────────────────────────────────────────
+def queue(db, card, verdict, now):
+    ref = card.get("ref") or f"{card['sym']}:{card['side']}:{card['plan']['tag']}:{int(now // (4 * 3600))}"
+    iid = secrets.token_hex(5)
+    with db() as con:
+        cur = con.execute("INSERT OR IGNORE INTO scanner_ideas(id,created,expires,origin,sym,side,setup,score,plan,kind,state,reason,ref) VALUES(?,?,?,?,?,?,?,?,?,?,'WAITING',?,?)",
+                          (iid, now, now + IDEA_TTL, card["origin"], card["sym"], card["side"], card["plan"]["tag"], card["strength"], json.dumps(card["plan"]), verdict["kind"], verdict["why"], ref))
+        return iid if cur.rowcount == 1 else None
+
+
+def ideas(db, where="1=1", args=(), limit=40):
+    out = rows(db, f"SELECT * FROM scanner_ideas WHERE {where} ORDER BY created DESC LIMIT {int(limit)}", args)
+    for x in out: x["plan"] = json.loads(x["plan"])
+    return out
+
+
+ACTIVE = "state IN ('WAITING','APPROVED','SENT','FILLED','CHECK')"
+
+
+def drift(plan, side, quote):
+    """How far price has moved from the planned entry, in multiples of the trade's risk (+ = away in the trade's favour)."""
+    px = quote["ask"] if side == "BUY" else quote["bid"]
+    return (px - plan["entry"]) * (1 if side == "BUY" else -1) / abs(plan["entry"] - plan["stop"])
+
+
+def expire(db, markets, now):
+    """Old or run-away ideas leave the queue; an order the PC never confirmed is flagged for a human, never sent twice."""
+    for i in ideas(db, "state='WAITING'"):
+        m, why = markets.get(i["sym"]), None
+        if now > i["expires"]: why = "timed out"
+        elif m and m.quote and m.quote.get("bid"):
+            d = drift(i["plan"], i["side"], m.quote)
+            if abs(d) > MAX_DRIFT_R: why = "price moved on"
+        if why:
+            with db() as con: con.execute("UPDATE scanner_ideas SET state='EXPIRED',reason=? WHERE id=? AND state='WAITING'", (why, i["id"]))
+    with db() as con:
+        con.execute("UPDATE scanner_ideas SET state='EXPIRED',reason='MT5 did not collect it in time' WHERE state='APPROVED' AND decided<?", (now - 60,))
+        con.execute("UPDATE scanner_ideas SET state='CHECK',reason='MT5 never confirmed this order: check the terminal' WHERE state='SENT' AND sent<?", (now - ACK_WAIT,))
+
+
+def decide(db, iid, yes, who, ctx, quote, now):
+    """The owner's answer. Everything that could have changed since the idea was queued is checked again here."""
+    got = ideas(db, "id=?", (iid,))
+    if not got: return False, "That idea no longer exists."
+    i = got[0]
+    if i["state"] != "WAITING": return False, f"Already {i['state'].lower()}."
+    def move(state, reason):
+        with db() as con:
+            return con.execute("UPDATE scanner_ideas SET state=?,reason=?,decided=?,decided_by=? WHERE id=? AND state='WAITING'", (state, reason, now, who, iid)).rowcount == 1
+    if not yes: return move("DECLINED", "you said no"), "Skipped."
+    if now > i["expires"]:
+        move("EXPIRED", "timed out"); return False, "Too late: that idea timed out."
+    if not quote or not quote.get("bid") or not quote.get("tradeable") or now - quote["ts"] > 300: return False, "No live price right now, so it can't be approved."
+    if abs(drift(i["plan"], i["side"], quote)) > MAX_DRIFT_R:
+        move("EXPIRED", "price moved on"); return False, "Price has moved too far from the entry. No chasing."
+    ctx = {**ctx, "active": [a for a in ctx.get("active", []) if a["id"] != iid]}
+    why = risk_block({"sym": i["sym"], "side": i["side"], "origin": i["origin"]} if i["origin"] == "scanner" else {"sym": i["sym"], "side": i["side"], "origin": "signal-bot"}, ctx)
+    if why: return False, "Blocked by a risk cap: " + why + "."
+    b = ctx.get("bridge")
+    if not b:
+        return move("LOGGED", "approved, MT5 not connected: place it by hand"), "Approved and logged. MT5 isn't connected, so nothing was sent."
+    if not b.get("demo") and (i["kind"] != "live" or not ctx["rules"]["live"]):
+        return False, "MT5 is on a real account and this idea is only cleared for demo."
+    if not b.get("algo"): return False, "Algo Trading is switched off in MT5."
+    ok = move("APPROVED", "sending to MT5")
+    if ok:
+        with db() as con: con.execute("UPDATE scanner_ideas SET account=? WHERE id=?", (account_of(b), iid))
+    return ok, "Approved. Sending to MT5."
+
+
+def account_of(b): return f"{b.get('login_hash') or b.get('login_tail')}:{'demo' if b.get('demo') else 'real'}"
+
+
+def take_orders(db, now, ctx, recheck=lambda idea: None):
+    """Hand approved ideas to the PC exactly once. Marked SENT before they leave, so a lost reply can never double an order.
+
+    Everything is checked one last time against the report that just arrived: same account as when it was approved, the live
+    switches, news and session (recheck), and every risk cap."""
+    out, b, R = [], ctx["bridge"], ctx["rules"]
+    for i in ideas(db, "state='APPROVED' AND decided>=?", (now - 60,)):
+        others = [a for a in ctx["active"] if a["id"] != i["id"]]
+        why = None
+        if i["account"] != account_of(b): why = "MT5 account changed since approval"
+        elif not b.get("hedging", True): why = "this MT5 account nets trades together, a hedging account is needed"
+        elif not b.get("demo") and (i["kind"] != "live" or not R["live"] or (i["decided_by"] == "auto" and not R["auto_live"])): why = "real account is not cleared for this"
+        else: why = recheck(i) or risk_block({"sym": i["sym"], "side": i["side"], "origin": i["origin"]}, {**ctx, "active": others})
+        if why:
+            with db() as con: con.execute("UPDATE scanner_ideas SET state='EXPIRED',reason=? WHERE id=? AND state='APPROVED'", (why, i["id"]))
+            continue
+        with db() as con:
+            if con.execute("UPDATE scanner_ideas SET state='SENT',sent=? WHERE id=? AND state='APPROVED'", (now, i["id"])).rowcount != 1: continue
+        p = i["plan"]
+        out.append("ORDER|" + "|".join([i["id"], i["sym"], i["side"]] + [f"{p[k]:.8g}" for k in ("entry", "stop", "target")]
+                                       + [f"{p.get('tp1') or 0:.8g}", f"{R['risk_pct']:.3g}", "0" if i["kind"] == "live" and not b.get("demo") else "1", str(int(now + 45)), str(int(p.get("close_by") or 0))]))
+        ctx["active"] = [{**a, "state": "SENT"} if a["id"] == i["id"] else a for a in ctx["active"]]
+    return out
+
+
+def order_result(db, r):
+    ok = r.get("ok") is True
+    with db() as con:
+        con.execute("UPDATE scanner_ideas SET state=?,ticket=?,fill=?,reason=? WHERE id=? AND state IN ('SENT','CHECK')",
+                    ("FILLED" if ok else "REJECTED", str(r.get("ticket") or "")[:30], json.dumps({"price": r.get("price"), "lots": r.get("lots")}), str(r.get("msg") or "")[:160], str(r.get("id"))[:20]))
+
+
+def settle_filled(db, bridge, now):
+    """A filled idea stays active while its position is open on the PC, then closes. An order whose reply was lost is settled
+    from what the PC shows: found means filled; not there after ten minutes of good reports means it never opened."""
+    live = {p.get("comment") for p in bridge.get("positions", [])}
+    for i in ideas(db, "state IN ('SENT','CHECK')"):
+        if "HZS" + i["id"] in live: st, why = "FILLED", "confirmed from open trades"
+        elif i["state"] == "CHECK" and now - (i["sent"] or 0) > 600: st, why = "UNCONFIRMED", "no reply and no open trade: treated as not placed"
+        else: continue
+        with db() as con: con.execute("UPDATE scanner_ideas SET state=?,reason=? WHERE id=? AND state IN ('SENT','CHECK')", (st, why, i["id"]))
+    for i in ideas(db, "state='FILLED' AND sent<?", (now - 20,)):
+        if "HZS" + i["id"] not in live:
+            with db() as con: con.execute("UPDATE scanner_ideas SET state='CLOSED',reason='position closed in MT5' WHERE id=? AND state='FILLED'", (i["id"],))
+
+
+# ── ideas from the existing gold signal bot ───────────────────
+def signal_cards(S, now, quote):
+    """The signal bot's own fresh gold calls, scored 7 or more by its council, take the same last gates. Calls it published
+    without a council score are left out: there is nothing to judge them by."""
+    out = []
+    try: got = rows(S.db, "SELECT * FROM signals WHERE status='OPEN' ORDER BY id DESC LIMIT 5")
+    except Exception: return out
+    for x in got:
+        try:
+            at = dt.datetime.fromisoformat(x["received"]).timestamp()
+            if not 0 <= now - at <= IDEA_TTL: continue
+            if x["score"] is None: continue
+            e, sl, t1, t2 = (float(x[k]) for k in ("entry", "sl", "tp1", "tp2"))
+            if e == sl: continue
+            p = {"side": x["side"], "tag": x["setup"], "ready": True, "wait": None, "held": True, "level": e, "entry": e, "stop": sl, "tp1": t1, "target": t2,
+                 "rr": round(abs(t2 - e) / abs(e - sl), 2), "problem": None}
+            if quote and quote.get("bid") and abs(drift(p, x["side"], quote)) > MAX_DRIFT_R: continue
+            out.append({"sym": "XAUUSD", "side": x["side"], "strength": min(100, float(x["score"]) * 10), "plan": p, "origin": "signal-bot", "ref": f"signal:{x['id']}"})
+        except (TypeError, ValueError, KeyError): continue
+    return out

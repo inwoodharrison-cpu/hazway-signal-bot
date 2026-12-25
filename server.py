@@ -1832,7 +1832,7 @@ async def broker_access_login(request: Request):
     if not hmac.compare_digest(expected.encode(),supplied.encode()):
         await asyncio.sleep(1)
         raise HTTPException(403,"Incorrect chart password")
-    response=RedirectResponse("/notifications/" if request.url.path=="/notifications/sign-in" or parse_qs(body.decode("utf-8","replace")).get("next",[""])[0]=="notifications" or request.query_params.get("next")=="notifications" else "/city",status_code=303,headers={"Cache-Control":"no-store"})
+    response=RedirectResponse("/scanner" if request.query_params.get("next")=="scanner" else "/notifications/" if request.url.path=="/notifications/sign-in" or parse_qs(body.decode("utf-8","replace")).get("next",[""])[0]=="notifications" or request.query_params.get("next")=="notifications" else "/city",status_code=303,headers={"Cache-Control":"no-store"})
     response.set_cookie("hazway_broker_session",issue_session(expected,_time.time()),
         max_age=43200,secure=True,httponly=True,samesite="strict")
     response.delete_cookie("hazway_login_form",secure=True,httponly=True,samesite="strict")
@@ -3037,3 +3037,7 @@ agent_evidence.install(sys.modules[__name__])
 
 import official_calendar
 official_calendar.install(sys.modules[__name__])
+
+# Market scanner: ranks many markets, paper-tests setups and queues ideas for the owner's yes.
+import scanner.service
+scanner.service.install(sys.modules[__name__])

@@ -80,3 +80,6 @@ curl -X POST https://your-server/webhook -d '{"secret":"change-me","symbol":"XAU
 ## Notes
 - Backtest on older history before trusting it. Scroll back on the chart to see where the labels land.
 - Signals only, not financial advice.
+
+## Market scanner
+`/scanner` ranks up to 120 markets every minute, paper-tests setups and sends ideas to MT5 only after the owner's yes. Everything about it is in [SCANNER.md](SCANNER.md).

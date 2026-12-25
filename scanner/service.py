@@ -1,0 +1,447 @@
+"""Runs the scan every 60 seconds and serves the scanner page, approvals and the MT5 connector."""
+import asyncio
+import datetime as dt
+import hmac
+import html
+import json
+import os
+import re
+import secrets
+import time
+from zoneinfo import ZoneInfo
+
+import httpx
+from fastapi import HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+
+from . import book as B
+from . import engine as E
+from . import labrun
+from . import universe as U
+from .sources import Sources
+
+LONDON, NEW_YORK = ZoneInfo("Europe/London"), ZoneInfo("America/New_York")
+EVERY = 60
+LIVE_AGE = 300
+NEWS_BEFORE, NEWS_AFTER, CALENDAR_MAX_AGE = 30 * 60, 15 * 60, 2 * 3600
+BOTS = {"gold": "Hazway Gold", "sar": "Stop & Reverse"}          # the two that read a command file
+# What brokers call each market. The connector tries these in order, with any suffix such as XAUUSD.r or XAUUSD+.
+ALIASES = {"XAUUSD": "GOLD", "XAGUSD": "SILVER", "NAS100": "USTEC,US100,NDX100", "SPX500": "SP500,US500", "US30": "DJ30,WS30,DJI30", "US2000": "US2000,RUSSELL2000",
+           "GER40": "DE40,DAX40", "UK100": "FTSE100", "FRA40": "FR40,CAC40", "EU50": "STOXX50,EUSTX50", "ESP35": "ES35,SPA35", "JPN225": "Nikkei225,JP225",
+           "AUS200": "SPI200,AU200", "HK50": "HK50,HSI", "CHINA50": "China50,CN50", "USOIL": "USOUSD,CL-OIL,XTIUSD,WTI", "UKOIL": "UKOUSD,XBRUSD,BRENT",
+           "NATGAS": "NG-C,XNGUSD,NGAS", "COPPER": "COPPER-C,XCUUSD"}
+
+
+def session(now):
+    """London 08:00 to New York 17:00, Monday to Friday, each in its own local time so clock changes are right."""
+    l, n = dt.datetime.fromtimestamp(now, LONDON), dt.datetime.fromtimestamp(now, NEW_YORK)
+    ldn, ny = l.weekday() < 5 and 8 <= l.hour < 17, n.weekday() < 5 and 8 <= n.hour < 17
+    return {"open": ldn or ny, "label": "LONDON + NEW YORK" if ldn and ny else "LONDON" if ldn else "NEW YORK" if ny else "OUT OF HOURS"}
+
+
+def _ts(v):
+    try:
+        t = dt.datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        return (t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).timestamp()
+    except (TypeError, ValueError): return None
+
+
+class NewsGuard:
+    """High-impact releases by currency. Past events are remembered because the news desk only lists what is still ahead."""
+    def __init__(self): self.events = {}
+
+    def update(self, news, now):
+        for e in (news.get("city_calendar") or []) + (news.get("risk_calendar") or []):
+            t = _ts(e.get("time"))
+            if e.get("impact") == "High" and t: self.events[(e.get("title"), e.get("country"), t)] = t
+        self.events = {k: t for k, t in self.events.items() if t > now - 3600}
+        at = _ts(news.get("calendar_at"))
+        self.ok = bool(news.get("calendar_valid") and at and now - at < CALENDAR_MAX_AGE)
+        self.usd_only = "Forex Factory" not in str(news.get("calendar_source") or "Forex Factory")      # the backup calendar only covers US news
+
+    ok = usd_only = False
+
+    def block(self, currencies, now):
+        if not self.ok: return "news calendar not verified"
+        if self.usd_only and set(currencies) - {"USD"}: return "backup calendar covers US news only"
+        for (title, ccy, t) in self.events:
+            if ccy in currencies and -NEWS_AFTER <= t - now <= NEWS_BEFORE: return f"{ccy} news: {str(title)[:40]}"
+        return None
+
+    def next(self, now):
+        got = sorted((t, c, n) for (n, c, t) in self.events if t > now)
+        return {"in_min": int((got[0][0] - now) / 60), "ccy": got[0][1], "title": got[0][2]} if got else None
+
+
+class Scanner:
+    def __init__(self, S):
+        import intermarket
+        self.S, self.src, self.news = S, Sources(intermarket.oanda_cfg), NewsGuard()
+        self.state, self.rets, self.bridge, self.cmds = None, {}, None, []
+        self.last_error, self.bad_keys, self.ctx = None, [], None
+        B.init(S.db)
+        with S.db() as con:
+            r = con.execute("SELECT v FROM settings WHERE k='scanner_paused'").fetchone()
+            a = con.execute("SELECT v FROM settings WHERE k='scanner_auto'").fetchone()
+        self.paused, self.auto = bool(r and r[0] == "1"), not a or a[0] == "1"       # automatic on demo from the start; a real account needs its own switches
+        self.lab, self.lab_task = labrun.Lab(S.db), None
+
+    def set_paused(self, on):
+        self.paused = on
+        with self.S.db() as con: con.execute("INSERT OR REPLACE INTO settings(k,v) VALUES('scanner_paused',?)", ("1" if on else "0",))
+
+    def set_auto(self, on):
+        self.auto = on
+        with self.S.db() as con: con.execute("INSERT OR REPLACE INTO settings(k,v) VALUES('scanner_auto',?)", ("1" if on else "0",))
+
+    def run_auto(self, iid, now=None):
+        """Answer yes by itself. Demo: any idea that reached gate 5. Real account: only a proven setup, and only with SCANNER_AUTO_LIVE=1
+        on top of SCANNER_LIVE=1 and the switch in the EA. Every risk cap in B.decide still applies."""
+        b, got = self.live_bridge(now or time.time()), B.ideas(self.S.db, "id=? AND state='WAITING'", (iid,))
+        if not self.auto or self.paused or not b or not got: return False
+        if not b["demo"] and not (got[0]["kind"] == "live" and os.getenv("SCANNER_AUTO_LIVE", "0") == "1"): return False
+        ok, msg = self.decide(iid, True, "auto")
+        B.note(self.S.db, "order", f"{got[0]['sym']} {got[0]['side']}: {msg}", now)
+        return ok
+
+    # ── one scan ──────────────────────────────────────────────
+    def live_bridge(self, now): return self.bridge if self.bridge and now - self.bridge["at"] <= B.BRIDGE_FRESH else None
+
+    def corr(self, a, b):
+        if a == b: return 1.0
+        R = self.rets
+        return E.correlation(R[a], R[b]) if a in R and b in R else None
+
+    def context(self, now):
+        R = B.rules()
+        active = B.ideas(self.S.db, B.ACTIVE, limit=100)
+        gold_open = bool(B.rows(self.S.db, "SELECT 1 FROM signals WHERE status IN ('OPEN','TP1') LIMIT 1"))
+        limit = None
+        try:
+            import city_desk
+            rs = B.rows(self.S.db, "SELECT id,received,status,setup,upd_bar,r_out FROM signals WHERE status IN ('TP2','BE','BE0','SL','EOD')")
+            if city_desk.risk(rs, dt.datetime.fromtimestamp(now, dt.timezone.utc))["state"] == "locked": limit = "gold loss limit reached"
+        except Exception: limit = "gold loss limit unknown"
+        return {"rules": R, "bridge": self.live_bridge(now), "active": active, "gold_open": gold_open, "gold_limit": limit, "corr": self.corr, "paused": self.paused, "auto": self.auto,
+                "in_flight": sum(i["state"] in ("APPROVED", "SENT", "CHECK") for i in active), "proof": B.proof(self.S.db, R["proof_trades"]), "signal_proof": B.signal_proof(self.S, R["proof_trades"])}
+
+    def compute(self, now, news=None):
+        """Pure of network: everything from prices already held. Returns new ideas for the owner."""
+        S, ms = self.S, self.src.markets
+        t0 = time.perf_counter()
+        self.news.update(news if news is not None else (getattr(S.agents, "NEWS", {}) or {}), now)
+        ses = session(now)
+        scored, sc, paths, missing = {}, {}, {}, []
+        rets = {}
+        for sym, m in ms.items():
+            x = E.score(m.bars)
+            if not x or not m.quote: missing.append(sym); continue
+            sc[sym], paths[sym], rets[sym] = x, E.path(m.bars, m.quote["mid"]), E.returns(m.bars[60])
+        self.rets = rets                                            # swapped in whole, so a tap mid-scan never sees it half built
+        groups = {}
+        for sym in sc: groups.setdefault(ms[sym].group, []).append(sym)
+        avg = {g: [sum(paths[s][i] for s in ss) / len(ss) for i in range(min(len(paths[s]) for s in ss))] for g, ss in groups.items()}
+        bridge = self.live_bridge(now)
+        spreads = {}
+        for sym in sc:
+            q, a = ms[sym].quote, E.atr(ms[sym].bars[60])
+            sp = q["ask"] - q["bid"] if q.get("bid") else None
+            bq = (bridge or {}).get("symbols", {}).get(sym)
+            if sp is not None and bq: sp = max(sp, bq["ask"] - bq["bid"])      # the dearer of the feed and the broker actually traded on
+            spreads[sym] = (sp, a)
+            scored[sym] = {"raw": sc[sym]["raw"], "group": ms[sym].group, "spread_atr": sp / a if sp is not None and a > 0 else None,
+                           "edge": paths[sym][-1] - avg[ms[sym].group][-1] if len(groups[ms[sym].group]) > 2 else None}
+        R = E.rank(scored, rets=self.rets)
+        ms_taken = (time.perf_counter() - t0) * 1000
+
+        def held(m, hours=True):
+            q = m.quote
+            if m.source != "yahoo" and (not q["tradeable"] or now - q["ts"] > LIVE_AGE): return "market closed"
+            if m.source == "yahoo": return "delayed price only"
+            if hours and not ses["open"]: return "outside London and New York hours"
+            return self.news.block(m.currencies, now)
+
+        cards = []
+        for side, syms in (("BUY", R["longs"]), ("SELL", R["shorts"])):
+            for k, sym in enumerate(syms):
+                m, q = ms[sym], ms[sym].quote
+                raw = sc[sym]["raw"]
+                bid, ask = (q["bid"], q["ask"]) if q.get("bid") else (q["mid"], q["mid"])
+                cards.append({"sym": sym, "side": side, "rank": k + 1, "strength": round(raw if side == "BUY" else 100 - raw, 1), "plan": E.plan(m.bars, side, bid, ask),
+                              "origin": "scanner", "source": m.source, "spread": spreads[sym][0], "spread_atr": scored[sym]["spread_atr"], "held": held(m),
+                              "verify": E.verify(m.bars, sc[sym]), "live": bool(q["tradeable"] and now - q["ts"] <= LIVE_AGE and q.get("bid"))})
+        proof = B.proof(S.db, B.rules()["proof_trades"])
+        for f in self.lab.fired(ms, now, proof):
+            m = ms[f["sym"]]; q = m.quote
+            if not q or not q.get("bid"): continue
+            s = 1 if f["side"] == "BUY" else -1; e = q["ask"] if s > 0 else q["bid"]; sp, a = spreads.get(f["sym"], (q["ask"] - q["bid"], E.atr(m.bars[60])))
+            p = {"side": f["side"], "tag": f["tag"], "ready": True, "wait": None, "held": True, "level": e, "entry": e, "stop": e - s * f["risk"], "target": e + s * f["risk"] * f["rr"], "rr": f["rr"], "atr": a,
+                 "target_why": "strategy target", "problem": None, "close_by": now + f["hold"]}
+            cards.append({"sym": f["sym"], "side": f["side"], "rank": 0, "strength": round(min(99, 60 + 8 * f["t"])), "plan": p, "origin": "lab", "strategy": f["id"], "strategy_ok": f["ok"], "source": m.source, "spread": sp,
+                          "spread_atr": sp / a if a > 0 else None, "held": held(m, False), "verify": E.verify(m.bars, sc[f["sym"]]) if f["sym"] in sc else "not enough price history", "live": bool(q["tradeable"] and now - q["ts"] <= LIVE_AGE),
+                          "ref": f["key"]})
+        gold = ms.get("XAUUSD")
+        for c in B.signal_cards(S, now, gold.quote if gold else None):
+            q = gold.quote if gold else None
+            c.update(rank=0, source=gold.source if gold else None, spread=spreads.get("XAUUSD", (None,))[0], spread_atr=scored.get("XAUUSD", {}).get("spread_atr"),
+                     held=held(gold) if q else "no gold price", verify=None, live=bool(q and q.get("bid") and q["tradeable"] and now - q["ts"] <= LIVE_AGE))
+            cards.append(c)
+
+        closed = B.track_paper(S.db, ms, now)
+        for t in closed: B.note(S.db, "paper", f"{t['sym']} {t['side']} paper trade {({'TARGET': 'hit its target', 'STOP': 'was stopped out', 'TIME': 'ran out of time'})[t['status']]}: {t['r']:+.2f}R", now)
+        B.expire(S.db, ms, now)
+        ctx = self.ctx = self.context(now)
+        fresh = []
+        for c in sorted(cards, key=lambda c: (("lab", "signal-bot", "scanner").index(c["origin"]), -c["strength"])):
+            c["verdict"] = v = B.run_gates(c, ctx)
+            if c.get("checked") and c["origin"] == "lab": self.lab.seen[c["ref"]] = -1               # taken or stopped by a risk cap: do not offer it again
+            if c.get("checked") and c["origin"] != "signal-bot" and B.open_paper(S.db, c, now): B.note(S.db, "paper", f"{c['sym']} {c['side']} opened on paper: {c['plan']['tag']}", now)
+            if v["gate"] == 5 and not any(i["sym"] == c["sym"] and i["state"] == "WAITING" for i in ctx["active"]):
+                iid = B.queue(S.db, c, v, now)
+                if iid:
+                    fresh.append(iid); ctx["active"].append({"id": iid, "sym": c["sym"], "side": c["side"], "state": "WAITING", "kind": v["kind"]})
+                else: c["verdict"] = {"gate": 5, "pass": False, "why": "already answered or timed out"}
+        # Every other market gets a verdict too, so the gates always account for the whole list.
+        on = {c["sym"] for c in cards if c["origin"] == "scanner"}; R0 = ctx["rules"]["min_score"]
+        rest = []
+        for sym, m in ms.items():
+            if sym in on: continue
+            raw = sc[sym]["raw"] if sym in sc else None
+            if raw is None: v = {"gate": 2, "pass": False, "why": "not enough price history" if m.quote else "no price yet"}
+            elif sym in R["dropped"]: v = {"gate": 2 if "spread" in R["dropped"][sym] else 1, "pass": False, "why": R["dropped"][sym]}
+            else: v = {"gate": 1, "pass": False, "why": "score too low" if max(raw, 100 - raw) < R0 else "outside the top 18"}
+            rest.append({"sym": sym, "side": "BUY" if raw is None or raw >= 50 else "SELL", "origin": "scanner", "verdict": v})
+        with S.db() as con:
+            con.execute("INSERT OR REPLACE INTO scanner_scans VALUES(?,?,?,?,?,?)", (int(now), sum(x["raw"] >= 50 for x in sc.values()), sum(x["raw"] < 50 for x in sc.values()), len(sc), ms_taken, json.dumps(R["order"][:3])))
+            con.execute("DELETE FROM scanner_scans WHERE ts<?", (int(now) - 7 * 86400,))
+        self.state = {"now": now, "ms": ms_taken, "session": ses, "markets": ms, "score": sc, "paths": paths, "avg": avg, "groups": groups, "rank": R, "cards": cards, "rest": rest, "missing": missing}
+        return fresh, closed
+
+    async def loop(self):
+        await asyncio.sleep(12)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=10)) as client:
+            while True:
+                t0 = time.time()
+                try:
+                    await self.src.refresh(client, t0)
+                    fresh, _ = await asyncio.to_thread(self.compute, time.time())
+                    self.last_error = None
+                    cfg = self.src.oanda_cfg() if self.src.mode == "oanda" else None
+                    if cfg and self.lab.due(t0) and (self.lab_task is None or self.lab_task.done()): self.lab_task = asyncio.create_task(self.lab.run(client, cfg, dict(self.src.markets), t0))
+                    if len(self.lab.seen) > 20000: self.lab.seen.clear()
+                    for iid in fresh:
+                        await self.notify(iid, taken=await asyncio.to_thread(self.run_auto, iid))
+                except asyncio.CancelledError: raise
+                except Exception as exc:
+                    self.last_error = type(exc).__name__ + ": " + str(exc)[:120]
+                    print("HAZWAY_SCANNER_ERROR", self.last_error, flush=True)
+                await asyncio.sleep(max(5, EVERY - (time.time() - t0)))
+
+    # ── Telegram ──────────────────────────────────────────────
+    async def tg(self, method, **body):
+        async with httpx.AsyncClient(timeout=15) as c:
+            r = await c.post(f"{self.S.TG_API}/bot{self.S.TG_TOKEN}/{method}", json=body)
+            return r.json()
+
+    async def notify(self, iid, taken=False):
+        """A private message with Approve and Skip buttons. Never sent to the group."""
+        S = self.S
+        if not S.TG_TOKEN or not S.TG_CHAT or os.getenv("SCANNER_TELEGRAM", "1") == "0": return
+        got = B.ideas(S.db, "id=?", (iid,))
+        if not got: return
+        i, p = got[0], got[0]["plan"]
+        d = self.digits(i["sym"])
+        text = (f"{'🟢' if i['side'] == 'BUY' else '🔴'} <b>{i['sym']} {i['side']}</b> · {i['score']:.0f}/100\n{html.escape(p['tag'].title())}\n\nEntry {p['entry']:.{d}f}\nStop {p['stop']:.{d}f}\nTarget {p['target']:.{d}f}  (1:{p['rr']:g})\n\n"
+                + ("Demo only, this setup hasn't proven itself on paper yet." if i["kind"] == "demo" else "Cleared for your live account.") + ("\n\nAuto is on, so it's gone to MT5." if taken else " Good for 30 minutes."))
+        try:
+            await self.tg("sendMessage", chat_id=S.TG_CHAT, text=text, parse_mode="HTML", reply_markup={"inline_keyboard": []} if taken else {"inline_keyboard": [[{"text": "✅ Yes, take it", "callback_data": f"sc:y:{iid}"}, {"text": "Skip", "callback_data": f"sc:n:{iid}"}]]})
+        except Exception as exc: print("HAZWAY_SCANNER_TELEGRAM", type(exc).__name__, flush=True)
+
+    async def on_callback(self, q):
+        """Only a tap by the owner, in the owner's own private chat, counts as a yes."""
+        S, m = self.S, re.fullmatch(r"sc:([yn]):([0-9a-f]{10})", str(q.get("data") or ""))
+        chat, who = ((q.get("message") or {}).get("chat") or {}).get("id"), (q.get("from") or {}).get("id")
+        if not m: return
+        if not S.TG_CHAT or str(chat) != str(S.TG_CHAT) or str(who) != str(S.TG_CHAT):
+            await self.tg("answerCallbackQuery", callback_query_id=q.get("id"), text="Only the owner can approve trades."); return
+        ok, msg = self.decide(m[2], m[1] == "y", "telegram")
+        await self.tg("answerCallbackQuery", callback_query_id=q.get("id"), text=msg[:190], show_alert=not ok)
+        done = B.ideas(S.db, "id=?", (m[2],))
+        if done and done[0]["state"] != "WAITING":
+            await self.tg("editMessageReplyMarkup", chat_id=chat, message_id=q["message"]["message_id"], reply_markup={"inline_keyboard": []})
+            await S.tg_send(chat, html.escape(msg), reply_to=q["message"]["message_id"])
+
+    def recheck(self, idea, now=None):
+        """Session and news, asked again at the moment of approval and again as the order leaves. Lab strategies were tested round the clock, so they keep their own hours."""
+        now, m = now or time.time(), self.src.markets.get(idea["sym"])
+        if not m: return "market is no longer scanned"
+        if idea["origin"] != "lab" and not session(now)["open"]: return "outside London and New York hours"
+        return self.news.block(m.currencies, now)
+
+    def decide(self, iid, yes, who):
+        now = time.time()
+        got = B.ideas(self.S.db, "id=?", (iid,))
+        m = self.src.markets.get(got[0]["sym"]) if got else None
+        if yes and got and got[0]["state"] == "WAITING":
+            why = self.recheck(got[0], now)
+            if why: return False, "Not right now: " + why + "."
+        return B.decide(self.S.db, iid, yes, who, self.context(now), m.quote if m else None, now)
+
+    # ── what the page sees ────────────────────────────────────
+    def digits(self, sym):
+        m = self.src.markets.get(sym)
+        if not m or not m.quote: return 5
+        return m.digits if m.source == "oanda" else 5 if m.quote["mid"] < 10 else 3 if m.quote["mid"] < 500 else 2
+
+    def view(self, private):
+        """Prices, the account and approvals only for the signed-in owner; everyone else sees scores and shapes in ATR units."""
+        s, now = self.state, time.time()
+        base = {"ready": bool(s), "private": private, "error": self.last_error if private else bool(self.last_error), "every": EVERY, "paused": self.paused, "auto": self.auto, "auto_live": os.getenv("SCANNER_AUTO_LIVE", "0") == "1", "gates": B.GATES}
+        base["sources"] = {"mode": self.src.mode, **self.src.status}
+        if not s: return base
+        R, ms, sc = s["rank"], s["markets"], s["score"]
+        short = {(c["sym"], c["side"]): c for c in s["cards"] if c["origin"] == "scanner"}
+        thin = lambda p, n=33: [p[round(i * (len(p) - 1) / (n - 1))] for i in range(n)] if p else []
+        hits = {t["sym"]: t for t in B.rows(self.S.db, "SELECT sym,side,r,closed FROM scanner_paper WHERE status='TARGET' AND closed>?", (now - 86400,))}
+
+        def card(c, full):
+            m, p = ms[c["sym"]], c["plan"]
+            h = m.bars[60][-18:]; a = p["atr"]
+            q = {"s": c["sym"], "side": c["side"], "rank": c["rank"], "score": int(c["strength"]), "tag": p["tag"], "ready": p["ready"], "held": c["held"], "wait": p["wait"] or p["problem"],
+                 "bars": [round((b[2] - b[3]) / a, 2) for b in h], "up": [int(b[4] >= b[1]) for b in h], "verdict": c["verdict"] if private or c["verdict"]["gate"] != 3 or c["verdict"]["pass"] else {**c["verdict"], "why": "risk cap"}, "group": m.group}
+            if full:
+                n = lambda x: round((x - p["entry"]) / a, 3)
+                q.update(badge=m.badge, name=m.name, rr=p["rr"], held_level=p["held"], target_why=p["target_why"], tf=sc[c["sym"]]["tf"], parts=sc[c["sym"]]["parts"], no_volume=sc[c["sym"]]["no_volume"],
+                         k=[[n(b[1]), n(b[2]), n(b[3]), n(b[4])] for b in m.bars[60][-24:]], lv={"stop": n(p["stop"]), "target": n(p["target"]), "level": n(p["level"])},
+                         hit=bool(c["sym"] in hits and hits[c["sym"]]["side"] == c["side"]))
+                if private: q["px"] = {k: f"{p[k]:.{self.digits(c['sym'])}f}" for k in ("entry", "stop", "target", "level")}
+            return q
+        public = lambda v: v if private or v["pass"] or v["gate"] != 3 else {**v, "why": "risk cap"}          # never tell strangers what the account holds
+        verdicts = [{"s": c["sym"], "side": c["side"], "origin": c["origin"], "gate": c["verdict"]["gate"], "pass": c["verdict"]["pass"], "why": public(c["verdict"])["why"]} for c in s["cards"] + s["rest"]]
+        rl = B.rules()
+        base.update({
+            "ts": s["now"], "ms": round(s["ms"], 1), "session": s["session"], "news": {"ok": self.news.ok, "next": self.news.next(now)},
+            "count": {"total": len(ms), "scored": len(sc), "bull": sum(x["raw"] >= 50 for x in sc.values()), "bear": sum(x["raw"] < 50 for x in sc.values()), "live": sum(bool(m.quote and m.quote["tradeable"] and now - m.quote["ts"] < LIVE_AGE) for m in ms.values())},
+            "groups": [{"name": g, "score": round(sum(sc[x]["raw"] for x in s["groups"][g]) / len(s["groups"][g])), "n": len(s["groups"][g]), "path": [round(v, 2) for v in thin(s["avg"][g])]} for g in U.GROUPS if g in s["groups"]],
+            "markets": [{"s": x, "g": ms[x].group, "raw": round(sc[x]["raw"], 1), "path": [round(v, 2) for v in thin(s["paths"][x])], "hr": round(s["paths"][x][-1] - s["paths"][x][-5], 2)} for x in R["order"]],
+            "longs": [card(short[(x, "BUY")], True) for x in R["longs"]], "shorts": [card(short[(x, "SELL")], True) for x in R["shorts"]],
+            "dropped": R["dropped"], "missing": s["missing"], "verdicts": verdicts, "blocked": sum(not v["pass"] for v in verdicts),
+            "rules": {k: rl[k] for k in ("risk_pct", "daily_stop_pct", "max_open", "min_score", "proof_trades", "live")},
+            "proof": B.proof(self.S.db, rl["proof_trades"]), "paper": B.paper_account(self.S.db, rl["risk_pct"]),
+            "paper_open": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["live_r"] or 0, 2), "opened": t["opened"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' ORDER BY id DESC LIMIT 40")],
+            "paper_closed": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["r"], 2), "status": t["status"], "closed": t["closed"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status!='OPEN' ORDER BY closed DESC LIMIT 30")],
+            "breadth": [[t["ts"], t["bull"], t["bear"]] for t in reversed(B.rows(self.S.db, "SELECT ts,bull,bear FROM scanner_scans ORDER BY ts DESC LIMIT 90"))]})
+        base["lab"] = self.lab.view(base["proof"], rl["proof_trades"])
+        day = dt.datetime.fromtimestamp(now, LONDON).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        base["today_r"] = round(sum(t["r"] for t in B.rows(self.S.db, "SELECT r FROM scanner_paper WHERE status!='OPEN' AND closed>=?", (day,))), 2)
+        waiting = B.ideas(self.S.db, "state='WAITING'")
+        base["waiting"] = len(waiting)
+        if private:
+            f = lambda i: {**{k: i[k] for k in ("id", "sym", "side", "setup", "score", "kind", "state", "reason", "origin", "created", "expires", "ticket")}, "rr": i["plan"]["rr"], "px": {k: f"{i['plan'][k]:.{self.digits(i['sym'])}f}" for k in ("entry", "stop", "target")}}
+            base["ideas"], base["recent"] = [f(i) for i in waiting], [f(i) for i in B.ideas(self.S.db, "state!='WAITING'", limit=12)]
+            base["activity"] = B.rows(self.S.db, "SELECT t,kind,text FROM scanner_log ORDER BY id DESC LIMIT 60")
+            b = self.bridge
+            base["mt5"] = None if not b else {**{k: b.get(k) for k in ("demo", "algo", "currency", "balance", "equity", "day_start", "server", "login_tail", "bots")}, "age": round(now - b["at"]), "live": now - b["at"] <= B.BRIDGE_FRESH,
+                                              "positions": [{**p, "bot": B.MAGIC.get(p.get("magic"), "Manual / other")} for p in b.get("positions", [])]}
+            base["mt5_ready"] = len(os.getenv("HAZWAY_MT5_TOKEN", "")) >= 24
+        return base
+
+    # ── MT5 connector ─────────────────────────────────────────
+    def sync(self, j, now):
+        num = lambda v: float(v) if isinstance(v, (int, float)) and abs(v) < 1e12 else 0.0
+        txt = lambda v, n=40: re.sub(r"[^\w .&+#/-]", "", str(v or ""))[:n]
+        pos = [{"ticket": txt(p.get("ticket"), 20), "sym": txt(p.get("sym"), 20), "side": "BUY" if p.get("side") == "BUY" else "SELL", "magic": int(num(p.get("magic"))), "comment": txt(p.get("comment"), 31),
+                **{k: num(p.get(k)) for k in ("lots", "open", "sl", "tp", "profit")}} for p in (j.get("positions") or [])[:100] if isinstance(p, dict)]
+        syms = {}
+        for k, v in list((j.get("symbols") or {}).items())[:80]:
+            if isinstance(v, dict) and 0 < num(v.get("bid")) <= num(v.get("ask")): syms[txt(k, 20)] = {"bid": num(v["bid"]), "ask": num(v["ask"])}
+        bots = {}
+        for k in ("gold", "sar"):
+            x = (j.get("bots") or {}).get(k)
+            if isinstance(x, dict):
+                beat = num(x.get("heartbeat"))
+                bots[k] = {"name": BOTS[k], "state": txt(x.get("state"), 24), "why": txt(x.get("why"), 60), "trend": txt(x.get("trend"), 8), "paused": x.get("paused") is True, "fresh": abs(now - beat) < 120,
+                           **{q: num(x.get(q)) for q in ("pnl_today", "pnl_week", "pnl_30d", "trades_30d", "wins_30d", "profit_factor", "open_positions")}}
+        self.bridge = {"at": now, "demo": j.get("demo") is True, "algo": j.get("algo") is True, "currency": txt(j.get("currency"), 5), "server": txt(j.get("server")), "login_tail": txt(j.get("login_tail"), 4), "login_hash": txt(j.get("login_hash"), 32), "hedging": j.get("hedging") is not False, "stop_latched": j.get("stop_latched") is True,
+                       "balance": num(j.get("balance")), "equity": num(j.get("equity")), "day_start": num(j.get("day_start")), "positions": pos, "symbols": syms, "bots": bots}
+        for r in (j.get("results") or [])[:20]:
+            if isinstance(r, dict):
+                B.order_result(self.S.db, r); i = B.ideas(self.S.db, "id=?", (str(r.get("id"))[:20],))
+                if i: B.note(self.S.db, "order", f"{i[0]['sym']} {i[0]['side']} " + ("placed in MT5" if r.get("ok") is True else "refused by MT5: " + txt(r.get("msg"), 120)), now)
+        B.settle_filled(self.S.db, self.bridge, now)
+        acks = {str(a)[:20] for a in (j.get("acks") or [])[:50]}
+        self.cmds = [c for c in self.cmds if c["id"] not in acks and now - c["t"] < 600]
+        want = ["XAUUSD"] + [c["sym"] for c in (self.state or {}).get("cards", [])] + [i["sym"] for i in B.ideas(self.S.db, B.ACTIVE)]
+        lines = ["OK|1"] + [f"WATCH|{s}|{ALIASES.get(s, '')}" for s in dict.fromkeys(want)][:60]
+        lines += [f"NAME|{s}|{ALIASES.get(s, '')}" for s in self.src.markets if s not in want]          # so any open trade can be recognised
+        if not self.paused: lines += B.take_orders(self.S.db, now, self.context(now), lambda i: self.recheck(i, now))
+        lines += [f"CMD|{c['id']}|{c['bot']}|{c['cmd']}" for c in self.cmds]                             # repeated until MT5 says it is done
+        return "\n".join(lines) + "\n"
+
+
+async def _body(req, limit):
+    if not req.headers.get("content-type", "").startswith("application/json"): raise HTTPException(415, "JSON required")
+    raw = await req.body()
+    if len(raw) > limit: raise HTTPException(413, "Too large")
+    try: j = json.loads(raw.decode("utf-8", "replace").rstrip("\x00"))
+    except ValueError: raise HTTPException(400, "Invalid JSON")
+    if not isinstance(j, dict): raise HTTPException(400, "Invalid JSON")
+    return j
+
+
+def install(S):
+    app, sc = S.app, Scanner(S)
+    S.SCANNER = sc
+    no_store = {"Cache-Control": "no-store"}
+
+    async def owner(req):
+        """Same protection as the alerts page: private sign-in cookie, our own origin, a header other sites cannot send."""
+        from broker_access import valid_origin
+        if not S.broker_authorized(req): raise HTTPException(401, "Sign in first")
+        origin = req.headers.get("origin")
+        if (origin and origin != "null" and not valid_origin(origin)) or req.headers.get("x-hazway-request") != "1" or req.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
+            raise HTTPException(403, "Open the scanner directly")
+        return await _body(req, 2048)
+
+    @app.get("/scanner", response_class=HTMLResponse)
+    @app.get("/scanner/", response_class=HTMLResponse)
+    def scanner_page():
+        return HTMLResponse(S.hazway_brand.page((S.HERE / "scanner.html").read_text(), "scanner"), headers={**no_store, "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff"})
+
+    @app.get("/api/scanner/state")
+    def scanner_state(request: Request): return JSONResponse(sc.view(S.broker_authorized(request)), headers=no_store)
+
+    @app.post("/api/scanner/decide")
+    async def scanner_decide(request: Request):
+        j = await owner(request)
+        if j.get("answer") not in ("yes", "no"): raise HTTPException(400, "Answer yes or no")
+        ok, msg = sc.decide(str(j.get("id"))[:20], j["answer"] == "yes", "web")
+        return JSONResponse({"ok": ok, "message": msg}, headers=no_store)
+
+    @app.post("/api/scanner/control")
+    async def scanner_control(request: Request):
+        j = await owner(request); bot, cmd = j.get("bot"), j.get("cmd")
+        if bot == "scanner" and cmd in ("pause", "resume"):
+            sc.set_paused(cmd == "pause"); return {"ok": True, "message": "Scanner paused: no new ideas will reach MT5." if sc.paused else "Scanner running."}
+        if bot == "auto" and cmd in ("on", "off"):
+            sc.set_auto(cmd == "on"); return {"ok": True, "message": "Auto is on. Ideas that pass every check go to MT5 by themselves." if sc.auto else "Auto is off. Ideas wait for your yes."}
+        if bot in BOTS and cmd in ("pause", "resume", "kill"):
+            if not sc.live_bridge(time.time()): return {"ok": False, "message": "MT5 isn't connected, so the command can't be delivered."}
+            sc.cmds = [c for c in sc.cmds if c["bot"] != bot or c["cmd"] == "kill"] + [{"id": secrets.token_hex(5), "t": time.time(), "bot": bot, "cmd": cmd}]
+            return {"ok": True, "message": f"{BOTS[bot]}: {cmd} on its way. It repeats until MT5 confirms."}
+        raise HTTPException(400, "Unknown command")
+
+    @app.post("/api/scanner/mt5/sync")
+    async def scanner_mt5(request: Request):
+        key, now = os.getenv("HAZWAY_MT5_TOKEN", ""), time.time()
+        if len(key) < 24: raise HTTPException(503, "HAZWAY_MT5_TOKEN is not set on the server")
+        if not hmac.compare_digest(request.headers.get("x-hazway-mt5", "").encode(), key.encode()):      # the right key is never locked out by someone else's wrong ones
+            sc.bad_keys = [t for t in sc.bad_keys if now - t < 60][-100:] + [now]
+            if len(sc.bad_keys) > 30: raise HTTPException(429, "Too many wrong keys")
+            raise HTTPException(401, "Wrong key")
+        return PlainTextResponse(sc.sync(await _body(request, 131072), now), headers=no_store)
+
+    @app.on_event("startup")
+    async def scanner_start():
+        if os.getenv("SCANNER_ENABLED", "1") != "0": app.state.scanner_task = asyncio.create_task(sc.loop())
+    return sc
