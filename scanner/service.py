@@ -425,8 +425,9 @@ def install(S):
 
     @app.get("/api/scanner/history")
     def scanner_history(request: Request, source: str = "backtest"):
-        if source not in ("backtest", "paper", "mt5"): raise HTTPException(400, "Unknown source")
+        if source not in ("backtest", "paper", "mt5", "check"): raise HTTPException(400, "Unknown source")
         if source != "backtest" and not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
+        if source == "check": return JSONResponse(history.check(S.db, [(labrun.L.name(sc.lab.spec(q["id"])), q["id"], q["avg"]) for q in sc.lab.data["picks"]]), headers=no_store)
         return JSONResponse(history.get(S.db, source), headers=no_store)
 
     @app.get("/api/scanner/replay")

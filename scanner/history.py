@@ -73,4 +73,50 @@ def get(db, source):
         return {"source": source, "unit": "R", "currency": "GBP", "per_r": per, "from": tr[0][1] if tr else None, "to": tr[-1][1] if tr else None, "note": "Every idea that passed the checks, traded on paper with live prices and spread. It is a test of all ideas at once, not one account. Counted from 25 December 2026.", "trades": tr}
     s = seed()
     return {"source": source, "unit": "R", "currency": "GBP", "per_r": per, "from": s["from"], "to": s["to"], "trades": s["trades"],
-            "note": "Each quarter the strategies were picked from earlier prices only, then every trade the bot would have called on 47 markets is counted, wins and losses, with real spreads and the live risk limits. Every signal was checked against the live code. Most strategies were still on trial, and the news filter isn't included. Most of the profit is from buying index dips, which lost money on 1999 to 2014, so treat this as a good spell, not proof."}
+            "note": "Each quarter the strategies were picked from earlier prices only, then every trade the bot would have called on @N@ markets is counted, wins and losses, with real spreads and the live risk limits. Every signal was checked against the live code. Most strategies were still on trial, and the news filter isn't included. Most of the profit is from buying index dips, which lost money on 1999 to 2014, so treat this as a good spell, not proof.".replace("@N@", str(s.get("markets") or 47))}
+
+
+# ── live against the backtest ─────────────────────────────────
+EARLY = 10                              # fewer trades than this say nothing
+
+
+def verdict(rs, exp, sd):
+    """Are these results what the backtest promised? Two standard errors either way is the line."""
+    n = len(rs)
+    if n < EARLY: return "early"
+    z = (sum(rs) / n - exp) / (sd / math.sqrt(n)); return "worse" if z < -2 else "better" if z > 2 else "in line"
+
+
+def _line(rs, exp, sd): return {"n": len(rs), "avg": round(sum(rs) / len(rs), 3) if rs else None, "win": round(sum(r > 0 for r in rs) / len(rs), 3) if rs else None, "total": round(sum(rs), 2), "verdict": verdict(rs, exp, sd)}
+
+
+def check(db, picks):
+    """picks: the Lab's strategies as [(name, id, average R in the study)]. Paper and MT5 trades from Lab strategies, next to what the backtest said to expect."""
+    past = [t[7] for t in seed()["trades"]]
+    if len(past) < 30: return {"source": "check", "ready": False}
+    exp = sum(past) / len(past); sd = math.sqrt(sum((r - exp) ** 2 for r in past) / (len(past) - 1)); by = {}
+    paper = B.rows(db, "SELECT setup,r FROM scanner_paper WHERE origin='lab' AND status!='OPEN' AND r IS NOT NULL AND opened>=? ORDER BY closed,id", (FRESH,))
+    for t in paper: by.setdefault(t["setup"], []).append(t["r"])
+    group = {}                                                          # two strategies can share a name on different markets: their trades are shown together
+    for name, i, avg in picks: g = group.setdefault(name, {"name": name, "on": [], "exp": []}); g["on"].append(i.split("|")[0].title()); g["exp"].append(avg)
+    rows = [{"name": g["name"], "on": ", ".join(g["on"]), "exp": round(sum(g["exp"]) / len(g["exp"]), 3), "now": True, **_line(by.get(n, []), sum(g["exp"]) / len(g["exp"]), sd)} for n, g in group.items()]
+    rows += [{"name": n, "on": "", "exp": round(exp, 3), "now": False, **_line(rs, exp, sd)} for n, rs in by.items() if n not in group]
+
+    ideas = {i["id"]: i for i in B.ideas(db, "ticket IS NOT NULL AND ticket!='' AND created>=?", (FRESH,), limit=2000)}; deals, real, recent, slips = {}, [], [], []
+    for d in B.rows(db, "SELECT * FROM scanner_deals WHERE comment LIKE 'HZS%' AND t>=? ORDER BY t", (FRESH,)): deals.setdefault(d["comment"][3:], []).append(d)
+    for iid, i in sorted(ideas.items(), key=lambda x: x[1]["created"]):
+        p, s = i["plan"], 1 if i["side"] == "BUY" else -1; risk = abs(p["entry"] - p["stop"]); px = (json.loads(i["fill"] or "{}") or {}).get("price"); ds = deals.get(iid, []); r = None
+        if not risk: continue
+        slip = s * (px - p["entry"]) / risk if px else None                                                     # above zero: a worse price than planned
+        o, c = [d for d in ds if d["entry"] == 0], [d for d in ds if d["entry"] != 0]; lots = sum(d["lots"] for d in o)
+        if o and c and abs(sum(d["lots"] for d in c) - lots) < 1e-6: r = sum(s * d["price"] * d["lots"] for d in c) / lots / risk - sum(s * d["price"] * d["lots"] for d in o) / lots / risk
+        if slip is not None: slips.append(slip)
+        if r is not None and i["origin"] == "lab": real.append(r)
+        recent.append([int(i["created"]), i["sym"], s, i["setup"], p["entry"], px, None if slip is None else round(slip, 3), None if r is None else round(r, 2)])
+    refused = {}
+    for i in B.rows(db, "SELECT reason FROM scanner_ideas WHERE state='REJECTED' AND created>=?", (FRESH,)): refused[i["reason"] or "no reason given"] = refused.get(i["reason"] or "no reason given", 0) + 1
+    cum, tot = [], 0.0
+    for t in paper: tot += t["r"]; cum.append(round(tot, 2))
+    return {"source": "check", "ready": True, "expected": {"avg": round(exp, 3), "sd": round(sd, 3), "win": round(sum(r > 0 for r in past) / len(past), 3), "n": len(past), "markets": seed().get("markets")},
+            "paper": {**_line([t["r"] for t in paper], exp, sd), "cum": cum[-400:], "from_n": max(0, len(cum) - 400)}, "mt5": _line(real, exp, sd), "strategies": rows,
+            "fills": {"n": len(slips), "avg": round(sum(slips) / len(slips), 3) if slips else None, "worst": round(max(slips), 3) if slips else None, "refused": sorted(refused.items(), key=lambda x: -x[1])[:6]}, "recent": recent[::-1][:25]}

@@ -12,6 +12,7 @@ famous today, and that is a kind of hindsight no backtest can remove.
 import collections
 import datetime as dt
 import json
+import math
 import os
 import pickle
 import sys
@@ -20,9 +21,9 @@ from multiprocessing import Pool
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), HERE]
 import numpy as np
-import lab_study as ST
 from scanner import engine as E, lab as L
 
+START = 1420070400.0
 ts = lambda *a: dt.datetime(*a, tzinfo=dt.timezone.utc).timestamp()
 
 
@@ -32,7 +33,18 @@ def load(f):
         a = A.get(b[0])
         if not a or b[2] == b[3] == a[2] == a[3] or not 0 < b[4] <= a[4] * 1.0001: continue
         o, h, l, c = ((b[k] + a[k]) / 2 for k in (1, 2, 3, 4)); rows.append((b[0], o, max(h, o, c), min(l, o, c), c)); sp.append(max(0, a[1] - b[1]))
-    return rows, sp, g
+    return (*clean(rows, sp), g)
+
+
+def clean(rows, sp):
+    """Take out broken prices. A bar over 1.6 times (or under 0.6 of) the usual price around it is a typo, not a move: the Swiss franc shock of
+    2015 and the oil crash of 2020 both stay in. Stretches quoted on a different scale (ten times too big, say) are dropped too."""
+    if len(rows) < 100: return rows, sp
+    x = np.array([r[1:5] for r in rows]); c = x[:, 3]; pad = np.pad(c, 12, mode="edge"); mid = np.median(np.lib.stride_tricks.sliding_window_view(pad, 25), axis=1)
+    ok = (np.abs(np.log(x / mid[:, None])) < .5).all(1); at = np.flatnonzero(ok)
+    parts = np.split(at, np.flatnonzero(np.abs(np.diff(np.log(c[at]))) > 1) + 1); usual = np.median(c[max(parts, key=len)])
+    at = np.concatenate([q for q in parts if abs(math.log(np.median(c[q]) / usual)) < 1]) if len(parts) > 1 else at
+    return [rows[i] for i in at], [sp[i] for i in at]
 
 
 def details(a):
@@ -40,6 +52,28 @@ def details(a):
     if not mine: return None
     fr = L.frames(rows, sp, g)
     return os.path.basename(f)[:-4], {s: L.calls(fr, s) for s in mine}, (fr[60]["t"], fr[60]["c"])
+
+
+def table(f):
+    """Monthly results of every strategy on one market: all the picking needs, and tiny next to the trades themselves."""
+    rows, sp, g = load(f)
+    if len(rows) < 15000 or rows[0][0] > ts(2019, 1, 1): return None                       # too short, or it would join halfway through the test
+    end = START + round((max(r[0] for r in rows[-1:]) - START) / (L.YEAR / 12) + 1) * (L.YEAR / 12)
+    return os.path.basename(f)[:-4], g, {s: L.months(r, end, START).astype(np.float32) for s, r in L.test_market(L.frames(rows, sp, g), g).items()}
+
+
+def pooled(files, skip=()):
+    """{strategy: monthly results added up over every market in its group}, and the markets used."""
+    book, used, M = {}, [], 0
+    with Pool(2) as p:
+        for x in p.imap_unordered(table, files, chunksize=1):
+            if not x or x[1] in skip: continue
+            used.append(x[0]); M = max(M, next(iter(x[2].values())).shape[1])
+            for s, m in x[2].items():
+                a = book.get(s)
+                if a is not None and a.shape[1] != m.shape[1]: n = max(a.shape[1], m.shape[1]); a, m = (np.pad(q, ((0, 0), (0, n - q.shape[1]))) for q in (a, m))
+                book[s] = m.copy() if a is None else a + m
+    return {s: np.pad(m, ((0, 0), (0, M - m.shape[1]))).astype(float) for s, m in book.items()}, sorted(used)
 
 
 def book(cands, closes, max_open, daily=4.0):
@@ -61,11 +95,11 @@ def book(cands, closes, max_open, daily=4.0):
 
 
 if __name__ == "__main__":
-    D = sys.argv[1]; files = [os.path.join(D, f) for f in sorted(os.listdir(D))]
-    with Pool(2) as p: res = [r for r in p.map(ST.one, files, chunksize=1) if r[2]]
-    pool = L.pool_up([r[2] for r in res]); start, last = ts(2015, 1, 1), max(float(v[-1, 0]) for v in pool.values() if len(v)); plan, t = [], ts(2019, 1, 1); step = L.YEAR / 4
-    while t < last: plan.append((t, L.pick(pool, t, start, trial=True))); t += step
-    del pool, res
+    D = sys.argv[1]; files = [os.path.join(D, f) for f in sorted(os.listdir(D)) if f.endswith(".pkl")]
+    T, used = pooled(files, skip=() if "--crypto" in sys.argv else ("CRYPTO",)); files = [f for f in files if os.path.basename(f)[:-4] in used]; print(len(used), "markets")          # coins come from Kraken live, which the Lab doesn't test
+    last = max(load(f)[0][-1][0] for f in files[:12]); plan, t, step = [], ts(2019, 1, 1), L.YEAR / 4
+    while t < last: plan.append((t, L.choose({s: L.cut(m, t, START) for s, m in T.items()}, trial=True))); t += step
+    del T
     want = sorted({s for _, c in plan for s, _ in c}); print(len(want), "strategies held at some point; per quarter", [len(c) for _, c in plan])
     with Pool(2) as p: got = [g for g in p.map(details, [(f, want) for f in files], chunksize=1) if g]
     closes = {s: c for s, _, c in got}; cands = []
@@ -81,6 +115,6 @@ if __name__ == "__main__":
         print(f"{name:34}", z, {k: round(v) for k, v in sorted(y.items())})
     say("every signal", cands); say("passed only", [c for c in cands if c["passed"]])
     for m in (4, 6, 8, 12): b, sk = book(cands, closes, m); say(f"with live rules, {m} open", b); print("   ", dict(sk))
-    if len(sys.argv) > 2:
-        tr, _ = book(cands, closes, int(sys.argv[3]) if len(sys.argv) > 3 else 4); f = lambda v: float(f"{v:.6g}")
-        json.dump({"from": ts(2019, 1, 1), "to": last, "plan": [[int(t), [{"id": L.sid(s), "n": g["n"], "avg": round(g["avg"], 3), "t": round(g["t"], 2), "score": round(g["score"], 2), "passed": bool(g["passed"])} for s, g in ch]] for t, ch in plan], "trades": [[int(c["o"]), int(c["c"]), c["s"], c["d"], c["n"], f(c["e"]), f(c["x"]), round(c["r"], 3), {1: "TARGET", -1: "STOP", 0: "TIME"}[c["how"]]] for c in sorted(tr, key=lambda c: c["c"])]}, open(sys.argv[2], "w"), separators=(",", ":"))
+    if len(sys.argv) > 2 and sys.argv[2].endswith(".json"):
+        tr, _ = book(cands, closes, 4); f = lambda v: float(f"{v:.6g}")
+        json.dump({"from": ts(2019, 1, 1), "to": last, "markets": len(used), "plan": [[int(t), [{"id": L.sid(s), "n": g["n"], "avg": round(g["avg"], 3), "t": round(g["t"], 2), "score": round(g["score"], 2), "passed": bool(g["passed"])} for s, g in ch]] for t, ch in plan], "trades": [[int(c["o"]), int(c["c"]), c["s"], c["d"], c["n"], f(c["e"]), f(c["x"]), round(c["r"], 3), {1: "TARGET", -1: "STOP", 0: "TIME"}[c["how"]]] for c in sorted(tr, key=lambda c: c["c"])]}, open(sys.argv[2], "w"), separators=(",", ":"))
