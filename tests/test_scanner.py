@@ -305,10 +305,11 @@ class Service(Base):
 
 
     def test_history_from_every_source(self):
+        from scanner import history as HI
         c = self.client(); get = lambda q: c.get("/api/scanner/history?source=" + q); b = get("backtest").json()
         self.assertGreater(len(b["trades"]), 500); self.assertIn("on trial", b["note"]); self.assertEqual((get("paper").status_code, get("mt5").status_code, get("x").status_code), (401, 401, 400))
-        with self.db() as con: con.execute("INSERT INTO scanner_paper(opened,sym,side,setup,entry,exit,r,status,closed) VALUES(1,'EURUSD','SELL','X',1.1,1.0,1.5,'TARGET',2)")
-        c.cookies.set("ok", "1"); self.assertEqual(get("paper").json()["trades"], [[1, 2, "EURUSD", -1, "X", 1.1, 1.0, 1.5, "TARGET"]]); self.assertEqual(get("mt5").json()["trades"], [])
+        with self.db() as con: con.execute("INSERT INTO scanner_paper(opened,sym,side,setup,entry,exit,r,status,closed) VALUES(1,'EURUSD','SELL','X',1.1,1.0,-9,'STOP',2),(2,'EURUSD','SELL','X',1.1,1.0,1.5,'TARGET',3)")
+        c.cookies.set("ok", "1"); HI.FRESH, keep = 2, HI.FRESH; self.addCleanup(setattr, HI, "FRESH", keep); self.assertEqual(get("paper").json()["trades"], [[2, 3, "EURUSD", -1, "X", 1.1, 1.0, 1.5, "TARGET"]]); self.assertEqual(get("mt5").json()["trades"], [])
         t = 1784700000; d = lambda k, e, at, buy, n, r=0: {"t": str(k), "p": "7", "e": e, "at": at + 10800, "s": "XAUUSD", "b": buy, "v": .1, "x": 2000 + k, "n": n, "m": 20270101, "r": r, "c": ""}
         body = {"login_hash": "aa", "currency": "GBP", "clock": 7200, "deals": [d(1, 0, t, True, -.5), d(2, 1, t + 60, False, 10, 5), {**d(3, 0, t, True, 0), "p": "8"}, "junk"]}      # reported in winter, traded in summer: the clock is put right
         for _ in range(2): self.assertEqual(c.post("/api/scanner/mt5/sync", json=body, headers={"x-hazway-mt5": self.KEY}).status_code, 200)
