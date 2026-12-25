@@ -31,23 +31,32 @@ Every market gets a verdict on every scan, so "blocked x of 120" really is all o
 
 **What was found, including the failures**
 1. Picking on the last three years failed on unseen quarters: 252 trades, -0.07R (± 0.11). `tools/lab_study.py`
-2. Picking on all past history, with a higher bar, is what runs live. One strategy passed. `tools/lab_longrun.py`
+2. Picking on all past history, with a higher bar, is what runs live. One strategy passed, and was later held back (below). `tools/lab_longrun.py`
 3. A third rule, scoring a strategy together with its neighbours, was chosen on 2019-2022 from 96 combinations and checked on 2023-2026. It is what runs now. Details, and why to be careful with it, are under Results and replays.
 
 | Status | Group | Strategy | Trades | Average | t |
 |---|---|---|---|---|---|
-| **Passed** | Indices | Stretch fade 2.5 (long, quick exit) | 464 | +0.25R | 3.77 |
+| Demo trial (held back) | Indices | Stretch fade 2.5 (long, quick exit) | 464 | +0.25R | 3.77 |
 | Demo trial | Metals | Breakout retest 50 (long, timed exit) | 172 | +0.16R | 2.14 |
 | Demo trial | Metals | Fair value gap 100 (long, quick exit) | 262 | +0.13R | 1.94 |
 
-**The one that passed** buys stock indices after an unusually sharp daily drop (2.5 standard deviations under the 20-day average). It made money on all 10 indices, in 10 of 12 years, with costs multiplied by four (+0.15R), and at neighbouring settings. Weak points: it lost in 2022 when markets fell all year, the period was mostly a rising market, the 10 indices move together, and only 14 trades came after the rule first picked it.
+**Nothing is cleared for real money.** Buying sharp index dips passed every check on 2015 to 2026: +0.25R a trade, up in 10 of 12 years. Then it was run on 1999 to 2014 daily prices, which it had never seen: 588 trades, -0.10R each, -60R in total, losing on 13 of 15 indices and still losing with no costs at all. Those years held two crashes. It has only worked in a mostly rising market, so `lab.HELD` stops it from ever counting as passed. It stays on demo and paper, and can still earn clearance with live results.
+
+**New kinds of strategy tried on 25 Dec 2026** (`tools/new_ideas.py`), variants fixed beforehand, chosen on the first part of the data and scored once on the rest. All five failed:
+| Idea | t on the part it never saw |
+|---|---|
+| Monthly trend following, 79 markets since 1999 | +0.7 |
+| Buying the strongest, selling the weakest | -3.0 |
+| Only owning a market above its 200-day average | +0.1 |
+| Indices over the month end | -1.1 |
+| Pairs of related markets closing a gap | -2.9 |
 
 The trial strategies have not passed anything. Out of 5,040, some would look this good by luck.
 
 **Other studies**
 - The scanner's own setups: 1,031 trades over 60 days, -0.10R (± 0.05). They stay on paper. `tools/scanner_study.py`
 - Daily breakouts over 25 years: lost before and after 2015. `tools/trend_study.py`
-- The gold signal bot's four live strategies on 2017 to 2023, which they were not picked on, all sessions: +0.02R, -0.02R, -0.12R and -0.19R. `tools/unseen_gold.py`
+- The gold signal bot's strategies on 2017 to 2023, which they were not picked on, in their live sessions: London breakout +22R (993 trades), S/D zone +2R (108), VWAP pullback -26R (1,320), Liquidity sweep -45R (224). The last two were stopped on 25 Dec 2026. The first two are about break-even. `tools/unseen_gold.py`
 
 On the server the Lab repeats the full study weekly with OANDA prices, adds and retires strategies itself, and drops any that clearly lose over 30+ paper trades.
 
@@ -76,9 +85,12 @@ On the server the Lab repeats the full study weekly with OANDA prices, adds and 
 - **Backtest** (`scanner/history_seed.json`, made by `tools/lab_history.py`): each quarter from 2019 the Lab picks from earlier prices only, every call it would have made on 47 markets is simulated with real spreads, and the live limits are applied. Result: 325 trades, +55R, 59% winners, worst drop 10R, 7 of 8 years up (2023 was -1R).
 - **How it got better** (`tools/lab_improve.py`): the first rule made +9R from 799 trades with a 44R drop. 96 ways of picking and sizing were compared on 2019-2022 only, and the winner checked on 2023-2026. The winner scores a strategy together with its neighbours (same idea, other settings). In the unseen half it made about the same as the old rule (+26R) with half the trades and a third of the drop (7R, not 19R). Fair warning: across the 96, doing well in the first half said nothing about the second, so the size of the gain is partly luck. The open-trade limit stayed at 4.
 - **What the profit is:** mostly one idea, buying sharp dips in stock indices, in years when indices mostly rose. A long bear market would hurt it. t = 2.5 after 96 tries is promising, not proof.
-- **Does the live bot make those calls?** (`tools/lab_match.py`): the live code, seeing only its usual 400 bars, was run on every bar since 2019. 1,824 calls, all the same, none missing. The first run found 166 Momentum trades the live bot would never have taken, because the rule counted bars from the start of whatever history was loaded. It now goes by the calendar, and a test covers all 24 families.
+- **Does the live bot make those calls?** (`tools/lab_match.py`): the live code, seeing only its usual 400 bars, was run on every bar since 2019. 1,783 calls, all the same, none missing. The first run found 166 Momentum trades the live bot would never have taken, because the rule counted bars from the start of whatever history was loaded. It now goes by the calendar, and a test covers all 24 families.
 - An earlier version started in 2018 and lost 182R that year, because strategies were "passing" on under three years of crypto prices. The Lab now needs at least four years, so the results start in 2019. That rule was added after seeing the loss.
 - **Paper** is every idea that passed the checks. **MT5** is the account's own closed trades (EA 1.20 sends the last 400 days), after costs, stored in `scanner_deals`. Both count only trades opened from 25 December 2026, 13:17 UTC, at the owner's request (`FRESH` in `scanner/history.py`).
 - **Replay** (`scanner/replay.py`) runs one past day through the same engine in 15-minute steps on a throwaway database. It only sees candles that had closed, uses strategies picked before that quarter, and a test checks that changing the future changes nothing. No news filter (old calendars aren't kept) and no Kraken coins (no old candles).
 - 22 July 2026 replayed with real prices: the auto trader took no trades. Seven paper-only scanner trades made +0.39R. The days around it were worse on paper: 21 July -4.1R, 23 July -8.2R. That is why scanner setups stay on paper.
 - The replay found a real bug: spread was measured against the hourly range, which wrongly blocked daily strategies with wide stops. It is now measured against the trade's own stop.
+
+## Alerts
+Private Telegram messages (`scanner/alerts.py`): MT5 disconnected for 5 minutes, prices or the scanner stopped for 10, daily loss limit reached, an order MT5 never confirmed, and a summary at 9pm UK. Each problem is sent once, then once when it is fixed. If the whole server is down it can't send anything. `SCANNER_ALERTS=0` turns them off.

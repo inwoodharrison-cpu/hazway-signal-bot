@@ -60,10 +60,12 @@ FOCUS=list(V2.NAMES)
 
 # Owner-approved (23 Dec 2026): paper scanning is cut to four strategies that were positive over the
 # three-year test, each only in the sessions listed. Set HAZWAY_CORE=0 to restore the wider line-up.
+# 25 Dec 2026: the two that lost money on 2017-2023, years they were not picked on, in these same sessions, were stopped:
+#   VWAP pullback 15m                         1,320 trades  -26R
+#   Liquidity sweep 15m (wick 0.6, 17-21 UTC)   224 trades  -45R
+# The two left roughly broke even there (+22R from 993 and +2R from 108), so they stay on paper. Asia and New York have none for now.
 CORE={
-    "VWAP pullback 15m": ("ASIA","LONDON","OVERLAP","NEW YORK"),
     "London breakout 15m (midpoint stop)": ("LONDON",),
-    "Liquidity sweep 15m (wick 0.6, 17-21 UTC)": ("NEW YORK",),
     "S/D zone rejection 5m (1h zones)": ("OVERLAP",),
 }
 

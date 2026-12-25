@@ -5,6 +5,7 @@ How it avoids fooling itself:
   * PASSED needs 100+ trades spread over at least 4 years, a t-score of 3.5 or more measured across months, and profit in at least 70% of the years, using all
     history before that moment. With thousands of strategies tried, some look great by luck, so the bar is far above the usual 2.
   * Its neighbours have to work too: the same idea with other settings and exits is half of every strategy's score.
+  * A strategy that failed on older years than the Lab can see is never passed, however good it looks since (HELD).
   * ON TRIAL is the best of the rest (score 1.5+). They trade on demo and paper only, to gather evidence.
   * The picking itself was marked on quarters it had not seen (tools/lab_longrun.py). A first version that looked at only three years
     failed that exam and was thrown away (tools/lab_study.py).
@@ -53,7 +54,8 @@ SIDES = ("both", "long")
 SHORT = {"need_t": 3.0, "min_n": 60, "steady": 1.0, "years": 3, "min_years": 3}         # first attempt, kept for the record: failed on unseen quarters
 LONG = {"need_t": 3.5, "min_n": 100, "steady": .7, "years": None, "min_years": 4}       # what the live Lab uses
 TRIAL_T, MAX_PICKS = 1.5, 14
-RULE = 2                                                # goes up when the picking rule changes, so picks saved under an old rule are not kept
+HELD = {("INDICES", "Stretch fade"): "Lost money on 1999 to 2014 (588 trades, -0.10R each), before the years it was picked on. Not cleared for real money."}     # tools/new_ideas.py
+RULE = 3                                                # goes up when the picking rule changes, so picks saved under an old rule are not kept
 
 
 # ── indicators ────────────────────────────────────────────────
@@ -323,7 +325,7 @@ def choose(book, rule=LONG, trial=False):
     for s, g in G.items():
         around = near[(s[0], s[1], s[3], s[5])]; g["score"] = .5 * g["t"] + .5 * sum(around) / len(around)
         if g["avg"] <= 0: continue
-        g["passed"] = bool(g["t"] >= rule["need_t"] and g["steady"] and g["score"] >= TRIAL_T)
+        g["passed"] = bool(g["t"] >= rule["need_t"] and g["steady"] and g["score"] >= TRIAL_T and s[:2] not in HELD)
         if (g["passed"] or (trial and g["score"] >= TRIAL_T)) and (g["passed"], g["score"]) > best.get(s[:2], ((False, 0),))[0]: best[s[:2]] = ((g["passed"], g["score"]), s, g)
     return [(s, g) for _, s, g in sorted(best.values(), key=lambda v: (-v[0][0], -v[0][1]))[:MAX_PICKS]]
 

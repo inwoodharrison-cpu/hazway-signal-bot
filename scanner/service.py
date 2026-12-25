@@ -15,6 +15,7 @@ import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
+from . import alerts
 from . import book as B
 from . import engine as E
 from . import history
@@ -223,7 +224,7 @@ class Scanner:
         return fresh, closed
 
     async def loop(self):
-        await asyncio.sleep(12)
+        await asyncio.sleep(12); watch = alerts.Watch(self, time.time())
         async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=10)) as client:
             while True:
                 t0 = time.time()
@@ -240,6 +241,11 @@ class Scanner:
                 except Exception as exc:
                     self.last_error = type(exc).__name__ + ": " + str(exc)[:120]
                     print("HAZWAY_SCANNER_ERROR", self.last_error, flush=True)
+                try:
+                    if self.S.TG_TOKEN and self.S.TG_CHAT and os.getenv("SCANNER_ALERTS", "1") != "0":
+                        for text in await asyncio.to_thread(watch.check, time.time(), self.last_error is None): await self.tg("sendMessage", chat_id=self.S.TG_CHAT, text=text, parse_mode="HTML")
+                except asyncio.CancelledError: raise
+                except Exception as exc: print("HAZWAY_SCANNER_ALERT", type(exc).__name__, flush=True)
                 await asyncio.sleep(max(5, EVERY - (time.time() - t0)))
 
     # ── Telegram ──────────────────────────────────────────────

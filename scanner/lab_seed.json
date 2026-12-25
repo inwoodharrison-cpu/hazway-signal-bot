@@ -1,20 +1,14 @@
 {
  "proc": {
-  "n": 14,
-  "win": 0.929,
-  "avg": 0.8361,
-  "se": 0.1939,
-  "t": 4.31,
-  "total": 11.7,
-  "dd": 1.0
+  "n": 0,
+  "win": null,
+  "avg": null,
+  "se": null,
+  "t": null,
+  "total": 0.0,
+  "dd": 0.0
  },
- "years": [
-  {
-   "y": 2026,
-   "r": 11.7,
-   "n": 14
-  }
- ],
+ "years": [],
  "trials": 5040,
  "simulated": 23325074,
  "markets": 47,
@@ -25,11 +19,8 @@
    "n": 464,
    "avg": 0.252,
    "t": 3.77,
-   "passed": true,
-   "unseen": {
-    "n": 14,
-    "avg": 0.8361
-   },
+   "passed": false,
+   "unseen": null,
    "years": [
     {
      "y": 2015,
@@ -240,7 +231,7 @@
  "log": [
   {
    "t": 1798196400.0,
-   "text": "First full study: 5,040 versions of 24 known strategies on 47 markets since 2015. 1 passed, 2 on trial."
+   "text": "First full study: 5,040 versions of 24 known strategies on 47 markets since 2015. 0 passed, 3 on trial."
   }
  ]
 }

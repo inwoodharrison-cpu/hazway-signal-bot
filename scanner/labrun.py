@@ -84,13 +84,17 @@ class Lab:
         import asyncio
         self.running = True
         try:
-            ms = [m for m in markets.values() if m.source == "oanda" and m.group in L.FLOOR]; book, used = {}, {}
+            ms = [m for m in markets.values() if m.source == "oanda" and m.group in L.FLOOR]; book, used, missed = {}, {}, []
             for k, m in enumerate(ms):
                 self.progress = round(k / len(ms), 3)
-                rows, sp, t = [], [], START
+                rows, sp, t, tries = [], [], START, 0
                 while t < now - 7200:
                     r = await client.get(f"{cfg[0]}/instruments/{m.code}/candles", headers={"Authorization": "Bearer " + cfg[1]},
-                                         params={"price": "BA", "granularity": "H1", "from": str(int(t)), "count": 5000}); r.raise_for_status()
+                                         params={"price": "BA", "granularity": "H1", "from": str(int(t)), "count": 5000})
+                    if r.status_code in (429, 500, 502, 503, 504) and tries < 6:          # busy: wait and ask again, instead of losing the whole run
+                        tries += 1; await asyncio.sleep(2 ** tries); continue
+                    if 400 <= r.status_code < 500 and r.status_code not in (401, 403, 429): rows = []; missed.append(m.sym); break      # this one market has no history to give
+                    r.raise_for_status(); tries = 0
                     a, b = ba_rows(r.json())
                     if not a or a[-1][0] + 3600 <= t: break
                     rows += a; sp += b; t = a[-1][0] + 3600; await asyncio.sleep(.15)
@@ -99,6 +103,7 @@ class Lab:
                 for s, mm in one.items(): book[s] = book[s] + mm if s in book else mm
                 used[m.group] = used.get(m.group, 0) + 1
             count = sum(used.values())
+            if missed: self.say(f"No history for {len(missed)} markets: " + ", ".join(missed[:8]), now)
             if count < 20: raise RuntimeError(f"only {count} markets had enough history")
             got = L.choose(book, trial=True)
             keep = [q for q in self.data["picks"] if self.spec(q["id"])[0] not in used]            # groups OANDA has no history for keep their last picks
@@ -110,7 +115,7 @@ class Lab:
             self.say(f"Tested {len(book):,} strategies on {count} markets. {sum(bool(q.get('passed')) for q in new + keep)} passed, the rest are on trial.", now)
         except Exception as exc:
             self.data["ran"] = now - EVERY + 6 * 3600                                              # try again in six hours
-            self.say("Test run stopped: " + type(exc).__name__ + ". Trying again in six hours.", now)
+            self.say("Test run stopped: " + (f"OANDA answered {exc.response.status_code} for {m.sym}" if hasattr(exc, "response") else str(exc)[:80] if isinstance(exc, RuntimeError) else type(exc).__name__) + ". Trying again in six hours.", now)
         finally:
             self.running, self.progress = False, 0; self.save()
 
@@ -120,6 +125,6 @@ class Lab:
         for q in d["picks"]:
             s = self.spec(q["id"]); tag = L.name(s); p = proof.get(tag) or {}
             out.append({"id": q["id"], "name": f"{s[1]} {s[2]:g}" + (" (longs)" if s[5] == "long" else ""), "group": s[0], "tf": L.TFS[s[3]], "exit": s[4], "status": "dropped" if self.dropped(tag, proof) else "active" if q.get("passed") or p.get("proven") else "testing",
-                        "source": L.SOURCE.get(s[1], ""), "about": L.ABOUT.get(s[1], ""), "side": s[5], "passed": bool(q.get("passed")), "proven": bool(p.get("proven")), "years": q.get("years"), "win": q.get("win"), "train": {"n": q["n"], "avg": q["avg"], "t": q.get("t")}, "unseen": q.get("unseen"), "paper": {"n": p.get("n", 0), "avg": p.get("avg"), "need": need}})
+                        "source": L.SOURCE.get(s[1], ""), "about": L.ABOUT.get(s[1], ""), "held": L.HELD.get(s[:2]), "side": s[5], "passed": bool(q.get("passed")), "proven": bool(p.get("proven")), "years": q.get("years"), "win": q.get("win"), "train": {"n": q["n"], "avg": q["avg"], "t": q.get("t")}, "unseen": q.get("unseen"), "paper": {"n": p.get("n", 0), "avg": p.get("avg"), "need": need}})
         return {"ready": bool(d.get("trials")), "running": self.running, "progress": self.progress, "updated": d.get("updated") or d.get("through"), "trials": d.get("trials"), "markets": d.get("markets"),
                 "years": d.get("years") or [], "proc": d.get("proc"), "families": len(L.FAMILIES), "simulated": d.get("simulated"), "strategies": out, "log": d["log"][:20]}
