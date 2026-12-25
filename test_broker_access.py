@@ -9,6 +9,7 @@ class BrokerAccessTests(unittest.TestCase):
         self.assertFalse(valid_session("",token,1000))
         self.assertFalse(valid_session(password+"x",token,1000))
         self.assertFalse(valid_session(password,token+"x",1000))
+        self.assertTrue(valid_session(password,token,1000+89*86400)); self.assertFalse(valid_session("another-long-password!",token,1000))
         self.assertFalse(valid_session(password,token,1000+TTL))
         self.assertFalse(valid_session(password,"",1000))
 
