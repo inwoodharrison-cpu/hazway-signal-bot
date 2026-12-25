@@ -114,3 +114,9 @@ The "New look" button in the header switches the Live screen between the origina
 - **Sent to Groq:** the question, the last few messages, scores, results, strategies, MT5 equity and open trades. **Never sent:** account number, broker name, passwords or keys.
 - **Three models, each with its own daily allowance.** One question uses one to four requests. When all are full, or Groq fails, the page answers from fixed rules instead (`AK` in `scanner.html`). The tappable suggestions always use the fixed rules.
 - Tests use a stand-in for Groq. The real one is only reachable once the key is set.
+
+## Gold drivers and the five traders' rules (tested 25 Dec 2026, nothing changed)
+Drivers: the dollar index (built from six pairs) and US 10-year real yields (FRED DFII10), each lower or higher than 20, 60 or 120 days ago, read with a delay. Settings were fixed first, all are reported.
+- **Trading gold on the drivers: failed.** From 2019, long/short made between -6.8% and +2.0% a year, long only +1.1% to +4.9%, against +10.9% for just holding gold. As a filter on every Lab idea on gold, agreeing helped 9 to 14 of 19 families, close to chance.
+- **Five rules on the 350 backtest trades** (total, worst drop): same small risk +41.6R, 13.7R; only with the 200-day average +26.4R, 7.6R; trail with no target +35.2R, 36.5R; add half at +0.5R +49.0R, 20.5R; double when trend and drivers agree, else half +40.7R, 10.4R.
+- **Worth watching:** index dips did better when price was above its long average and both drivers were falling: better than the rest in all 27 combinations of period, look-back and average, including 2004 to 2014 (-0.06R to +0.31R a trade against -0.13R to -0.19R). It is few trades (37 to 90 per test), index dips cluster, and the 350 trades overlap 2015 to 2026, so it is a lead, not proof. If used, never above the 0.5% cap: full size when they agree, a quarter when they don't.
