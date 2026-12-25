@@ -1810,7 +1810,7 @@ async def broker_access_page():
 async def broker_access_login(request: Request):
     import hmac
     from urllib.parse import parse_qs
-    from broker_access import issue_session,valid_origin,valid_form_token
+    from broker_access import issue_session,valid_origin,valid_form_token,TTL
     from fastapi.responses import RedirectResponse
     expected=os.getenv("OANDA_CHART_ACCESS_PASSWORD","")
     if not broker_display_enabled() or len(expected)<16:
@@ -1834,7 +1834,7 @@ async def broker_access_login(request: Request):
         raise HTTPException(403,"Incorrect chart password")
     response=RedirectResponse("/scanner" if request.query_params.get("next")=="scanner" else "/notifications/" if request.url.path=="/notifications/sign-in" or parse_qs(body.decode("utf-8","replace")).get("next",[""])[0]=="notifications" or request.query_params.get("next")=="notifications" else "/city",status_code=303,headers={"Cache-Control":"no-store"})
     response.set_cookie("hazway_broker_session",issue_session(expected,_time.time()),
-        max_age=43200,secure=True,httponly=True,samesite="strict")
+        max_age=TTL,secure=True,httponly=True,samesite="strict")
     response.delete_cookie("hazway_login_form",secure=True,httponly=True,samesite="strict")
     return response
 
