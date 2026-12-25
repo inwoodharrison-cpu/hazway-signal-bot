@@ -23,6 +23,15 @@ CFD = {"METALS": {"XAUUSD": "XAU-USD", "XAGUSD": "XAG-USD", "COPPER": "COPPER.CM
 JOBS = [(g, s, f"{s[:3]}-{s[3:]}") for g, v in FX.items() for s in v.split()] + [(g, s, c) for g, d in CFD.items() for s, c in d.items()]
 
 
+# The rest of what the live bot trades through OANDA, where Dukascopy has it. OANDA only: Kraken coins are not in the live Lab.
+MORE = {"FX CROSSES": {x: f"{x[:3]}-{x[3:]}" for x in ("SGDJPY HKDJPY USDHKD USDTRY NZDHKD EURTRY CHFZAR USDNOK USDZAR EURNOK CHFHKD NZDSGD CADHKD EURZAR NZDCHF CADSGD AUDHKD GBPZAR AUDSGD USDDKK EURHKD "
+                           "EURSEK USDHUF USDPLN ZARJPY GBPHKD USDSGD USDSEK USDMXN USDCZK SGDCHF GBPSGD EURCZK TRYJPY EURSGD EURPLN GBPPLN EURDKK EURHUF USDTHB USDCNH").split()},
+        "METALS": {"XPDUSD": "XPD.CMD-USD", **{"XAG" + c: "XAG-" + c for c in "AUD CAD HKD CHF GBP EUR".split()}},
+        "INDICES": {"NETH25": "NLD.IDX-EUR", "SWI20": "CHE.IDX-CHF", "ESP35": "ESP.IDX-EUR", "US2000": "USSC2000.IDX-USD", "SG30": "SGD.IDX-SGD", "CHINA50": "CHI.IDX-USD"},
+        "BONDS & SOFTS": {"SOYBEAN": "SOYBEAN.CMD-USX", "SUGAR": "SUGAR.CMD-USD"}}
+JOBS += [(g, s, c) for g, d in MORE.items() for s, c in d.items()]
+
+
 def one(job, folder, first=2015):
     import dukascopy_python as D
     logging.getLogger("dukascopy").setLevel(logging.ERROR)
@@ -41,11 +50,12 @@ def one(job, folder, first=2015):
                 except Exception as e: err = repr(e)[:90]; time.sleep(3 * (k + 1))
             if err: print("missing", s, y, err, flush=True)
         sides.append(rows)
+    if min(map(len, sides)) < 5000: print("too little data, left out", s, len(sides[0]), flush=True); return
     with open(f, "wb") as h: pickle.dump((g, *sides), h)
     print(s, len(sides[0]), len(sides[1]), flush=True)
 
 
 if __name__ == "__main__":
     os.makedirs(sys.argv[1], exist_ok=True)
-    with ThreadPoolExecutor(4) as p: list(p.map(lambda j: one(j, sys.argv[1]), JOBS))
+    with ThreadPoolExecutor(8) as p: list(p.map(lambda j: one(j, sys.argv[1]), JOBS))
     print("ALL DONE", flush=True)

@@ -332,6 +332,20 @@ class Service(Base):
         for _ in range(2): self.assertEqual(c.post("/api/scanner/mt5/sync", json=body, headers={"x-hazway-mt5": self.KEY}).status_code, 200)
         self.assertEqual(get("mt5").json()["trades"], [[t, t + 60, "XAUUSD", 1, "Hazway Gold", 2001.0, 2002.0, 9.5, "TARGET"]])
 
+    def test_live_check_compares_like_with_like(self):
+        from scanner import history as HI
+        t = HI.FRESH + 100; c = self.client(); self.assertEqual(c.get("/api/scanner/history?source=check").status_code, 401); c.cookies.set("ok", "1"); get = lambda: c.get("/api/scanner/history?source=check").json()
+        d = get(); self.assertTrue(d["ready"]); self.assertEqual((d["paper"]["n"], d["paper"]["verdict"], d["mt5"]["n"], d["fills"]["n"]), (0, "early", 0, 0)); tag = d["strategies"][0]["name"]
+        with self.db() as con:
+            for k in range(12): con.execute("INSERT INTO scanner_paper(opened,sym,side,setup,entry,exit,r,status,closed,origin) VALUES(?,?,'BUY',?,1,1,-1,'STOP',?,'lab')", (t + k, "M%d" % k, tag, t + k + 1))
+            con.execute("INSERT INTO scanner_paper(opened,sym,side,setup,entry,exit,r,status,closed,origin) VALUES(?,'EURUSD','BUY','PULLBACK',1,1,9,'TARGET',?,'scanner')", (t, t + 1))      # not a Lab trade: left out
+            plan = json.dumps({"entry": 100.0, "stop": 98.0, "target": 106.0, "rr": 3})
+            con.execute("INSERT INTO scanner_ideas(id,created,origin,sym,side,setup,plan,state,ticket,fill) VALUES('aa11bb22cc',?,'lab','XAUUSD','BUY',?,?,'CLOSED','5','{\"price\": 100.1, \"lots\": 0.2}')", (t, tag, plan))
+            con.execute("INSERT INTO scanner_ideas(id,created,origin,sym,side,setup,plan,state,reason) VALUES('aa11bb22cd',?,'lab','XAUUSD','BUY',?,?,'REJECTED','spread too wide at the broker')", (t, tag, plan))
+            for k, (e, lots, px) in enumerate([(0, .1, 100.1), (0, .1, 100.1), (1, .1, 104.1), (1, .1, 100.1)]): con.execute("INSERT INTO scanner_deals VALUES('a',?,?,?,?,'XAUUSD',?,?,?,1,20270202,0,'HZSaa11bb22cc')", (str(k), str(k % 2), e, t + k, "SELL" if e else "BUY", lots, px))
+        d = get(); self.assertEqual((d["paper"]["n"], d["paper"]["avg"], d["paper"]["verdict"], d["strategies"][0]["verdict"], d["paper"]["cum"][-1]), (12, -1.0, "worse", "worse", -12.0))
+        self.assertEqual((d["mt5"]["n"], d["mt5"]["avg"]), (1, 1.0)); self.assertEqual((d["fills"]["avg"], d["fills"]["refused"]), (.05, [["spread too wide at the broker", 1]])); self.assertEqual(d["recent"][0][-2:], [.05, 1.0])
+
     def test_replay_only_knows_what_had_happened_and_leaves_the_live_book_alone(self):
         from scanner import replay as RP
         ms = {m.sym: m for m in self.sc.src.markets.values()}

@@ -330,6 +330,11 @@ def choose(book, rule=LONG, trial=False):
     return [(s, g) for _, s, g in sorted(best.values(), key=lambda v: (-v[0][0], -v[0][1]))[:MAX_PICKS]]
 
 
+def cut(mm, now, start):
+    """A table from months() made up to a later date, shortened to what was known at `now`. Only exact when both fall on month steps from `start`."""
+    return mm[:, :max(1, round((now - start) / (YEAR / 12)))]
+
+
 def pick(pool, now, start, rule=LONG, trial=False):
     return choose({s: months(tr, now, start) for s, tr in pool.items()}, rule, trial)
 
