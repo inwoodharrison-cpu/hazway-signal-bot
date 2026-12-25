@@ -282,6 +282,18 @@ class Service(Base):
     def client(self):
         from starlette.testclient import TestClient
         return TestClient(self.S.app)
+    def test_owner_is_warned_when_telegram_cannot_reach_him(self):
+        sc, box, ok = self.sc, [], [False]
+        async def tg(m, **b):
+            if m == "getMe": return {"ok": True, "result": {"username": "hz_bot"}}
+            if not ok[0]: return {"ok": False, "error_code": 403, "description": "Forbidden: bot can't initiate conversation with a user"}
+            if m == "sendMessage": box.append(b["text"])
+            return {"ok": True}
+        sc.tg = tg; run = asyncio.run; sc.compute(NOW, self.news); T = lambda: sc.view(True)["telegram"]
+        self.assertIsNone(T()["ok"]); run(sc.tg_check(NOW)); t = T(); self.assertEqual((t["ok"], t["why"], t["bot"]), (False, "start", "hz_bot")); self.assertNotIn("telegram", sc.view(False))
+        run(sc.private("daily loss", now=NOW)); run(sc.private("old", now=NOW - 13 * 3600)); self.assertEqual(T()["held"], 2)
+        ok[0] = True; run(sc.tg_check(NOW + 10)); self.assertEqual(box, [])                                       # not asked again within the minute
+        run(sc.tg_check(NOW + 60)); self.assertTrue(T()["ok"]); self.assertIn("can reach you", box[0]); self.assertEqual(box[1:], ["daily loss"]); run(sc.tg_check(NOW + 4000)); self.assertEqual(len(box), 2)
     def test_ask_with_a_stand_in_for_groq(self):
         import http.server, threading
         got, plan = [], []
