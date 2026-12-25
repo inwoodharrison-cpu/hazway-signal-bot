@@ -1,0 +1,105 @@
+{
+ "round": 0,
+ "written": 6000,
+ "steps": [
+  2058,
+  3690,
+  251,
+  0,
+  1,
+  0
+ ],
+ "kept": [],
+ "recent": [
+  {
+   "id": "FX MAJORS|W:fakeout+ranging|40|1440|timed|both",
+   "n": 256,
+   "avg": 0.149,
+   "t": 3.33,
+   "unseen": {
+    "n": 212,
+    "avg": -0.071,
+    "t": -1.32
+   },
+   "step": 4
+  },
+  {
+   "id": "INDICES|W:fakeout+ranging+with200|20|1440|timed|long",
+   "n": 236,
+   "avg": 0.191,
+   "t": 2.74,
+   "step": 2
+  },
+  {
+   "id": "FX MAJORS|W:thrust+newyork+with50|3|60|swing|both",
+   "n": 191,
+   "avg": 0.273,
+   "t": 2.26,
+   "step": 2
+  },
+  {
+   "id": "INDICES|W:thrust+newyork+wild|1.5|60|timed|long",
+   "n": 417,
+   "avg": 0.089,
+   "t": 1.98,
+   "step": 2
+  },
+  {
+   "id": "FX MAJORS|W:touch+weakclose|50|60|runner|both",
+   "n": 327,
+   "avg": 0.186,
+   "t": 1.94,
+   "step": 2
+  },
+  {
+   "id": "FX MAJORS|W:thrust+calm+london|2|60|timed|both",
+   "n": 149,
+   "avg": 0.159,
+   "t": 1.94,
+   "step": 2
+  },
+  {
+   "id": "FX MAJORS|W:thrust+with50|3|60|swing|both",
+   "n": 671,
+   "avg": 0.118,
+   "t": 1.81,
+   "step": 2
+  },
+  {
+   "id": "INDICES|W:stretch+weakclose|3|1440|timed|long",
+   "n": 131,
+   "avg": 0.249,
+   "t": 1.77,
+   "step": 2
+  },
+  {
+   "id": "FX MAJORS|W:stretch+early+with50|2.5|60|runner|both",
+   "n": 303,
+   "avg": 0.196,
+   "t": 1.74,
+   "step": 2
+  },
+  {
+   "id": "FX CROSSES|W:dip+early|15|60|quick|both",
+   "n": 187124,
+   "avg": -0.379,
+   "t": -66.36,
+   "step": 1
+  },
+  {
+   "id": "FX CROSSES|W:touch+ranging|20|60|quick|both",
+   "n": 166929,
+   "avg": -0.493,
+   "t": -64.57,
+   "step": 1
+  },
+  {
+   "id": "FX CROSSES|W:touch+strongclose|20|60|timed|both",
+   "n": 120761,
+   "avg": -0.267,
+   "t": -60.11,
+   "step": 1
+  }
+ ],
+ "ran": 1798182000
+}

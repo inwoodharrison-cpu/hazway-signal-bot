@@ -6,6 +6,8 @@ import os
 import re
 from zoneinfo import ZoneInfo
 
+import numpy as np
+
 from . import book as B
 
 SEED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "history_seed.json")
@@ -25,7 +27,8 @@ def seed():
 def picks_on(t, now_data):
     """The Lab's strategies as they stood at time t, so a replay never uses a choice made later."""
     when = now_data.get("updated") or now_data.get("ran")
-    if when and when <= t: return {"picks": now_data["picks"], "log": []}, "Strategies are the ones the Lab was running that day."
+    w = now_data.get("writer") or {}
+    if when and when <= t: return {"picks": now_data["picks"], "log": [], "writer": {"kept": w.get("kept", []) if (w.get("ran") or 0) <= t else []}}, "Strategies are the ones the Lab was running that day."
     got = [p for q, p in seed()["plan"] if q <= t]
     return {"picks": got[-1] if got else [], "log": []}, "Strategies were picked using only prices from before that quarter."
 
@@ -65,14 +68,33 @@ def mt5(db):
             "note": f"Closed trades on your {'demo' if a.get('demo') else 'real'} account ending {a.get('tail')}, after spread, swap and commission. Counted from 25 December 2026.", "trades": out}
 
 
+_luck = {}
+
+
+def luck(rs, runs=10000, block=10):
+    """The same trades drawn again `runs` times, in runs of ten so bad spells stay together. Shows how much of the result was the order they came in."""
+    n = len(rs)
+    if n < 30: return None
+    key = (n, round(sum(rs), 3))
+    if key not in _luck:
+        r, rng = np.asarray(rs, float), np.random.default_rng(7); at = rng.integers(0, n, (runs, -(-n // block))); ends, drops = [], []
+        for k in range(0, runs, 1000):
+            x = r[((at[k:k + 1000, :, None] + np.arange(block)) % n).reshape(-1, at.shape[1] * block)[:, :n]]; c = np.concatenate([np.zeros((len(x), 1)), np.cumsum(x, 1)], 1)
+            ends.append(c[:, -1]); drops.append((np.maximum.accumulate(c, 1) - c).max(1))
+        e, d = np.concatenate(ends), np.concatenate(drops); hist, edge = np.histogram(e, 24)
+        _luck.clear(); _luck[key] = {"runs": runs, "n": n, "loss": round(float((e <= 0).mean()), 4), "low": round(float(np.percentile(e, 5)), 1), "mid": round(float(np.median(e)), 1), "high": round(float(np.percentile(e, 95)), 1),
+                                     "drop": round(float(np.percentile(d, 95)), 1), "hist": hist.tolist(), "from": round(float(edge[0]), 1), "to": round(float(edge[-1]), 1)}
+    return _luck[key]
+
+
 def get(db, source):
     if source == "mt5": return mt5(db)
     per = B.PAPER_BALANCE * B.rules()["risk_pct"] / 100
     if source == "paper":
         tr = [[int(x["opened"]), int(x["closed"]), x["sym"], 1 if x["side"] == "BUY" else -1, x["setup"], x["entry"], x["exit"], round(x["r"], 3), x["status"]] for x in B.rows(db, "SELECT * FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL AND closed IS NOT NULL AND opened>=? ORDER BY closed", (FRESH,))]
-        return {"source": source, "unit": "R", "currency": "GBP", "per_r": per, "from": tr[0][1] if tr else None, "to": tr[-1][1] if tr else None, "note": "Every idea that passed the checks, traded on paper with live prices and spread. It is a test of all ideas at once, not one account. Counted from 25 December 2026.", "trades": tr}
+        return {"source": source, "unit": "R", "currency": "GBP", "per_r": per, "from": tr[0][1] if tr else None, "to": tr[-1][1] if tr else None, "luck": luck([t[7] for t in tr]), "note": "Every idea that passed the checks, traded on paper with live prices and spread. It is a test of all ideas at once, not one account. Counted from 25 December 2026.", "trades": tr}
     s = seed()
-    return {"source": source, "unit": "R", "currency": "GBP", "per_r": per, "from": s["from"], "to": s["to"], "trades": s["trades"],
+    return {"source": source, "unit": "R", "currency": "GBP", "per_r": per, "from": s["from"], "to": s["to"], "trades": s["trades"], "luck": luck([t[7] for t in s["trades"]]),
             "note": "Each quarter the strategies were picked from earlier prices only, then every trade the bot would have called on @N@ markets is counted, wins and losses, with real spreads and the live risk limits. Every signal was checked against the live code. Most strategies were still on trial, and the news filter isn't included. Most of the profit is from buying index dips, which lost money on 1999 to 2014, so treat this as a good spell, not proof.".replace("@N@", str(s.get("markets") or 47))}
 
 

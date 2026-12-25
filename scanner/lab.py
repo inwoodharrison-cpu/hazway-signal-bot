@@ -15,6 +15,8 @@ How it avoids fooling itself:
 The live bot and the studies run this same code.
 """
 import math
+import statistics
+import zlib
 
 import numpy as np
 
@@ -154,6 +156,9 @@ def _range_break(t, h, l, c, end, last, fade):
 def signals(b, family, p, tf):
     """+1 / -1 / 0 on each closed bar. b: dict of arrays t,o,h,l,c."""
     t, o, h, l, c = (b[k] for k in "tohlc"); a = b["atr"]; s = np.zeros(len(c), np.int8)
+    if family.startswith("W:"):                         # one the strategy writer made up
+        from . import writer
+        return writer.signals(b, family, p)
     if len(c) < 260: return s
     with np.errstate(invalid="ignore", divide="ignore"):
         if family == "Breakout":
@@ -274,7 +279,9 @@ def specs(groups):
             for x in EXITS for sd in SIDES]
 
 
-def name(s): return f"{s[1]} {s[2]:g} · {TFS[s[3]]} · {s[4]}" + (" · longs" if s[5] == "long" else "")
+def name(s):
+    if s[1].startswith("W:"): return f"Written {zlib.crc32(sid(s).encode()) % 0xfffff:05x} · {TFS[s[3]]} · {s[4]}" + (" · longs" if s[5] == "long" else "")
+    return f"{s[1]} {s[2]:g} · {TFS[s[3]]} · {s[4]}" + (" · longs" if s[5] == "long" else "")
 def sid(s): return "|".join(map(str, s))
 
 
@@ -328,6 +335,13 @@ def choose(book, rule=LONG, trial=False):
         g["passed"] = bool(g["t"] >= rule["need_t"] and g["steady"] and g["score"] >= TRIAL_T and s[:2] not in HELD)
         if (g["passed"] or (trial and g["score"] >= TRIAL_T)) and (g["passed"], g["score"]) > best.get(s[:2], ((False, 0),))[0]: best[s[:2]] = ((g["passed"], g["score"]), s, g)
     return [(s, g) for _, s, g in sorted(best.values(), key=lambda v: (-v[0][0], -v[0][1]))[:MAX_PICKS]]
+
+
+def luck_bar(tries):
+    """The t-score the best of `tries` worthless strategies would be expected to reach by luck alone (Bailey and Lopez de Prado, the Deflated Sharpe
+    Ratio). It counts every version as a separate try, which is stricter than need be: many versions are close cousins."""
+    if tries < 2: return 0.0
+    z = statistics.NormalDist().inv_cdf; return round(.4227843351 * z(1 - 1 / tries) + .5772156649 * z(1 - 1 / (tries * math.e)), 2)
 
 
 def cut(mm, now, start):
