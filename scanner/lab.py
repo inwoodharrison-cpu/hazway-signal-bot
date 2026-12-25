@@ -2,7 +2,7 @@
 
 How it avoids fooling itself:
   * A strategy is judged on a whole market group (all FX crosses, all indices...), never on the one market where it got lucky.
-  * PASSED needs 100+ trades, a t-score of 3.5 or more measured across months, and profit in at least 70% of the years, using all
+  * PASSED needs 100+ trades spread over at least 4 years, a t-score of 3.5 or more measured across months, and profit in at least 70% of the years, using all
     history before that moment. With thousands of strategies tried, some look great by luck, so the bar is far above the usual 2.
   * ON TRIAL is the best of the rest (t-score 1.5+). They trade on demo and paper only, to gather evidence.
   * The picking itself was marked on quarters it had not seen (tools/lab_longrun.py). A first version that looked at only three years
@@ -49,8 +49,8 @@ ABOUT = {"Breakout": "Buys a new high, sells a new low.", "Breakout retest": "Wa
          "Double sevens": "Buys a seven-bar low in an uptrend.", "Bar strength dip": "Buys a weak close in an uptrend.", "Inside bar break": "Trades the break of a pause bar with the trend.",
          "Engulfing": "Trades an engulfing candle with the trend.", "Fair value gap": "Enters when price returns to a fast three-candle gap.", "Turn of the month": "Buys at the end of the month.", "Overnight hold": "Buys late in the day and holds."}
 SIDES = ("both", "long")
-SHORT = {"need_t": 3.0, "min_n": 60, "steady": 1.0, "years": 3}         # first attempt, kept for the record: failed on unseen quarters
-LONG = {"need_t": 3.5, "min_n": 100, "steady": .7, "years": None}       # what the live Lab uses
+SHORT = {"need_t": 3.0, "min_n": 60, "steady": 1.0, "years": 3, "min_years": 3}         # first attempt, kept for the record: failed on unseen quarters
+LONG = {"need_t": 3.5, "min_n": 100, "steady": .7, "years": None, "min_years": 4}       # what the live Lab uses
 TRIAL_T, MAX_PICKS = 1.5, 14
 
 
@@ -209,25 +209,25 @@ def signals(b, family, p, tf):
 
 @njit(cache=True)
 def _sim(t, o, h, l, c, a, sp, s, stop_atr, target_r, hold, long_only, fin):
-    """One trade at a time. Returns rows of (entry time, exit time, R)."""
-    n = len(c); out = np.empty((n // 2 + 2, 3)); k = 0; i = 220
+    """One trade at a time. Returns rows of (entry time, exit time, R, side, entry, exit, how: 1 target, -1 stop, 0 time)."""
+    n = len(c); out = np.empty((n // 2 + 2, 7)); k = 0; i = 220
     while i < n - 1:
         d = s[i]
         if d == 0 or (long_only and d < 0) or not a[i] > 0: i += 1; continue
         cost = sp[i + 1] * (.5 + SLIP); e = o[i + 1] + d * cost; risk = stop_atr * a[i]
-        stop, targ = e - d * risk, e + d * target_r * risk; x = np.nan; j = i + 1
+        stop, targ = e - d * risk, e + d * target_r * risk; x = np.nan; j = i + 1; how = 0
         while j < n and j <= i + hold:
             half = sp[j] * .5; worst = (l[j] if d > 0 else h[j]) - d * half; best = (h[j] if d > 0 else l[j]) - d * half; op = o[j] - d * half
             if d * (worst - stop) <= 0:
                 x = op if j > i + 1 and d * (op - stop) < 0 else stop
-                x -= d * SLIP * sp[j]; break
-            if d * (best - targ) >= 0: x = targ; break
+                x -= d * SLIP * sp[j]; how = -1; break
+            if d * (best - targ) >= 0: x = targ; how = 1; break
             j += 1
         if np.isnan(x):
             if j >= n: break                            # still open when the data ends: not counted
             j = min(j, n - 1); x = o[j] - d * sp[j] * (.5 + SLIP)
         r = (d * (x - e) - fin * e * (t[j] - t[i + 1]) / 31557600) / risk
-        out[k, 0] = t[i + 1]; out[k, 1] = t[j]; out[k, 2] = r; k += 1; i = max(j, i + 1)
+        out[k, 0] = t[i + 1]; out[k, 1] = t[j]; out[k, 2] = r; out[k, 3] = d; out[k, 4] = e; out[k, 5] = x; out[k, 6] = how; k += 1; i = max(j, i + 1)
     return out[:k]
 
 
@@ -263,8 +263,14 @@ def test_market(fr, group):
             for p in ps:
                 s = signals(b, f, p, tf)
                 for x, (k, r, hold) in EXITS.items():
-                    for sd in SIDES: out[(group, f, p, tf, x, sd)] = _sim(*(b[q] for q in ("t", "o", "h", "l", "c", "atr", "sp")), s, k, r, hold, sd == "long", FINANCE[group])
+                    for sd in SIDES: out[(group, f, p, tf, x, sd)] = _sim(*(b[q] for q in ("t", "o", "h", "l", "c", "atr", "sp")), s, k, r, hold, sd == "long", FINANCE[group])[:, :3].copy()
     return out
+
+
+def trades(fr, s):
+    """Full detail for one strategy on one market, for the results history."""
+    b = fr[s[3]]; k, r, hold = EXITS[s[4]]
+    return _sim(*(b[q] for q in ("t", "o", "h", "l", "c", "atr", "sp")), signals(b, s[1], s[2], s[3]), k, r, hold, s[5] == "long", FINANCE[s[0]])
 
 
 # ── judging ───────────────────────────────────────────────────
@@ -280,6 +286,7 @@ def grade(mm, rule=LONG):
     if n < rule["min_n"] or M < 13: return None
     avg = mm[1].sum() / n; by = mm[1] - avg * mm[0]; se = math.sqrt((by ** 2).sum() * M / (M - 1)) / n
     yrs = [mm[1][k:k + 12].sum() for k in range(0, M, 12) if mm[0][k:k + 12].sum()]
+    if len(yrs) < rule["min_years"]: return None                    # a year or two of a new market is a mood, not a record
     return {"n": int(n), "avg": float(avg), "t": float(avg / se) if se > 0 else 0.0, "steady": sum(y > 0 for y in yrs) >= rule["steady"] * len(yrs)}
 
 

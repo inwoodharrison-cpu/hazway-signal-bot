@@ -71,7 +71,7 @@ class Lab:
                     x = np.asarray(rows, float); b = dict(zip("tohlc", (x[:, 0].astype(np.int64), *(x[:, k].copy() for k in range(1, 5))))); b["atr"] = L.atr(b["h"], b["l"], b["c"]); cache[(m.sym, s[3])] = b
                 v = L.live_signal(cache[(m.sym, s[3])], s)
                 self.seen[key] = (seen or now) if v else -1
-                if v: out.append({"sym": m.sym, "id": q["id"], "tag": tag, "key": key, "ok": not self.dropped(tag, proof), "t": q.get("t", 0), **v})
+                if v: out.append({"sym": m.sym, "id": q["id"], "tag": tag, "key": key, "ok": not self.dropped(tag, proof), "t": q.get("t", 0), "passed": bool(q.get("passed")), **v})
         return out
 
     # ── weekly re-pick ────────────────────────────────────────

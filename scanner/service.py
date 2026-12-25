@@ -1,6 +1,7 @@
 """Runs the scan every 60 seconds and serves the scanner page, approvals and the MT5 connector."""
 import asyncio
 import datetime as dt
+import gzip
 import hmac
 import html
 import json
@@ -12,11 +13,13 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
 from . import book as B
 from . import engine as E
+from . import history
 from . import labrun
+from . import replay
 from . import universe as U
 from .sources import Sources
 
@@ -85,6 +88,7 @@ class Scanner:
             a = con.execute("SELECT v FROM settings WHERE k='scanner_auto'").fetchone()
         self.paused, self.auto = bool(r and r[0] == "1"), not a or a[0] == "1"       # automatic on demo from the start; a real account needs its own switches
         self.lab, self.lab_task = labrun.Lab(S.db), None
+        self.replays = replay.Desk(self)
 
     def set_paused(self, on):
         self.paused = on
@@ -177,8 +181,9 @@ class Scanner:
             s = 1 if f["side"] == "BUY" else -1; e = q["ask"] if s > 0 else q["bid"]; sp, a = spreads.get(f["sym"], (q["ask"] - q["bid"], E.atr(m.bars[60])))
             p = {"side": f["side"], "tag": f["tag"], "ready": True, "wait": None, "held": True, "level": e, "entry": e, "stop": e - s * f["risk"], "target": e + s * f["risk"] * f["rr"], "rr": f["rr"], "atr": a,
                  "target_why": "strategy target", "problem": None, "close_by": now + f["hold"]}
-            cards.append({"sym": f["sym"], "side": f["side"], "rank": 0, "strength": round(min(99, 60 + 8 * f["t"])), "plan": p, "origin": "lab", "strategy": f["id"], "strategy_ok": f["ok"], "source": m.source, "spread": sp,
-                          "spread_atr": sp / a if a > 0 else None, "held": held(m, False), "verify": E.verify(m.bars, sc[f["sym"]]) if f["sym"] in sc else "not enough price history", "live": bool(q["tradeable"] and now - q["ts"] <= LIVE_AGE),
+            # The spread is judged against this trade's own stop: an hourly yardstick would wrongly block daily strategies.
+            cards.append({"sym": f["sym"], "side": f["side"], "rank": 0, "strength": round(min(99, 60 + 8 * f["t"])), "plan": p, "origin": "lab", "strategy": f["id"], "strategy_ok": f["ok"], "passed": f["passed"], "source": m.source, "spread": sp,
+                          "spread_atr": sp / f["risk"], "held": held(m, False), "verify": E.verify(m.bars, sc[f["sym"]]) if f["sym"] in sc else "not enough price history", "live": bool(q["tradeable"] and now - q["ts"] <= LIVE_AGE),
                           "ref": f["key"]})
         gold = ms.get("XAUUSD")
         for c in B.signal_cards(S, now, gold.quote if gold else None):
@@ -293,9 +298,9 @@ class Scanner:
         if not m or not m.quote: return 5
         return m.digits if m.source == "oanda" else 5 if m.quote["mid"] < 10 else 3 if m.quote["mid"] < 500 else 2
 
-    def view(self, private):
+    def view(self, private, now=None):
         """Prices, the account and approvals only for the signed-in owner; everyone else sees scores and shapes in ATR units."""
-        s, now = self.state, time.time()
+        s, now = self.state, now or time.time()
         base = {"ready": bool(s), "private": private, "error": self.last_error if private else bool(self.last_error), "every": EVERY, "paused": self.paused, "auto": self.auto, "auto_live": os.getenv("SCANNER_AUTO_LIVE", "0") == "1", "gates": B.GATES}
         base["sources"] = {"mode": self.src.mode, **self.src.status}
         if not s: return base
@@ -368,6 +373,7 @@ class Scanner:
             if isinstance(r, dict):
                 B.order_result(self.S.db, r); i = B.ideas(self.S.db, "id=?", (str(r.get("id"))[:20],))
                 if i: B.note(self.S.db, "order", f"{i[0]['sym']} {i[0]['side']} " + ("placed in MT5" if r.get("ok") is True else "refused by MT5: " + txt(r.get("msg"), 120)), now)
+        history.store_deals(self.S.db, self.bridge, j.get("deals"), num(j.get("clock")), now)
         B.settle_filled(self.S.db, self.bridge, now)
         acks = {str(a)[:20] for a in (j.get("acks") or [])[:50]}
         self.cmds = [c for c in self.cmds if c["id"] not in acks and now - c["t"] < 600]
@@ -410,6 +416,23 @@ def install(S):
 
     @app.get("/api/scanner/state")
     def scanner_state(request: Request): return JSONResponse(sc.view(S.broker_authorized(request)), headers=no_store)
+
+    @app.get("/api/scanner/history")
+    def scanner_history(request: Request, source: str = "backtest"):
+        if source not in ("backtest", "paper", "mt5"): raise HTTPException(400, "Unknown source")
+        if source != "backtest" and not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
+        return JSONResponse(history.get(S.db, source), headers=no_store)
+
+    @app.get("/api/scanner/replay")
+    def scanner_replay(request: Request, date: str = ""):
+        if not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
+        body = gzip.compress(sc.replays.status(replay.day_of(date)), 5)
+        return Response(body, media_type="application/json", headers={**no_store, "Content-Encoding": "gzip"})
+
+    @app.post("/api/scanner/replay")
+    async def scanner_replay_start(request: Request):
+        ok, msg = sc.replays.start(replay.day_of((await owner(request)).get("date")))
+        return JSONResponse({"ok": ok, "message": msg}, headers=no_store)
 
     @app.post("/api/scanner/decide")
     async def scanner_decide(request: Request):

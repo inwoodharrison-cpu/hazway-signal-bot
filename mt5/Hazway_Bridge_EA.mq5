@@ -19,7 +19,7 @@
 //| the server address below, paste your key into InpKey.             |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.10"
+#property version   "1.20"
 #property description "Connects MT5 to the Hazway scanner. Demo only by default."
 
 #include <Trade/Trade.mqh>
@@ -52,6 +52,10 @@ ulong    g_lastSync = 0, g_startMs = 0;
 string  g_results[];                  // order results waiting to be delivered
 string  g_note = "starting";
 bool    g_busy = false;
+int     g_dealAt = 0, g_dealNext = 0; // how far through the account's trade history the server has been told
+datetime g_dealFrom = 0;
+ulong   g_dealReset = 0;
+string  g_dealLogin = "";
 
 //+------------------------------------------------------------------+
 string Upper(string s) { StringToUpper(s); return s; }
@@ -303,6 +307,34 @@ ulong FindOrphan(const string id, const string symbol, const ulong notThis)
 }
 
 //+------------------------------------------------------------------+
+// The account's own trade history, for the Results screen: the last 400 days, 150 deals at a time, then new ones as they happen.
+// Everything is sent again every six hours; the server keeps one copy of each deal.
+string Deals()
+{
+   g_dealNext = g_dealAt;
+   if(ArraySize(g_sym) == 0) return "";                              // market names arrive with the first reply
+   ulong ms = GetTickCount64();
+   if(g_dealLogin != LoginHash() || ms - g_dealReset >= 21600000) { g_dealLogin = LoginHash(); g_dealReset = ms; g_dealAt = 0; g_dealFrom = TimeTradeServer() - 400 * 86400; }
+   g_dealNext = g_dealAt;
+   if(!Online() || !HistorySelect(g_dealFrom, TimeTradeServer() + 86400)) return "";
+   int total = HistoryDealsTotal(), n = 0; string out = "";
+   if(g_dealAt > total) g_dealAt = 0;
+   for(g_dealNext = g_dealAt; g_dealNext < total && n < 150; g_dealNext++)
+   {
+      ulong d = HistoryDealGetTicket(g_dealNext);
+      if(d == 0) break;
+      long type = HistoryDealGetInteger(d, DEAL_TYPE);
+      if(type != DEAL_TYPE_BUY && type != DEAL_TYPE_SELL) continue;
+      string note = HistoryDealGetString(d, DEAL_COMMENT), who = IdeaOf((ulong)HistoryDealGetInteger(d, DEAL_POSITION_ID), note);
+      double net = HistoryDealGetDouble(d, DEAL_PROFIT) + HistoryDealGetDouble(d, DEAL_SWAP) + HistoryDealGetDouble(d, DEAL_COMMISSION) + HistoryDealGetDouble(d, DEAL_FEE);
+      out += (n > 0 ? "," : "") + "{" + JS("t", (string)d) + "," + JS("p", (string)HistoryDealGetInteger(d, DEAL_POSITION_ID)) + "," + JN("e", (double)HistoryDealGetInteger(d, DEAL_ENTRY), 0) + "," + JN("at", (double)HistoryDealGetInteger(d, DEAL_TIME), 0) + "," +
+             JS("s", Ours(HistoryDealGetString(d, DEAL_SYMBOL))) + "," + JB("b", type == DEAL_TYPE_BUY) + "," + JN("v", HistoryDealGetDouble(d, DEAL_VOLUME)) + "," + JN("x", HistoryDealGetDouble(d, DEAL_PRICE), 6) + "," + JN("n", net) + "," +
+             JN("m", (double)HistoryDealGetInteger(d, DEAL_MAGIC), 0) + "," + JN("r", (double)HistoryDealGetInteger(d, DEAL_REASON), 0) + "," + JS("c", who == "" ? "" : TAG + who) + "}";
+      n++;
+   }
+   return out;
+}
+
 string Report(const double dayStart)
 {
    string pos = "", sym = "", res = "";
@@ -334,7 +366,7 @@ string Report(const double dayStart)
    for(int i = 0; i < ArraySize(g_acks); i++) acks += (i > 0 ? "," : "") + "\"" + Esc(g_acks[i]) + "\"";
    return "{\"v\":1," + JB("demo", IsDemo()) + "," + JB("hedging", Hedging()) + "," + JB("stop_latched", StopLatched()) + "," + JS("login_hash", LoginHash()) + "," + JB("algo", AlgoOn()) + "," + JS("currency", AccountInfoString(ACCOUNT_CURRENCY)) + "," + JS("server", AccountInfoString(ACCOUNT_SERVER)) + "," +
           JS("login_tail", StringSubstr(login, (int)MathMax(0, StringLen(login) - 4))) + "," + JN("balance", AccountInfoDouble(ACCOUNT_BALANCE)) + "," + JN("equity", Eq()) + "," +
-          JN("day_start", MathMax(0, dayStart)) + ",\"positions\":[" + pos + "],\"symbols\":{" + sym + "},\"bots\":{\"gold\":" + BotJson("HZ_status.json") + ",\"sar\":" + BotJson("XAU_SAR_status.json") + "},\"acks\":[" + acks + "],\"results\":[" + res + "]}";
+          JN("day_start", MathMax(0, dayStart)) + ",\"positions\":[" + pos + "],\"symbols\":{" + sym + "},\"bots\":{\"gold\":" + BotJson("HZ_status.json") + ",\"sar\":" + BotJson("XAU_SAR_status.json") + "},\"acks\":[" + acks + "],\"results\":[" + res + "],\"clock\":" + (string)(long)(TimeTradeServer() - TimeGMT()) + ",\"deals\":[" + Deals() + "]}";
 }
 
 void Result(const string id, const bool ok, const string msg, const ulong ticket = 0, const double price = 0, const double lots = 0)
@@ -563,6 +595,7 @@ void Sync(const double dayStart)
    ArrayResize(g_results, MathMax(0, keep));
    for(int i = 0; i < keep; i++) g_results[i] = left[i];
    if(ArraySize(g_acks) == acked) ArrayResize(g_acks, 0);
+   g_dealAt = g_dealNext;                                            // only once the server has them
    g_note = "connected";
 
    string lines[]; int m = StringSplit(CharArrayToString(reply, 0, WHOLE_ARRAY, CP_UTF8), '\n', lines);

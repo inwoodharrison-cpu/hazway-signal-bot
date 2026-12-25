@@ -126,6 +126,15 @@ class Gates(Base):
         os.environ["SCANNER_LIVE"] = "1"
         self.assertEqual(B.run_gates(self.card(), self.ctx(proof=proven))["kind"], "live"); self.assertEqual(B.run_gates(self.card(), self.ctx())["kind"], "demo")
 
+    def test_passed_strategy_may_trade_real_money_at_half_size_and_only_with_the_switch(self):
+        c, real = lambda **k: self.card(**{"origin": "lab", "strategy_ok": True, **k}), self.bridge(demo=False)
+        v = B.run_gates(c(passed=True), self.ctx(bridge=real)); self.assertEqual((v["gate"], v["pass"]), (4, False))
+        os.environ["SCANNER_LIVE"] = "1"
+        x = c(passed=True); v = B.run_gates(x, self.ctx(bridge=real)); self.assertEqual((v["kind"], x["plan"]["size"]), ("live", .5))
+        self.assertFalse(B.run_gates(c(passed=False), self.ctx(bridge=real))["pass"]); self.assertFalse(B.run_gates(c(passed=True, strategy_ok=False), self.ctx(bridge=real))["pass"]); self.assertFalse(B.run_gates(self.card(), self.ctx(bridge=real))["pass"])
+        iid = B.queue(self.db, x, v, NOW); self.assertTrue(B.decide(self.db, iid, True, "web", self.ctx(bridge=real), self.Q, NOW)[0])
+        f = self.take(NOW, bridge=real)[0].split("|"); self.assertEqual((f[8], f[9]), ("0.25", "0"))
+
     def test_limits_cannot_be_loosened_past_the_ceiling(self):
         os.environ.update(SCANNER_RISK_PCT="25", SCANNER_DAILY_STOP_PCT="90", SCANNER_MAX_OPEN="99", SCANNER_PROOF_TRADES="1")
         r = B.rules(); self.assertEqual((r["risk_pct"], r["daily_stop_pct"], r["max_open"], r["proof_trades"]), (.5, 3, 6, 30))
@@ -279,7 +288,8 @@ class Service(Base):
         with __import__("unittest").mock.patch.object(L, "live_signal", lambda b, s: {"side": "BUY", "risk": 1.0, "rr": 2.0, "hold": 3600, "bar": 1}):
             fresh, _ = self.sc.compute(int(NOW // 3600) * 3600 + 60, self.news)
         got = [i for i in B.ideas(self.db) if i["origin"] == "lab"]; self.assertTrue(got and got[0]["kind"] == "demo"); self.assertAlmostEqual(got[0]["plan"]["target"] - got[0]["plan"]["entry"], 2, places=6)
-        self.assertEqual(len({(i["sym"], i["setup"]) for i in got}), len(got)); self.assertEqual(self.sc.compute(int(NOW // 3600) * 3600 + 120, self.news)[0], [])
+        self.assertEqual(len({(i["sym"], i["setup"]) for i in got}), len(got))
+        c = next(c for c in self.sc.state["cards"] if c["origin"] == "lab"); self.assertAlmostEqual(c["spread_atr"], c["spread"] / 1.0); self.assertEqual(self.sc.compute(int(NOW // 3600) * 3600 + 120, self.news)[0], [])
     def test_daily_signal_waits_for_the_market_to_open(self):
         from scanner import lab as L, labrun
         q = "INDICES|Breakout|20|1440|swing|long"; lab = labrun.Lab(self.db); lab.data = {"picks": [{"id": q, "n": 1, "avg": 1, "t": 4}], "log": []}
@@ -292,6 +302,33 @@ class Service(Base):
         m = self.sc.src.markets.setdefault("XAUUSD", next(iter(self.sc.src.markets.values()))); m.quote = {"bid": 99.95, "ask": 100.05, "mid": 100, "ts": NOW, "tradeable": True}
         with self.db() as con: con.execute("INSERT INTO signals(received,symbol,side,entry,sl,tp1,tp2,score,setup,status) VALUES(?,'XAUUSD','BUY',100,98,104,106,8,'VWAP pullback 15m','OPEN')", (V.dt.datetime.fromtimestamp(NOW - 60, V.dt.timezone.utc).isoformat(),))
         got = B.signal_cards(self.S, NOW, m.quote); self.assertEqual((got[0]["strength"], got[0]["plan"]["tp1"]), (80, 104)); self.assertEqual(B.signal_cards(self.S, NOW + 3600, m.quote), [])
+
+
+    def test_history_from_every_source(self):
+        c = self.client(); get = lambda q: c.get("/api/scanner/history?source=" + q); b = get("backtest").json()
+        self.assertGreater(len(b["trades"]), 500); self.assertIn("on trial", b["note"]); self.assertEqual((get("paper").status_code, get("mt5").status_code, get("x").status_code), (401, 401, 400))
+        with self.db() as con: con.execute("INSERT INTO scanner_paper(opened,sym,side,setup,entry,exit,r,status,closed) VALUES(1,'EURUSD','SELL','X',1.1,1.0,1.5,'TARGET',2)")
+        c.cookies.set("ok", "1"); self.assertEqual(get("paper").json()["trades"], [[1, 2, "EURUSD", -1, "X", 1.1, 1.0, 1.5, "TARGET"]]); self.assertEqual(get("mt5").json()["trades"], [])
+        t = 1784700000; d = lambda k, e, at, buy, n, r=0: {"t": str(k), "p": "7", "e": e, "at": at + 10800, "s": "XAUUSD", "b": buy, "v": .1, "x": 2000 + k, "n": n, "m": 20270101, "r": r, "c": ""}
+        body = {"login_hash": "aa", "currency": "GBP", "clock": 7200, "deals": [d(1, 0, t, True, -.5), d(2, 1, t + 60, False, 10, 5), {**d(3, 0, t, True, 0), "p": "8"}, "junk"]}      # reported in winter, traded in summer: the clock is put right
+        for _ in range(2): self.assertEqual(c.post("/api/scanner/mt5/sync", json=body, headers={"x-hazway-mt5": self.KEY}).status_code, 200)
+        self.assertEqual(get("mt5").json()["trades"], [[t, t + 60, "XAUUSD", 1, "Hazway Gold", 2001.0, 2002.0, 9.5, "TARGET"]])
+
+    def test_replay_only_knows_what_had_happened_and_leaves_the_live_book_alone(self):
+        from scanner import replay as RP
+        ms = {m.sym: m for m in self.sc.src.markets.values()}
+        for m in ms.values(): m.spreads = {}; m.bars[15] = walk(3, 15, n=900, end=NOW); m.bars[60] = walk(4, 60, n=900, end=NOW)
+        day = "2026-12-22"; a = RP.run(day, ms); self.assertEqual(len(a["frames"]), 49); json.dumps(a, allow_nan=False)
+        end = V.dt.datetime(2026, 12, 23, tzinfo=V.dt.timezone.utc).timestamp()
+        for m in ms.values():
+            for tf in (15, 60): m.bars[tf] = [b if b[0] + tf * 60 <= end else (b[0], *(x * 3 for x in b[1:5]), b[5]) for b in m.bars[tf]]       # a wildly different future
+        b = RP.run(day, ms); strip = lambda r: [{k: v for k, v in f["data"].items() if k != "ms"} for f in r["frames"]]
+        self.assertEqual(strip(a), strip(b)); self.assertEqual([x[:6] for x in a["trades"]], [x[:6] for x in b["trades"]]); self.assertEqual(B.rows(self.db, "SELECT * FROM scanner_paper"), [])
+        c = self.client(); self.assertEqual(c.get("/api/scanner/replay?date=" + day).status_code, 401); c.cookies.set("ok", "1")
+        self.assertEqual(c.get("/api/scanner/replay?date=" + day).json()["state"], "none"); self.assertEqual(c.get("/api/scanner/replay?date=2999-01-01").json()["state"], "failed")
+        self.assertFalse(c.post("/api/scanner/replay", json={"date": day}, headers={"x-hazway-request": "1"}).json()["ok"]); self.assertEqual(c.post("/api/scanner/replay", json={"date": day}).status_code, 403)
+        with self.db() as con: con.execute("INSERT INTO scanner_replays VALUES(?,?,?)", (day, 1, __import__("gzip").compress(json.dumps(a).encode())))
+        self.assertEqual(c.get("/api/scanner/replay?date=" + day).json()["data"]["date"], day)
 
 
 class LabTests(unittest.TestCase):

@@ -3,7 +3,7 @@
 1 AI RANKS     strong enough score, not trailing its group
 2 CODE CHECKS  score recomputes, price is live, spread is known and small, retest held, stop and target make sense
 3 RISK CAPS    fixed risk per trade, daily stop, open-trade and duplicate-exposure limits, across all bots
-4 PAPER FIRST  that setup has to have earned it on paper, after spread, with enough trades
+4 PAPER FIRST  that setup has to have earned it on paper, after spread, with enough trades (a strategy that passed the Lab may go first at half size)
 5 YOUR YES     waits for the owner. Nothing here can approve itself.
 """
 import datetime as dt
@@ -22,6 +22,7 @@ ACK_WAIT = 120
 MAX_DRIFT_R = 0.25
 BRIDGE_FRESH = 30
 PAPER_BALANCE = 10000.0
+HALF = .5                             # size for a strategy that passed the Lab but has no live proof yet
 MAGIC = {20270101: "Hazway Gold", 20261221: "Stop & Reverse", 20261220: "Straddle", 20270202: "Scanner"}
 
 
@@ -49,6 +50,9 @@ def init(db):
             setup TEXT, score REAL, plan TEXT, kind TEXT, state TEXT, reason TEXT, decided REAL, decided_by TEXT, sent REAL, ticket TEXT, fill TEXT, ref TEXT, account TEXT)""")
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS scanner_ideas_ref ON scanner_ideas(ref)")
         con.execute("CREATE TABLE IF NOT EXISTS scanner_log(id INTEGER PRIMARY KEY AUTOINCREMENT, t REAL, kind TEXT, text TEXT)")
+        con.execute("""CREATE TABLE IF NOT EXISTS scanner_deals(account TEXT, ticket TEXT, pos TEXT, entry INTEGER, t REAL, sym TEXT, side TEXT, lots REAL, price REAL,
+            net REAL, magic INTEGER, reason INTEGER, comment TEXT, PRIMARY KEY(account,ticket))""")
+        con.execute("CREATE TABLE IF NOT EXISTS scanner_replays(date TEXT PRIMARY KEY, made REAL, data BLOB)")
         con.execute("CREATE TABLE IF NOT EXISTS scanner_scans(ts INTEGER PRIMARY KEY, bull INTEGER, bear INTEGER, n INTEGER, ms REAL, top TEXT)")
 
 
@@ -225,7 +229,13 @@ def run_gates(card, ctx):
     proven = (ctx["signal_proof"] if card["origin"] == "signal-bot" else ctx["proof"]).get(p["tag"], {}).get("proven")
     ready = "sending to MT5" if ctx.get("auto") else "waiting for your yes"
     if proven: return {"gate": 5, "pass": True, "kind": "live" if R["live"] else "demo", "why": ready}
-    if card["origin"] == "lab" and (not ctx.get("bridge") or ctx["bridge"].get("demo")): return {"gate": 5, "pass": True, "kind": "demo", "why": ready + ", demo until proven"}
+    demo = not ctx.get("bridge") or ctx["bridge"].get("demo")
+    if card["origin"] == "lab" and card.get("passed"):               # it passed on years of history, so it may trade real money at half size while its live record builds
+        if R["live"]:
+            p["size"] = HALF
+            return {"gate": 5, "pass": True, "kind": "live", "why": ready + ", half size until proven live"}
+        if not demo: return stop(4, "real trading is switched off")
+    if card["origin"] == "lab" and demo: return {"gate": 5, "pass": True, "kind": "demo", "why": ready + ", demo until proven"}
     if ctx.get("auto") and card["origin"] == "scanner": return stop(4, "not proven on paper")        # auto only trades what has evidence behind it
     if R["demo_before_proof"] and (not ctx.get("bridge") or ctx["bridge"].get("demo")):
         return {"gate": 5, "pass": True, "kind": "demo", "why": "waiting for your yes, demo only: not proven on paper yet"}
@@ -325,7 +335,7 @@ def take_orders(db, now, ctx, recheck=lambda idea: None):
             if con.execute("UPDATE scanner_ideas SET state='SENT',sent=? WHERE id=? AND state='APPROVED'", (now, i["id"])).rowcount != 1: continue
         p = i["plan"]
         out.append("ORDER|" + "|".join([i["id"], i["sym"], i["side"]] + [f"{p[k]:.8g}" for k in ("entry", "stop", "target")]
-                                       + [f"{p.get('tp1') or 0:.8g}", f"{R['risk_pct']:.3g}", "0" if i["kind"] == "live" and not b.get("demo") else "1", str(int(now + 45)), str(int(p.get("close_by") or 0))]))
+                                       + [f"{p.get('tp1') or 0:.8g}", f"{R['risk_pct'] * min(1, p.get('size') or 1):.3g}", "0" if i["kind"] == "live" and not b.get("demo") else "1", str(int(now + 45)), str(int(p.get("close_by") or 0))]))
         ctx["active"] = [{**a, "state": "SENT"} if a["id"] == i["id"] else a for a in ctx["active"]]
     return out
 

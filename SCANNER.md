@@ -23,7 +23,7 @@ Every market gets a verdict on every scan, so "blocked x of 120" really is all o
 
 ## Automation
 - **Demo:** automatic from the start for Lab strategies and proven setups. Scanner setups stay on paper until they pass gate 4.
-- **Real account:** locked until all of these are true: the setup is proven, `SCANNER_LIVE=1`, `SCANNER_AUTO_LIVE=1` (or a tap from you), and `InpAllowRealAccount=true` in the EA.
+- **Real account:** a strategy that passed the Lab trades at half size (0.25%); a setup proven on live prices trades at full size (0.5%). Trial strategies and scanner setups never touch it. All of these must also be true: `SCANNER_LIVE=1`, `SCANNER_AUTO_LIVE=1` (or a tap from you), and `InpAllowRealAccount=true` in the EA.
 - Lab strategies trade round the clock because that is how they were tested. Scanner setups keep London and New York hours.
 
 ## The Strategy Lab
@@ -81,3 +81,11 @@ On the server the Lab repeats the full study weekly with OANDA prices, adds and 
 
 ## Checks
 `python -m unittest tests.test_scanner` · `python tools/lab_study.py DATA` · `python tools/scanner_study.py candles.pkl` · `python tools/trend_study.py daily.pkl` · `python tools/unseen_gold.py gold.json silver.json dxy.json`
+
+## Results and replays
+
+- **Backtest** (`scanner/history_seed.json`, made by `tools/lab_history.py`): each quarter from 2019 the Lab picks from earlier prices only, trades the next quarter on 47 markets with real spreads, and the live limits are applied. Result: 799 trades, +9.3R in total, worst drop 44R. That is break-even, not an edge. Years: 2019 +3, 2020 +14, 2021 -2, 2022 -20, 2023 -10, 2024 +13, 2025 +16, 2026 -4. The first version started in 2018 and lost 182R that year, because strategies were "passing" on under three years of crypto prices. The Lab now needs at least four years of history, and the results start in 2019. That rule was added after seeing the loss.
+- **Paper** is every idea that passed the checks. **MT5** is the account's own closed trades (EA 1.20 sends the last 400 days), after costs, stored in `scanner_deals`.
+- **Replay** (`scanner/replay.py`) runs one past day through the same engine in 15-minute steps on a throwaway database. It only sees candles that had closed, uses strategies picked before that quarter, and a test checks that changing the future changes nothing. No news filter (old calendars aren't kept) and no Kraken coins (no old candles).
+- 22 July 2026 replayed: auto took one trade (BTCUSD, still open at -0.50R on 30 July). Seven paper-only trades made +0.39R. The nearby days were worse on paper: 21 July -4.1R, 23 July -8.2R.
+- The replay found a real bug: spread was measured against the hourly range, which wrongly blocked daily strategies with wide stops. It is now measured against the trade's own stop.
