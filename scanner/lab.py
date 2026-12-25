@@ -4,7 +4,8 @@ How it avoids fooling itself:
   * A strategy is judged on a whole market group (all FX crosses, all indices...), never on the one market where it got lucky.
   * PASSED needs 100+ trades spread over at least 4 years, a t-score of 3.5 or more measured across months, and profit in at least 70% of the years, using all
     history before that moment. With thousands of strategies tried, some look great by luck, so the bar is far above the usual 2.
-  * ON TRIAL is the best of the rest (t-score 1.5+). They trade on demo and paper only, to gather evidence.
+  * Its neighbours have to work too: the same idea with other settings and exits is half of every strategy's score.
+  * ON TRIAL is the best of the rest (score 1.5+). They trade on demo and paper only, to gather evidence.
   * The picking itself was marked on quarters it had not seen (tools/lab_longrun.py). A first version that looked at only three years
     failed that exam and was thrown away (tools/lab_study.py).
   * Costs are the real hourly bid/ask spread or a retail floor, whichever is dearer, plus slippage and overnight financing.
@@ -52,6 +53,7 @@ SIDES = ("both", "long")
 SHORT = {"need_t": 3.0, "min_n": 60, "steady": 1.0, "years": 3, "min_years": 3}         # first attempt, kept for the record: failed on unseen quarters
 LONG = {"need_t": 3.5, "min_n": 100, "steady": .7, "years": None, "min_years": 4}       # what the live Lab uses
 TRIAL_T, MAX_PICKS = 1.5, 14
+RULE = 2                                                # goes up when the picking rule changes, so picks saved under an old rule are not kept
 
 
 # ── indicators ────────────────────────────────────────────────
@@ -166,7 +168,7 @@ def signals(b, family, p, tf):
             m = sma(c, 20); sd = np.sqrt(np.maximum(sma(c * c, 20) - m * m, 1e-18)); z = (c - m) / sd; q = shift(z)
             s[(z < -p) & (q >= -p)] = 1; s[(z > p) & (q <= p)] = -1
         elif family == "Momentum":
-            r = (c - shift(c, p)) / (a * math.sqrt(p)); every = np.arange(len(c)) % max(1, p // 2) == 0
+            r = (c - shift(c, p)) / (a * math.sqrt(p)); span = t // (tf * 60 * max(1, p // 2)); every = np.r_[False, span[1:] != span[:-1]]      # by the calendar, so it never depends on how much history is loaded
             s[(r > .6) & every] = 1; s[(r < -.6) & every] = -1
         elif family == "Liquidity sweep":
             H, L = _roll(h, p, True), _roll(l, p, False)
@@ -208,26 +210,46 @@ def signals(b, family, p, tf):
 
 
 @njit(cache=True)
+def _one(i, d, t, o, h, l, c, a, sp, stop_atr, target_r, hold, fin):
+    """One trade from a signal on bar i. Returns (exit bar, R, entry, exit, how: 1 target, -1 stop, 0 time); exit bar -1 = still open when the data ends."""
+    n = len(c); cost = sp[i + 1] * (.5 + SLIP); e = o[i + 1] + d * cost; risk = stop_atr * a[i]
+    stop, targ = e - d * risk, e + d * target_r * risk; x = np.nan; j = i + 1; how = 0
+    while j < n and j <= i + hold:
+        half = sp[j] * .5; worst = (l[j] if d > 0 else h[j]) - d * half; best = (h[j] if d > 0 else l[j]) - d * half; op = o[j] - d * half
+        if d * (worst - stop) <= 0:
+            x = op if j > i + 1 and d * (op - stop) < 0 else stop
+            x -= d * SLIP * sp[j]; how = -1; break
+        if d * (best - targ) >= 0: x = targ; how = 1; break
+        j += 1
+    if np.isnan(x):
+        if j >= n: return -1, 0.0, e, 0.0, 0
+        x = o[j] - d * sp[j] * (.5 + SLIP)
+    return j, (d * (x - e) - fin * e * (t[j] - t[i + 1]) / 31557600) / risk, e, x, how
+
+
+@njit(cache=True)
 def _sim(t, o, h, l, c, a, sp, s, stop_atr, target_r, hold, long_only, fin):
-    """One trade at a time. Returns rows of (entry time, exit time, R, side, entry, exit, how: 1 target, -1 stop, 0 time)."""
-    n = len(c); out = np.empty((n // 2 + 2, 7)); k = 0; i = 220
+    """One trade at a time. Returns rows of (entry time, exit time, R)."""
+    n = len(c); out = np.empty((n // 2 + 2, 3)); k = 0; i = 220
     while i < n - 1:
         d = s[i]
         if d == 0 or (long_only and d < 0) or not a[i] > 0: i += 1; continue
-        cost = sp[i + 1] * (.5 + SLIP); e = o[i + 1] + d * cost; risk = stop_atr * a[i]
-        stop, targ = e - d * risk, e + d * target_r * risk; x = np.nan; j = i + 1; how = 0
-        while j < n and j <= i + hold:
-            half = sp[j] * .5; worst = (l[j] if d > 0 else h[j]) - d * half; best = (h[j] if d > 0 else l[j]) - d * half; op = o[j] - d * half
-            if d * (worst - stop) <= 0:
-                x = op if j > i + 1 and d * (op - stop) < 0 else stop
-                x -= d * SLIP * sp[j]; how = -1; break
-            if d * (best - targ) >= 0: x = targ; how = 1; break
-            j += 1
-        if np.isnan(x):
-            if j >= n: break                            # still open when the data ends: not counted
-            j = min(j, n - 1); x = o[j] - d * sp[j] * (.5 + SLIP)
-        r = (d * (x - e) - fin * e * (t[j] - t[i + 1]) / 31557600) / risk
-        out[k, 0] = t[i + 1]; out[k, 1] = t[j]; out[k, 2] = r; out[k, 3] = d; out[k, 4] = e; out[k, 5] = x; out[k, 6] = how; k += 1; i = max(j, i + 1)
+        j, r, e, x, how = _one(i, d, t, o, h, l, c, a, sp, stop_atr, target_r, hold, fin)
+        if j < 0: break
+        out[k, 0] = t[i + 1]; out[k, 1] = t[j]; out[k, 2] = r; k += 1; i = max(j, i + 1)
+    return out[:k]
+
+
+@njit(cache=True)
+def _calls(t, o, h, l, c, a, sp, s, stop_atr, target_r, hold, long_only, fin):
+    """Every signal as its own trade: (entry time, exit time, R, side, entry, exit, how, spread as a share of the stop). The trade book decides which it could take."""
+    n = len(c); out = np.empty((n, 8)); k = 0
+    for i in range(220, n - 1):
+        d = s[i]
+        if d == 0 or (long_only and d < 0) or not a[i] > 0: continue
+        j, r, e, x, how = _one(i, d, t, o, h, l, c, a, sp, stop_atr, target_r, hold, fin)
+        if j < 0: continue
+        out[k, 0] = t[i + 1]; out[k, 1] = t[j]; out[k, 2] = r; out[k, 3] = d; out[k, 4] = e; out[k, 5] = x; out[k, 6] = how; out[k, 7] = sp[i + 1] / (stop_atr * a[i]); k += 1
     return out[:k]
 
 
@@ -263,14 +285,14 @@ def test_market(fr, group):
             for p in ps:
                 s = signals(b, f, p, tf)
                 for x, (k, r, hold) in EXITS.items():
-                    for sd in SIDES: out[(group, f, p, tf, x, sd)] = _sim(*(b[q] for q in ("t", "o", "h", "l", "c", "atr", "sp")), s, k, r, hold, sd == "long", FINANCE[group])[:, :3].copy()
+                    for sd in SIDES: out[(group, f, p, tf, x, sd)] = _sim(*(b[q] for q in ("t", "o", "h", "l", "c", "atr", "sp")), s, k, r, hold, sd == "long", FINANCE[group])
     return out
 
 
-def trades(fr, s):
-    """Full detail for one strategy on one market, for the results history."""
+def calls(fr, s):
+    """Every signal one strategy gave on one market, with how each would have ended. For the results history."""
     b = fr[s[3]]; k, r, hold = EXITS[s[4]]
-    return _sim(*(b[q] for q in ("t", "o", "h", "l", "c", "atr", "sp")), signals(b, s[1], s[2], s[3]), k, r, hold, s[5] == "long", FINANCE[s[0]])
+    return _calls(*(b[q] for q in ("t", "o", "h", "l", "c", "atr", "sp")), signals(b, s[1], s[2], s[3]), k, r, hold, s[5] == "long", FINANCE[s[0]])
 
 
 # ── judging ───────────────────────────────────────────────────
@@ -291,13 +313,18 @@ def grade(mm, rule=LONG):
 
 
 def choose(book, rule=LONG, trial=False):
-    """book: {spec: months}. Best version of each idea in each group, strongest first. trial=True adds the runners-up, marked."""
+    """book: {spec: months}. One version of each idea in each group, strongest first. trial=True adds the runners-up, marked.
+
+    A version is only as good as its neighbours. Its score is half its own t-score and half the average t-score of the same idea with
+    other settings and exits, so one lucky setting surrounded by losers can't win (tools/lab_improve.py is the test of this)."""
+    G = {s: g for s, g in ((s, grade(mm, rule)) for s, mm in book.items()) if g}; near = {}
+    for s, g in G.items(): near.setdefault((s[0], s[1], s[3], s[5]), []).append(g["t"])
     best = {}
-    for s, mm in book.items():
-        g = grade(mm, rule)
-        if not g or g["avg"] <= 0: continue
-        g["passed"] = bool(g["t"] >= rule["need_t"] and g["steady"])
-        if (g["passed"] or (trial and g["t"] >= TRIAL_T)) and (g["passed"], g["t"]) > best.get(s[:2], ((False, 0),))[0]: best[s[:2]] = ((g["passed"], g["t"]), s, g)
+    for s, g in G.items():
+        around = near[(s[0], s[1], s[3], s[5])]; g["score"] = .5 * g["t"] + .5 * sum(around) / len(around)
+        if g["avg"] <= 0: continue
+        g["passed"] = bool(g["t"] >= rule["need_t"] and g["steady"] and g["score"] >= TRIAL_T)
+        if (g["passed"] or (trial and g["score"] >= TRIAL_T)) and (g["passed"], g["score"]) > best.get(s[:2], ((False, 0),))[0]: best[s[:2]] = ((g["passed"], g["score"]), s, g)
     return [(s, g) for _, s, g in sorted(best.values(), key=lambda v: (-v[0][0], -v[0][1]))[:MAX_PICKS]]
 
 

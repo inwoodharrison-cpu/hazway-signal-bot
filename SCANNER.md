@@ -32,24 +32,13 @@ Every market gets a verdict on every scan, so "blocked x of 120" really is all o
 **What was found, including the failures**
 1. Picking on the last three years failed on unseen quarters: 252 trades, -0.07R (± 0.11). `tools/lab_study.py`
 2. Picking on all past history, with a higher bar, is what runs live. One strategy passed. `tools/lab_longrun.py`
-3. No other rules were tried after that. Trying until something looks good is how false winners are made.
+3. A third rule, scoring a strategy together with its neighbours, was chosen on 2019-2022 from 96 combinations and checked on 2023-2026. It is what runs now. Details, and why to be careful with it, are under Results and replays.
 
 | Status | Group | Strategy | Trades | Average | t |
 |---|---|---|---|---|---|
 | **Passed** | Indices | Stretch fade 2.5 (long, quick exit) | 464 | +0.25R | 3.77 |
-| Demo trial | Energy | ADX trend 20 (both, swing exit) | 174 | +0.28R | 2.42 |
 | Demo trial | Metals | Breakout retest 50 (long, timed exit) | 172 | +0.16R | 2.14 |
 | Demo trial | Metals | Fair value gap 100 (long, quick exit) | 262 | +0.13R | 1.94 |
-| Demo trial | Metals | Momentum 24 (long, runner exit) | 109 | +0.38R | 1.9 |
-| Demo trial | Crypto | Breakout retest 20 (long, runner exit) | 106 | +0.36R | 1.81 |
-| Demo trial | Crypto | Breakout 20 (long, runner exit) | 135 | +0.34R | 1.74 |
-| Demo trial | Indices | Golden cross 50 (long, swing exit) | 497 | +0.14R | 1.73 |
-| Demo trial | Metals | Breakout 100 (long, swing exit) | 153 | +0.22R | 1.72 |
-| Demo trial | Metals | Inside bar break 100 (long, runner exit) | 116 | +0.31R | 1.71 |
-| Demo trial | Energy | Bar strength dip 0.1 (long, timed exit) | 208 | +0.09R | 1.69 |
-| Demo trial | Metals | Double sevens 7 (long, runner exit) | 105 | +0.30R | 1.59 |
-| Demo trial | Metals | Bar strength dip 0.2 (long, runner exit) | 126 | +0.29R | 1.55 |
-| Demo trial | Crypto | Momentum 24 (long, timed exit) | 147 | +0.11R | 1.53 |
 
 **The one that passed** buys stock indices after an unusually sharp daily drop (2.5 standard deviations under the 20-day average). It made money on all 10 indices, in 10 of 12 years, with costs multiplied by four (+0.15R), and at neighbouring settings. Weak points: it lost in 2022 when markets fell all year, the period was mostly a rising market, the 10 indices move together, and only 14 trades came after the rule first picked it.
 
@@ -84,8 +73,12 @@ On the server the Lab repeats the full study weekly with OANDA prices, adds and 
 
 ## Results and replays
 
-- **Backtest** (`scanner/history_seed.json`, made by `tools/lab_history.py`): each quarter from 2019 the Lab picks from earlier prices only, trades the next quarter on 47 markets with real spreads, and the live limits are applied. Result: 799 trades, +9.3R in total, worst drop 44R. That is break-even, not an edge. Years: 2019 +3, 2020 +14, 2021 -2, 2022 -20, 2023 -10, 2024 +13, 2025 +16, 2026 -4. The first version started in 2018 and lost 182R that year, because strategies were "passing" on under three years of crypto prices. The Lab now needs at least four years of history, and the results start in 2019. That rule was added after seeing the loss.
+- **Backtest** (`scanner/history_seed.json`, made by `tools/lab_history.py`): each quarter from 2019 the Lab picks from earlier prices only, every call it would have made on 47 markets is simulated with real spreads, and the live limits are applied. Result: 325 trades, +55R, 59% winners, worst drop 10R, 7 of 8 years up (2023 was -1R).
+- **How it got better** (`tools/lab_improve.py`): the first rule made +9R from 799 trades with a 44R drop. 96 ways of picking and sizing were compared on 2019-2022 only, and the winner checked on 2023-2026. The winner scores a strategy together with its neighbours (same idea, other settings). In the unseen half it made about the same as the old rule (+26R) with half the trades and a third of the drop (7R, not 19R). Fair warning: across the 96, doing well in the first half said nothing about the second, so the size of the gain is partly luck. The open-trade limit stayed at 4.
+- **What the profit is:** mostly one idea, buying sharp dips in stock indices, in years when indices mostly rose. A long bear market would hurt it. t = 2.5 after 96 tries is promising, not proof.
+- **Does the live bot make those calls?** (`tools/lab_match.py`): the live code, seeing only its usual 400 bars, was run on every bar since 2019. 1,824 calls, all the same, none missing. The first run found 166 Momentum trades the live bot would never have taken, because the rule counted bars from the start of whatever history was loaded. It now goes by the calendar, and a test covers all 24 families.
+- An earlier version started in 2018 and lost 182R that year, because strategies were "passing" on under three years of crypto prices. The Lab now needs at least four years, so the results start in 2019. That rule was added after seeing the loss.
 - **Paper** is every idea that passed the checks. **MT5** is the account's own closed trades (EA 1.20 sends the last 400 days), after costs, stored in `scanner_deals`. Both count only trades opened from 25 December 2026, 13:17 UTC, at the owner's request (`FRESH` in `scanner/history.py`).
 - **Replay** (`scanner/replay.py`) runs one past day through the same engine in 15-minute steps on a throwaway database. It only sees candles that had closed, uses strategies picked before that quarter, and a test checks that changing the future changes nothing. No news filter (old calendars aren't kept) and no Kraken coins (no old candles).
-- 22 July 2026 replayed: auto took one trade (BTCUSD, still open at -0.50R on 30 July). Seven paper-only trades made +0.39R. The nearby days were worse on paper: 21 July -4.1R, 23 July -8.2R.
+- 22 July 2026 replayed with real prices: the auto trader took no trades. Seven paper-only scanner trades made +0.39R. The days around it were worse on paper: 21 July -4.1R, 23 July -8.2R. That is why scanner setups stay on paper.
 - The replay found a real bug: spread was measured against the hourly range, which wrongly blocked daily strategies with wide stops. It is now measured against the trade's own stop.

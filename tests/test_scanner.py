@@ -307,7 +307,7 @@ class Service(Base):
     def test_history_from_every_source(self):
         from scanner import history as HI
         c = self.client(); get = lambda q: c.get("/api/scanner/history?source=" + q); b = get("backtest").json()
-        self.assertGreater(len(b["trades"]), 500); self.assertIn("on trial", b["note"]); self.assertEqual((get("paper").status_code, get("mt5").status_code, get("x").status_code), (401, 401, 400))
+        self.assertEqual(len(b["trades"]), len(HI.seed()["trades"])); self.assertGreater(len(b["trades"]), 100); self.assertIn("on trial", b["note"]); self.assertEqual((get("paper").status_code, get("mt5").status_code, get("x").status_code), (401, 401, 400))
         with self.db() as con: con.execute("INSERT INTO scanner_paper(opened,sym,side,setup,entry,exit,r,status,closed) VALUES(1,'EURUSD','SELL','X',1.1,1.0,-9,'STOP',2),(2,'EURUSD','SELL','X',1.1,1.0,1.5,'TARGET',3)")
         c.cookies.set("ok", "1"); HI.FRESH, keep = 2, HI.FRESH; self.addCleanup(setattr, HI, "FRESH", keep); self.assertEqual(get("paper").json()["trades"], [[2, 3, "EURUSD", -1, "X", 1.1, 1.0, 1.5, "TARGET"]]); self.assertEqual(get("mt5").json()["trades"], [])
         t = 1784700000; d = lambda k, e, at, buy, n, r=0: {"t": str(k), "p": "7", "e": e, "at": at + 10800, "s": "XAUUSD", "b": buy, "v": .1, "x": 2000 + k, "n": n, "m": 20270101, "r": r, "c": ""}
@@ -347,6 +347,19 @@ class LabTests(unittest.TestCase):
             for fam, ps in L.FAMILIES.items():
                 if tf != 60 and "range" in fam: continue
                 for p in ps: self.assertTrue((L.signals(b, fam, p, tf)[:k] == L.signals(cut, fam, p, tf)).all(), (fam, p, tf))
+    def test_live_bot_with_short_history_makes_the_same_calls_as_the_backtest(self):
+        from scanner import lab as L
+        np = self.np; r = np.random.default_rng(5); n = 1500; c = 100 * np.exp(np.cumsum(r.normal(0, .01, n))); o = np.r_[100, c[:-1]]; w = np.abs(r.normal(0, .006, (2, n))) * c
+        for tf in (60, 1440):
+            b = {"t": np.arange(n, dtype=np.int64) * tf * 60, "o": o, "h": np.maximum(o, c) + w[0], "l": np.minimum(o, c) - w[1], "c": c}; b["atr"] = L.atr(b["h"], b["l"], b["c"])
+            for f, ps in L.FAMILIES.items():
+                if tf != 60 and "range" in f: continue
+                for p in ps:
+                    full = L.signals(b, f, p, tf); wrong = 0
+                    for i in range(500, n):
+                        q = {k: v[i - 319:i + 1] for k, v in b.items() if k != "atr"}; q["atr"] = L.atr(q["h"], q["l"], q["c"]); wrong += L.signals(q, f, p, tf)[-1] != full[i]
+                    self.assertLessEqual(wrong, .02 * max(50, np.count_nonzero(full[500:])), (f, p, tf, wrong, np.count_nonzero(full[500:])))
+
     def test_hand_worked_trades(self):
         np = self.np; n = 240; z = np.zeros(n); t = np.arange(n) * 3600; o = np.full(n, 100.0); h, l, c = o + .1, o - .1, o.copy(); a = np.ones(n); s = z.astype(np.int8); s[225] = 1
         go = lambda: self.L._sim(t, o, h, l, c, a, z, s, 1.0, 2.0, 5, False, 0.0)[0]

@@ -32,9 +32,11 @@ class Lab:
     def __init__(self, db):
         self.db, self.running, self.progress, self.seen = db, False, 0, {}
         with db() as con: r = con.execute("SELECT v FROM settings WHERE k='scanner_lab'").fetchone()
-        try: self.data = json.loads(r[0]) if r else json.load(open(SEED))
+        try:
+            self.data = json.loads(r[0]) if r else {}
+            if self.data.get("rule") != L.RULE: self.data = json.load(open(SEED))
         except (OSError, ValueError): self.data = {}
-        self.data.setdefault("picks", []); self.data.setdefault("log", [])
+        self.data["rule"] = L.RULE; self.data.setdefault("picks", []); self.data.setdefault("log", [])
 
     @staticmethod
     def spec(i):
