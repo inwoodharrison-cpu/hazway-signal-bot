@@ -97,3 +97,6 @@ On the server the Lab repeats the full study weekly with OANDA prices, adds and 
 
 ## Alerts
 Private Telegram messages (`scanner/alerts.py`): MT5 disconnected for 5 minutes, prices or the scanner stopped for 10, daily loss limit reached, an order MT5 never confirmed, and a summary at 9pm UK. Each problem is sent once, then once when it is fixed. If the whole server is down it can't send anything. `SCANNER_ALERTS=0` turns them off.
+
+## New look
+The "New look" button in the header switches the Live screen between the original (the default) and a more readable one: three numbers on top, a closer scanner on phones, and cards for the five strongest and weakest markets. The choice is remembered in that browser only. It changes nothing but the page.
