@@ -15,6 +15,7 @@ How it avoids fooling itself:
 The live bot and the studies run this same code.
 """
 import math
+import zlib
 
 import numpy as np
 
@@ -154,6 +155,9 @@ def _range_break(t, h, l, c, end, last, fade):
 def signals(b, family, p, tf):
     """+1 / -1 / 0 on each closed bar. b: dict of arrays t,o,h,l,c."""
     t, o, h, l, c = (b[k] for k in "tohlc"); a = b["atr"]; s = np.zeros(len(c), np.int8)
+    if family.startswith("W:"):                         # one the strategy writer made up
+        from . import writer
+        return writer.signals(b, family, p)
     if len(c) < 260: return s
     with np.errstate(invalid="ignore", divide="ignore"):
         if family == "Breakout":
@@ -274,7 +278,9 @@ def specs(groups):
             for x in EXITS for sd in SIDES]
 
 
-def name(s): return f"{s[1]} {s[2]:g} · {TFS[s[3]]} · {s[4]}" + (" · longs" if s[5] == "long" else "")
+def name(s):
+    if s[1].startswith("W:"): return f"Written {zlib.crc32(sid(s).encode()) % 0xfffff:05x} · {TFS[s[3]]} · {s[4]}" + (" · longs" if s[5] == "long" else "")
+    return f"{s[1]} {s[2]:g} · {TFS[s[3]]} · {s[4]}" + (" · longs" if s[5] == "long" else "")
 def sid(s): return "|".join(map(str, s))
 
 

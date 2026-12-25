@@ -7,9 +7,12 @@ import time
 import numpy as np
 
 from . import lab as L
+from . import writer as W
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SEED = os.path.join(HERE, "lab_seed.json")
+WRITTEN = os.path.join(HERE, "writer_seed.json")
+MAX_WRITTEN = 6
 EVERY = 7 * 86400
 START = 1420070400                    # 1 Jan 2015, as in the study
 LATE, RETRY, WAIT = 15 * 60, 3600, 3 * 86400     # fire in the first minutes of a bar; keep trying for an hour; wait out a closed market
@@ -37,6 +40,9 @@ class Lab:
             if self.data.get("rule") != L.RULE: self.data = json.load(open(SEED))
         except (OSError, ValueError): self.data = {}
         self.data["rule"] = L.RULE; self.data.setdefault("picks", []); self.data.setdefault("log", [])
+        if "writer" not in self.data:
+            try: self.data["writer"] = json.load(open(WRITTEN))
+            except (OSError, ValueError): self.data["writer"] = {"written": 0, "steps": [0] * 6, "kept": [], "recent": [], "round": 0}
 
     @staticmethod
     def spec(i):
@@ -48,6 +54,10 @@ class Lab:
     def say(self, text, now=None):
         self.data["log"] = [{"t": now or time.time(), "text": text}] + self.data["log"][:60]
 
+    def trading(self):
+        """The Lab's picks and whatever the writer kept. A written strategy is always on trial, whatever its numbers."""
+        return self.data["picks"] + [{**q, "passed": False} for q in self.data.get("writer", {}).get("kept", [])]
+
     # ── live signals ──────────────────────────────────────────
     def dropped(self, tag, proof):
         """Out once 30 or more paper trades are clearly losing (average still below zero with 2.5 errors added back)."""
@@ -58,7 +68,7 @@ class Lab:
         """Strategies whose rule triggered on the newest closed bar, on every market in their group. Taken at the start of the next bar, or
         when the market next opens (many indices are shut when the daily bar ends). If the spread or news blocks it, it is offered again for an hour."""
         out, cache = [], {}
-        for q in self.data["picks"]:
+        for q in self.trading():
             s = self.spec(q["id"]); tag = L.name(s)
             for m in markets.values():
                 if m.group != s[0]: continue
@@ -84,7 +94,7 @@ class Lab:
         import asyncio
         self.running = True
         try:
-            ms = [m for m in markets.values() if m.source == "oanda" and m.group in L.FLOOR]; book, used, missed = {}, {}, []
+            ms = [m for m in markets.values() if m.source == "oanda" and m.group in L.FLOOR]; book, used, missed = {}, {}, []; w = self.data["writer"]; batch, notes = W.ideas(1000 + w["round"], W.WEEKLY, {q["id"] for q in w["kept"]}), {}
             for k, m in enumerate(ms):
                 self.progress = round(k / len(ms), 3)
                 rows, sp, t, tries = [], [], START, 0
@@ -99,12 +109,16 @@ class Lab:
                     if not a or a[-1][0] + 3600 <= t: break
                     rows += a; sp += b; t = a[-1][0] + 3600; await asyncio.sleep(.15)
                 if len(rows) < 15000: continue
-                one = await asyncio.to_thread(lambda: {s: L.months(r, now, START) for s, r in L.test_market(L.frames(rows, sp, m.group), m.group).items()})
+                def test():
+                    fr = L.frames(rows, sp, m.group)
+                    return {s: L.months(r, now, START) for s, r in L.test_market(fr, m.group).items()}, W.test_market(fr, m.group, batch, START, now)
+                one, mine = await asyncio.to_thread(test); W.add(notes, mine)
                 for s, mm in one.items(): book[s] = book[s] + mm if s in book else mm
                 used[m.group] = used.get(m.group, 0) + 1
             count = sum(used.values())
             if missed: self.say(f"No history for {len(missed)} markets: " + ", ".join(missed[:8]), now)
             if count < 20: raise RuntimeError(f"only {count} markets had enough history")
+            self.wrote(W.verdicts(notes, START), now)
             got = L.choose(book, trial=True)
             keep = [q for q in self.data["picks"] if self.spec(q["id"])[0] not in used]            # groups OANDA has no history for keep their last picks
             old, new = {q["id"] for q in self.data["picks"]}, [{"id": L.sid(s), "n": g["n"], "avg": round(g["avg"], 3), "t": round(g["t"], 2), "passed": g["passed"]} for s, g in got]
@@ -119,7 +133,23 @@ class Lab:
         finally:
             self.running, self.progress = False, 0; self.save()
 
+    def wrote(self, verdicts, now):
+        """Adds a round of written strategies to the tally. Kept ones start on paper."""
+        w = self.data["writer"]; w["round"] += 1; w["written"] += len(verdicts); w["ran"] = now
+        for v in verdicts: w["steps"][v["step"]] += 1
+        new = [v for v in verdicts if v["step"] == 5]; w["recent"] = (new + [v for v in verdicts if v["step"] < 5])[:14]
+        w["kept"] = sorted(w["kept"] + new, key=lambda v: -v["unseen"]["t"])[:MAX_WRITTEN]
+        self.say(f"Wrote {len(verdicts)} strategies of its own and kept {len(new)}.", now)
+
     # ── page ──────────────────────────────────────────────────
+    def writing(self, proof, need):
+        w = self.data["writer"]
+        def one(v, full):
+            s = self.spec(v["id"]); p = proof.get(L.name(s)) or {}
+            q = {"name": L.name(s).split(" · ")[0], "group": s[0], "tf": L.TFS[s[3]], "about": W.words(s), "step": v["step"], "n": v["n"], "avg": v["avg"], "unseen": v.get("unseen")}
+            return {**q, "code": W.code(s[1], s[2]), "dropped": self.dropped(L.name(s), proof), "paper": {"n": p.get("n", 0), "avg": p.get("avg"), "need": need}} if full else {**q, "code": W.code(s[1], s[2])}
+        return {"written": w["written"], "steps": w["steps"], "names": W.STEPS, "ran": w.get("ran"), "weekly": W.WEEKLY, "kept": [one(v, True) for v in w["kept"]], "recent": [one(v, False) for v in w["recent"]]}
+
     def view(self, proof, need):
         d, out = self.data, []
         for q in d["picks"]:

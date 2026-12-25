@@ -217,6 +217,7 @@ class Scanner:
             elif sym in R["dropped"]: v = {"gate": 2 if "spread" in R["dropped"][sym] else 1, "pass": False, "why": R["dropped"][sym]}
             else: v = {"gate": 1, "pass": False, "why": "score too low" if max(raw, 100 - raw) < R0 else "outside the top 18"}
             rest.append({"sym": sym, "side": "BUY" if raw is None or raw >= 50 else "SELL", "origin": "scanner", "verdict": v})
+        B.log_checks(S.db, dt.datetime.fromtimestamp(now, LONDON).date().isoformat(), [{**c, "setup": c["plan"]["tag"] if c["origin"] != "scanner" else ""} for c in cards] + rest, now)
         with S.db() as con:
             con.execute("INSERT OR REPLACE INTO scanner_scans VALUES(?,?,?,?,?,?)", (int(now), sum(x["raw"] >= 50 for x in sc.values()), sum(x["raw"] < 50 for x in sc.values()), len(sc), ms_taken, json.dumps(R["order"][:3])))
             con.execute("DELETE FROM scanner_scans WHERE ts<?", (int(now) - 7 * 86400,))
@@ -343,6 +344,7 @@ class Scanner:
             "paper_closed": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["r"], 2), "status": t["status"], "closed": t["closed"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status!='OPEN' ORDER BY closed DESC LIMIT 30")],
             "breadth": [[t["ts"], t["bull"], t["bear"]] for t in reversed(B.rows(self.S.db, "SELECT ts,bull,bear FROM scanner_scans ORDER BY ts DESC LIMIT 90"))]})
         base["lab"] = self.lab.view(base["proof"], rl["proof_trades"])
+        if private: base["lab"]["writer"] = self.lab.writing(base["proof"], rl["proof_trades"])
         day = dt.datetime.fromtimestamp(now, LONDON).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         base["today_r"] = round(sum(t["r"] for t in B.rows(self.S.db, "SELECT r FROM scanner_paper WHERE status!='OPEN' AND closed>=?", (day,))), 2)
         waiting = B.ideas(self.S.db, "state='WAITING'")
@@ -350,6 +352,7 @@ class Scanner:
         if private:
             f = lambda i: {**{k: i[k] for k in ("id", "sym", "side", "setup", "score", "kind", "state", "reason", "origin", "created", "expires", "ticket")}, "rr": i["plan"]["rr"], "px": {k: f"{i['plan'][k]:.{self.digits(i['sym'])}f}" for k in ("entry", "stop", "target")}}
             base["ideas"], base["recent"] = [f(i) for i in waiting], [f(i) for i in B.ideas(self.S.db, "state!='WAITING'", limit=12)]
+            base["checks"] = B.checks(self.S.db, dt.datetime.fromtimestamp(now, LONDON).date().isoformat())
             base["activity"] = B.rows(self.S.db, "SELECT t,kind,text FROM scanner_log ORDER BY id DESC LIMIT 60")
             b = self.bridge
             base["mt5"] = None if not b else {**{k: b.get(k) for k in ("demo", "algo", "currency", "balance", "equity", "day_start", "server", "login_tail", "bots")}, "age": round(now - b["at"]), "live": now - b["at"] <= B.BRIDGE_FRESH,
@@ -427,7 +430,7 @@ def install(S):
     def scanner_history(request: Request, source: str = "backtest"):
         if source not in ("backtest", "paper", "mt5", "check"): raise HTTPException(400, "Unknown source")
         if source != "backtest" and not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
-        if source == "check": return JSONResponse(history.check(S.db, [(labrun.L.name(sc.lab.spec(q["id"])), q["id"], q["avg"]) for q in sc.lab.data["picks"]]), headers=no_store)
+        if source == "check": return JSONResponse(history.check(S.db, [(labrun.L.name(sc.lab.spec(q["id"])), q["id"], q["avg"]) for q in sc.lab.trading()]), headers=no_store)
         return JSONResponse(history.get(S.db, source), headers=no_store)
 
     @app.get("/api/scanner/replay")

@@ -100,3 +100,9 @@ Private Telegram messages (`scanner/alerts.py`): MT5 disconnected for 5 minutes,
 
 ## New look
 The "New look" button in the header switches the Live screen between the original (the default) and a more readable one: three numbers on top, a closer scanner on phones, and cards for the five strongest and weakest markets. The choice is remembered in that browser only. It changes nothing but the page.
+
+## Strategy writer, luck check and reject log
+- **Strategy writer** (`scanner/writer.py`, study: `tools/writer_study.py`). Builds rules from fixed blocks, writes them as Python and runs exactly that text. Judged on 2015 to 2021 with costs, near settings, other exits and doubled costs; 2022 onwards is only opened at the end. Pass marks were fixed before the first run. **First run: 6,000 written, 99 markets, 0 kept** (2,058 too few trades, 3,690 lost after costs, 251 could be luck, 1 failed on unseen years). 300 more are tried with each weekly Lab run. A kept one is only ever on trial: it can never be marked passed.
+- **Luck check** (`history.luck`). The record's own trades redrawn 10,000 times in runs of ten. Backtest: 2.1% of runs lose money, and the drop to plan for is 22R, not the 14R that happened.
+- **Reject log** (`book.log_checks`). For each market and direction, the furthest check reached that day and why it stopped. Kept 30 days, owner only.
+- **Tried and left out:** market mood filter (index dips lost in all three moods before 2015); machine learning on daily bars, retrained yearly (2,416 unseen trades, +0.007R each, t 0.13, 153R worst drop); PyPortfolioOpt risk split (+38.2R with a 20.3R drop, against +41.6R and 13.7R). Indicators agree with TA-Lib to six decimals.

@@ -144,6 +144,16 @@ class Gates(Base):
         self.waiting(); v = B.run_gates(self.card(), self.ctx()); self.assertEqual((v["gate"], v["pass"]), (5, True)); self.assertIsNone(self.waiting())
 
 
+class Checks(Base):
+    def test_the_reject_log_keeps_the_furthest_check_reached(self):
+        v = lambda sym, gate, why, ok=False: {"origin": "scanner", "sym": sym, "side": "BUY", "verdict": {"gate": gate, "pass": ok, "why": why}}
+        for t, one in ((NOW, [v("A", 1, "score too low"), v("B", 3, "same bet as open X")]), (NOW + 60, [v("A", 2, "spread too wide"), v("B", 1, "score too low")]), (NOW + 120, [v("A", 1, "score too low"), v("C", 5, "sending", True)])):
+            B.log_checks(self.db, "2026-01-05", one, t)
+        z = B.checks(self.db, "2026-01-05"); self.assertEqual((z["n"], z["past"]), (3, [3, 2, 1, 1, 1]))
+        self.assertEqual([(x["s"], x["why"]) for x in z["close"]], [("C", "sending"), ("B", "same bet as open X"), ("A", "spread too wide")])
+        self.assertIn([3, "same bet as an open trade", 1], z["why"]); self.assertEqual(B.checks(self.db, "2026-01-06")["n"], 0)
+
+
 class Paper(Base):
     T = {"side": "BUY", "entry": 100.05, "stop": 98.0, "target": 106.0, "spread": .1, "opened": NOW, "last_bar": int(NOW), "live_r": 0}
     def test_outcomes(self):
@@ -363,6 +373,14 @@ class Service(Base):
         self.assertEqual(c.get("/api/scanner/replay?date=" + day).json()["data"]["date"], day)
 
 
+def memory_db():
+    import contextlib, sqlite3
+    con = sqlite3.connect(":memory:"); con.row_factory = sqlite3.Row; con.execute("CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT)")
+    @contextlib.contextmanager
+    def db(): yield con
+    return db
+
+
 class LabTests(unittest.TestCase):
     def setUp(self):
         from scanner import lab as L
@@ -390,6 +408,39 @@ class LabTests(unittest.TestCase):
                     for i in range(500, n):
                         q = {k: v[i - 319:i + 1] for k, v in b.items() if k != "atr"}; q["atr"] = L.atr(q["h"], q["l"], q["c"]); wrong += L.signals(q, f, p, tf)[-1] != full[i]
                     self.assertLessEqual(wrong, .02 * max(50, np.count_nonzero(full[500:])), (f, p, tf, wrong, np.count_nonzero(full[500:])))
+
+    def test_written_strategies_run_the_code_they_show_and_never_look_ahead(self):
+        from scanner import writer as W
+        np, L = self.np, self.L
+        rng = np.random.default_rng(3); n = 30000; c = 100 * np.exp(np.cumsum(rng.normal(0, .002, n))); o = np.r_[100, c[:-1]]; h, l = np.maximum(o, c) * 1.001, np.minimum(o, c) * .999
+        fr = L.frames(np.c_[1420070400 + 3600 * np.arange(n), o, h, l, c], np.full(n, .01), "METALS"); fired = 0
+        for s in W.ideas(5, 150):
+            b = fr[s[3]]; full = L.signals(b, s[1], s[2], s[3]); fired += int((full != 0).sum()); k = len(b["c"]) - 37
+            cut = {q: v[k - 700:k] for q, v in b.items()}; cut["atr"] = b["atr"][k - 700:k]
+            self.assertEqual(full[k - 1], L.signals(cut, s[1], s[2], s[3])[-1], s)                  # later bars and older history change nothing
+            self.assertIn("def setup(", W.code(s[1], s[2]))
+        self.assertGreater(fired, 1000)
+        self.assertEqual(W.ideas(5, 150), W.ideas(5, 150))
+        for bad in ("W:break+__import__('os')", "W:break", "W:nope+calm", "W:break+calm+late+early"): self.assertFalse(L.signals(fr[60], bad, 20, 60).any())
+
+    def test_written_strategies_on_random_prices_are_thrown_away_and_kept_ones_stay_on_trial(self):
+        from scanner import labrun, writer as W
+        np, L = self.np, self.L
+        S = labrun.START; now = S + 11 * L.YEAR; total = {}; batch = W.ideas(9, 250)
+        for k in range(6):
+            rng = np.random.default_rng(k); n = 60000; c = 100 * np.exp(np.cumsum(rng.normal(0, .002, n))); o = np.r_[100, c[:-1]]
+            fr = L.frames(np.c_[S + 5700 * np.arange(n), o, np.maximum(o, c) * 1.0005, np.minimum(o, c) * .9995, c], np.full(n, .02), "METALS"); W.add(total, W.test_market(fr, "METALS", batch, S, now))
+        v = W.verdicts(total, S); self.assertGreater(len(v), 20); self.assertLessEqual(sum(q["step"] == 5 for q in v), 0)
+        lab = labrun.Lab(memory_db()); before = lab.data["writer"]["written"]
+        lab.wrote([{"id": L.sid(batch[0]), "step": 5, "n": 200, "avg": .2, "t": 4, "unseen": {"n": 60, "avg": .2, "t": 9.9}}], now)
+        got = [q for q in lab.trading() if q["id"] == L.sid(batch[0])]; self.assertEqual((len(got), got[0]["passed"], lab.data["writer"]["written"]), (1, False, before + 1))
+        self.assertTrue(lab.writing({}, 30)["kept"][0]["code"])
+
+    def test_luck_check(self):
+        from scanner import history
+        np, L = self.np, self.L
+        z = history.luck(list(np.random.default_rng(1).permutation([1.0, -1.0] * 200))); self.assertAlmostEqual(z["loss"], .5, delta=.15); self.assertEqual(sum(z["hist"]), 10000)
+        self.assertEqual(history.luck([.5] * 40)["loss"], 0); self.assertIsNone(history.luck([1] * 29))
 
     def test_a_strategy_that_failed_on_older_years_is_never_cleared(self):
         np, L = self.np, self.L; m = np.vstack([np.full(120, 4.0), np.tile([2.0, 3.0, 1.0], 40)]); s = ("INDICES", "Stretch fade", 2.5, 1440, "quick", "long"); q = ("INDICES", "Engulfing", 100, 1440, "quick", "long")

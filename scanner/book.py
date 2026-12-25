@@ -52,6 +52,8 @@ def init(db):
         con.execute("CREATE TABLE IF NOT EXISTS scanner_log(id INTEGER PRIMARY KEY AUTOINCREMENT, t REAL, kind TEXT, text TEXT)")
         con.execute("""CREATE TABLE IF NOT EXISTS scanner_deals(account TEXT, ticket TEXT, pos TEXT, entry INTEGER, t REAL, sym TEXT, side TEXT, lots REAL, price REAL,
             net REAL, magic INTEGER, reason INTEGER, comment TEXT, PRIMARY KEY(account,ticket))""")
+        con.execute("""CREATE TABLE IF NOT EXISTS scanner_rejects(day TEXT, origin TEXT, sym TEXT, side TEXT, setup TEXT, gate INTEGER, why TEXT, t REAL, seen INTEGER,
+            PRIMARY KEY(day,origin,sym,side,setup))""")
         con.execute("CREATE TABLE IF NOT EXISTS scanner_replays(date TEXT PRIMARY KEY, made REAL, data BLOB)")
         con.execute("CREATE TABLE IF NOT EXISTS scanner_scans(ts INTEGER PRIMARY KEY, bull INTEGER, bear INTEGER, n INTEGER, ms REAL, top TEXT)")
 
@@ -61,6 +63,24 @@ def rows(db, sql, args=()):
         cur = con.execute(sql, args)
         names = [c[0] for c in cur.description]
         return [dict(zip(names, r)) for r in cur.fetchall()]
+
+
+def log_checks(db, day, verdicts, now):
+    """One line a day for each market and direction: the furthest check it reached and why it stopped there. Gate 6 means it cleared all five."""
+    out = [(day, v["origin"], v["sym"], v["side"], v.get("setup") or "", 6 if v["verdict"]["pass"] else v["verdict"]["gate"], str(v["verdict"]["why"])[:120], now) for v in verdicts]
+    with db() as con:
+        con.executemany("""INSERT INTO scanner_rejects VALUES(?,?,?,?,?,?,?,?,1) ON CONFLICT(day,origin,sym,side,setup) DO UPDATE SET seen=seen+1,
+            why=CASE WHEN excluded.gate>gate THEN excluded.why ELSE why END, t=CASE WHEN excluded.gate>gate THEN excluded.t ELSE t END, gate=MAX(gate,excluded.gate)""", out)
+        con.execute("DELETE FROM scanner_rejects WHERE t<?", (now - 30 * 86400,))
+
+
+def checks(db, day):
+    """How many ideas got past each check today, what stopped the most, and the ones that came closest."""
+    got = rows(db, "SELECT * FROM scanner_rejects WHERE day=? ORDER BY gate DESC,t DESC", (day,)); why = {}
+    for x in got:
+        if x["gate"] < 6: k = (x["gate"], ("same bet as a stronger market" if x["gate"] == 1 else "same bet as an open trade") if x["why"].startswith("same bet") else x["why"]); why[k] = why.get(k, 0) + 1
+    return {"day": day, "n": len(got), "past": [sum(x["gate"] > g for x in got) for g in range(1, 6)], "why": [[g, w, n] for (g, w), n in sorted(why.items(), key=lambda x: -x[1])[:8]],
+            "close": [{"s": x["sym"], "side": x["side"], "gate": x["gate"], "why": x["why"], "t": x["t"], "setup": x["setup"]} for x in got if x["gate"] > 1][:25]}
 
 
 def note(db, kind, text, now=None):
