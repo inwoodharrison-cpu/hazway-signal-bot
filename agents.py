@@ -901,16 +901,24 @@ def trading_bar(ts):
     ny = dt.datetime.fromtimestamp(int(ts), ZoneInfo("America/New_York")); wd, h = ny.weekday(), ny.hour
     return not ((wd == 5) or (wd == 6 and h < 18) or (wd == 4 and h >= 17) or (wd < 4 and h == 17))
 
-def market_status():
+def gold_holiday(d):
+    """Days gold doesn't trade: Christmas Day, New Year's Day and Good Friday."""
+    if (d.month, d.day) in ((12, 25), (1, 1)): return True
+    y = d.year; g = y % 19; c = y // 100; h = (c - c // 4 - (8 * c + 13) // 25 + 19 * g + 15) % 30
+    i = h - h // 28 * (1 - 29 // (h + 1) * ((21 - g) // 11)); j = (y + y // 4 + i + 2 - c + c // 4) % 7; k = i - j       # Easter Sunday
+    m = 3 + (k + 40) // 44; easter = dt.date(y, m, k + 28 - 31 * (m // 4)); return d == easter - dt.timedelta(days=2)
+
+def _gold_open(ny):
+    wd, h, day = ny.weekday(), ny.hour, ny.date()
+    if (wd == 5) or (wd == 6 and h < 18) or (wd == 4 and h >= 17) or (wd < 4 and h == 17): return False
+    return not (gold_holiday(day) and h < 18) and not (gold_holiday(day + dt.timedelta(days=1)) and h >= 17)
+
+def market_status(now=None):
     from zoneinfo import ZoneInfo
-    ny = dt.datetime.now(ZoneInfo("America/New_York"))
-    wd, h = ny.weekday(), ny.hour
-    closed = (wd == 5) or (wd == 6 and h < 18) or (wd == 4 and h >= 17) or (wd < 4 and h == 17)
-    if not closed:
-        return True, ""
+    ny = (now or dt.datetime.now(dt.timezone.utc)).astimezone(ZoneInfo("America/New_York"))
+    if _gold_open(ny): return True, ""
     nxt = ny.replace(hour=18, minute=0, second=0, microsecond=0)
-    if wd == 4 and h >= 17: nxt += dt.timedelta(days=2)
-    elif wd == 5: nxt += dt.timedelta(days=1)
+    while nxt <= ny or not _gold_open(nxt): nxt += dt.timedelta(days=1)
     left = nxt - ny; hrs = int(left.total_seconds() // 3600); mins = int(left.total_seconds() % 3600 // 60)
     uk = nxt.astimezone(ZoneInfo("Europe/London"))
     return False, f"market closed · reopens {uk:%a %H:%M} UK (in {hrs}h {mins}m)"
