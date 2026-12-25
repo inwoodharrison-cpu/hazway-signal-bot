@@ -304,6 +304,23 @@ class Service(Base):
         got = B.signal_cards(self.S, NOW, m.quote); self.assertEqual((got[0]["strength"], got[0]["plan"]["tp1"]), (80, 104)); self.assertEqual(B.signal_cards(self.S, NOW + 3600, m.quote), [])
 
 
+    def test_alerts_once_each_and_a_daily_summary(self):
+        from scanner import alerts as A
+        at = lambda h, m=0: V.dt.datetime(2026, 12, 23, h, m, tzinfo=V.dt.timezone.utc).timestamp(); sc = self.sc; t = at(10)
+        def fresh(now):
+            for k, m in enumerate(sc.src.markets.values()): m.source = "kraken" if k < 2 else "oanda"; m.quote = {**m.quote, "ts": now}
+        sc.src.status = {"oanda": "live, 14 prices", "kraken": "live"}; w = A.Watch(sc, t); fresh(t); self.assertEqual(w.check(t), [])
+        sc.bridge = {**self.bridge(), "at": t}; self.assertEqual(w.check(t), [])
+        t += 400; fresh(t); self.assertIn("MT5 has disconnected", w.check(t)[0]); self.assertEqual(w.check(t + 60), [])
+        with self.db() as con: con.execute("INSERT INTO settings(k,v) VALUES('scanner_mt5_account','{}')")
+        w = A.Watch(sc, t); self.assertEqual(w.check(t + 60), [])                                        # a server restart doesn't repeat it
+        sc.bridge["at"] = t + 90; self.assertIn("connected again", w.check(t + 90)[0])
+        sc.bridge.update(at=t + 100, equity=970.0); self.assertIn("Daily loss limit", w.check(t + 100)[0]); self.assertEqual(w.check(t + 110), [])
+        sc.src.status["oanda"] = "price error: ReadTimeout"; sc.bridge["at"] = t + 800; self.assertIn("Live prices have stopped", w.check(t + 800)[0]); sc.src.status["oanda"] = "live, 14 prices"; fresh(t + 860); sc.bridge["at"] = t + 860; self.assertIn("back", w.check(t + 860)[0])
+        sc.bridge["at"] = t + 1600; fresh(t + 1600); self.assertIn("scanner has stopped", w.check(t + 1600, False)[0])
+        with self.db() as con: con.execute("INSERT INTO scanner_paper(opened,sym,side,setup,entry,exit,r,status,closed) VALUES(?,'EURUSD','BUY','X',1,2,1.5,'TARGET',?)", (at(9), at(12)))
+        t = at(21, 1); fresh(t); sc.bridge["at"] = t; x = w.check(t); self.assertIn("+1.50R from 1 closed", x[-1]); self.assertIn("Wednesday 23 December", x[-1]); fresh(t + 60); sc.bridge["at"] = t + 60; self.assertEqual(w.check(t + 60), [])
+
     def test_history_from_every_source(self):
         from scanner import history as HI
         c = self.client(); get = lambda q: c.get("/api/scanner/history?source=" + q); b = get("backtest").json()
@@ -359,6 +376,10 @@ class LabTests(unittest.TestCase):
                     for i in range(500, n):
                         q = {k: v[i - 319:i + 1] for k, v in b.items() if k != "atr"}; q["atr"] = L.atr(q["h"], q["l"], q["c"]); wrong += L.signals(q, f, p, tf)[-1] != full[i]
                     self.assertLessEqual(wrong, .02 * max(50, np.count_nonzero(full[500:])), (f, p, tf, wrong, np.count_nonzero(full[500:])))
+
+    def test_a_strategy_that_failed_on_older_years_is_never_cleared(self):
+        np, L = self.np, self.L; m = np.vstack([np.full(120, 4.0), np.tile([2.0, 3.0, 1.0], 40)]); s = ("INDICES", "Stretch fade", 2.5, 1440, "quick", "long"); q = ("INDICES", "Engulfing", 100, 1440, "quick", "long")
+        got = {x[1]: g["passed"] for x, g in L.choose({s: m, q: m}, trial=True)}; self.assertEqual(got, {"Stretch fade": False, "Engulfing": True})
 
     def test_hand_worked_trades(self):
         np = self.np; n = 240; z = np.zeros(n); t = np.arange(n) * 3600; o = np.full(n, 100.0); h, l, c = o + .1, o - .1, o.copy(); a = np.ones(n); s = z.astype(np.int8); s[225] = 1
