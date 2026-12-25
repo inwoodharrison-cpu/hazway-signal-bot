@@ -1160,7 +1160,7 @@ async def telegram_loop(S):
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(45, connect=15)) as cl:
                 response = await cl.get(f"{S.TG_API}/bot{S.TG_TOKEN}/getUpdates", params={"timeout": 25, **({"offset": offset} if offset else {}),
-                     "allowed_updates": json.dumps(["message"])})
+                     "allowed_updates": json.dumps(["message", "callback_query"])})
                 response.raise_for_status()
                 r = response.json()
                 if r.get("ok") is not True or not isinstance(r.get("result"), list):
@@ -1169,7 +1169,13 @@ async def telegram_loop(S):
             S.TG_HEALTH.update(down_since=None, last_ok=S.now(), fails=0)
             S.mark("notifier", "ok", "Telegram polling healthy; delivery separately verified", feed=False)
             for u in r.get("result", []):
-                offset = u["update_id"] + 1; m = u.get("message") or {}; chat = m.get("chat", {}).get("id"); mid = m.get("message_id")
+                offset = u["update_id"] + 1
+                if u.get("callback_query"):          # Yes / Skip buttons on scanner ideas; a fault here must not stop other messages
+                    try:
+                        if getattr(S, "SCANNER", None): await S.SCANNER.on_callback(u["callback_query"])
+                    except Exception as e: S.mark("notifier", "failed", f"scanner button error: {type(e).__name__}", feed=False)
+                    continue
+                m = u.get("message") or {}; chat = m.get("chat", {}).get("id"); mid = m.get("message_id")
                 if not chat: continue
                 if m.get("new_chat_members"):
                     names = ", ".join(x.get("first_name", "") for x in m["new_chat_members"] if not x.get("is_bot"))

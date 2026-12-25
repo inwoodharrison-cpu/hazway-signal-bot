@@ -1,0 +1,91 @@
+# Hazway market scanner
+
+Automated trading software at `/scanner`: a 120-market scanner, a Strategy Lab, the gold signal bot and the MT5 bots under one set of risk limits.
+
+```
+OANDA + Kraken prices -> four checks -> 0-100 score -> ranking -> shortlist -> five gates -> auto (or your yes) -> MT5
+gold signal bot's approved calls ----------------------------------------------^
+```
+
+## What it does
+| Stage | Rule | Code |
+|---|---|---|
+| Scan | Every 60 s, M15 / H1 / H4 / D1, 120 markets. OANDA's own list decides what exists; Kraken supplies crypto and fills any gaps. | `scanner/sources.py`, `universe.py` |
+| Score and rank | Trend 35, momentum 30, structure 20, volume 15. Rules, not an AI model and not a win probability. | `engine.score`, `engine.rank` |
+| Strategy Lab | Tests over a thousand strategies across every market group each week and trades the ones that pass. See below. | `lab.py`, `labrun.py` |
+| Gate 1 | Score 70+ for scanner setups; still in favour for Lab strategies | `book.run_gates` |
+| Gate 2 | Candles valid, trend and volatility recomputed in separate code, live price, known spread under 12% of hourly ATR, no high-impact news in its currency, clean entry, at least 1:2 on scanner setups | `engine.verify` |
+| Gate 3 | 0.5% a trade, 2% daily stop, 4 open, nothing any other bot already holds or that is the same bet. The ceilings are in code. | `book.risk_block` |
+| Gate 4 | 30+ closed paper trades, still above zero with 2.5 standard errors taken off, measured across days and marked only at every 30th trade | `book.judge` |
+| Gate 5 | Auto sends it. With Auto off it waits for a tap on the page or in private Telegram. | `service.run_auto` |
+
+Every market gets a verdict on every scan, so "blocked x of 120" really is all of them. Right before an order leaves, it is checked again: same MT5 account, news, session, and every limit.
+
+## Automation
+- **Demo:** automatic from the start for Lab strategies and proven setups. Scanner setups stay on paper until they pass gate 4.
+- **Real account:** a strategy that passed the Lab trades at half size (0.25%); a setup proven on live prices trades at full size (0.5%). Trial strategies and scanner setups never touch it. All of these must also be true: `SCANNER_LIVE=1`, `SCANNER_AUTO_LIVE=1` (or a tap from you), and `InpAllowRealAccount=true` in the EA.
+- Lab strategies trade round the clock because that is how they were tested. Scanner setups keep London and New York hours.
+
+## The Strategy Lab
+5,040 versions of 24 published strategies (Donchian, Connors, Bollinger, Supertrend, MACD, Ichimoku and so on; sources are in `lab.SOURCE`), tested on 47 markets with hourly bid and ask prices since 2015: about 23 million simulated trades.
+
+**What was found, including the failures**
+1. Picking on the last three years failed on unseen quarters: 252 trades, -0.07R (± 0.11). `tools/lab_study.py`
+2. Picking on all past history, with a higher bar, is what runs live. One strategy passed. `tools/lab_longrun.py`
+3. No other rules were tried after that. Trying until something looks good is how false winners are made.
+
+| Status | Group | Strategy | Trades | Average | t |
+|---|---|---|---|---|---|
+| **Passed** | Indices | Stretch fade 2.5 (long, quick exit) | 464 | +0.25R | 3.77 |
+| Demo trial | Energy | ADX trend 20 (both, swing exit) | 174 | +0.28R | 2.42 |
+| Demo trial | Metals | Breakout retest 50 (long, timed exit) | 172 | +0.16R | 2.14 |
+| Demo trial | Metals | Fair value gap 100 (long, quick exit) | 262 | +0.13R | 1.94 |
+| Demo trial | Metals | Momentum 24 (long, runner exit) | 109 | +0.38R | 1.9 |
+| Demo trial | Crypto | Breakout retest 20 (long, runner exit) | 106 | +0.36R | 1.81 |
+| Demo trial | Crypto | Breakout 20 (long, runner exit) | 135 | +0.34R | 1.74 |
+| Demo trial | Indices | Golden cross 50 (long, swing exit) | 497 | +0.14R | 1.73 |
+| Demo trial | Metals | Breakout 100 (long, swing exit) | 153 | +0.22R | 1.72 |
+| Demo trial | Metals | Inside bar break 100 (long, runner exit) | 116 | +0.31R | 1.71 |
+| Demo trial | Energy | Bar strength dip 0.1 (long, timed exit) | 208 | +0.09R | 1.69 |
+| Demo trial | Metals | Double sevens 7 (long, runner exit) | 105 | +0.30R | 1.59 |
+| Demo trial | Metals | Bar strength dip 0.2 (long, runner exit) | 126 | +0.29R | 1.55 |
+| Demo trial | Crypto | Momentum 24 (long, timed exit) | 147 | +0.11R | 1.53 |
+
+**The one that passed** buys stock indices after an unusually sharp daily drop (2.5 standard deviations under the 20-day average). It made money on all 10 indices, in 10 of 12 years, with costs multiplied by four (+0.15R), and at neighbouring settings. Weak points: it lost in 2022 when markets fell all year, the period was mostly a rising market, the 10 indices move together, and only 14 trades came after the rule first picked it.
+
+The trial strategies have not passed anything. Out of 5,040, some would look this good by luck.
+
+**Other studies**
+- The scanner's own setups: 1,031 trades over 60 days, -0.10R (± 0.05). They stay on paper. `tools/scanner_study.py`
+- Daily breakouts over 25 years: lost before and after 2015. `tools/trend_study.py`
+- The gold signal bot's four live strategies on 2017 to 2023, which they were not picked on, all sessions: +0.02R, -0.02R, -0.12R and -0.19R. `tools/unseen_gold.py`
+
+On the server the Lab repeats the full study weekly with OANDA prices, adds and retires strategies itself, and drops any that clearly lose over 30+ paper trades.
+
+## Setting it up
+1. Server variable `HAZWAY_MT5_TOKEN`: 24 or more random characters. The rest of the settings are in `.env.example`.
+2. Copy `mt5/Hazway_Bridge_EA.mq5` into MT5's `MQL5/Experts` folder and compile it in MetaEditor (F7).
+3. MT5: Tools > Options > Expert Advisors > allow WebRequest for `https://hazway-signal-bot-production.up.railway.app`.
+4. Open a spare chart, drop the EA on it, and paste the same key into `InpKey`. The other bots stay on their own charts.
+
+`Hazway_Gold_EA` and `XAU_SAR_EA` show their status on the page and take pause, resume and close from it, through the files they already use. `XAU_Straddle_EA` has no such files, so its trades show and count towards the limits but it can't be paused remotely. If the account loses 3% in a day the bridge pauses the first two until you resume them (`InpPauseBotsAtStop`).
+
+## Known limits
+- OANDA is the only source with FX, index and metal spreads. If it is down at start-up, Yahoo's delayed prices rank markets but gate 2 stops every card.
+- Broker index and oil prices can differ from OANDA's. The EA keeps the planned stop and target distances from its own price and refuses if the gap is over half the stop.
+- Bank holidays are caught by "price is not live", not a holiday calendar.
+- The first Lab run on the server takes a while (about 1,500 small downloads). The bundled results are used until it finishes.
+- Crypto strategies were tested on three coins and are applied to all of Kraken's.
+- Paper trades ignore the 15-minute candle they open in, apart from the once-a-minute live price.
+- `XAU_Straddle_EA`, `XAU_SAR_EA` and `Hazway_Gold_EA` are unchanged.
+
+## Checks
+`python -m unittest tests.test_scanner` · `python tools/lab_study.py DATA` · `python tools/scanner_study.py candles.pkl` · `python tools/trend_study.py daily.pkl` · `python tools/unseen_gold.py gold.json silver.json dxy.json`
+
+## Results and replays
+
+- **Backtest** (`scanner/history_seed.json`, made by `tools/lab_history.py`): each quarter from 2019 the Lab picks from earlier prices only, trades the next quarter on 47 markets with real spreads, and the live limits are applied. Result: 799 trades, +9.3R in total, worst drop 44R. That is break-even, not an edge. Years: 2019 +3, 2020 +14, 2021 -2, 2022 -20, 2023 -10, 2024 +13, 2025 +16, 2026 -4. The first version started in 2018 and lost 182R that year, because strategies were "passing" on under three years of crypto prices. The Lab now needs at least four years of history, and the results start in 2019. That rule was added after seeing the loss.
+- **Paper** is every idea that passed the checks. **MT5** is the account's own closed trades (EA 1.20 sends the last 400 days), after costs, stored in `scanner_deals`.
+- **Replay** (`scanner/replay.py`) runs one past day through the same engine in 15-minute steps on a throwaway database. It only sees candles that had closed, uses strategies picked before that quarter, and a test checks that changing the future changes nothing. No news filter (old calendars aren't kept) and no Kraken coins (no old candles).
+- 22 July 2026 replayed: auto took one trade (BTCUSD, still open at -0.50R on 30 July). Seven paper-only trades made +0.39R. The nearby days were worse on paper: 21 July -4.1R, 23 July -8.2R.
+- The replay found a real bug: spread was measured against the hourly range, which wrongly blocked daily strategies with wide stops. It is now measured against the trade's own stop.

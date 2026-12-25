@@ -1,0 +1,364 @@
+import asyncio, json, math, os, random, sqlite3, sys, tempfile, time, types, unittest
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from scanner import book as B, engine as E, service as V, sources as SRC, universe as U
+
+NOW = 1798038120.0        # Wed 23 Dec 2026 15:02 UTC
+
+
+def walk(seed, tf, n=320, start=100.0, drift=0.0, end=NOW):
+    r = random.Random(seed); out = []; p = start; t0 = int(end // (tf * 60)) * tf * 60 - n * tf * 60
+    for i in range(n):
+        o = p; p = max(1, p + r.gauss(drift, .3)); hi, lo = max(o, p) + abs(r.gauss(0, .1)), min(o, p) - abs(r.gauss(0, .1))
+        out.append((t0 + i * tf * 60, o, hi, lo, p, 100 + r.random() * 50))
+    return out
+
+
+def bars(seed=1, drift=0.0): return {tf: walk(seed + k, tf, drift=drift) for k, tf in enumerate(E.TFS)}
+def mirror(b, K=1000.0): return {tf: [(t, K - o, K - l, K - h, K - c, v) for t, o, h, l, c, v in rows] for tf, rows in b.items()}
+
+
+class Engine(unittest.TestCase):
+    def test_direction_bounds_and_short_history(self):
+        up, dn = E.score(bars(3, .08)), E.score(bars(3, -.08))
+        self.assertGreater(up["raw"], 70); self.assertLess(dn["raw"], 30)
+        b = bars(1); b[240] = b[240][-100:]; self.assertIsNone(E.score(b))
+
+    def test_long_and_short_rules_are_exact_mirrors(self):
+        for seed in range(60):
+            b = bars(seed * 7, random.Random(seed).uniform(-.05, .05)); m = mirror(b); px = b[15][-1][4]
+            self.assertAlmostEqual(E.score(b)["raw"], 100 - E.score(m)["raw"], places=6)
+            p, q = E.plan(b, "BUY", px - .02, px + .02), E.plan(m, "SELL", 1000 - px - .02, 1000 - px + .02)
+            for k in ("rr", "ready", "problem", "held"): self.assertEqual(p[k], q[k])
+            for k in ("entry", "stop", "target"): self.assertAlmostEqual(p[k], 1000 - q[k], places=6)
+            self.assertTrue(p["stop"] < p["entry"] < p["target"]); self.assertTrue(q["target"] < q["entry"] < q["stop"])
+
+    def test_verify_catches_tampering_and_bad_candles(self):
+        b = bars(5); s = E.score(b); self.assertIsNone(E.verify(b, s))
+        self.assertIsNotNone(E.verify(b, {**s, "raw": s["raw"] + 5}))
+        self.assertIsNotNone(E.verify(b, {**s, "parts": {**s["parts"], "trend": s["parts"]["trend"] + .1}}))
+        t, o, h, l, c, v = b[60][-3]; b[60][-3] = (t, o, l - 1, l, c, v); self.assertEqual(E.verify(b, s), "bad candle")
+
+    def test_no_volume_is_flagged_not_invented(self):
+        b = {tf: [(*r[:5], 0) for r in rows] for tf, rows in bars(2).items()}
+        s = E.score(b); self.assertTrue(s["no_volume"]); self.assertEqual(s["parts"]["participation"], 0)
+
+    def test_rank_filters(self):
+        x = lambda raw, sp=.02, e=1.0: {"raw": raw, "group": "G", "spread_atr": sp, "edge": e}
+        base = walk(9, 60); ra = E.returns(base); rb = E.returns(walk(77, 60))
+        neg = {k: -v for k, v in ra.items()}
+        sc = {"A": x(90), "TWIN": x(85), "HEDGE": x(12, e=-1), "WIDE": x(88, .5), "LAG": x(87, e=-2), "OK": x(80), "MID": x(52)}
+        r = E.rank(sc, rets={"A": ra, "TWIN": ra, "HEDGE": neg, "WIDE": rb, "LAG": rb, "OK": rb, "MID": rb})
+        self.assertEqual(r["longs"], ["A", "OK"]); self.assertEqual(r["shorts"], [])
+        self.assertEqual(r["dropped"], {"TWIN": "same bet as A", "HEDGE": "same bet as A", "WIDE": "spread too wide", "LAG": "trails its group"})
+        self.assertEqual(r["order"][0], "A"); self.assertEqual(len(E.rank({str(i): x(90) for i in range(50)})["longs"]), 18)
+
+
+class Sources(unittest.TestCase):
+    def test_only_closed_candles_and_no_duplicates(self):
+        m = U.from_kraken()[0]
+        SRC.merge(m, 15, [(900, 1, 2, .5, 1.5, 1), (1800, 1.5, 2, 1, 1.2, 1), (900, 1, 2, .5, 1.6, 1)], 2000)
+        self.assertEqual([b[0] for b in m.bars[15]], [900]); self.assertEqual(m.bars[15][0][4], 1.6)
+
+    def test_oanda_parsing_and_selection(self):
+        q = SRC.parse_oanda_prices({"prices": [{"instrument": "XAU_USD", "time": "2026-12-23T15:00:00.123456789Z", "status": "tradeable", "bids": [{"price": "10"}], "asks": [{"price": "10.2"}]}, {"instrument": "BAD", "time": "x"}]})
+        self.assertTrue(q["XAU_USD"]["tradeable"]); self.assertNotIn("BAD", q)
+        ms = U.from_oanda([{"name": "XAU_USD", "type": "METAL", "displayPrecision": 3}, {"name": "EUR_USD", "type": "CURRENCY", "displayPrecision": 5}, {"name": "XAU_XAG", "type": "METAL"}, {"name": "NAS100_USD", "type": "CFD", "displayPrecision": 1}])
+        self.assertEqual({m.sym: m.group for m in ms}, {"XAUUSD": "METALS", "EURUSD": "FX MAJORS", "NAS100": "INDICES"})
+        self.assertLessEqual(len(U.select(U.from_yahoo() * 3 + U.from_kraken())), U.TARGET)
+
+    def test_resample(self):
+        self.assertEqual(SRC.resample([(0, 1, 3, 1, 2, 5), (3600, 2, 4, .5, 3, 5)], 240, 14400), [(0, 1, 4, .5, 3, 10)])
+        self.assertEqual(SRC.resample([(0, 1, 3, 1, 2, 5)], 240, 14399), [])
+
+
+class Guards(unittest.TestCase):
+    def test_sessions(self):
+        self.assertEqual(V.session(NOW)["label"], "LONDON + NEW YORK")
+        self.assertFalse(V.session(NOW + 3 * 86400)["open"]); self.assertFalse(V.session(NOW - 12 * 3600)["open"])
+
+    def test_news_guard_remembers_and_fails_closed(self):
+        iso = lambda t: V.dt.datetime.fromtimestamp(t, V.dt.timezone.utc).isoformat(); g = V.NewsGuard()
+        self.assertEqual(g.block(("USD",), NOW), "news calendar not verified")
+        n = {"calendar_valid": True, "calendar_at": iso(NOW), "city_calendar": [{"time": iso(NOW + 600), "title": "CPI", "country": "USD", "impact": "High"}]}
+        g.update(n, NOW); self.assertIn("CPI", g.block(("USD",), NOW)); self.assertIsNone(g.block(("EUR", "GBP"), NOW))
+        g.update({**n, "city_calendar": []}, NOW + 900); self.assertIn("CPI", g.block(("USD",), NOW + 900)); self.assertIsNone(g.block(("USD",), NOW + 1600))
+        g.update({**n, "calendar_at": iso(NOW - 9000)}, NOW); self.assertIsNotNone(g.block(("EUR",), NOW))
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.f = tempfile.NamedTemporaryFile(suffix=".db", delete=False).name
+        def db():
+            c = sqlite3.connect(self.f); c.row_factory = sqlite3.Row; return c
+        self.db = db; B.init(db)
+        for k in list(os.environ):
+            if k.startswith("SCANNER_"): os.environ.pop(k)
+    def tearDown(self): os.unlink(self.f)
+    PLAN = {"side": "BUY", "tag": "PULLBACK", "ready": True, "wait": None, "held": True, "level": 99.0, "entry": 100.0, "stop": 98.0, "target": 106.0, "rr": 3.0, "problem": None}
+    def card(self, **k): return {"sym": "EURUSD", "side": "BUY", "strength": 80, "plan": dict(self.PLAN), "origin": "scanner", "source": "oanda", "spread": .1, "spread_atr": .03, "held": None, "verify": None, "live": True, **k}
+    def bridge(self, **k): return {"at": NOW, "demo": True, "algo": True, "balance": 1000.0, "equity": 1000.0, "day_start": 1000.0, "positions": [], "symbols": {}, "login_hash": "abc", "hedging": True, "stop_latched": False, **k}
+    def ctx(self, **k): return {"rules": B.rules(), "bridge": None, "active": B.ideas(self.db, B.ACTIVE), "gold_open": False, "gold_limit": None, "corr": lambda a, b: 1.0 if a == b else 0.0, "paused": False, "in_flight": 0, "proof": {}, "signal_proof": {}, **k}
+    Q = {"bid": 99.95, "ask": 100.05, "mid": 100, "ts": NOW, "tradeable": True}
+    def take(self, now, **k): return B.take_orders(self.db, now, self.ctx(**{"bridge": self.bridge(), **k}))
+    def waiting(self, **k):
+        c = self.card(**k); return B.queue(self.db, c, B.run_gates(c, self.ctx()), NOW)
+
+
+class Gates(Base):
+    def test_each_gate_stops_what_it_should(self):
+        g = lambda c, **k: (lambda v: (v["gate"], v["pass"], v["why"]))(B.run_gates(c, self.ctx(**k)))
+        self.assertEqual(g(self.card(strength=60))[:2], (1, False))
+        for bad in ({"held": "market closed"}, {"verify": "bad candle"}, {"live": False}, {"spread_atr": None}, {"spread_atr": .5}): self.assertEqual(g(self.card(**bad))[:2], (2, False), bad)
+        self.assertEqual(g(self.card(plan={**self.PLAN, "ready": False, "wait": "wait for retest", "problem": "reward too small"}))[2], "wait for retest")
+        self.assertEqual(g(self.card(), paused=True)[:2], (3, False))
+        self.assertEqual(g(self.card(), bridge=self.bridge(equity=979))[2], "daily stop reached")
+        pos = lambda **k: {"sym": "EURUSD", "side": "BUY", "magic": 20270101, "comment": "", **k}
+        self.assertIn("Hazway Gold already holds", g(self.card(), bridge=self.bridge(positions=[pos()]))[2])
+        self.assertIn("same bet", g(self.card(), bridge=self.bridge(positions=[pos(sym="GBPUSD")]), corr=lambda a, b: .9)[2])
+        self.assertTrue(g(self.card(), bridge=self.bridge(positions=[pos(sym="GBPUSD", side="SELL")]), corr=lambda a, b: .9)[1])
+        self.assertEqual(g(self.card(), bridge=self.bridge(positions=[pos(sym=f"S{i}", magic=20270202, comment=f"HZS{i}") for i in range(4)]))[2], "too many open trades")
+        self.assertEqual(g(self.card(sym="XAUUSD"), gold_open=True)[2], "signal bot already in gold")
+        self.assertEqual(g(self.card(), bridge=self.bridge(demo=False))[:2], (4, False))
+
+    def test_live_needs_proof_and_the_switch(self):
+        proven = {"PULLBACK": {"proven": True}}
+        self.assertEqual(B.run_gates(self.card(), self.ctx(proof=proven))["kind"], "demo")
+        os.environ["SCANNER_LIVE"] = "1"
+        self.assertEqual(B.run_gates(self.card(), self.ctx(proof=proven))["kind"], "live"); self.assertEqual(B.run_gates(self.card(), self.ctx())["kind"], "demo")
+
+    def test_passed_strategy_may_trade_real_money_at_half_size_and_only_with_the_switch(self):
+        c, real = lambda **k: self.card(**{"origin": "lab", "strategy_ok": True, **k}), self.bridge(demo=False)
+        v = B.run_gates(c(passed=True), self.ctx(bridge=real)); self.assertEqual((v["gate"], v["pass"]), (4, False))
+        os.environ["SCANNER_LIVE"] = "1"
+        x = c(passed=True); v = B.run_gates(x, self.ctx(bridge=real)); self.assertEqual((v["kind"], x["plan"]["size"]), ("live", .5))
+        self.assertFalse(B.run_gates(c(passed=False), self.ctx(bridge=real))["pass"]); self.assertFalse(B.run_gates(c(passed=True, strategy_ok=False), self.ctx(bridge=real))["pass"]); self.assertFalse(B.run_gates(self.card(), self.ctx(bridge=real))["pass"])
+        iid = B.queue(self.db, x, v, NOW); self.assertTrue(B.decide(self.db, iid, True, "web", self.ctx(bridge=real), self.Q, NOW)[0])
+        f = self.take(NOW, bridge=real)[0].split("|"); self.assertEqual((f[8], f[9]), ("0.25", "0"))
+
+    def test_limits_cannot_be_loosened_past_the_ceiling(self):
+        os.environ.update(SCANNER_RISK_PCT="25", SCANNER_DAILY_STOP_PCT="90", SCANNER_MAX_OPEN="99", SCANNER_PROOF_TRADES="1")
+        r = B.rules(); self.assertEqual((r["risk_pct"], r["daily_stop_pct"], r["max_open"], r["proof_trades"]), (.5, 3, 6, 30))
+        os.environ["SCANNER_RISK_PCT"] = "nan"; self.assertEqual(B.rules()["risk_pct"], .5)
+
+    def test_waiting_idea_stays_waiting_next_scan(self):
+        self.waiting(); v = B.run_gates(self.card(), self.ctx()); self.assertEqual((v["gate"], v["pass"]), (5, True)); self.assertIsNone(self.waiting())
+
+
+class Paper(Base):
+    T = {"side": "BUY", "entry": 100.05, "stop": 98.0, "target": 106.0, "spread": .1, "opened": NOW, "last_bar": int(NOW), "live_r": 0}
+    def test_outcomes(self):
+        t0 = int(NOW // 900 + 1) * 900; bar = lambda o, h, l, c: [(t0, o, h, l, c, 1)]
+        s = lambda b, q=None: B.paper_step(self.T, b, q, NOW)
+        self.assertEqual(s(bar(100, 107, 97, 101))[0], "STOP")
+        self.assertEqual(s(bar(100, 106.02, 99, 106))[0], "OPEN"); self.assertEqual(s(bar(100, 106.06, 99, 106))[0], "TARGET")
+        st, px, r, *_ = s(bar(96, 97, 95, 96)); self.assertEqual(st, "STOP"); self.assertLess(r, -1.5)
+        self.assertEqual(s([(t0 - 900, 100, 120, 80, 100, 1)])[0], "OPEN")
+        self.assertEqual(s([], {**self.Q, "bid": 97.9})[0], "STOP"); self.assertEqual(s([], {**self.Q, "bid": 97.9, "tradeable": False})[0], "OPEN")
+
+    def test_one_open_trade_per_market_side_and_proof_bar(self):
+        c = self.card(); self.assertTrue(B.open_paper(self.db, c, NOW)); self.assertFalse(B.open_paper(self.db, c, NOW + 60))
+        def fill(rs, gap=86400):
+            with self.db() as con:
+                con.execute("DELETE FROM scanner_paper")
+                for i, r in enumerate(rs): con.execute("INSERT INTO scanner_paper(opened,sym,side,setup,status,closed,r) VALUES(1,?,'BUY','PULLBACK','STOP',?,?)", (str(i), i * gap, r))
+            return B.proof(self.db, 30)["PULLBACK"]["proven"]
+        self.assertFalse(fill([3] * 29)); self.assertFalse(fill([-1, 3, -1, -1, 3] * 8)); self.assertTrue(fill([3, -1, 3] * 12)); self.assertFalse(fill([3, -1, 3] * 12, gap=60)); self.assertFalse(fill([-1] * 40))
+
+
+class Approvals(Base):
+    def yes(self, iid, **k):
+        a = {"bridge": self.bridge(), **k}; q = a.pop("q", self.Q); now = a.pop("now", NOW + 5); return B.decide(self.db, iid, True, "web", self.ctx(**a), q, now)
+    def test_happy_path_sends_exactly_once(self):
+        i = self.waiting(); self.assertTrue(self.yes(i)[0]); self.assertFalse(self.yes(i)[0])
+        o = self.take(NOW + 8); self.assertEqual(len(o), 1); f = o[0].split("|"); self.assertEqual((f[1], f[2], f[3], f[9]), (i, "EURUSD", "BUY", "1")); self.assertEqual(len(f), 12)
+        self.assertEqual(self.take(NOW + 9), [])
+        B.order_result(self.db, {"id": i, "ok": True, "ticket": "5", "price": 100, "lots": .1}); self.assertEqual(B.ideas(self.db)[0]["state"], "FILLED")
+        B.settle_filled(self.db, self.bridge(positions=[{"comment": "HZS" + i}]), NOW + 60); self.assertEqual(B.ideas(self.db)[0]["state"], "FILLED")
+        B.settle_filled(self.db, self.bridge(), NOW + 60); self.assertEqual(B.ideas(self.db)[0]["state"], "CLOSED")
+    def test_refusals(self):
+        i = self.waiting()
+        self.assertFalse(self.yes(i, q=None)[0]); self.assertFalse(self.yes(i, q={**self.Q, "ts": NOW - 900})[0]); self.assertFalse(self.yes(i, bridge=self.bridge(demo=False))[0])
+        self.assertFalse(self.yes(i, bridge=self.bridge(algo=False))[0]); self.assertFalse(self.yes(i, bridge=self.bridge(equity=900))[0]); self.assertEqual(B.ideas(self.db)[0]["state"], "WAITING")
+        self.assertFalse(self.yes(i, q={**self.Q, "bid": 101.4, "ask": 101.5})[0]); self.assertEqual(B.ideas(self.db)[0]["state"], "EXPIRED")
+    def test_timeouts_and_lost_reply(self):
+        i = self.waiting(); self.assertFalse(self.yes(i, now=NOW + 1801, q={**self.Q, "ts": NOW + 1800})[0])
+        with self.db() as con: con.execute("DELETE FROM scanner_ideas")
+        i = self.waiting(); self.yes(i); B.expire(self.db, {}, NOW + 200); self.assertEqual(B.ideas(self.db)[0]["state"], "EXPIRED")
+        with self.db() as con: con.execute("DELETE FROM scanner_ideas")
+        i = self.waiting(); self.yes(i); self.take(NOW + 6); B.expire(self.db, {}, NOW + 400)
+        self.assertEqual(B.ideas(self.db)[0]["state"], "CHECK"); self.assertEqual(self.take(NOW + 401), [])
+        self.assertIn("too many", B.risk_block(self.card(sym="GBPUSD"), {**self.ctx(bridge=self.bridge()), "rules": {**B.rules(), "max_open": 1}}))
+        B.settle_filled(self.db, self.bridge(), NOW + 700); self.assertEqual(B.ideas(self.db)[0]["state"], "UNCONFIRMED")
+    def test_last_check_before_the_order_leaves(self):
+        for k, why in (({"login_hash": "zzz"}, "account changed"), ({"hedging": False}, "hedging"), ({"equity": 970}, "daily stop"), ({"stop_latched": True}, "daily stop")):
+            with self.db() as con: con.execute("DELETE FROM scanner_ideas")
+            i = self.waiting(); self.assertTrue(self.yes(i)[0]); self.assertEqual(self.take(NOW + 6, bridge=self.bridge(**k)), [], why); self.assertIn(why, B.ideas(self.db)[0]["reason"])
+        with self.db() as con: con.execute("DELETE FROM scanner_ideas")
+        i = self.waiting(); self.yes(i); self.assertEqual(B.take_orders(self.db, NOW + 6, self.ctx(bridge=self.bridge()), lambda i: "USD news: NFP"), []); self.assertIn("NFP", B.ideas(self.db)[0]["reason"])
+    def test_lost_reply_is_found_again(self):
+        i = self.waiting(); self.yes(i); self.take(NOW + 6); B.expire(self.db, {}, NOW + 200); B.settle_filled(self.db, self.bridge(positions=[{"comment": "HZS" + i}]), NOW + 210); self.assertEqual(B.ideas(self.db)[0]["state"], "FILLED")
+    def test_twins_cannot_both_be_sent(self):
+        a, b = self.waiting(), self.waiting(sym="GBPUSD"); self.assertTrue(self.yes(a)[0]); ok, msg = self.yes(b, corr=lambda x, y: .95); self.assertFalse(ok); self.assertIn("same bet", msg)
+    def test_no_mt5_is_logged_not_queued(self):
+        i = self.waiting(); self.assertTrue(self.yes(i, bridge=None)[0]); self.assertEqual(B.ideas(self.db)[0]["state"], "LOGGED")
+    def test_demo_idea_never_goes_to_a_real_account(self):
+        i = self.waiting(); self.yes(i); self.assertEqual(self.take(NOW + 6, bridge=self.bridge(demo=False)), []); self.assertIn("account changed", B.ideas(self.db)[0]["reason"])
+
+
+class Service(Base):
+    KEY = "k" * 32
+    def setUp(self):
+        super().setUp()
+        from fastapi import FastAPI
+        with self.db() as con:
+            con.execute("CREATE TABLE settings(k TEXT PRIMARY KEY,v TEXT)"); con.execute("CREATE TABLE signals(id INTEGER PRIMARY KEY,received TEXT,symbol TEXT,side TEXT,entry REAL,sl REAL,tp1 REAL,tp2 REAL,score REAL,setup TEXT,status TEXT,upd_bar INTEGER,r_out REAL)")
+        self.sent = []
+        async def send(chat, text, **k): self.sent.append((chat, text)); return 1
+        self.S = types.SimpleNamespace(app=FastAPI(), db=self.db, agents=types.SimpleNamespace(NEWS={}), TG_TOKEN="t", TG_CHAT="42", TG_API="http://x", tg_send=send, HERE=V.B.__file__ and __import__("pathlib").Path(__file__).parent.parent,
+                                       broker_authorized=lambda r: r.cookies.get("ok") == "1", hazway_brand=types.SimpleNamespace(page=lambda h, a: h))
+        os.environ["SCANNER_ENABLED"] = "0"; os.environ["HAZWAY_MT5_TOKEN"] = self.KEY
+        self.sc = V.install(self.S); self.calls = []
+        async def tg(m, **b): self.calls.append((m, b)); return {"ok": True}
+        self.sc.tg = tg
+        for k, m in enumerate(U.from_yahoo()[:12] + U.from_kraken()[:4]):
+            m.source, m.bars = "oanda", {tf: walk(k * 9 + j, tf, drift=.05 * (1 if k % 2 else -1)) for j, tf in enumerate(E.TFS)}
+            px = m.bars[15][-1][4]; m.quote = {"bid": px - .005, "ask": px + .005, "mid": px, "ts": NOW, "tradeable": True}; self.sc.src.markets[m.sym] = m
+        iso = V.dt.datetime.fromtimestamp(NOW, V.dt.timezone.utc).isoformat(); self.news = {"calendar_valid": True, "calendar_at": iso}
+    def client(self):
+        from starlette.testclient import TestClient
+        return TestClient(self.S.app)
+    def test_scan_and_privacy(self):
+        self.sc.compute(NOW, self.news); pub, prv = self.sc.view(False), self.sc.view(True)
+        self.assertEqual(pub["count"]["scored"], 16); self.assertEqual(pub["count"]["bull"] + pub["count"]["bear"], 16); self.assertTrue(pub["longs"] and pub["shorts"])
+        self.assertNotIn("px", pub["longs"][0]); self.assertIn("px", prv["longs"][0])
+        for k in ("ideas", "mt5", "recent"): self.assertNotIn(k, pub)
+        json.dumps(prv, allow_nan=False)
+    def test_endpoints_are_locked(self):
+        c = self.client(); H = {"x-hazway-request": "1"}
+        self.assertEqual(c.post("/api/scanner/decide", json={"id": "a", "answer": "yes"}, headers=H).status_code, 401)
+        c.cookies.set("ok", "1")
+        self.assertEqual(c.post("/api/scanner/decide", json={"id": "a", "answer": "yes"}).status_code, 403)
+        self.assertEqual(c.post("/api/scanner/decide", json={"id": "a", "answer": "yes"}, headers={**H, "origin": "https://evil.example"}).status_code, 403)
+        self.assertFalse(c.post("/api/scanner/decide", json={"id": "a", "answer": "yes"}, headers=H).json()["ok"])
+        self.assertTrue(c.post("/api/scanner/control", json={"bot": "scanner", "cmd": "pause"}, headers=H).json()["ok"]); self.assertTrue(V.Scanner(self.S).paused)
+        self.assertEqual(c.post("/api/scanner/mt5/sync", json={}).status_code, 401)
+        self.assertEqual(c.post("/api/scanner/mt5/sync", json={}, headers={"x-hazway-mt5": self.KEY}).status_code, 200)
+        self.assertEqual(c.get("/scanner").status_code, 200)
+    def test_mt5_sync_repeats_commands_until_confirmed(self):
+        c = self.client(); c.cookies.set("ok", "1"); K = {"x-hazway-mt5": self.KEY}
+        body = {"demo": True, "algo": True, "balance": 1000, "equity": 1001, "day_start": 1000, "currency": "GBP", "positions": [{"ticket": "1", "sym": "XAUUSD", "side": "BUY", "magic": 20270101, "lots": .01, "comment": "<b>HZ"}], "symbols": {"XAUUSD": {"bid": 10, "ask": 11}, "BAD": {"bid": 5, "ask": 1}}, "bots": {"gold": {"state": "IN TRADE", "heartbeat": time.time()}, "sar": None}}
+        self.assertTrue(c.post("/api/scanner/mt5/sync", json=body, headers=K).text.startswith("OK|1\nWATCH|XAUUSD|GOLD"))
+        self.assertEqual(list(self.sc.bridge["symbols"]), ["XAUUSD"]); self.assertNotIn("<", self.sc.bridge["positions"][0]["comment"]); self.assertTrue(self.sc.bridge["bots"]["gold"]["fresh"])
+        self.assertTrue(c.post("/api/scanner/control", json={"bot": "gold", "cmd": "pause"}, headers={"x-hazway-request": "1"}).json()["ok"])
+        line = lambda **k: [x for x in c.post("/api/scanner/mt5/sync", json={**body, **k}, headers=K).text.split("\n") if x.startswith("CMD")]
+        first = line(); self.assertEqual(len(first), 1); self.assertEqual(line(), first); self.assertTrue(first[0].endswith("|gold|pause")); self.assertEqual(line(acks=[first[0].split("|")[1]]), [])
+        for _ in range(40): c.post("/api/scanner/mt5/sync", json={}, headers={"x-hazway-mt5": "wrong"})
+        self.assertEqual(c.post("/api/scanner/mt5/sync", json=body, headers=K).status_code, 200)
+    def test_telegram_only_the_owner_counts(self):
+        i = self.waiting(); cb = lambda chat, who, a="n": {"id": "q", "data": f"sc:{a}:{i}", "from": {"id": who}, "message": {"message_id": 7, "chat": {"id": chat}}}
+        for chat, who in ((-100, 42), (42, 9), (9, 9)): asyncio.run(self.sc.on_callback(cb(chat, who, "y")))
+        self.assertEqual(B.ideas(self.db)[0]["state"], "WAITING"); asyncio.run(self.sc.on_callback(cb(42, 42))); self.assertEqual(B.ideas(self.db)[0]["state"], "DECLINED")
+        asyncio.run(self.sc.on_callback({"id": "q", "data": "sc:y:'; DROP"}))
+    def test_auto_demo_first_and_keeps_the_caps(self):
+        from unittest import mock
+        m = next(iter(self.sc.src.markets.values())); self.sc.src.markets["EURUSD"] = m; m.quote = dict(self.Q)
+        clock = mock.Mock(time=lambda: NOW + 5)
+        def fresh(**b):
+            with self.db() as con: con.execute("DELETE FROM scanner_ideas")
+            self.sc.bridge = self.bridge(**b); return self.waiting()
+        with mock.patch.object(V, "time", clock):
+            self.assertTrue(self.sc.auto); self.sc.set_auto(False); self.assertFalse(V.Scanner(self.S).auto); self.assertFalse(self.sc.run_auto(fresh())); self.sc.set_auto(True)
+            iso = V.dt.datetime.fromtimestamp(NOW, V.dt.timezone.utc).isoformat(); self.sc.news.update({"calendar_valid": True, "calendar_at": iso}, NOW)
+            self.assertTrue(self.sc.run_auto(fresh())); self.assertEqual((B.ideas(self.db)[0]["state"], B.ideas(self.db)[0]["decided_by"]), ("APPROVED", "auto"))
+            self.assertFalse(self.sc.run_auto(fresh(equity=900))); self.assertFalse(self.sc.run_auto(fresh(demo=False)))
+            os.environ.update(SCANNER_LIVE="1", SCANNER_AUTO_LIVE="1"); self.assertFalse(self.sc.run_auto(fresh(demo=False)))
+            i = fresh(demo=False)
+            with self.db() as con: con.execute("UPDATE scanner_ideas SET kind='live'")
+            self.assertTrue(self.sc.run_auto(i)); os.environ["SCANNER_AUTO_LIVE"] = "0"; i = fresh(demo=False)
+            with self.db() as con: con.execute("UPDATE scanner_ideas SET kind='live'")
+            self.assertFalse(self.sc.run_auto(i)); self.sc.set_paused(True); self.assertFalse(self.sc.run_auto(fresh()))
+        os.environ.pop("SCANNER_AUTO_LIVE", None)
+    def test_every_market_gets_a_verdict_and_strangers_learn_nothing(self):
+        self.sc.src.markets["NEWONE"] = U.Market("NEWONE", "INDICES", "oanda", "X", "X", ("USD",))
+        self.sc.bridge = self.bridge(stop_latched=True); self.sc.compute(NOW, self.news); v = self.sc.view(False)
+        self.assertEqual({x["s"] for x in v["verdicts"] if x["origin"] == "scanner"}, set(self.sc.src.markets)); self.assertNotIn("daily stop", json.dumps(v)); self.assertNotIn("activity", v); self.assertIn("lab", v)
+    def test_lab_signal_runs_the_whole_way(self):
+        from scanner import lab as L
+        m = self.sc.src.markets["EURUSD"]; m.bars[60] = walk(5, 60, end=NOW); self.sc.lab.data = {"picks": [{"id": "FX MAJORS|Breakout|20|60|swing|both", "n": 100, "avg": .1, "t": 3.2}], "log": []}
+        with __import__("unittest").mock.patch.object(L, "live_signal", lambda b, s: {"side": "BUY", "risk": 1.0, "rr": 2.0, "hold": 3600, "bar": 1}):
+            fresh, _ = self.sc.compute(int(NOW // 3600) * 3600 + 60, self.news)
+        got = [i for i in B.ideas(self.db) if i["origin"] == "lab"]; self.assertTrue(got and got[0]["kind"] == "demo"); self.assertAlmostEqual(got[0]["plan"]["target"] - got[0]["plan"]["entry"], 2, places=6)
+        self.assertEqual(len({(i["sym"], i["setup"]) for i in got}), len(got))
+        c = next(c for c in self.sc.state["cards"] if c["origin"] == "lab"); self.assertAlmostEqual(c["spread_atr"], c["spread"] / 1.0); self.assertEqual(self.sc.compute(int(NOW // 3600) * 3600 + 120, self.news)[0], [])
+    def test_daily_signal_waits_for_the_market_to_open(self):
+        from scanner import lab as L, labrun
+        q = "INDICES|Breakout|20|1440|swing|long"; lab = labrun.Lab(self.db); lab.data = {"picks": [{"id": q, "n": 1, "avg": 1, "t": 4}], "log": []}
+        day = int(NOW // 86400) * 86400; m = U.Market("GER40", "INDICES", "oanda", "x", "x", ("EUR",)); m.bars = {1440: walk(1, 1440, end=day), 15: walk(1, 15, end=day - 7200)}
+        with __import__("unittest").mock.patch.object(L, "live_signal", lambda b, s: {"side": "BUY", "risk": 1.0, "rr": 1.0, "hold": 3600, "bar": 1}):
+            at = lambda t, ok=True: (setattr(m, "quote", {"bid": 1, "ask": 1.1, "mid": 1, "ts": t, "tradeable": ok}), len(lab.fired({"GER40": m}, t, {})))[1]
+            self.assertEqual(at(day + 60, False), 0); self.assertEqual(at(day + 25500), 1); self.assertEqual(at(day + 26000), 1); self.assertEqual(at(day + 25500 + 3700), 0)
+            m.bars[15] = walk(1, 15, end=day + 25000); lab.seen.clear(); self.assertEqual(at(day + 25500), 0)
+    def test_signal_bot_calls_join_the_queue(self):
+        m = self.sc.src.markets.setdefault("XAUUSD", next(iter(self.sc.src.markets.values()))); m.quote = {"bid": 99.95, "ask": 100.05, "mid": 100, "ts": NOW, "tradeable": True}
+        with self.db() as con: con.execute("INSERT INTO signals(received,symbol,side,entry,sl,tp1,tp2,score,setup,status) VALUES(?,'XAUUSD','BUY',100,98,104,106,8,'VWAP pullback 15m','OPEN')", (V.dt.datetime.fromtimestamp(NOW - 60, V.dt.timezone.utc).isoformat(),))
+        got = B.signal_cards(self.S, NOW, m.quote); self.assertEqual((got[0]["strength"], got[0]["plan"]["tp1"]), (80, 104)); self.assertEqual(B.signal_cards(self.S, NOW + 3600, m.quote), [])
+
+
+    def test_history_from_every_source(self):
+        c = self.client(); get = lambda q: c.get("/api/scanner/history?source=" + q); b = get("backtest").json()
+        self.assertGreater(len(b["trades"]), 500); self.assertIn("on trial", b["note"]); self.assertEqual((get("paper").status_code, get("mt5").status_code, get("x").status_code), (401, 401, 400))
+        with self.db() as con: con.execute("INSERT INTO scanner_paper(opened,sym,side,setup,entry,exit,r,status,closed) VALUES(1,'EURUSD','SELL','X',1.1,1.0,1.5,'TARGET',2)")
+        c.cookies.set("ok", "1"); self.assertEqual(get("paper").json()["trades"], [[1, 2, "EURUSD", -1, "X", 1.1, 1.0, 1.5, "TARGET"]]); self.assertEqual(get("mt5").json()["trades"], [])
+        t = 1784700000; d = lambda k, e, at, buy, n, r=0: {"t": str(k), "p": "7", "e": e, "at": at + 10800, "s": "XAUUSD", "b": buy, "v": .1, "x": 2000 + k, "n": n, "m": 20270101, "r": r, "c": ""}
+        body = {"login_hash": "aa", "currency": "GBP", "clock": 7200, "deals": [d(1, 0, t, True, -.5), d(2, 1, t + 60, False, 10, 5), {**d(3, 0, t, True, 0), "p": "8"}, "junk"]}      # reported in winter, traded in summer: the clock is put right
+        for _ in range(2): self.assertEqual(c.post("/api/scanner/mt5/sync", json=body, headers={"x-hazway-mt5": self.KEY}).status_code, 200)
+        self.assertEqual(get("mt5").json()["trades"], [[t, t + 60, "XAUUSD", 1, "Hazway Gold", 2001.0, 2002.0, 9.5, "TARGET"]])
+
+    def test_replay_only_knows_what_had_happened_and_leaves_the_live_book_alone(self):
+        from scanner import replay as RP
+        ms = {m.sym: m for m in self.sc.src.markets.values()}
+        for m in ms.values(): m.spreads = {}; m.bars[15] = walk(3, 15, n=900, end=NOW); m.bars[60] = walk(4, 60, n=900, end=NOW)
+        day = "2026-12-22"; a = RP.run(day, ms); self.assertEqual(len(a["frames"]), 49); json.dumps(a, allow_nan=False)
+        end = V.dt.datetime(2026, 12, 23, tzinfo=V.dt.timezone.utc).timestamp()
+        for m in ms.values():
+            for tf in (15, 60): m.bars[tf] = [b if b[0] + tf * 60 <= end else (b[0], *(x * 3 for x in b[1:5]), b[5]) for b in m.bars[tf]]       # a wildly different future
+        b = RP.run(day, ms); strip = lambda r: [{k: v for k, v in f["data"].items() if k != "ms"} for f in r["frames"]]
+        self.assertEqual(strip(a), strip(b)); self.assertEqual([x[:6] for x in a["trades"]], [x[:6] for x in b["trades"]]); self.assertEqual(B.rows(self.db, "SELECT * FROM scanner_paper"), [])
+        c = self.client(); self.assertEqual(c.get("/api/scanner/replay?date=" + day).status_code, 401); c.cookies.set("ok", "1")
+        self.assertEqual(c.get("/api/scanner/replay?date=" + day).json()["state"], "none"); self.assertEqual(c.get("/api/scanner/replay?date=2999-01-01").json()["state"], "failed")
+        self.assertFalse(c.post("/api/scanner/replay", json={"date": day}, headers={"x-hazway-request": "1"}).json()["ok"]); self.assertEqual(c.post("/api/scanner/replay", json={"date": day}).status_code, 403)
+        with self.db() as con: con.execute("INSERT INTO scanner_replays VALUES(?,?,?)", (day, 1, __import__("gzip").compress(json.dumps(a).encode())))
+        self.assertEqual(c.get("/api/scanner/replay?date=" + day).json()["data"]["date"], day)
+
+
+class LabTests(unittest.TestCase):
+    def setUp(self):
+        from scanner import lab as L
+        import numpy as np
+        self.L, self.np = L, np
+    def frames(self, seed=0, n=6000, drift=0.0):
+        np = self.np; r = np.random.default_rng(seed); c = 100 * np.exp(np.cumsum(r.normal(drift, .002, n))); o = np.r_[100, c[:-1]]
+        return self.L.frames(np.c_[np.arange(n) * 3600 + 1420070400, o, np.maximum(o, c) * 1.0005, np.minimum(o, c) * .9995, c], np.zeros(n), "FX MAJORS")
+    def test_signals_never_look_ahead(self):
+        L, f = self.L, self.frames()
+        for tf, b in f.items():
+            k = len(b["c"]) - 7; cut = {q: v[:k].copy() for q, v in b.items()}
+            for fam, ps in L.FAMILIES.items():
+                if tf != 60 and "range" in fam: continue
+                for p in ps: self.assertTrue((L.signals(b, fam, p, tf)[:k] == L.signals(cut, fam, p, tf)).all(), (fam, p, tf))
+    def test_hand_worked_trades(self):
+        np = self.np; n = 240; z = np.zeros(n); t = np.arange(n) * 3600; o = np.full(n, 100.0); h, l, c = o + .1, o - .1, o.copy(); a = np.ones(n); s = z.astype(np.int8); s[225] = 1
+        go = lambda: self.L._sim(t, o, h, l, c, a, z, s, 1.0, 2.0, 5, False, 0.0)[0]
+        self.assertAlmostEqual(go()[2], 0.0); h[227] = 102.5; self.assertAlmostEqual(go()[2], 2.0); l[227] = 98.5; self.assertAlmostEqual(go()[2], -1.0)
+        o[227] = 97.0; l[227] = 96.0; self.assertAlmostEqual(go()[2], -3.0)
+    def test_random_prices_earn_nothing_and_pass_nothing(self):
+        L = self.L; pool = L.pool_up([L.test_market(self.frames(k, 30000), "FX MAJORS") for k in range(4)])
+        r = self.np.concatenate([v[:, 2] for v in pool.values()]); self.assertLess(abs(r.mean()), .05); self.assertLess(r.mean(), .01)
+        self.assertEqual(L.pick(pool, 1420070400 + 30000 * 3600, 1420070400), [])
+    def test_pick_only_uses_the_past(self):
+        L, np = self.L, self.np; t = np.arange(300) * 86400.0 * 10; good = np.c_[t, t + 3600, np.where(np.arange(300) % 3, 1.0, -.5)]; now = t[180]
+        future = good.copy(); future[180:, 2] = -9; s = ("FX MAJORS", "Breakout", 20, 60, "swing", "both")
+        self.assertEqual(L.pick({s: good}, now, 0)[0][1], L.pick({s: future}, now, 0)[0][1])
+
+
+if __name__ == "__main__": unittest.main()

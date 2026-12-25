@@ -1,0 +1,123 @@
+"""Keeps the Strategy Lab running on the server: downloads history, re-picks each week, spots live signals, drops what stops working."""
+import json
+import math
+import os
+import time
+
+import numpy as np
+
+from . import lab as L
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SEED = os.path.join(HERE, "lab_seed.json")
+EVERY = 7 * 86400
+START = 1420070400                    # 1 Jan 2015, as in the study
+LATE, RETRY, WAIT = 15 * 60, 3600, 3 * 86400     # fire in the first minutes of a bar; keep trying for an hour; wait out a closed market
+
+
+def ba_rows(payload):
+    """OANDA bid/ask candles -> (mid rows, spreads)."""
+    from .sources import _iso
+    rows, sp = [], []
+    for x in (payload or {}).get("candles", []):
+        try:
+            if x.get("complete") is not True: continue
+            b, a = ([float(x[s][k]) for k in "ohlc"] for s in ("bid", "ask")); o, h, l, c = ((p + q) / 2 for p, q in zip(b, a))
+            if c > 0 and all(map(math.isfinite, (o, h, l, c))): rows.append((int(_iso(x["time"])), o, max(h, o, c), min(l, o, c), c)); sp.append(max(0.0, a[0] - b[0]))
+        except (KeyError, TypeError, ValueError): continue
+    return rows, sp
+
+
+class Lab:
+    def __init__(self, db):
+        self.db, self.running, self.progress, self.seen = db, False, 0, {}
+        with db() as con: r = con.execute("SELECT v FROM settings WHERE k='scanner_lab'").fetchone()
+        try: self.data = json.loads(r[0]) if r else json.load(open(SEED))
+        except (OSError, ValueError): self.data = {}
+        self.data.setdefault("picks", []); self.data.setdefault("log", [])
+
+    @staticmethod
+    def spec(i):
+        g, f, p, tf, x, sd = i.split("|"); return (g, f, float(p) if "." in p else int(p), int(tf), x, sd)
+
+    def save(self):
+        with self.db() as con: con.execute("INSERT OR REPLACE INTO settings(k,v) VALUES('scanner_lab',?)", (json.dumps(self.data),))
+
+    def say(self, text, now=None):
+        self.data["log"] = [{"t": now or time.time(), "text": text}] + self.data["log"][:60]
+
+    # ── live signals ──────────────────────────────────────────
+    def dropped(self, tag, proof):
+        """Out once 30 or more paper trades are clearly losing (average still below zero with 2.5 errors added back)."""
+        p = proof.get(tag)
+        return bool(p and p["n"] >= 30 and p["low"] is not None and 2 * p["avg"] - p["low"] < 0)
+
+    def fired(self, markets, now, proof):
+        """Strategies whose rule triggered on the newest closed bar, on every market in their group. Taken at the start of the next bar, or
+        when the market next opens (many indices are shut when the daily bar ends). If the spread or news blocks it, it is offered again for an hour."""
+        out, cache = [], {}
+        for q in self.data["picks"]:
+            s = self.spec(q["id"]); tag = L.name(s)
+            for m in markets.values():
+                if m.group != s[0]: continue
+                rows = m.bars.get(s[3]) or []
+                if len(rows) < 260 or not m.quote or not m.quote.get("tradeable") or now - m.quote["ts"] > 300: continue
+                key, late = f"lab:{m.sym}:{q['id']}:{rows[-1][0]}", now - (rows[-1][0] + s[3] * 60); seen = self.seen.get(key)
+                if seen is None:
+                    m15 = m.bars.get(15) or []; opening = bool(m15) and now - (m15[-1][0] + 900) > 1800          # no recent 15-minute bar: the market has only just opened
+                    if not (0 <= late <= LATE or (opening and 0 <= late <= WAIT)): continue
+                elif seen < 0 or now - seen > RETRY: continue
+                if (m.sym, s[3]) not in cache:
+                    x = np.asarray(rows, float); b = dict(zip("tohlc", (x[:, 0].astype(np.int64), *(x[:, k].copy() for k in range(1, 5))))); b["atr"] = L.atr(b["h"], b["l"], b["c"]); cache[(m.sym, s[3])] = b
+                v = L.live_signal(cache[(m.sym, s[3])], s)
+                self.seen[key] = (seen or now) if v else -1
+                if v: out.append({"sym": m.sym, "id": q["id"], "tag": tag, "key": key, "ok": not self.dropped(tag, proof), "t": q.get("t", 0), "passed": bool(q.get("passed")), **v})
+        return out
+
+    # ── weekly re-pick ────────────────────────────────────────
+    def due(self, now): return not self.running and now - self.data.get("ran", 0) > EVERY
+
+    async def run(self, client, cfg, markets, now):
+        """About fifteen small downloads per market, then the same code as the study. The old picks stay in charge until it finishes."""
+        import asyncio
+        self.running = True
+        try:
+            ms = [m for m in markets.values() if m.source == "oanda" and m.group in L.FLOOR]; book, used = {}, {}
+            for k, m in enumerate(ms):
+                self.progress = round(k / len(ms), 3)
+                rows, sp, t = [], [], START
+                while t < now - 7200:
+                    r = await client.get(f"{cfg[0]}/instruments/{m.code}/candles", headers={"Authorization": "Bearer " + cfg[1]},
+                                         params={"price": "BA", "granularity": "H1", "from": str(int(t)), "count": 5000}); r.raise_for_status()
+                    a, b = ba_rows(r.json())
+                    if not a or a[-1][0] + 3600 <= t: break
+                    rows += a; sp += b; t = a[-1][0] + 3600; await asyncio.sleep(.15)
+                if len(rows) < 15000: continue
+                one = await asyncio.to_thread(lambda: {s: L.months(r, now, START) for s, r in L.test_market(L.frames(rows, sp, m.group), m.group).items()})
+                for s, mm in one.items(): book[s] = book[s] + mm if s in book else mm
+                used[m.group] = used.get(m.group, 0) + 1
+            count = sum(used.values())
+            if count < 20: raise RuntimeError(f"only {count} markets had enough history")
+            got = L.choose(book, trial=True)
+            keep = [q for q in self.data["picks"] if self.spec(q["id"])[0] not in used]            # groups OANDA has no history for keep their last picks
+            old, new = {q["id"] for q in self.data["picks"]}, [{"id": L.sid(s), "n": g["n"], "avg": round(g["avg"], 3), "t": round(g["t"], 2), "passed": g["passed"]} for s, g in got]
+            self.data.update(picks=new + keep, trials=len(book), markets=count, updated=now, ran=now)
+            ids = {q["id"] for q in new + keep}
+            for i in ids - old: self.say("Added: " + L.name(self.spec(i)) + " on " + i.split("|")[0].title(), now)
+            for i in old - ids: self.say("Retired: " + L.name(self.spec(i)) + " on " + i.split("|")[0].title(), now)
+            self.say(f"Tested {len(book):,} strategies on {count} markets. {sum(bool(q.get('passed')) for q in new + keep)} passed, the rest are on trial.", now)
+        except Exception as exc:
+            self.data["ran"] = now - EVERY + 6 * 3600                                              # try again in six hours
+            self.say("Test run stopped: " + type(exc).__name__ + ". Trying again in six hours.", now)
+        finally:
+            self.running, self.progress = False, 0; self.save()
+
+    # ── page ──────────────────────────────────────────────────
+    def view(self, proof, need):
+        d, out = self.data, []
+        for q in d["picks"]:
+            s = self.spec(q["id"]); tag = L.name(s); p = proof.get(tag) or {}
+            out.append({"id": q["id"], "name": f"{s[1]} {s[2]:g}" + (" (longs)" if s[5] == "long" else ""), "group": s[0], "tf": L.TFS[s[3]], "exit": s[4], "status": "dropped" if self.dropped(tag, proof) else "active" if q.get("passed") or p.get("proven") else "testing",
+                        "source": L.SOURCE.get(s[1], ""), "about": L.ABOUT.get(s[1], ""), "side": s[5], "passed": bool(q.get("passed")), "proven": bool(p.get("proven")), "years": q.get("years"), "win": q.get("win"), "train": {"n": q["n"], "avg": q["avg"], "t": q.get("t")}, "unseen": q.get("unseen"), "paper": {"n": p.get("n", 0), "avg": p.get("avg"), "need": need}})
+        return {"ready": bool(d.get("trials")), "running": self.running, "progress": self.progress, "updated": d.get("updated") or d.get("through"), "trials": d.get("trials"), "markets": d.get("markets"),
+                "years": d.get("years") or [], "proc": d.get("proc"), "families": len(L.FAMILIES), "simulated": d.get("simulated"), "strategies": out, "log": d["log"][:20]}

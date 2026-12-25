@@ -16,6 +16,7 @@ APPS={
  "strategy":("Hazway Strategy","Strategy","/os","green"),
  "training":("Hazway Training","Training","/training","silver"),
  "research":("Hazway Research","Research","/research/external","silver"),
+ "scanner":("Hazway Scanner","Scanner","/scanner","green"),
  "station":("Hazway Trading","Trading","/classic","gold"),
 }
 # One recognisable symbol per app, all in the approved charcoal/gold palette.
@@ -33,6 +34,7 @@ SYMBOLS={
  "strategy":(6,[[(23,72),(43,49),(57,58),(78,28)],[(59,28),(78,28),(78,47)]]),
  "training":(6,[quad((20,30),(38,25),(50,36))+quad((50,36),(62,25),(80,30))[1:]+[(80,72)]+quad((80,72),(62,67),(50,78))[1:]+quad((50,78),(38,67),(20,72))[1:]+[(20,30)],[(50,36),(50,78)]]),
  "research":(6,[circle(43,42,22),[(59,59),(78,78)]]),
+ "scanner":(6,[[(20,50),(46,50),(78,24)],[(46,50),(78,41)],[(46,50),(78,59)],[(46,50),(78,76)]]),
  "station":(5,[[(28,30),(28,75)],[(22,41),(34,41),(34,61),(22,61),(22,41)],[(50,21),(50,68)],[(44,30),(56,30),(56,52),(44,52),(44,30)],[(72,35),(72,80)],[(66,45),(78,45),(78,68),(66,68),(66,45)]]),
 }
 def spec(app):
