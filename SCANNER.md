@@ -124,3 +124,8 @@ Drivers: the dollar index (built from six pairs) and US 10-year real yields (FRE
 
 ## Telegram reach
 The scanner asks Telegram every hour (every minute while failing) whether it can message the owner, without sending anything. If not, a banner with a link to the bot shows on every screen, missed alerts are kept for 12 hours, and they are sent with a confirmation as soon as he taps Start. Buttons to approve an idea are not kept: they would be out of date.
+
+## Three more ways to earn more (tested 25 Dec 2026, none adopted)
+- **Index dips only when the VIX is 20 or higher** (Nagel 2012): 2015 to 2026 +0.27R against +0.10R (difference t 1.2), 1999 to 2014 -0.09R against -0.12R. Not a fix for the years that lost, and other cut-offs disagree.
+- **Currency carry**, ten currencies, monthly, top against bottom 2 or 3: +1.8% to +4.2% a year before the broker's overnight mark-up, -1.8% to +0.7% after it (mark-up assumed at 1.5% to 2% a year each way).
+- **When to enter index dips**, on hourly prices, 667 trades 2015 to 2026: first hour of the new day (what the bot does) +142R; waiting for a normal spread +125R; from 07:00 UTC +94R; from 14:00 UTC +23R. Being late costs far more than the wider spread, so the entry must not be delayed. Trading costs take about a fifth of the profit (34R of 176R).
