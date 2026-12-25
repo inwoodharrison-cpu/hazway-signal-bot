@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 from . import alerts
 from . import ask
 from . import book as B
+from . import drivers
 from . import engine as E
 from . import history
 from . import labrun
@@ -90,7 +91,7 @@ class Scanner:
             a = con.execute("SELECT v FROM settings WHERE k='scanner_auto'").fetchone()
         self.paused, self.auto = bool(r and r[0] == "1"), not a or a[0] == "1"       # automatic on demo from the start; a real account needs its own switches
         self.lab, self.lab_task = labrun.Lab(S.db), None
-        self.replays = replay.Desk(self)
+        self.replays = replay.Desk(self); self.drivers = drivers.Drivers(S.db)
 
     def set_paused(self, on):
         self.paused = on
@@ -177,6 +178,7 @@ class Scanner:
                               "origin": "scanner", "source": m.source, "spread": spreads[sym][0], "spread_atr": scored[sym]["spread_atr"], "held": held(m),
                               "verify": E.verify(m.bars, sc[sym]), "live": bool(q["tradeable"] and now - q["ts"] <= LIVE_AGE and q.get("bid"))})
         proof = B.proof(S.db, B.rules()["proof_trades"])
+        self.drivers.update(ms, now)
         for f in self.lab.fired(ms, now, proof):
             m = ms[f["sym"]]; q = m.quote
             if not q or not q.get("bid"): continue
@@ -184,7 +186,7 @@ class Scanner:
             p = {"side": f["side"], "tag": f["tag"], "ready": True, "wait": None, "held": True, "level": e, "entry": e, "stop": e - s * f["risk"], "target": e + s * f["risk"] * f["rr"], "rr": f["rr"], "atr": a,
                  "target_why": "strategy target", "problem": None, "close_by": now + f["hold"]}
             # The spread is judged against this trade's own stop: an hourly yardstick would wrongly block daily strategies.
-            cards.append({"sym": f["sym"], "side": f["side"], "rank": 0, "strength": round(min(99, 60 + 8 * f["t"])), "plan": p, "origin": "lab", "strategy": f["id"], "strategy_ok": f["ok"], "passed": f["passed"], "source": m.source, "spread": sp,
+            cards.append({"sym": f["sym"], "side": f["side"], "rank": 0, "strength": round(min(99, 60 + 8 * f["t"])), "plan": p, "origin": "lab", "strategy": f["id"], "strategy_ok": f["ok"], "lined": self.drivers.tag(self.lab.spec(f["id"]), m), "passed": f["passed"], "source": m.source, "spread": sp,
                           "spread_atr": sp / f["risk"], "held": held(m, False), "verify": E.verify(m.bars, sc[f["sym"]]) if f["sym"] in sc else "not enough price history", "live": bool(q["tradeable"] and now - q["ts"] <= LIVE_AGE),
                           "ref": f["key"]})
         gold = ms.get("XAUUSD")
@@ -231,7 +233,7 @@ class Scanner:
             while True:
                 t0 = time.time()
                 try:
-                    await self.src.refresh(client, t0)
+                    await self.src.refresh(client, t0); await self.drivers.refresh(client, t0)
                     fresh, _ = await asyncio.to_thread(self.compute, time.time())
                     self.last_error = None
                     cfg = self.src.oanda_cfg() if self.src.mode == "oanda" else None
@@ -345,7 +347,7 @@ class Scanner:
             "paper_closed": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["r"], 2), "status": t["status"], "closed": t["closed"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status!='OPEN' ORDER BY closed DESC LIMIT 30")],
             "breadth": [[t["ts"], t["bull"], t["bear"]] for t in reversed(B.rows(self.S.db, "SELECT ts,bull,bear FROM scanner_scans ORDER BY ts DESC LIMIT 90"))]})
         base["lab"] = self.lab.view(base["proof"], rl["proof_trades"])
-        if private: base["lab"]["writer"] = self.lab.writing(base["proof"], rl["proof_trades"])
+        if private: base["lab"]["lined"] = self.drivers.view(); base["lab"]["writer"] = self.lab.writing(base["proof"], rl["proof_trades"])
         day = dt.datetime.fromtimestamp(now, LONDON).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         base["today_r"] = round(sum(t["r"] for t in B.rows(self.S.db, "SELECT r FROM scanner_paper WHERE status!='OPEN' AND closed>=?", (day,))), 2)
         waiting = B.ideas(self.S.db, "state='WAITING'")

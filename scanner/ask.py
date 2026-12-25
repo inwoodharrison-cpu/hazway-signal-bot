@@ -105,6 +105,7 @@ def facts(sc, v, now):
             "today_checks": {"looked_at": c.get("n"), "score_ok": past[0], "price_and_setup_ok": past[1], "risk_ok": past[2], "proven": past[3], "cleared_all": past[4], "why_stopped": [[x[1], x[2]] for x in (c.get("why") or [])[:6]], "closest": [f"{x['s']} {x['side']}: {x['why']}" for x in (c.get("close") or [])[:5]]},
             "strongest_buyers": [f"{s} {x:.0f}" for s, x in raw[:5]], "strongest_sellers": [f"{s} {100 - x:.0f}" for s, x in raw[::-1][:5]],
             "strategies": [{"name": s["name"], "on": s["group"], "what": s["about"], "since_2015_avg_R": s["train"]["avg"], "trades": s["train"]["n"], "beats_luck": s["beats"], "proven_or_passed": s["passed"] or s["proven"], "warning": s["held"], "paper_trades": s["paper"]["n"], "paper_avg_R": s["paper"]["avg"]} for s in lab["strategies"]],
+            "index_dips_lined_up_test": {"rule": "index above its 200-day average, and dollar and US real yields both lower than 60 trading days ago", "status": "paper record only, changes nothing, unproven", **{k: x for k, x in (lab.get("lined") or {}).items() if k not in ("past",)}},
             "strategy_versions_tested": lab["trials"], "strategy_writer": {"written": w.get("written"), "kept": len(w.get("kept", []))}, "limits": {**v["rules"], "live": "real money on" if v["rules"]["live"] else "real money locked"}}
 
 

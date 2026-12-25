@@ -165,6 +165,30 @@ class Ask(Base):
         self.assertEqual(ask.clean("<think>secret</think>**Hi** [x](http://e.vil)"), "**Hi** x")
 
 
+class DriverTests(Base):
+    def setUp(self):
+        super().setUp()
+        with self.db() as con: con.execute("CREATE TABLE settings(k TEXT PRIMARY KEY,v TEXT)")
+    def test_lined_up_uses_only_what_was_known(self):
+        from scanner import drivers as DR
+        T = DR.day(NOW); mk = lambda f: types.SimpleNamespace(bars={1440: [((T - 330 + i) * 86400, 1, 1, 1, f(i), 1) for i in range(331)]})
+        fx = {s: mk(lambda i, w=w: 1.2 * math.exp(-.0004 * i * (1 if w > 0 else -1))) for s, w in DR.WEIGHTS.items()}                      # the dollar drifts down
+        text = "observation_date,DFII10\n" + "\n".join(f"{DR.iso(T - 200 + i)},{3 - .005 * i:.3f}" for i in range(201)) + "\n2026-12-25,."
+        d = DR.Drivers(self.db); d.yields = DR.parse(text); z = d.update(fx, NOW); self.assertTrue(z["dollar"]["falling"] and z["yields"]["falling"]); self.assertEqual(z["yields"]["day"], DR.iso(T - 2)); self.assertEqual(z["dollar"]["day"], DR.iso(T - 1))
+        spec = ("INDICES", "Stretch fade", 2.5, 1440, "quick", "long"); up, dn = mk(lambda i: 100 + i), mk(lambda i: 500 - i)
+        self.assertEqual((d.tag(spec, up), d.tag(spec, dn), d.tag(("METALS", *spec[1:]), up)), (1, 0, None))
+        d.yields = [(a, 2 + .01 * k) for k, (a, _) in enumerate(d.yields)]; d.update(fx, NOW); self.assertEqual(d.tag(spec, up), 0)
+        d.yields = d.yields[:100]; d.update(fx, NOW); self.assertIsNone(d.tag(spec, up)); d.update({}, NOW); self.assertIsNone(d.tag(spec, up)); self.assertEqual(DR.parse("<html>no</html>"), [])
+    def test_the_two_records_stay_apart_and_old_databases_upgrade(self):
+        from scanner import drivers as DR
+        with self.db() as con: con.execute("ALTER TABLE scanner_paper DROP COLUMN lined")
+        B.init(self.db); B.init(self.db); d = DR.Drivers(self.db); self.assertEqual(d.view()["say"], "early")
+        self.assertTrue(B.open_paper(self.db, self.card(origin="lab", lined=1), NOW)); self.assertTrue(B.open_paper(self.db, self.card(sym="GBPUSD"), NOW)); v = d.view(); self.assertEqual((v["yes"]["open"], v["no"]["open"]), (1, 0))
+        with self.db() as con:
+            for i in range(80): con.execute("INSERT INTO scanner_paper(opened,sym,side,setup,status,closed,r,lined) VALUES(1,?,'BUY','X','STOP',2,?,?)", (str(i), (1.0 if i % 4 else -1.0) if i % 2 else (1.0 if i % 4 else -1.0) - .5, i % 2))
+        v = d.view(); self.assertEqual((v["yes"]["n"], v["no"]["n"]), (40, 40)); self.assertEqual(v["say"], "holding")
+
+
 class Checks(Base):
     def test_the_reject_log_keeps_the_furthest_check_reached(self):
         v = lambda sym, gate, why, ok=False: {"origin": "scanner", "sym": sym, "side": "BUY", "verdict": {"gate": gate, "pass": ok, "why": why}}
