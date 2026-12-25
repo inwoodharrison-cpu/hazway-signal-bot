@@ -91,6 +91,7 @@ class Scanner:
             a = con.execute("SELECT v FROM settings WHERE k='scanner_auto'").fetchone()
         self.paused, self.auto = bool(r and r[0] == "1"), not a or a[0] == "1"       # automatic on demo from the start; a real account needs its own switches
         self.lab, self.lab_task = labrun.Lab(S.db), None
+        self.tg_state, self.tg_held, self.tg_next, self.tg_name = {"ok": None}, [], 0, None
         self.replays = replay.Desk(self); self.drivers = drivers.Drivers(S.db)
 
     def set_paused(self, on):
@@ -247,7 +248,8 @@ class Scanner:
                     print("HAZWAY_SCANNER_ERROR", self.last_error, flush=True)
                 try:
                     if self.S.TG_TOKEN and self.S.TG_CHAT and os.getenv("SCANNER_ALERTS", "1") != "0":
-                        for text in await asyncio.to_thread(watch.check, time.time(), self.last_error is None): await self.tg("sendMessage", chat_id=self.S.TG_CHAT, text=text, parse_mode="HTML")
+                        for text in await asyncio.to_thread(watch.check, time.time(), self.last_error is None): await self.private(text)
+                        await self.tg_check(time.time())
                 except asyncio.CancelledError: raise
                 except Exception as exc: print("HAZWAY_SCANNER_ALERT", type(exc).__name__, flush=True)
                 await asyncio.sleep(max(5, EVERY - (time.time() - t0)))
@@ -269,7 +271,7 @@ class Scanner:
         text = (f"{'🟢' if i['side'] == 'BUY' else '🔴'} <b>{i['sym']} {i['side']}</b> · {i['score']:.0f}/100\n{html.escape(p['tag'].title())}\n\nEntry {p['entry']:.{d}f}\nStop {p['stop']:.{d}f}\nTarget {p['target']:.{d}f}  (1:{p['rr']:g})\n\n"
                 + ("Demo only, this setup hasn't proven itself on paper yet." if i["kind"] == "demo" else "Cleared for your live account.") + ("\n\nAuto is on, so it's gone to MT5." if taken else " Good for 30 minutes."))
         try:
-            await self.tg("sendMessage", chat_id=S.TG_CHAT, text=text, parse_mode="HTML", reply_markup={"inline_keyboard": []} if taken else {"inline_keyboard": [[{"text": "✅ Yes, take it", "callback_data": f"sc:y:{iid}"}, {"text": "Skip", "callback_data": f"sc:n:{iid}"}]]})
+            await self.private(text, hold=False, reply_markup={"inline_keyboard": []} if taken else {"inline_keyboard": [[{"text": "✅ Yes, take it", "callback_data": f"sc:y:{iid}"}, {"text": "Skip", "callback_data": f"sc:n:{iid}"}]]})
         except Exception as exc: print("HAZWAY_SCANNER_TELEGRAM", type(exc).__name__, flush=True)
 
     async def on_callback(self, q):
@@ -301,6 +303,36 @@ class Scanner:
             why = self.recheck(got[0], now)
             if why: return False, "Not right now: " + why + "."
         return B.decide(self.S.db, iid, yes, who, self.context(now), m.quote if m else None, now)
+
+    def tg_mark(self, r, now):
+        """Remembers whether Telegram accepted the last private message, and why not."""
+        if r.get("ok"): self.tg_state = {"ok": True, "at": now}; return True
+        why = str(r.get("description") or "").lower()
+        kind = "blocked" if "blocked" in why else "start" if "initiate conversation" in why or "chat not found" in why else "off" if r.get("error_code") in (401, 404) else "other"
+        self.tg_state = {"ok": False, "why": kind, "since": self.tg_state.get("since") or now, "at": now}; return False
+
+    async def private(self, text, hold=True, now=None, **k):
+        """A message to the owner. If Telegram refuses it, it is kept for 12 hours and sent once he can be reached."""
+        now = now or time.time()
+        try: r = await self.tg("sendMessage", chat_id=self.S.TG_CHAT, text=text, parse_mode="HTML", **k)
+        except Exception as e: r = {"ok": False, "description": type(e).__name__}
+        if self.tg_mark(r or {}, now): return True
+        if hold: self.tg_held = (self.tg_held + [(now, text)])[-8:]
+        print("HAZWAY_TELEGRAM_PRIVATE", self.tg_state["why"], flush=True); return False
+
+    async def tg_check(self, now):
+        """Asks Telegram whether he can be reached, without sending a message: every minute while he can't, otherwise hourly."""
+        if now < self.tg_next: return
+        was = self.tg_state["ok"]
+        try:
+            if not self.tg_name: self.tg_name = ((await self.tg("getMe") or {}).get("result") or {}).get("username")
+            ok = self.tg_mark(await self.tg("sendChatAction", chat_id=self.S.TG_CHAT, action="typing") or {}, now)
+        except Exception as e: ok = self.tg_mark({"description": type(e).__name__}, now)
+        self.tg_next = now + (3600 if ok else 55)
+        if ok and was is False:
+            held, self.tg_held = [t for at, t in self.tg_held if now - at < 12 * 3600], []
+            await self.private("✅ <b>Hazway can reach you now.</b> Alerts and the 9pm summary will arrive here." + (f" {len(held)} missed while it couldn't:" if held else ""), hold=False, now=now)
+            for t in held: await self.private(t, now=now)
 
     # ── what the page sees ────────────────────────────────────
     def digits(self, sym):
@@ -360,6 +392,7 @@ class Scanner:
             b = self.bridge
             base["mt5"] = None if not b else {**{k: b.get(k) for k in ("demo", "algo", "currency", "balance", "equity", "day_start", "server", "login_tail", "bots")}, "age": round(now - b["at"]), "live": now - b["at"] <= B.BRIDGE_FRESH,
                                               "positions": [{**p, "bot": B.MAGIC.get(p.get("magic"), "Manual / other")} for p in b.get("positions", [])]}
+            base["telegram"] = None if not (self.S.TG_TOKEN and self.S.TG_CHAT) else {**{k: self.tg_state.get(k) for k in ("ok", "why", "since")}, "bot": self.tg_name, "held": len(self.tg_held)}
             base["ask_ai"] = ask.ready()
             base["mt5_ready"] = len(os.getenv("HAZWAY_MT5_TOKEN", "")) >= 24
         return base
