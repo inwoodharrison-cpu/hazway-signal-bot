@@ -73,4 +73,4 @@ def get(db, source):
         return {"source": source, "unit": "R", "currency": "GBP", "per_r": per, "from": tr[0][1] if tr else None, "to": tr[-1][1] if tr else None, "note": "Every idea that passed the checks, traded on paper with live prices and spread. It is a test of all ideas at once, not one account. Counted from 25 December 2026.", "trades": tr}
     s = seed()
     return {"source": source, "unit": "R", "currency": "GBP", "per_r": per, "from": s["from"], "to": s["to"], "trades": s["trades"],
-            "note": "Each quarter the strategies were picked from earlier prices only, then traded on 47 markets with real spreads and the live risk limits. Most were still on trial, and the news filter isn't included."}
+            "note": "Each quarter the strategies were picked from earlier prices only, then every trade the bot would have called on 47 markets is counted, wins and losses, with real spreads and the live risk limits. Every signal was checked against the live code. Most strategies were still on trial, and the news filter isn't included."}
