@@ -16,6 +16,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
 from . import alerts
+from . import ask
 from . import book as B
 from . import engine as E
 from . import history
@@ -357,6 +358,7 @@ class Scanner:
             b = self.bridge
             base["mt5"] = None if not b else {**{k: b.get(k) for k in ("demo", "algo", "currency", "balance", "equity", "day_start", "server", "login_tail", "bots")}, "age": round(now - b["at"]), "live": now - b["at"] <= B.BRIDGE_FRESH,
                                               "positions": [{**p, "bot": B.MAGIC.get(p.get("magic"), "Manual / other")} for p in b.get("positions", [])]}
+            base["ask_ai"] = ask.ready()
             base["mt5_ready"] = len(os.getenv("HAZWAY_MT5_TOKEN", "")) >= 24
         return base
 
@@ -409,14 +411,14 @@ def install(S):
     S.SCANNER = sc
     no_store = {"Cache-Control": "no-store"}
 
-    async def owner(req):
+    async def owner(req, size=2048):
         """Same protection as the alerts page: private sign-in cookie, our own origin, a header other sites cannot send."""
         from broker_access import valid_origin
         if not S.broker_authorized(req): raise HTTPException(401, "Sign in first")
         origin = req.headers.get("origin")
         if (origin and origin != "null" and not valid_origin(origin)) or req.headers.get("x-hazway-request") != "1" or req.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
             raise HTTPException(403, "Open the scanner directly")
-        return await _body(req, 2048)
+        return await _body(req, size)
 
     @app.get("/scanner", response_class=HTMLResponse)
     @app.get("/scanner/", response_class=HTMLResponse)
@@ -443,6 +445,12 @@ def install(S):
     async def scanner_replay_start(request: Request):
         ok, msg = sc.replays.start(replay.day_of((await owner(request)).get("date")))
         return JSONResponse({"ok": ok, "message": msg}, headers=no_store)
+
+    asker = sc.asker = ask.Asker(sc)
+
+    @app.post("/api/scanner/ask")
+    async def scanner_ask(request: Request):
+        j = await owner(request, 12288); return JSONResponse(await asker.ask(j.get("q"), j.get("past")), headers=no_store)
 
     @app.post("/api/scanner/decide")
     async def scanner_decide(request: Request):

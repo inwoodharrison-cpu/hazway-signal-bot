@@ -110,4 +110,7 @@ The "New look" button in the header switches the Live screen between the origina
 - **Also tried and left out:** freqtrade's protections at its documented settings, one candle a day (all four together +26.0R with a 22.9R drop, against +41.6R and 13.7R).
 
 ## Ask Hazway
-The Ask button answers typed questions in the browser from the data the page already loads. Fixed rules in `scanner.html` (`AK`), no AI, no outside service, no running cost. It only reads: it can't trade or change a setting. When it doesn't understand, it says so and offers examples. Simulated, paper and account results are always named as such.
+- **Typed questions** go to `POST /api/scanner/ask` (`scanner/ask.py`, owner only) and on to Groq's free plan, if `GROQ_API_KEY` is set in Railway. The key never reaches the page. The AI gets a short summary and three read-only lookups (results, trades, one market). It has no way to trade or change a setting. All sums are done here, and figures in its answer that aren't in what it was given are flagged.
+- **Sent to Groq:** the question, the last few messages, scores, results, strategies, MT5 equity and open trades. **Never sent:** account number, broker name, passwords or keys.
+- **Three models, each with its own daily allowance.** One question uses one to four requests. When all are full, or Groq fails, the page answers from fixed rules instead (`AK` in `scanner.html`). The tappable suggestions always use the fixed rules.
+- Tests use a stand-in for Groq. The real one is only reachable once the key is set.
