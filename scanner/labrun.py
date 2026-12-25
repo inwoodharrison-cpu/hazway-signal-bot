@@ -119,7 +119,8 @@ class Lab:
             if missed: self.say(f"No history for {len(missed)} markets: " + ", ".join(missed[:8]), now)
             if count < 20: raise RuntimeError(f"only {count} markets had enough history")
             self.wrote(W.verdicts(notes, START), now)
-            got = L.choose(book, trial=True)
+            got = L.choose(book, trial=True); bar = L.luck_bar(len(book))
+            for _, g in got: g["passed"] = g["passed"] and g["t"] > bar                             # testing thousands makes the best one look good by luck: it has to beat that too
             keep = [q for q in self.data["picks"] if self.spec(q["id"])[0] not in used]            # groups OANDA has no history for keep their last picks
             old, new = {q["id"] for q in self.data["picks"]}, [{"id": L.sid(s), "n": g["n"], "avg": round(g["avg"], 3), "t": round(g["t"], 2), "passed": g["passed"]} for s, g in got]
             self.data.update(picks=new + keep, trials=len(book), markets=count, updated=now, ran=now)
@@ -151,10 +152,10 @@ class Lab:
         return {"written": w["written"], "steps": w["steps"], "names": W.STEPS, "ran": w.get("ran"), "weekly": W.WEEKLY, "kept": [one(v, True) for v in w["kept"]], "recent": [one(v, False) for v in w["recent"]]}
 
     def view(self, proof, need):
-        d, out = self.data, []
+        d, out = self.data, []; bar = L.luck_bar(d.get("trials") or 0)
         for q in d["picks"]:
             s = self.spec(q["id"]); tag = L.name(s); p = proof.get(tag) or {}
             out.append({"id": q["id"], "name": f"{s[1]} {s[2]:g}" + (" (longs)" if s[5] == "long" else ""), "group": s[0], "tf": L.TFS[s[3]], "exit": s[4], "status": "dropped" if self.dropped(tag, proof) else "active" if q.get("passed") or p.get("proven") else "testing",
-                        "source": L.SOURCE.get(s[1], ""), "about": L.ABOUT.get(s[1], ""), "held": L.HELD.get(s[:2]), "side": s[5], "passed": bool(q.get("passed")), "proven": bool(p.get("proven")), "years": q.get("years"), "win": q.get("win"), "train": {"n": q["n"], "avg": q["avg"], "t": q.get("t")}, "unseen": q.get("unseen"), "paper": {"n": p.get("n", 0), "avg": p.get("avg"), "need": need}})
-        return {"ready": bool(d.get("trials")), "running": self.running, "progress": self.progress, "updated": d.get("updated") or d.get("through"), "trials": d.get("trials"), "markets": d.get("markets"),
+                        "source": L.SOURCE.get(s[1], ""), "about": L.ABOUT.get(s[1], ""), "held": L.HELD.get(s[:2]), "side": s[5], "passed": bool(q.get("passed")), "proven": bool(p.get("proven")), "beats": (q.get("t") or 0) > bar, "years": q.get("years"), "win": q.get("win"), "train": {"n": q["n"], "avg": q["avg"], "t": q.get("t")}, "unseen": q.get("unseen"), "paper": {"n": p.get("n", 0), "avg": p.get("avg"), "need": need}})
+        return {"ready": bool(d.get("trials")), "running": self.running, "progress": self.progress, "updated": d.get("updated") or d.get("through"), "trials": d.get("trials"), "bar": bar, "markets": d.get("markets"),
                 "years": d.get("years") or [], "proc": d.get("proc"), "families": len(L.FAMILIES), "simulated": d.get("simulated"), "strategies": out, "log": d["log"][:20]}

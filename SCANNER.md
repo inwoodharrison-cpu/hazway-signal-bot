@@ -106,3 +106,5 @@ The "New look" button in the header switches the Live screen between the origina
 - **Luck check** (`history.luck`). The record's own trades redrawn 10,000 times in runs of ten. Backtest: 2.1% of runs lose money, and the drop to plan for is 22R, not the 14R that happened.
 - **Reject log** (`book.log_checks`). For each market and direction, the furthest check reached that day and why it stopped. Kept 30 days, owner only.
 - **Tried and left out:** market mood filter (index dips lost in all three moods before 2015); machine learning on daily bars, retrained yearly (2,416 unseen trades, +0.007R each, t 0.13, 153R worst drop); PyPortfolioOpt risk split (+38.2R with a 20.3R drop, against +41.6R and 13.7R). Indicators agree with TA-Lib to six decimals.
+- **Too many tries** (`lab.luck_bar`). The best of N worthless strategies still looks good, so a Lab strategy must also beat the score luck alone would give the best of every version tried (3.69 for 5,040) before it can be marked passed.
+- **Also tried and left out:** freqtrade's protections at its documented settings, one candle a day (all four together +26.0R with a 22.9R drop, against +41.6R and 13.7R).

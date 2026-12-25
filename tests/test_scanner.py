@@ -451,6 +451,10 @@ class LabTests(unittest.TestCase):
         go = lambda: self.L._sim(t, o, h, l, c, a, z, s, 1.0, 2.0, 5, False, 0.0)[0]
         self.assertAlmostEqual(go()[2], 0.0); h[227] = 102.5; self.assertAlmostEqual(go()[2], 2.0); l[227] = 98.5; self.assertAlmostEqual(go()[2], -1.0)
         o[227] = 97.0; l[227] = 96.0; self.assertAlmostEqual(go()[2], -3.0)
+    def test_the_luck_bar_rises_with_every_try(self):
+        L = self.L; self.assertAlmostEqual(L.luck_bar(5040), 3.69, places=2); self.assertEqual(L.luck_bar(0), 0)
+        best = [max(r) for r in self.np.random.default_rng(4).normal(size=(4000, 200))]; self.assertAlmostEqual(L.luck_bar(200), sum(best) / len(best), delta=.05)
+
     def test_random_prices_earn_nothing_and_pass_nothing(self):
         L = self.L; pool = L.pool_up([L.test_market(self.frames(k, 30000), "FX MAJORS") for k in range(4)])
         r = self.np.concatenate([v[:, 2] for v in pool.values()]); self.assertLess(abs(r.mean()), .05); self.assertLess(r.mean(), .01)
