@@ -20,6 +20,7 @@ from . import ask
 from . import book as B
 from . import chart
 from . import drivers
+from . import shares
 from . import engine as E
 from . import history
 from . import labrun
@@ -93,7 +94,7 @@ class Scanner:
         self.paused, self.auto = bool(r and r[0] == "1"), not a or a[0] == "1"       # automatic on demo from the start; a real account needs its own switches
         self.lab, self.lab_task = labrun.Lab(S.db), None
         self.tg_state, self.tg_held, self.tg_next, self.tg_name = {"ok": None}, [], 0, None
-        self.replays = replay.Desk(self); self.drivers = drivers.Drivers(S.db)
+        self.replays = replay.Desk(self); self.drivers = drivers.Drivers(S.db); self.shares = shares.Shares(S.db); self.shares_task = None
 
     def set_paused(self, on):
         self.paused = on
@@ -240,6 +241,7 @@ class Scanner:
                     self.last_error = None
                     cfg = self.src.oanda_cfg() if self.src.mode == "oanda" else None
                     if cfg and self.lab.due(t0) and (self.lab_task is None or self.lab_task.done()): self.lab_task = asyncio.create_task(self.lab.run(client, cfg, dict(self.src.markets), t0))
+                    if os.getenv("SCANNER_SHARES", "1") != "0" and self.shares.due(t0) and (self.shares_task is None or self.shares_task.done()): self.shares_task = asyncio.create_task(self.shares.refresh(client, t0))
                     if len(self.lab.seen) > 20000: self.lab.seen.clear()
                     for iid in fresh:
                         await self.notify(iid, taken=await asyncio.to_thread(self.run_auto, iid))
@@ -360,7 +362,7 @@ class Scanner:
             if full:
                 n = lambda x: round((x - p["entry"]) / a, 3)
                 q.update(badge=m.badge, name=m.name, rr=p["rr"], held_level=p["held"], target_why=p["target_why"], tf=sc[c["sym"]]["tf"], parts=sc[c["sym"]]["parts"], no_volume=sc[c["sym"]]["no_volume"],
-                         k=[[n(b[1]), n(b[2]), n(b[3]), n(b[4])] for b in m.bars[60][-24:]], lv={"stop": n(p["stop"]), "target": n(p["target"]), "level": n(p["level"])},
+                         k=[[n(b[1]), n(b[2]), n(b[3]), n(b[4])] for b in m.bars[60][-24:]], tw=p.get("target_why"), lv={"stop": n(p["stop"]), "target": n(p["target"]), "level": n(p["level"])},
                          hit=bool(c["sym"] in hits and hits[c["sym"]]["side"] == c["side"]))
                 if private: q["px"] = {k: f"{p[k]:.{self.digits(c['sym'])}f}" for k in ("entry", "stop", "target", "level")}
             return q
@@ -405,7 +407,7 @@ class Scanner:
         pos = [{"ticket": txt(p.get("ticket"), 20), "sym": txt(p.get("sym"), 20), "side": "BUY" if p.get("side") == "BUY" else "SELL", "magic": int(num(p.get("magic"))), "comment": txt(p.get("comment"), 31),
                 **{k: num(p.get(k)) for k in ("lots", "open", "sl", "tp", "profit")}} for p in (j.get("positions") or [])[:100] if isinstance(p, dict)]
         syms = {}
-        for k, v in list((j.get("symbols") or {}).items())[:80]:
+        for k, v in list((j.get("symbols") or {}).items())[:140]:
             if isinstance(v, dict) and 0 < num(v.get("bid")) <= num(v.get("ask")): syms[txt(k, 20)] = {"bid": num(v["bid"]), "ask": num(v["ask"])}
         bots = {}
         for k in ("gold", "sar"):
@@ -416,6 +418,7 @@ class Scanner:
                            **{q: num(x.get(q)) for q in ("pnl_today", "pnl_week", "pnl_30d", "trades_30d", "wins_30d", "profit_factor", "open_positions")}}
         self.bridge = {"at": now, "demo": j.get("demo") is True, "algo": j.get("algo") is True, "currency": txt(j.get("currency"), 5), "server": txt(j.get("server")), "login_tail": txt(j.get("login_tail"), 4), "login_hash": txt(j.get("login_hash"), 32), "hedging": j.get("hedging") is not False, "stop_latched": j.get("stop_latched") is True,
                        "balance": num(j.get("balance")), "equity": num(j.get("equity")), "day_start": num(j.get("day_start")), "positions": pos, "symbols": syms, "bots": bots}
+        self.shares.quotes({k: v for k, v in syms.items() if k not in self.src.markets}, now)
         for r in (j.get("results") or [])[:20]:
             if isinstance(r, dict):
                 B.order_result(self.S.db, r); i = B.ideas(self.S.db, "id=?", (str(r.get("id"))[:20],))
@@ -426,6 +429,7 @@ class Scanner:
         self.cmds = [c for c in self.cmds if c["id"] not in acks and now - c["t"] < 600]
         want = ["XAUUSD"] + [c["sym"] for c in (self.state or {}).get("cards", [])] + [i["sym"] for i in B.ideas(self.S.db, B.ACTIVE)]
         lines = ["OK|1"] + [f"WATCH|{s}|{ALIASES.get(s, '')}" for s in dict.fromkeys(want)][:60]
+        lines += [f"WATCH|{s}|" for s in self.shares.watch() if s not in self.src.markets]                       # share spreads, for the paper costs
         lines += [f"NAME|{s}|{ALIASES.get(s, '')}" for s in self.src.markets if s not in want]          # so any open trade can be recognised
         if not self.paused: lines += B.take_orders(self.S.db, now, self.context(now), lambda i: self.recheck(i, now))
         lines += [f"CMD|{c['id']}|{c['bot']}|{c['cmd']}" for c in self.cmds]                             # repeated until MT5 says it is done
@@ -474,9 +478,14 @@ def install(S):
     @app.get("/api/scanner/chart")
     def scanner_chart(request: Request, sym: str = "", tf: int = 60):
         if not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
-        got = chart.build(sc, re.sub(r"[^A-Z0-9]", "", sym.upper())[:12], tf, time.time())
+        got = sc.shares.chart(sym.upper()[:8]) if sym.upper()[:8] in sc.shares.data and sym.upper()[:12] not in sc.src.markets else chart.build(sc, re.sub(r"[^A-Z0-9]", "", sym.upper())[:12], tf, time.time())
         if not got: raise HTTPException(404, "No candles for that market")
         return JSONResponse(got, headers=no_store)
+
+    @app.get("/api/scanner/shares")
+    def scanner_shares(request: Request):
+        if not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
+        return JSONResponse(sc.shares.view(), headers=no_store)
 
     @app.get("/api/scanner/gold")
     def scanner_gold(request: Request):
