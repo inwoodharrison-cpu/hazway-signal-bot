@@ -94,7 +94,7 @@ class Scanner:
         self.paused, self.auto = bool(r and r[0] == "1"), not a or a[0] == "1"       # automatic on demo from the start; a real account needs its own switches
         self.lab, self.lab_task = labrun.Lab(S.db), None
         self.tg_state, self.tg_held, self.tg_next, self.tg_name = {"ok": None}, [], 0, None
-        self.replays = replay.Desk(self); self.drivers = drivers.Drivers(S.db); self.shares = shares.Shares(S.db); self.shares_task = None
+        self.replays = replay.Desk(self); self.drivers = drivers.Drivers(S.db); self.shares = shares.Shares(S.db); self.abroad = {k: shares.Shares(S.db, k) for k in shares.WORLD}; self.shares_task = None
 
     def set_paused(self, on):
         self.paused = on
@@ -241,7 +241,9 @@ class Scanner:
                     self.last_error = None
                     cfg = self.src.oanda_cfg() if self.src.mode == "oanda" else None
                     if cfg and self.lab.due(t0) and (self.lab_task is None or self.lab_task.done()): self.lab_task = asyncio.create_task(self.lab.run(client, cfg, dict(self.src.markets), t0))
-                    if os.getenv("SCANNER_SHARES", "1") != "0" and self.shares.due(t0) and (self.shares_task is None or self.shares_task.done()): self.shares_task = asyncio.create_task(self.shares.refresh(client, t0))
+                    if os.getenv("SCANNER_SHARES", "1") != "0" and (self.shares_task is None or self.shares_task.done()):          # one country at a time
+                        book = next((b for b in (self.shares, *self.abroad.values()) if b.due(t0)), None)
+                        if book: self.shares_task = asyncio.create_task(book.refresh(client, t0))
                     if len(self.lab.seen) > 20000: self.lab.seen.clear()
                     for iid in fresh:
                         await self.notify(iid, taken=await asyncio.to_thread(self.run_auto, iid))
@@ -478,14 +480,14 @@ def install(S):
     @app.get("/api/scanner/chart")
     def scanner_chart(request: Request, sym: str = "", tf: int = 60):
         if not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
-        got = sc.shares.chart(sym.upper()[:8]) if sym.upper()[:8] in sc.shares.data and sym.upper()[:12] not in sc.src.markets else chart.build(sc, re.sub(r"[^A-Z0-9]", "", sym.upper())[:12], tf, time.time())
+        got = next((b.chart(sym.upper()[:10]) for b in (sc.shares, *sc.abroad.values()) if sym.upper()[:10] in b.data), None) if sym.upper()[:12] not in sc.src.markets else chart.build(sc, re.sub(r"[^A-Z0-9]", "", sym.upper())[:12], tf, time.time())
         if not got: raise HTTPException(404, "No candles for that market")
         return JSONResponse(got, headers=no_store)
 
     @app.get("/api/scanner/shares")
-    def scanner_shares(request: Request):
+    def scanner_shares(request: Request, region: str = "US"):
         if not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
-        return JSONResponse(sc.shares.view(), headers=no_store)
+        return JSONResponse({**sc.abroad.get(region, sc.shares).view(), "regions": [b.short() for b in (sc.shares, *sc.abroad.values())]}, headers=no_store)
 
     @app.get("/api/scanner/gold")
     def scanner_gold(request: Request):
