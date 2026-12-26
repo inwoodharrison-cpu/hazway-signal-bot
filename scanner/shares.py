@@ -1,9 +1,10 @@
 """US shares on paper: buy a sharp dip in a strong, heavily traded company, sell the bounce. Paper only: nothing here can reach MT5.
 
-Rules, fixed on 26 Dec 2026 (tools/shares, SCANNER.md). Changing any of them restarts the record.
+Rules, fixed on 26 Dec 2026 before the first trade (tools/shares, SCANNER.md). Changing any of them restarts the record.
   * S&P 500 members, the 100 with the most money traded over 50 days.
   * Among the strongest fifth of the whole index over 12 months, leaving out the last month.
   * RSI(2) under 10 at the close, and the S&P 500 above its 200-day average.
+  * US only: not if the company reported results in the last three sessions (SEC filings). Those dips are news, and bounced less.
   * Buy at the next open, deepest dip first, up to 20 at once, a twentieth of the account each.
   * Sell at the open after a close above the 5-day average, or after 10 days. Emergency stop 6 ATR below the entry.
 Picks are written down before the market opens. If the server missed a night, that night's picks are skipped, never filled in later.
@@ -14,6 +15,7 @@ import json
 import os
 from zoneinfo import ZoneInfo
 
+import httpx
 import numpy as np
 
 from . import book as B
@@ -23,9 +25,11 @@ URL = "https://query1.finance.yahoo.com/v8/finance/chart/{}?range=2y&interval=1d
 SLOTS, TOP, STRONG, DIP, HOLD, STOP = 20, 100, .8, 10, 10, 6
 COST, SLIP, FIN = .0015, .0003, .065                     # round trip when Vantage's spread isn't known; extra on top when it is; financing a year
 NEED, RETRY, GOOD = 100, 1800, .9
-TEST = {"a": {"years": "2000 to 2015", "year": .063, "drop": .14, "n": 3313, "win": .67}, "b": {"years": "2016 to 2026", "year": .067, "drop": .30, "n": 3032, "win": .65}, "avg": .0056, "week": 5.3}
+TEST = {"a": {"years": "2000 to 2015", "year": .067, "drop": .12, "n": 3203, "win": .68}, "b": {"years": "2016 to 2026", "year": .070, "drop": .26, "n": 2876, "win": .66}, "avg": .0060, "week": 5.0}
 LIST = [tuple(x) for x in json.load(open(os.path.join(os.path.dirname(__file__), "sp500.json"), encoding="utf-8"))]
 NAMES = {s: (n, g) for s, n, g in LIST}
+CIK = json.load(open(os.path.join(os.path.dirname(__file__), "sp500_cik.json")))
+SEC, FRESH = "https://data.sec.gov/submissions/CIK{:010d}.json", 3
 WORLD = json.load(open(os.path.join(os.path.dirname(__file__), "shares_world.json"), encoding="utf-8"))
 # The same rules abroad. Smaller lists, so no busiest-100 step, and ten places at a tenth each. The UK was tested too and left out: it lost money on 2016 to 2026.
 REGIONS = {"US": {"name": "United States", "tz": "America/New_York", "open": (9, 30), "ready": (16, 20), "index": "SPY", "cur": "$", "slots": SLOTS, "good": GOOD, "least": 100, "test": TEST},
@@ -52,6 +56,14 @@ def parse(j):
     x = x[~np.isnan(x[:, [1, 2, 3, 4, 6]]).any(1)]; x = x[(x[:, 1:5] > 0).all(1) & (x[:, 6] > 0)]; f = x[:, 6] / x[:, 4]
     out = np.column_stack([x[:, 0], x[:, 1] * f, x[:, 2] * f, x[:, 3] * f, x[:, 6], np.nan_to_num(x[:, 5]) * x[:, 4], x[:, 4]])
     return out[np.unique(out[:, 0], return_index=True)[1]] if len(out) else out
+
+
+def reacts(filings):
+    """Days on which the market could first react to a company's results: 8-K filings with item 2.02."""
+    out = []
+    for form, items, at in zip(filings["form"], filings["items"], filings["acceptanceDateTime"]):
+        if form == "8-K" and "2.02" in items: x = dt.datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone(NY); out.append(x.date().toordinal() - 719163 + (x.hour >= 16))
+    return out
 
 
 def rsi2(c):
@@ -122,6 +134,15 @@ class Shares:
                 if s < .05: con.execute("INSERT INTO scanner_share_costs VALUES(?,?,1,?) ON CONFLICT(sym) DO UPDATE SET spread=spread+(excluded.spread-spread)/MIN(n+1,500), n=n+1, t=excluded.t", (k, s, now))
     def costs(self): return {r["sym"]: r["spread"] for r in B.rows(self.db, "SELECT sym,spread FROM scanner_share_costs WHERE n>=20")}
 
+    def fresh_results(self, s, day):
+        """True if the company reported in the last three sessions, False if not, None if the filings couldn't be read."""
+        d = None
+        for _ in range(2):
+            try: r = httpx.get(SEC.format(CIK[s]), headers={"User-Agent": "Hazway paper research (hazway-signal-bot-production.up.railway.app)"}, timeout=20); r.raise_for_status(); d = reacts(r.json()["filings"]["recent"]); break
+            except Exception: pass
+        if d is None: return None
+        days = self.spy[self.spy[:, 0] <= day, 0][-FRESH - 1:]; return any(days[0] < x <= day for x in d)
+
     # ── once a night ──
     def due(self, now):
         d = last_done(now, self.region); return not self.busy and now - self.tried >= RETRY and (self.done is None or self.done < d or not self.data)
@@ -156,12 +177,15 @@ class Shares:
         if ready < (GOOD if self.region == "US" else self.r["good"]) * len(self.names): raise RuntimeError(f"only {ready} of {len(self.names)} shares have the latest prices")
         if self.done is not None and self.done >= day: return
         costs = self.costs(); days = [int(d) for d in self.spy[:, 0] if self.done is not None and d > self.done]
+        p = picks(self.data, self.spy, day, TOP if self.region == "US" else None, self.r["least"])
+        if p is None: raise RuntimeError("not enough history to pick from")
+        top = sorted(p.pop("busy"), key=lambda s: -self.data[s][-50:, 5].mean())[:30]
+        if self.region == "US":
+            seen = {q["s"]: self.fresh_results(q["s"], day) for q in p["list"]}; p["left"] = [q["s"] for q in p["list"] if seen[q["s"]]]; p["list"] = [{**q, "checked": seen[q["s"]] is not None} for q in p["list"] if not seen[q["s"]]]
+        p.update(made=now, top=top)
         with self.db() as con:
             for d in days: self._session(con, d, costs)
-            p = picks(self.data, self.spy, day, TOP if self.region == "US" else None, self.r["least"])
-            if p is None: raise RuntimeError("not enough history to pick from")
-            top = sorted(p.pop("busy"), key=lambda s: -self.data[s][-50:, 5].mean())[:30]
-            p.update(made=now, top=top); con.execute("INSERT OR REPLACE INTO settings(k,v) VALUES(?,?)", (self.key, json.dumps({"done": day, "next": p}),))
+            con.execute("INSERT OR REPLACE INTO settings(k,v) VALUES(?,?)", (self.key, json.dumps({"done": day, "next": p}),))
         self.done, self.next = day, p
 
     def _session(self, con, d, costs):
@@ -209,8 +233,8 @@ class Shares:
         say = "early" if len(C) < NEED or t is None else "holding" if t >= 2 else "wrong" if t <= -1 else "unclear"
         row = lambda r: {"s": r["sym"], "n": name(r["sym"]), "day": iso(r["day"]), "entry": round(r["entry"], 2), "stop": round(r["entry"] * r["stop"], 2), "age": r["age"], "now": round(r["live"], 4), "selling": bool(r["selling"]), "rsi": r["rsi"], "year": r["year"],
                          **({"closed": iso(r["closed"]), "how": r["how"], "ret": round(r["ret"], 4)} if r["status"] == "CLOSED" else {})}
-        return {"region": self.region, "name": self.r["name"], "cur": self.r["cur"], "ready": bool(n), "error": self.error, "busy": self.busy, "day": iso(self.done) if self.done else None, "up": n.get("market_up"), "seen": n.get("seen"), "dips": n.get("dips"), "made": n.get("made"), "slots": self.r["slots"], "need": NEED, "say": say, "test": self.r["test"],
-                "picks": [{"s": p["s"], "n": name(p["s"]), "rsi": p["rsi"], "year": p["year"], "close": round(p["close"], 2), "cost": co.get(p["s"])} for p in n.get("list", [])], "open": [row(r) for r in O], "closed": [row(r) for r in C[::-1][:40]],
+        return {"region": self.region, "name": self.r["name"], "cur": self.r["cur"], "ready": bool(n), "error": self.error, "busy": self.busy, "day": iso(self.done) if self.done else None, "up": n.get("market_up"), "seen": n.get("seen"), "dips": n.get("dips"), "left": [{"s": s, "n": name(s)} for s in n.get("left", [])], "made": n.get("made"), "slots": self.r["slots"], "need": NEED, "say": say, "test": self.r["test"],
+                "picks": [{"s": p["s"], "n": name(p["s"]), "rsi": p["rsi"], "year": p["year"], "close": round(p["close"], 2), "cost": co.get(p["s"]), "checked": p.get("checked", True)} for p in n.get("list", [])], "open": [row(r) for r in O], "closed": [row(r) for r in C[::-1][:40]],
                 "stats": {"n": len(C), "avg": round(sum(rs) / len(rs), 5) if rs else None, "win": round(sum(v > 0 for v in rs) / len(rs), 3) if rs else None, "account": round((sum(rs) + sum(r["live"] for r in O)) / self.r["slots"], 5)},
                 "costs": {"n": len(co), "mid": round(sorted(co.values())[len(co) // 2], 5) if co else None, "used": COST}}
 
