@@ -161,3 +161,6 @@ Costs included. R per trade, with t (needs 3.5 to pass).
 - **It lives or dies on cost** (unseen years): +7.7% a year at 0.05% a round trip, +4.2% at 0.15%, -1.0% at 0.30%. Vantage's closing quotes on 24 Dec were 0.12% wide on AMD and 0.07% on MSFT.
 - **It didn't beat owning the same shares** (t 0.0 on unseen years), nor the S&P 500 without borrowing (+14.9% a year, 38% drop, since 2016). It's a lead for paper, not a pass.
 - News gaps, falling knives, new highs, monthly winners and shorting all faded or lost on unseen years.
+
+## Why "profitable every day" bots are not copied (26 Dec 2026)
+`tools/swarm/grid.py`, `grid2.py`: a two-way averaging grid with no stop on real 5-minute gold, 60 monthly starts from 2018 to 2022, seven settings. Every day with a closed trade was a winner (true by design, since baskets only close in profit) and all 60 starts were wiped out at every setting, after a median 9 to 222 days. No financing charged. Hazway must always judge results with open losses included.
