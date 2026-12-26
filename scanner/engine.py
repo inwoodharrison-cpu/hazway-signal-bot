@@ -170,7 +170,7 @@ def plan(bars, side, bid, ask):
     if tops: target, why = tops[0], "next swing level"
     elif st["range"]: target, why = max(st["level"] + st["range"], entry + MIN_RR * dist), "measured move"
     else: target, why = entry + 3 * dist, "no level ahead: 3R"
-    target = min(target, entry + MAX_RR * dist)
+    if target > entry + MAX_RR * dist: target, why = entry + MAX_RR * dist, "capped"
     rr = (target - entry) / dist
     if rr < MIN_RR - 1e-9 and not problem: problem = "reward too small"
     tag = st["tag"] if long else SHORT_TAG[st["tag"]]
