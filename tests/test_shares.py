@@ -84,6 +84,20 @@ class Shares(unittest.TestCase):
         for _ in range(25): self.h.quotes(q, t)
         self.assertEqual(set(self.h.costs()), {"S1"}); self.assertAlmostEqual(self.h.costs()["S1"], .001, places=6); self.h.quotes({"S3": {"bid": 1, "ask": 1.1}}, H.opens(D0) - 3600); self.assertEqual(len(self.h.costs()), 1)
 
+    def test_countries_are_kept_apart(self):
+        jp = H.Shares(self.db, "JP"); self.assertEqual(jp.names["7203.T"], "Toyota Motor"); self.at(-1); full, spy = self.more([(1.0, .99, 1.0)]); self.at(-1, full, spy)
+        self.assertEqual((self.h.short()["open"], jp.short()["open"], len(jp.view()["open"]), jp.view()["slots"]), (2, 0, 0, 10)); self.assertIsNone(H.Shares(self.db, "JP").done); self.assertIsNotNone(H.Shares(self.db).done)
+        self.assertNotIn("UK", H.REGIONS); fri = D0 + 4; self.assertEqual(H.last_done(H.opens(fri, "JP") + 8 * 3600, "JP"), fri); self.assertLess(H.opens(fri, "JP"), H.opens(fri, "DE")); self.assertLess(H.opens(fri, "DE"), H.opens(fri))
+        for k in H.WORLD: self.assertGreater(H.REGIONS[k]["test"]["b"]["year"], 0)
+
+    def test_old_table_gains_the_country_column(self):
+        f = tempfile.mktemp(suffix=".db"); db = lambda: sqlite3.connect(f)
+        with db() as c:
+            c.execute("CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT)")
+            c.execute("CREATE TABLE scanner_shares(id INTEGER PRIMARY KEY AUTOINCREMENT, sym TEXT, made REAL, signal INTEGER, day INTEGER, entry REAL, stop REAL, cost REAL, rsi REAL, year REAL, age INTEGER DEFAULT 0, selling INTEGER DEFAULT 0, live REAL DEFAULT 0, status TEXT DEFAULT 'OPEN', closed INTEGER, how TEXT, ret REAL)")
+            c.execute("INSERT INTO scanner_shares(sym,day,entry,stop,cost) VALUES('S1',20000,10,.9,.0015)")
+        self.assertEqual(H.Shares(db).short()["open"], 1); self.assertEqual(H.Shares(db, "DE").short()["open"], 0)
+
     def test_last_finished_session(self):
         fri = D0 + 4; self.assertEqual(H.last_done(H.opens(fri) + 3600), fri - 1); self.assertEqual(H.last_done(H.opens(fri) + 7 * 3600), fri); self.assertEqual(H.last_done(H.opens(D0 + 6)), fri); self.assertEqual(H.last_done(H.opens(D0 + 7) + 60), fri)
 

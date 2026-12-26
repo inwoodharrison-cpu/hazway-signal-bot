@@ -180,3 +180,14 @@ The shares lead improved by trading only the **100 busiest S&P shares**, up to 2
 - **Exact:** the live code makes the same picks as the study (129 of 129) and the same trades (773 of 773 over two years, `parity.py`).
 - Runs once a night after the US close from free Yahoo prices (S&P list in `scanner/sp500.json`, refresh it now and then). Picks are saved before the open; a missed night is skipped. The bridge already installed reads the real spreads for up to 40 shares, no update needed. **Paper only: no path to MT5.** Judged at 100 finished trades. `SCANNER_SHARES=0` turns it off.
 - Trade cards now say why the stop and target are where they are.
+
+## Shares in Germany, the rest of Europe and Japan (26 Dec 2026)
+Same rules, unchanged, on `scanner/shares_world.json` (42, 56 and 67 big companies). Ten places at a tenth each, no busiest-100 step. Each country has its own book, its own 100-trade proof and its own state, and they load one at a time. History run through the live code itself (`tools/shares/world.py`), 0.15% a round trip, today's members only so it flatters:
+- Germany +3.5% a year to 2015, +1.6% since (t 1.1); rest of Europe +4.2% then +2.2% (t 1.1); Japan +3.9% then +4.4% (t 1.8). None passes. About 5.6 trades a week together.
+- **UK left out:** +1.8% then -0.4% a year with the emergency stop. This corrects the "8 of 8" line above, which came from a rougher script without the stop.
+- Vantage may not offer some of these shares, and the bridge reads US spreads only.
+
+## TradingAgents and RD-Agent (looked at 26 Dec 2026, not installed)
+- **TradingAgents** (Apache-2.0): AI agents debate one share at a time on a simulated exchange, no MT5, "designed for research purposes". Its paper tested January to March 2024. An outside rerun (arXiv 2605.16895, January 2025 to January 2026, five shares) turned $100,000 into $102,300 after costs against $104,800 for holding them. Its own issue 805 accepts that a model may already know what happened next, which code can't fully fix, so it can't be backtested honestly.
+- **RD-Agent** (Microsoft, MIT): an AI that writes and tests stock factors with Qlib. Needs Linux, Docker and paid or local AI keys. The Lab and its nightly writer already do this job, with a stricter luck check.
+- Worth borrowing: an AI reading the news on each share pick, recorded beside the paper trade and never changing it, to find out whether it helps.
