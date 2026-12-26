@@ -164,3 +164,6 @@ Costs included. R per trade, with t (needs 3.5 to pass).
 
 ## Why "profitable every day" bots are not copied (26 Dec 2026)
 `tools/swarm/grid.py`, `grid2.py`: a two-way averaging grid with no stop on real 5-minute gold, 60 monthly starts from 2018 to 2022, seven settings. Every day with a closed trade was a winner (true by design, since baskets only close in profit) and all 60 starts were wiped out at every setting, after a median 9 to 222 days. No financing charged. Hazway must always judge results with open losses included.
+
+## Stops and targets on the shares lead (26 Dec 2026)
+`tools/shares/sltp.py`: 145 combinations (stop 1 to 6 ATR or none, target 0.5 to 5 ATR or none, bounce exit or not). None passed; best later t 1.2. Tight stops ruin it: unseen years with the bounce exit and no target went -0.8% a year at 1 ATR, +2.1% at 2, +3.5% at 3, +4.6% at 6, +4.9% with none. Stop 1 with target 0.5 won 68% of trades and lost 7% to 8% a year. A target adds nothing the bounce exit doesn't already do. Plan: a wide 6 ATR emergency stop, no fixed target. Stops don't protect against gaps: the worst single share fell 40% overnight either way, so each position stays at 1/20 of the account or less. Single-position drops are about 23% to 28% at account level.
