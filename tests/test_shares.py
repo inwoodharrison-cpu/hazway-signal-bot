@@ -84,6 +84,20 @@ class Shares(unittest.TestCase):
         for _ in range(25): self.h.quotes(q, t)
         self.assertEqual(set(self.h.costs()), {"S1"}); self.assertAlmostEqual(self.h.costs()["S1"], .001, places=6); self.h.quotes({"S3": {"bid": 1, "ask": 1.1}}, H.opens(D0) - 3600); self.assertEqual(len(self.h.costs()), 1)
 
+    def test_dips_just_after_results_are_left_out(self):
+        day = lambda k: H.iso(self.spy[k, 0]); f = lambda at, form="8-K", items="2.02,9.01": {"form": [form], "items": [items], "acceptanceDateTime": [at]}
+        self.assertEqual(H.reacts(f(day(-3) + "T21:30:00.000Z")), [self.spy[-3, 0] + 1]); self.assertEqual(H.reacts(f(day(-3) + "T12:00:00.000Z")), [self.spy[-3, 0]]); self.assertEqual(H.reacts(f(day(-3) + "T12:00:00.000Z", items="5.02")), [])
+        def ask(filing):
+            class R:
+                def raise_for_status(s): pass
+                def json(s): return {"filings": {"recent": filing}}
+            self.h.spy = self.spy
+            with mock.patch.object(H.httpx, "get", return_value=R()), mock.patch.dict(H.CIK, {"S117": 1}): return self.h.fresh_results("S117", self.spy[-1, 0])
+        self.assertTrue(ask(f(day(-1) + "T12:00:00.000Z"))); self.assertTrue(ask(f(day(-3) + "T12:00:00.000Z"))); self.assertFalse(ask(f(day(-4) + "T12:00:00.000Z"))); self.assertTrue(ask(f(day(-4) + "T21:30:00.000Z")))
+        with mock.patch.object(H.httpx, "get", side_effect=OSError), mock.patch.dict(H.CIK, {"S117": 1}): self.assertIsNone(self.h.fresh_results("S117", self.spy[-1, 0]))
+        with mock.patch.object(self.h, "fresh_results", side_effect=lambda s, d: s == "S117"): self.at(-1)
+        v = self.h.view(); self.assertEqual(([p["s"] for p in v["picks"]], [p["s"] for p in v["left"]]), (["S118"], ["S117"]))
+
     def test_countries_are_kept_apart(self):
         jp = H.Shares(self.db, "JP"); self.assertEqual(jp.names["7203.T"], "Toyota Motor"); self.at(-1); full, spy = self.more([(1.0, .99, 1.0)]); self.at(-1, full, spy)
         self.assertEqual((self.h.short()["open"], jp.short()["open"], len(jp.view()["open"]), jp.view()["slots"]), (2, 0, 0, 10)); self.assertIsNone(H.Shares(self.db, "JP").done); self.assertIsNotNone(H.Shares(self.db).done)
