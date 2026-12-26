@@ -90,6 +90,18 @@ class Shares(unittest.TestCase):
         self.assertNotIn("UK", H.REGIONS); fri = D0 + 4; self.assertEqual(H.last_done(H.opens(fri, "JP") + 8 * 3600, "JP"), fri); self.assertLess(H.opens(fri, "JP"), H.opens(fri, "DE")); self.assertLess(H.opens(fri, "DE"), H.opens(fri))
         for k in H.WORLD: self.assertGreater(H.REGIONS[k]["test"]["b"]["year"], 0)
 
+    def test_shares_with_a_day_the_index_lacks(self):
+        full, spy = self.more([(1.0, .99, 1.0)]); got = {**full, "SPY": self.spy}
+        class R:
+            def __init__(s, k): s.k = k
+            def raise_for_status(s): pass
+            def json(s): return s.k
+        class K:
+            async def get(s, u, **k): return R(u.split("/chart/")[1].split("?")[0])
+        real = asyncio.sleep
+        with mock.patch.object(H, "parse", side_effect=lambda k: got[k]), mock.patch.object(H.asyncio, "sleep", lambda *_: real(0)): asyncio.run(self.h.refresh(K(), H.opens(spy[-1, 0]) + 30 * 3600))
+        self.assertIsNone(self.h.error); self.assertEqual((self.h.done, len(self.h.next["list"])), (self.spy[-1, 0], 2))
+
     def test_old_table_gains_the_country_column(self):
         f = tempfile.mktemp(suffix=".db"); db = lambda: sqlite3.connect(f)
         with db() as c:

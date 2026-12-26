@@ -143,7 +143,8 @@ class Shares:
             if ix not in new or not len(new[ix]): raise RuntimeError("no prices from Yahoo")
             if self.data and self.done is not None and int(new[ix][new[ix][:, 0] <= last_done(now, self.region), 0][-1]) <= self.done: self.error = None; return      # a holiday: nothing new
             await asyncio.gather(*(one(s) for s in self.names)); spy = new.pop(ix); lim = last_done(now, self.region)
-            self.spy = spy[spy[:, 0] <= lim]; self.data = {k: v[v[:, 0] <= lim] for k, v in new.items() if len(v)}
+            self.spy = spy[spy[:, 0] <= lim]; end = self.spy[-1, 0]                       # some exchanges open on days the index has no price for
+            self.data = {k: v[v[:, 0] <= end] for k, v in new.items() if len(v) and v[0, 0] <= end}
             await asyncio.to_thread(self.step, now); self.error = None; print("HAZWAY_SHARES_OK", self.region, iso(self.done), len(self.data), "shares,", len(self.next["list"]), "picks", flush=True)
         except asyncio.CancelledError: raise
         except Exception as exc: self.error = str(exc)[:100] or type(exc).__name__; print("HAZWAY_SHARES_ERROR", self.region, type(exc).__name__, self.error, flush=True)
