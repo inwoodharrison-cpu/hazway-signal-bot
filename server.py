@@ -568,18 +568,24 @@ def league_line(sig):
         return ""
 
 @app.get("/api/competition")
-def api_competition():
-    import competition
-    with db() as con: return JSONResponse({"rows": competition.standings(con)})
+def api_competition(book: str = "auto"):
+    if book == "gold":
+        import competition
+        with db() as con: return JSONResponse({"rows": competition.standings(con)})
+    import mainframe
+    return JSONResponse({"rows": mainframe.league(sys.modules[__name__])}, headers={"Cache-Control": "no-store"})
 
 @app.get("/competition")
 def competition_page():
     return HTMLResponse((Path(__file__).parent / "competition.html").read_text())
 
 @app.get("/api/review")
-def api_review():
+def api_review(book: str = "auto"):
     import review
-    with db() as con: return JSONResponse(review.build(con))
+    if book == "gold":
+        with db() as con: return JSONResponse(review.build(con))
+    import mainframe
+    return JSONResponse(mainframe.review(sys.modules[__name__]), headers={"Cache-Control": "no-store"})
 
 @app.get("/review")
 def review_page():
@@ -1966,6 +1972,14 @@ def trade_quality_api():
     with db() as con: return JSONResponse(TQ.report(con),headers={"Cache-Control":"no-store"})
 
 @app.get("/api/state")
+def state_api(request: Request, book: str = "auto"):
+    """Everything the desks show. Trades and results are Hazway Auto's; ?book=gold is the gold signal bot's own ledger, for its own pages."""
+    out = state()
+    if book == "gold": return out
+    import mainframe
+    got = mainframe.state(sys.modules[__name__], broker_authorized(request)); log = got.pop("auto_log")
+    return {**out, **got, "strategy_direct": {**out["strategy_direct"], "recent": []}, "events": log + out["events"], "trade_source": "Hazway Auto"}
+
 def state():
     sigs = recent(30)
     for x in sigs:   # attach the council's decision (from the stored call) for the desk
@@ -2657,6 +2671,11 @@ def city_latest():
 
 @app.get("/city-desk", response_class=HTMLResponse)
 @app.get("/", response_class=HTMLResponse)
+def front_door():
+    """Hazway Auto is the front page. The gold desk moved to /gold."""
+    return SCANNER.page()
+
+@app.get("/gold", response_class=HTMLResponse)
 def dashboard():
     return HTMLResponse(hazway_brand.page((HERE / "desk.html").read_text(),"desk"), headers={"Cache-Control": "no-store"})   # HAZWAY DESK is the dashboard
 
@@ -2684,10 +2703,12 @@ def lab_api():
             "market": dict(zip(("open", "note"), agents.market_status()))}
 
 @app.get("/api/skipped")
-def api_skipped():
-    import skipped
-    with db() as con:
-        return JSONResponse(skipped.report(con), headers={"Cache-Control": "no-store"})
+def api_skipped(book: str = "auto"):
+    if book == "gold":
+        import skipped
+        with db() as con: return JSONResponse(skipped.report(con), headers={"Cache-Control": "no-store"})
+    import mainframe
+    return JSONResponse(mainframe.split(sys.modules[__name__]), headers={"Cache-Control": "no-store"})
 
 @app.get("/skipped", response_class=HTMLResponse)
 def skipped_page():
@@ -2704,7 +2725,7 @@ def classic():
 @app.get("/preview")
 def preview():
     from fastapi.responses import RedirectResponse
-    return RedirectResponse("/")
+    return RedirectResponse("/gold")
 
 
 
@@ -2881,14 +2902,12 @@ def city_v8_game():
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 @app.get("/api/city/desk")
-def city_desk_summary():
-    import city_desk
+def city_desk_summary(request: Request):
+    import mainframe
     open_=agents.market_status()[0]; snap=_spot_snapshot(); age=_time.time()-(agents.LAST.get("at") or 0)
-    try:
-        with db() as con: waiting=con.execute("SELECT COUNT(*) FROM paper_pending WHERE state='pending'").fetchone()[0]
-    except Exception: waiting=0
+    waiting=0
     health={"spread":spread_summary(),"state":"closed" if not open_ else "ok" if snap else "stale","age_s":int(age) if agents.LAST.get("at") else None,"waiting":waiting}
-    return city_desk.summary(sys.modules[__name__], agents.NEWS, health=health)
+    return JSONResponse(mainframe.desk(sys.modules[__name__], agents.NEWS, broker_authorized(request), health=health), headers={"Cache-Control":"no-store","Vary":"Cookie"})
 
 @app.get("/city-v9/agents.js")
 def city_v9_agents():

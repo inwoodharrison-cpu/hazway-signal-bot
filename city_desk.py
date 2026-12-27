@@ -10,6 +10,7 @@ import paper_lineup as PL
 
 
 def _r(r):
+    if r.get("auto_name"): return r.get("auto_r") or 0.0          # a Hazway Auto trade carries its own result
     return PL.r_of(r["status"], r.get("setup"), r.get("r_out"))
 
 
@@ -280,7 +281,7 @@ def game(rows, now=None):
             m = _utc(r["received"]).astimezone(UK)
         except (KeyError, ValueError, TypeError):
             continue
-        name = _short(r.get("setup"))
+        name = r.get("auto_name") or _short(r.get("setup"))
         if name and (m.year, m.month) == month:
             b = by.setdefault(name, {"name": name, "n": 0, "r": 0.0}); b["n"] += 1; b["r"] += _r(r)
     out = {"goals": goals(rows, now, day_limit(), week_limit()), "session": session(now), "ghost": ghost(rows, now)}

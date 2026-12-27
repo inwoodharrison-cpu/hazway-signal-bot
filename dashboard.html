@@ -964,7 +964,7 @@ sim.onclick=()=>{
 };
 setInterval(()=>{clock.textContent=new Date().toLocaleTimeString([], {timeZone:"Europe/London",hour12:false})+" LDN";
   const [n,c]=sessionName();session.innerHTML=`SESSION <b style="color:${c}">${n}</b>`},1000);
-async function poll(){try{const r=await fetch("/api/state");apply(await r.json());live.textContent="LIVE";live.style.color=""}
+async function poll(){try{const r=await fetch("/api/state?book=gold");apply(await r.json());live.textContent="LIVE";live.style.color=""}
   catch(e){live.textContent="OFFLINE";live.style.color="var(--r)"}}
 function setMode(m,save){document.body.classList.remove("mobile","desktop");document.body.classList.add(m);
   modeBtn.textContent=m==="mobile"?"🖥 DESKTOP":"📱 MOBILE";

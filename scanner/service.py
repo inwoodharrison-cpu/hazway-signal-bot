@@ -233,6 +233,13 @@ class Scanner:
         self.state = {"now": now, "ms": ms_taken, "session": ses, "markets": ms, "score": sc, "paths": paths, "avg": avg, "groups": groups, "rank": R, "cards": cards, "rest": rest, "missing": missing}
         return fresh, closed
 
+    def page(self):
+        return HTMLResponse(self.S.hazway_brand.page((self.S.HERE / "scanner.html").read_text(), "scanner"), headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff"})
+
+    def expected(self):
+        """The Lab's strategies and what its own test made with each."""
+        return [(labrun.L.name(self.lab.spec(q["id"])), q["id"], q["avg"]) for q in self.lab.trading()]
+
     def recover_worker(self):
         """Called on Doctor's event loop. Never start a second worker or revive cancellation."""
         state = self.S.app.state
@@ -533,18 +540,19 @@ def install(S):
     no_store = {"Cache-Control": "no-store"}
 
     async def owner(req, size=2048):
+        guard(req); return await _body(req, size)
+
+    def guard(req):
         """Same protection as the alerts page: private sign-in cookie, our own origin, a header other sites cannot send."""
         from broker_access import valid_origin
         if not S.broker_authorized(req): raise HTTPException(401, "Sign in first")
         origin = req.headers.get("origin")
         if (origin and origin != "null" and not valid_origin(origin)) or req.headers.get("x-hazway-request") != "1" or req.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
             raise HTTPException(403, "Open the scanner directly")
-        return await _body(req, size)
 
     @app.get("/scanner", response_class=HTMLResponse)
     @app.get("/scanner/", response_class=HTMLResponse)
-    def scanner_page():
-        return HTMLResponse(S.hazway_brand.page((S.HERE / "scanner.html").read_text(), "scanner"), headers={**no_store, "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff"})
+    def scanner_page(): return sc.page()
 
     @app.get("/api/scanner/state")
     def scanner_state(request: Request): return JSONResponse(sc.view(S.broker_authorized(request)), headers=no_store)
@@ -553,7 +561,7 @@ def install(S):
     def scanner_history(request: Request, source: str = "backtest"):
         if source not in ("backtest", "paper", "mt5", "check"): raise HTTPException(400, "Unknown source")
         if source != "backtest" and not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
-        if source == "check": return JSONResponse(history.check(S.db, [(labrun.L.name(sc.lab.spec(q["id"])), q["id"], q["avg"]) for q in sc.lab.trading()]), headers=no_store)
+        if source == "check": return JSONResponse(history.check(S.db, sc.expected()), headers=no_store)
         return JSONResponse(history.get(S.db, source), headers=no_store)
 
     xmap = xaumap.Map(lambda: sc.src.oanda_cfg())
@@ -599,6 +607,14 @@ def install(S):
     @app.post("/api/scanner/ask")
     async def scanner_ask(request: Request):
         j = await owner(request, 12288); return JSONResponse(await asker.ask(j.get("q"), j.get("past")), headers=no_store)
+
+    @app.post("/api/scanner/ask/voice")
+    async def scanner_voice(request: Request):
+        guard(request); sound = bytearray()
+        async for part in request.stream():
+            sound += part
+            if len(sound) > 1_500_000: raise HTTPException(413, "Too long")
+        return JSONResponse(await asker.hear(bytes(sound), request.headers.get("content-type")), headers=no_store)
 
     @app.post("/api/scanner/decide")
     async def scanner_decide(request: Request):

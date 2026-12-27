@@ -98,13 +98,14 @@ body.hz-quiet #hzLookBtn,body.mobile-ui #hzLookBtn{display:none}
   bar.onclick = () => { min = false; try { localStorage.setItem('hazway.city.game.min', '0'); } catch {} applyMin(); };
   function renderBar() {
     const t = openTrade(), g = data?.game; bar.hidden = !t || isInside();
-    { const d = t && price != null ? (price - t.entry) * (t.side === 'BUY' ? 1 : -1) : 0; glowEl.className = isInside() || !t ? '' : d > 0 ? 'g' : d < 0 ? 'r' : ''; }
+    { const d = t?.live_r ?? 0; glowEl.className = isInside() || !t ? '' : d > 0 ? 'g' : d < 0 ? 'r' : ''; }
     if (bar.hidden) return;
     const dir = t.side === 'BUY' ? 1 : -1, pips = price == null ? null : (price - t.entry) * dir / PIP, safe = t.status === 'TP1' || t.risk_free;
     bar.replaceChildren();
-    el(bar, 'span', 's ' + (dir > 0 ? 'g' : 'r'), t.side + ' GOLD');
-    el(bar, 'span', pips > 0 ? 'g' : pips < 0 ? 'r' : '', pips == null ? '…' : (pips > 0 ? '+' : '') + pips.toFixed(0) + ' pips');
-    el(bar, 'small', safe ? 'y' : '', safe ? 'risk free' : 'stop at ' + Math.round(Math.abs(t.entry - t.sl) / PIP) + ' pips');
+    el(bar, 'span', 's ' + (dir > 0 ? 'g' : 'r'), t.side + ' ' + (t.symbol || 'GOLD'));
+    const lr = t.live_r, open = data.game.trades.filter(q => q.status === 'OPEN').length;
+    el(bar, 'span', lr > 0 ? 'g' : lr < 0 ? 'r' : '', lr == null ? '…' : (lr > 0 ? '+' : '') + lr.toFixed(2) + 'R');
+    el(bar, 'small', '', open > 1 ? open + ' open' : 'on paper');
   }
   const moment = el(document.body, 'div'); moment.id = 'hzMoment';
   const mBox = el(moment, 'div'), mTitle = el(mBox, 'b'), mSub = el(mBox, 'span');
@@ -121,16 +122,16 @@ body.hz-quiet #hzLookBtn,body.mobile-ui #hzLookBtn{display:none}
 
   function milestones(g) {
     let lv = 0; while (lv + 1 < LEVELS.length && g.r >= LEVELS[lv + 1][1]) lv++;
-    let seen = null; try { seen = localStorage.getItem('hazway.city.level'); localStorage.setItem('hazway.city.level', String(lv)); } catch {}
+    let seen = null; try { seen = localStorage.getItem('hazway.auto.level'); localStorage.setItem('hazway.auto.level', String(lv)); } catch {}
     if (seen !== null && lv > Number(seen)) announce('LEVEL UP', 'You reached ' + LEVELS[lv][0], 'win');
     const key = g.streak >= 3 ? 'w' + g.streak : '';
-    let last = null; try { last = localStorage.getItem('hazway.city.streak'); if (key !== last) localStorage.setItem('hazway.city.streak', key); } catch {}
+    let last = null; try { last = localStorage.getItem('hazway.auto.streak'); if (key !== last) localStorage.setItem('hazway.auto.streak', key); } catch {}
     if (key && key !== last && g.streak % 1 === 0 && [3, 5, 8, 10].includes(g.streak)) announce(g.streak + ' WINS IN A ROW', 'Nice run', 'win');
   }
   function detect(trades) {
     const now = new Map(trades.map(t => [t.id, t]));
     if (known) for (const t of trades) {
-      const old = known.get(t.id), who = t.side + ' GOLD @ ' + Number(t.entry).toFixed(2);
+      const old = known.get(t.id), who = t.side + ' ' + (t.symbol || 'GOLD') + ' · ' + (t.setup || '');
       if (!old) { if (t.status === 'OPEN') announce('NEW TRADE', who, 'even'); continue; }
       if (old.status !== t.status) {
         if (t.status === 'TP1') announce('TP1 HIT', who, 'win');
@@ -164,7 +165,7 @@ body.hz-quiet #hzLookBtn,body.mobile-ui #hzLookBtn{display:none}
     const slides = [];
     slides.push(c => { el(c, 'h2', '', 'YOUR WEEK'); el(c, 'div', 'big ' + (g.week.r > 0 ? 'g' : g.week.r < 0 ? 'r' : ''), sg(g.week.r));
       el(c, 'p', '', g.week.n + (g.week.n === 1 ? ' trade' : ' trades') + ' closed' + (g.week.n ? ' · best ' + sg(g.week.best) + ' · worst ' + sg(g.week.worst) : '') + '.');
-      const w = data.risk; if (w) el(c, 'p', '', 'Weekly loss limit: ' + Math.max(0, w.week_limit_r + Math.min(0, w.week_r)).toFixed(1) + 'R left.'); });
+      const w = data.risk; if (w && w.week_limit_r) el(c, 'p', '', 'Weekly loss limit: ' + Math.max(0, w.week_limit_r + Math.min(0, w.week_r)).toFixed(1) + 'R left.'); });
     if (rv?.rows?.length) slides.push(c => { el(c, 'h2', '', 'EACH STRATEGY VS ITS BACKTEST');
       for (const r of rv.rows) { const row = el(c, 'div', 'rw'); el(row, 'span', '', r.name); el(row, 'span', r.week_R > 0 ? 'g' : r.week_R < 0 ? 'r' : '', r.week_trades + ' trades · ' + sg(r.week_R)); }
       const f = rv.rows.filter(r => r.state === 'flag'); el(c, 'p', '', f.length ? f.map(r => r.name + ': ' + r.verdict).join(' ') : 'Nothing is outside what the backtest allows.'); });
@@ -185,14 +186,14 @@ body.hz-quiet #hzLookBtn,body.mobile-ui #hzLookBtn{display:none}
   let lastSession = null;
   function goalMoments(g) {
     const uk = new Date(Date.now() + 0), dayKey = uk.toISOString().slice(0, 10), wkKey = (() => { const d = new Date(uk); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); })();
-    let seen = {}; try { seen = JSON.parse(localStorage.getItem('hazway.city.goals') || '{}'); } catch {}
-    const first = Object.keys(seen).length === 0 && !localStorage.getItem('hazway.city.goals.init');
+    let seen = {}; try { seen = JSON.parse(localStorage.getItem('hazway.auto.goals') || '{}'); } catch {}
+    const first = Object.keys(seen).length === 0 && !localStorage.getItem('hazway.auto.goals.init');
     const keys = [];
     for (const x of g.goals?.daily || []) if (x.done && x.id === 'trade') keys.push(['d' + dayKey + x.id, 'GOAL DONE', x.label]);
     for (const x of g.goals?.weekly || []) if (x.done && (x.id === 'green' || x.id === 'five')) keys.push(['w' + wkKey + x.id, 'WEEKLY GOAL', x.label]);
     for (const b of g.goals?.badges || []) if (b.done) keys.push(['b' + b.id, 'BADGE EARNED', b.label]);
     for (const [k, t, sub] of keys) if (!seen[k]) { seen[k] = 1; if (!first) announce(t, sub, 'win'); }
-    try { localStorage.setItem('hazway.city.goals', JSON.stringify(seen)); localStorage.setItem('hazway.city.goals.init', '1'); } catch {}
+    try { localStorage.setItem('hazway.auto.goals', JSON.stringify(seen)); localStorage.setItem('hazway.auto.goals.init', '1'); } catch {}
     const sid = g.session?.id;
     if (sid && lastSession && sid !== lastSession && sid !== 'quiet') announce(g.session.name.toUpperCase() + ' SESSION', 'The market is moving into ' + g.session.name, 'even');
     if (sid) lastSession = sid;
@@ -260,19 +261,20 @@ body.hz-quiet #hzLookBtn,body.mobile-ui #hzLookBtn{display:none}
       if (mins > -15 && mins < 360) { const n = el(body, 'div', 'note'); el(n, 'b', '', mins > 0 ? (mins >= 60 ? Math.floor(mins / 60) + 'h ' + mins % 60 + 'm' : mins + ' min') : 'Now'); n.append(' · ' + rel.title); }
     }
     const lead = data.agents?.[0];
-    if (lead && lead.trades >= 3) { const n = el(body, 'div', 'note'); n.append('Top agent '); el(n, 'b', '', lead.agent); n.append(' · ' + (lead.r > 0 ? '+' : '') + lead.r.toFixed(1) + 'R'); }
+    if (lead && lead.trades >= 3) { const n = el(body, 'div', 'note'); n.append('Top strategy '); el(n, 'b', '', lead.agent); n.append(' · ' + (lead.r > 0 ? '+' : '') + lead.r.toFixed(1) + 'R'); }
     const t = openTrade(), box = el(body, 'div', 'trade');
-    if (!t) { el(box, 'small', '', 'No trade open. The agents are scanning.'); return; }
+    if (!t) { el(box, 'small', '', 'No trade open. Hazway Auto is scanning.'); return; }
     const dir = t.side === 'BUY' ? 1 : -1, top = el(box, 'div', 'top');
-    el(top, 'span', 'side ' + (dir > 0 ? 'g' : 'r'), t.side + ' XAUUSD');
+    el(top, 'span', 'side ' + (dir > 0 ? 'g' : 'r'), t.side + ' ' + (t.symbol || 'XAUUSD'));
     const pips = price == null ? null : (price - t.entry) * dir / PIP;
-    el(top, 'span', 'pips ' + (pips > 0 ? 'g' : pips < 0 ? 'r' : ''), pips == null ? '…' : (pips > 0 ? '+' : '') + pips.toFixed(0));
+    el(top, 'span', 'pips ' + (t.live_r > 0 ? 'g' : t.live_r < 0 ? 'r' : ''), t.live_r == null ? '…' : (t.live_r > 0 ? '+' : '') + t.live_r.toFixed(2) + 'R');
+    if (t.entry == null) { el(box, 'small', '', t.setup + '. Sign in to see the levels.'); return; }
     const span = (t.tp2 - t.sl) * dir, at = p => Math.max(0, Math.min(100, (p - t.sl) * dir / span * 100));
     const track = el(box, 'div', 'track'), safe = t.status === 'TP1' || t.risk_free;
     const mark = (p, label, cls = '') => { const m = el(track, 'i', 'mark ' + cls); m.style.left = at(p) + '%'; el(m, 'em', '', label); };
-    mark(t.sl, safe ? '' : 'SL', safe ? '' : 'stop'); mark(t.entry, safe ? 'SL · entry' : 'Entry', safe ? 'stop' : ''); mark(t.tp1, 'TP1'); mark(t.tp2, 'TP2');
+    mark(t.sl, safe ? '' : 'SL', safe ? '' : 'stop'); mark(t.entry, safe ? 'SL · entry' : 'Entry', safe ? 'stop' : ''); if (t.tp1 !== t.tp2) mark(t.tp1, 'TP1'); mark(t.tp2, 'Target');
     if (price != null) { const d = el(track, 'i', 'dot ' + (pips >= 0 ? 'g' : 'r')); d.style.left = at(price) + '%'; }
-    el(box, 'div', 'state ' + (safe ? 'y' : ''), t.status === 'TP1' ? 'TP1 banked. Running the rest risk free.' : t.risk_free ? 'Risk free. Stop is at entry.' : 'Stop moves to entry at +80 pips.');
+    el(box, 'div', 'state ' + (safe ? 'y' : ''), t.status === 'TP1' ? 'TP1 banked. Running the rest risk free.' : t.risk_free ? 'Risk free. Stop is at entry.' : t.setup + ' · on paper');
   }
 
   async function poll() {
@@ -285,11 +287,8 @@ body.hz-quiet #hzLookBtn,body.mobile-ui #hzLookBtn{display:none}
     render();
   }
   async function quote() {
-    if (quoteBusy || document.hidden || !openTrade()) return; quoteBusy = true;
-    try {
-      const r = await fetch('/api/live-quote', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
-      const q = (await r.json()).quote; price = q && q.streaming && Number.isFinite(q.price) ? q.price : null;
-    } catch { price = null; } finally { quoteBusy = false; }
+    if (quoteBusy || document.hidden) return;
+    price = openTrade()?.now ?? null;               // each trade carries its own market's price
     render(); spireSync();
   }
   poll(); setInterval(poll, 10000); setInterval(quote, 2000);
@@ -354,7 +353,7 @@ body.hz-quiet #hzLookBtn,body.mobile-ui #hzLookBtn{display:none}
     core.material.color.set(col); halo.material.color.set(col); core.material.opacity = mood() === 'locked' ? .22 : mood() === 'hot' ? .8 : .5;
     tiers.forEach((m, i) => { m.visible = i <= lv; m.material.color.set(i === lv ? sess : col); m.material.opacity = i === lv ? 1 : .7; });
     const t = openTrade(); const k = (p) => 4 + (H - 8) * Math.max(0, Math.min(1, p));
-    if (t && t.sl && t.tp2) {
+    if (t && t.sl && t.tp2 && t.entry != null) {
       const dir = t.side === 'BUY' ? 1 : -1, span = (t.tp2 - t.sl) * dir, at = p => (p - t.sl) * dir / span;
       const safe = t.status === 'TP1' || t.risk_free;
       marks.sl.position.y = k(0); marks.entry.position.y = k(at(t.entry)); marks.tp1.position.y = k(at(t.tp1)); marks.tp2.position.y = k(1);
@@ -426,6 +425,6 @@ body.hz-quiet #hzLookBtn,body.mobile-ui #hzLookBtn{display:none}
     const h = el(menu, 'h3', '', 'More'), grid = el(menu, 'div', 'mm-grid hzmore');
     const act = (label, id) => { const b = el(grid, 'button', '', label); b.onclick = () => { menu.close(); document.getElementById(id)?.click(); }; };
     const q = el(grid, 'button', '', 'Quiet view'); q.onclick = () => { menu.close(); document.body.classList.add('hz-quiet'); }; act('Trading desk', 'hz-desk-chip'); const lb = el(grid, 'button', '', 'Look of the city'); lb.onclick = () => { menu.close(); openLooks(); }; const rb = el(grid, 'button', '', 'Weekly review'); rb.onclick = () => { menu.close(); openReview(); }; act('Spotify', 'room-music-toggle');
-    for (const [label, href] of [['The league', '/competition'], ['Took vs skipped', '/skipped'], ['Review', '/review']]) { const a = el(grid, 'a', '', label); a.href = href; }
+    for (const [label, href] of [['Hazway Auto', '/scanner'], ['Took vs skipped', '/skipped'], ['Review', '/review']]) { const a = el(grid, 'a', '', label); a.href = href; }
   }).observe(menu, { childList: true });
 }

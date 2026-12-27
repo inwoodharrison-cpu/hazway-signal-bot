@@ -1,0 +1,127 @@
+"""Hazway Auto is the main record. The City, Command, the weekly review and Took vs Skipped all read its trades from here.
+
+Nothing is copied or changed: this only reshapes what the scanner already stores. The gold signal bot keeps its own ledger for
+its own checks (gold loss limit, Telegram updates, /gold), and none of it is counted here. Starts from the scanner's fresh start."""
+import datetime as dt
+import time
+
+import city_desk
+from scanner import book as B
+from scanner import history as H
+
+UTC, UK = dt.timezone.utc, city_desk.UK
+STATUS = {"OPEN": "OPEN", "TARGET": "TP2", "STOP": "SL", "TIME": "EOD"}
+SENT = ("SENT", "CHECK", "FILLED", "CLOSED")          # an order that really went to MT5
+iso = lambda t: dt.datetime.fromtimestamp(t, UTC).isoformat(timespec="seconds")
+name = lambda s: str(s or "Setup").capitalize() if str(s or "").isupper() else str(s or "Setup")
+
+
+def trades(S, private=False, limit=2000):
+    """Paper trades, newest first, in the shape the City already understands. Prices of an open trade are for the owner only, as on the scanner page."""
+    sc, out = getattr(S, "SCANNER", None), []
+    for t in B.rows(S.db, "SELECT * FROM scanner_paper WHERE opened>=? ORDER BY id DESC LIMIT ?", (H.FRESH, limit)):
+        live = t["status"] == "OPEN"; show = private or not live; m = sc.src.markets.get(t["sym"]) if sc else None; q = (m.quote or {}) if m else {}
+        out.append({"id": t["id"], "symbol": t["sym"], "side": t["side"], "status": STATUS.get(t["status"], "EOD"), "setup": name(t["setup"]), "auto_name": name(t["setup"]), "origin": t["origin"], "score": t["score"],
+                    "entry": t["entry"] if show else None, "sl": t["stop"] if show else None, "tp1": t["target"] if show else None, "tp2": t["target"] if show else None, "received": iso(t["opened"]), "opened": int(t["opened"]),
+                    "closed_at": int(t["closed"]) if t["closed"] else None, "upd_bar": int(t["closed"]) - 60 if t["closed"] else None, "auto_r": t["r"] if not live else None, "r_out": t["r"], "raw": None,
+                    "live_r": round(t["live_r"] or 0, 2) if live else None, "now": q.get("mid") if live and show else None})
+    return out
+
+
+def split(S):
+    """Took: an order that reached MT5, with the account's own result where it has one. Skipped: ideas good enough to follow on paper that
+    were not sent, with what would have happened. Ideas that failed the price checks were never followed, so they have no result."""
+    ideas = B.rows(S.db, "SELECT id,created,sym,side,setup,state,reason,origin FROM scanner_ideas WHERE created>=? ORDER BY created", (H.FRESH,))
+    real, orders = H.real(S.db), {}
+    for i in ideas: orders.setdefault((i["sym"], i["side"], i["setup"]), []).append(i)
+    why = {(x["day"], x["sym"], x["side"], x["setup"]): x["why"] for x in B.rows(S.db, "SELECT day,sym,side,setup,why FROM scanner_rejects")}
+    rows, used = [], set()
+    for t in B.rows(S.db, "SELECT * FROM scanner_paper WHERE opened>=? ORDER BY opened DESC LIMIT 2000", (H.FRESH,)):
+        near = [i for i in orders.get((t["sym"], t["side"], t["setup"]), []) if -60 <= i["created"] - t["opened"] <= 4 * 3600 and i["id"] not in used]
+        i = next((x for x in near if x["state"] in SENT), near[0] if near else None); took = bool(i and i["state"] in SENT)
+        if i: used.add(i["id"])
+        r = real.get(i["id"]) if took else None; paper = t["r"] if t["status"] != "OPEN" else None
+        day = dt.datetime.fromtimestamp(t["opened"], UK).date().isoformat()
+        said = (i["reason"] if i and i["state"] not in ("WAITING", "APPROVED") else "waiting for your yes" if i else None) or why.get((day, t["sym"], t["side"], t["setup"])) or "followed on paper only"
+        rows.append({"time": int(t["opened"]), "market": t["sym"], "strategy": name(t["setup"]), "side": t["side"], "taken": took, "status": "watching" if (r if took and r is not None else paper) is None else t["status"],
+                     "r": round(r if r is not None else paper, 2) if (r is not None or paper is not None) else None, "from": "MT5" if r is not None else "paper", "reason": None if took else said})
+    for i in ideas:                                                          # the gold signal bot's calls go through the same gates but are papered in its own book
+        if i["id"] in used or i["state"] not in SENT: continue
+        r = real.get(i["id"]); rows.append({"time": int(i["created"]), "market": i["sym"], "strategy": name(i["setup"]), "side": i["side"], "taken": True, "status": "watching" if r is None else "closed", "r": None if r is None else round(r, 2), "from": "MT5", "reason": None})
+    rows.sort(key=lambda x: -x["time"])
+    def total(xs):
+        d = [x["r"] for x in xs if x["r"] is not None]; return {"setups": len(xs), "finished": len(d), "won": sum(v > 0 for v in d), "lost": sum(v <= 0 for v in d), "r": round(sum(d), 1)}
+    c = B.checks(S.db, dt.datetime.now(UK).date().isoformat())
+    return {"taken": total([x for x in rows if x["taken"]]), "skipped": total([x for x in rows if not x["taken"]]), "rows": rows[:150], "since": H.FRESH, "stopped": {"n": c["n"], "why": [{"why": w, "n": n} for g, w, n in c["why"][:6]]}}
+
+
+def risk(S, rows, now):
+    """The limits Hazway Auto trades under. Locked only when it has really stopped."""
+    sc, R = getattr(S, "SCANNER", None), B.rules(); limit = round(R["daily_stop_pct"] / R["risk_pct"], 1); today = now.astimezone(UK).date(); monday = today - dt.timedelta(days=today.weekday())
+    at = lambda r: dt.datetime.fromtimestamp(r["closed_at"], UK).date(); done = [r for r in rows if r["closed_at"]]
+    day, week = (round(sum(r["auto_r"] or 0 for r in done if at(r) >= d), 2) for d in (today, monday)); b = sc.live_bridge(now.timestamp()) if sc else None; base = (b or {}).get("day_start") or 0
+    hit = bool(b and (b.get("stop_latched") or (base > 0 and (b["equity"] - base) / base * 100 <= -R["daily_stop_pct"])))
+    return {"state": "locked" if hit else "warning" if day <= -.6 * limit else "calm", "today_r": day, "limit_r": limit, "pause_until": None, "week_r": week, "week_limit_r": None}
+
+
+def board(rows):
+    out = {}
+    for r in rows:
+        if r["auto_r"] is None: continue
+        a = out.setdefault(r["auto_name"], {"agent": r["auto_name"], "trades": 0, "wins": 0, "r": 0.}); a["trades"] += 1; a["wins"] += r["auto_r"] > 0; a["r"] += r["auto_r"]
+    return sorted(({**a, "r": round(a["r"], 2), "win_rate": round(a["wins"] / a["trades"], 3)} for a in out.values()), key=lambda a: (-a["r"], a["agent"]))
+
+
+def league(S):
+    """Every Hazway Auto strategy ranked on its own paper trades."""
+    rows = trades(S); out = []
+    names = list(dict.fromkeys([name(n) for n, _, _ in (S.SCANNER.expected() if getattr(S, "SCANNER", None) else [])] + [r["auto_name"] for r in rows]))
+    for n in names:
+        mine = [r for r in rows if r["auto_name"] == n]; done = [r for r in mine if r["auto_r"] is not None]; top = max(done, key=lambda r: r["auto_r"], default=None)
+        out.append({"name": n, "wins": sum(r["auto_r"] > 0 for r in done), "losses": sum(r["auto_r"] <= 0 for r in done), "open": len(mine) - len(done), "R": round(sum(r["auto_r"] for r in done), 2),
+                    "best": {"side": f"{top['symbol']} {top['side']}", "entry": round(top["entry"], 5), "R": top["auto_r"]} if top and top["auto_r"] > 0 else None})
+    out.sort(key=lambda b: (-b["R"], -b["wins"], b["losses"], b["name"])); key = lambda b: (b["R"], b["wins"], b["losses"])
+    for b in out: b["rank"] = 1 + sum(key(x) != key(b) and out.index(x) < out.index(b) for x in out); b["joint"] = sum(key(x) == key(b) for x in out) > 1
+    return out
+
+
+def desk(S, news, private=False, now=None, health=None):
+    """/api/city/desk, from Hazway Auto."""
+    now = now or dt.datetime.now(UTC); rows = trades(S, private); g = city_desk.game(rows, now); by = {r["id"]: r for r in rows}
+    for t in g["trades"]: r = by[t["id"]]; t.update({k: r[k] for k in ("symbol", "live_r", "now", "setup", "opened")})
+    g["goals"]["weekly"] = [x for x in g["goals"]["weekly"] if x["id"] != "wlimit"]                      # Hazway Auto has no weekly limit
+    lab = [r for r in rows if r["origin"] == "lab" and r["auto_r"] is not None and dt.datetime.fromtimestamp(r["closed_at"], UK).strftime("%Y%m") == now.astimezone(UK).strftime("%Y%m")]
+    past = [t[7] for t in H.seed()["trades"]]; g["ghost"] = {"n": len(lab), "actual": round(sum(r["auto_r"] for r in lab), 2), "expected": round(len(lab) * sum(past) / len(past), 2) if past else 0}
+    why = [{"time": x["time"], "strategy": x["strategy"], "side": x["side"], "entry": x["market"], "symbol": x["market"], "verdict": "TAKE" if x["taken"] else "SKIP", "score": None, "votes": [], "reasons": [] if x["taken"] else [x["reason"]]} for x in split(S)["rows"][:40]]
+    today = now.astimezone(UK).date(); gold = [{**{k: r[k] for k in ("side", "status", "entry", "sl", "tp1", "tp2", "opened")}, "closed": r["closed_at"]} for r in rows if r["symbol"] == "XAUUSD" and dt.datetime.fromtimestamp(r["opened"], UK).date() == today]
+    return {"source": "Hazway Auto", "risk": risk(S, rows, now), "release": city_desk.next_release(news, now), "decisions": why, "agents": board(rows), "game": g, "health": health, "trades": gold[::-1]}
+
+
+def state(S, private=False, now=None):
+    """The trade parts of /api/state: calls, record, paper account and what Hazway Auto has been doing."""
+    now = now or time.time(); rows = trades(S, private); done = sorted((r for r in rows if r["auto_r"] is not None), key=lambda r: (r["closed_at"], r["id"])); per = B.PAPER_BALANCE * B.rules()["risk_pct"] / 100
+    bal = peak = B.PAPER_BALANCE; dd = 0.; ledger = []
+    for r in done: g = r["auto_r"] * per; bal += g; peak = max(peak, bal); dd = max(dd, (peak - bal) / peak); ledger.append({"id": r["id"], "time": iso(r["closed_at"]), "gbp": round(g, 2), "balance": round(bal, 2), "lots": None})
+    midnight = dt.datetime.fromtimestamp(now, UK).replace(hour=0, minute=0, second=0, microsecond=0).timestamp(); made = lambda t: round(sum(r["auto_r"] for r in done if r["closed_at"] >= t) * per, 2)
+    b = board(rows); wins = sum(r["auto_r"] > 0 for r in done); start = B.PAPER_BALANCE; n = lambda s: sum(r["status"] == s for r in rows)
+    log = [{"id": f"auto-{x['id']}", "t": iso(x["t"]), "agent": "head", "status": "ok", "note": "Auto: " + x["text"]} for x in B.rows(S.db, "SELECT id,t,kind,text FROM scanner_log ORDER BY id DESC LIMIT 25")] if private else []
+    return {"signals": [{**r, "verdict": "HAZWAY AUTO", "outcome": None, "raw_council": None} for r in rows[:30]],
+            "record": {"calls": len(rows), "open": n("OPEN"), "closed": len(done), "tp2": n("TP2"), "be": 0, "sl": n("SL"), "win_rate": round(wins / len(done), 3) if done else None, "total_R": round(sum(r["auto_r"] for r in done), 1), "since": iso(H.FRESH),
+                       "by_strategy": [{"strategy": a["agent"], "calls": a["trades"], "R": round(a["r"], 1), "wins": a["wins"]} for a in b]},
+            "paper": {"start": start, "balance": round(bal, 2), "pnl": round(bal - start, 2), "pct": round((bal / start - 1) * 100, 2), "today": made(midnight), "week": made(now - 7 * 86400), "max_dd_pct": round(dd * 100, 2), "trades": ledger[-200:], "by_id": {x["id"]: x["gbp"] for x in ledger}},
+            "leaderboard": {"rows": [{"strategy": a["agent"], "total_R": a["r"], "trades": a["trades"], "win_rate": a["win_rate"]} for a in b]}, "stats": {"total": len(rows[:30]), "buys": sum(r["side"] == "BUY" for r in rows[:30]), "sells": sum(r["side"] == "SELL" for r in rows[:30]), "avg_score": None}, "auto_log": log}
+
+
+def review(S, now=None):
+    """This week, strategy by strategy, against the Lab's own test of each."""
+    now = now or dt.datetime.now(UTC); local = now.astimezone(UK); monday = (local - dt.timedelta(days=local.weekday())).replace(hour=0, minute=0, second=0, microsecond=0); rows = [r for r in trades(S) if r["auto_r"] is not None]; sc = getattr(S, "SCANNER", None)
+    try: expect = {x["name"]: x for x in H.check(S.db, sc.expected())["strategies"]} if sc else {}
+    except Exception: expect = {}
+    names = [n for n, x in expect.items() if x["now"]] + [n for n in dict.fromkeys(r["setup"] for r in rows)]; out = []
+    for n in dict.fromkeys(name(x) for x in names):
+        mine = [r for r in rows if r["auto_name"] == n]; wk = [r for r in mine if r["closed_at"] >= monday.timestamp()]; R = sum(r["auto_r"] for r in mine); x = expect.get(n); k = len(mine)
+        test = f" The test made {x['exp']:+.2f}R." if x else " It has no test result to compare with."
+        v = ("wait", f"{k} of {H.EARLY} trades needed before judging it.") if k < H.EARLY else ("flag" if R < 0 or (x and x["verdict"] == "worse") else "ok", f"Averaging {R / k:+.2f}R a trade.{test}")
+        out.append({"name": n, "week_trades": len(wk), "week_R": round(sum(r["auto_r"] for r in wk), 1), "trades": k, "R": round(R, 1), "state": v[0], "verdict": v[1]})
+    lost = [{"name": f"{r['symbol']} {r['auto_name']}", "side": r["side"], "at": iso(r["closed_at"]), "rating": None, "minutes": round((r["closed_at"] - r["opened"]) / 60)} for r in rows if r["auto_r"] < 0 and r["closed_at"] >= monday.timestamp()]
+    return {"week_from": monday.date().isoformat(), "rows": out, "losses": lost}

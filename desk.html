@@ -280,7 +280,7 @@ body.city-immersive{overflow:hidden!important}
 <script>document.body.classList.add(location.pathname.replace(/\/$/, '') === '/city-desk' ? 'city-page' : 'dashboard-page');</script>
 <div id="cov"><div class="ctab" id="ctab"></div></div>
 <div class="hdr">
-  <div class="logo"><i></i><div>HAZWAY<small>AI TRADING HEADQUARTERS · XAUUSD</small></div></div><nav class="page-nav" aria-label="Main navigation"><a href="/">DASHBOARD</a><a href="/city">HAZWAY CITY</a></nav>
+  <div class="logo"><i></i><div>HAZWAY<small>AI TRADING HEADQUARTERS · XAUUSD</small></div></div><nav class="page-nav" aria-label="Main navigation"><a href="/scanner">HAZWAY AUTO</a><a href="/gold">GOLD DESK</a><a href="/city">HAZWAY CITY</a></nav>
   
   <div class="hs">
     <div class="keep"><b id="hPx" class="gd">—</b><span>XAUUSD spot</span></div>
@@ -1023,7 +1023,7 @@ function renderDirect(s){
  body.innerHTML=d.recent.map(c=>{const x=c.signal||{},p=c.mandatory||{},req=p.required||[],got=p.satisfied||[],opt=c.optional||{},risk=p.risk_checks||{};
  return `<details style="padding:8px 0;border-bottom:1px solid #314051"><summary style="cursor:pointer;color:#e8ecf6">${esc(x.strat)} · ${esc(x.tf)}m · ${esc(x.side)} · ${esc(c.state)} · ${got.length}/${req.length||"—"} mandatory</summary><div style="padding:6px 0;line-height:1.7"><div>Entry ${esc(x.entry)} · SL ${esc(x.sl)} · TP1 ${esc(x.tp1)} · TP2 ${esc(x.tp2)}</div><div>Mandatory: ${esc(req.map(v=>(got.includes(v)?"PASS: ":"NOT VERIFIED: ")+v).join(" · ")||"Not evaluated")}</div><div>Optional / research: ${esc(Object.entries(opt).map(([k,v])=>k+" "+v).join(" · ")||"Pending / none")}</div><div>Multi-timeframe: ${esc(window.HazwayMTF?.candidate(p)||"Not recorded")}</div><div>Independent safety: ${esc(Object.entries(risk).map(([k,v])=>k+": "+v).join(" · ")||"Not cleared")}</div><div>Reason: ${esc(c.reason||"—")} · Council (advisory): ${esc(c.council||"not assessed")} · QUANT ${esc(c.score??"—")}/10</div><div>Publication: ${esc(c.signal_id?"#"+c.signal_id:"not published")} · Outcome: ${esc(c.trade_outcome||"—")} · Telegram: ${esc(c.telegram_group_id||c.telegram_private_id?"acknowledged":c.delivery?.map(v=>v.channel+": "+v.state).join(" · ")||"not acknowledged")}</div></div></details>`}).join("");
 }
-async function poll(){try{const s=simApply(await (await fetch("/api/state")).json());if(s.bias&&window.HZ)HZ.setBias(s.bias);const now=performance.now();
+async function poll(){try{const s=simApply(await (await fetch("/api/state?book=gold")).json());if(s.bias&&window.HZ)HZ.setBias(s.bias);const now=performance.now();
   for(const [k,a] of Object.entries(s.agents)){if(prevNote[k]!==undefined&&prevNote[k]!==a.note)flare[k]=now+6000;prevNote[k]=a.note}
   S=s;renderDirect(s);applySharedQuote(s.quote);if(CITY_PAGE){cityReceive(s);renderCityControl()}const on=Object.values(s.agents).filter(a=>a.status!=="off").length;sOn.textContent=on;hOn.textContent=on+"/"+Object.keys(s.agents).length+" ONLINE";
   const lb=s.leaderboard||{},it=s.intel||{},nw=s.news||{},r=s.record||{};sSes.textContent=lb.session||"—";
