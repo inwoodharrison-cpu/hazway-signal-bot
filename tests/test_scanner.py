@@ -589,6 +589,11 @@ class Service(Base):
         self.assertEqual(c.post("/api/scanner/decide", json={"id": "a", "answer": "yes"}).status_code, 403)
         self.assertEqual(c.post("/api/scanner/decide", json={"id": "a", "answer": "yes"}, headers={**H, "origin": "https://evil.example"}).status_code, 403)
         self.assertFalse(c.post("/api/scanner/decide", json={"id": "a", "answer": "yes"}, headers=H).json()["ok"])
+        self.assertIn(c.post("/api/scanner/kill", json={"on": True}).status_code, (401, 403))      # needs our own header
+        self.assertEqual(c.post("/api/scanner/kill", json={"on": "yes"}, headers=H).status_code, 400)
+        got = c.post("/api/scanner/kill", json={"on": True}, headers=H).json(); self.assertTrue(got["on"], got)
+        self.assertFalse(c.post("/api/scanner/control", json={"bot": "auto", "cmd": "on"}, headers=H).json()["ok"])     # nothing restarts while it is on
+        self.assertFalse(c.post("/api/scanner/kill", json={"on": False}, headers=H).json()["on"])
         self.assertTrue(c.post("/api/scanner/control", json={"bot": "scanner", "cmd": "pause"}, headers=H).json()["ok"]); self.assertTrue(V.Scanner(self.S).paused)
         self.assertEqual(c.post("/api/scanner/alert", json={"sym": "XAUUSD", "side": "BUY", "answer": "yes"}, headers=H).status_code, 200)
         self.assertFalse(c.post("/api/scanner/alert", json={"sym": "XAUUSD", "side": "BUY", "answer": "yes"}, headers=H).json()["ok"])

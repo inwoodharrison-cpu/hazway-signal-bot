@@ -52,6 +52,15 @@ def store_deals(db, bridge, deals, clock, now):
         con.execute("INSERT OR REPLACE INTO settings(k,v) VALUES('scanner_mt5_account',?)", (json.dumps({"id": acc, "currency": bridge.get("currency"), "demo": bridge.get("demo"), "tail": bridge.get("login_tail")}),))
 
 
+def just_closed(db, account, now, back=900):
+    """Scanner positions MT5 closed in the last few minutes: what each made and whether its stop or target did it."""
+    out = {}
+    for d in B.rows(db, "SELECT pos,sym,entry,reason,t FROM scanner_deals WHERE account=? AND t>=? AND entry!=0 AND magic=20270202 ORDER BY t,ticket", (account or "", now - back)):
+        net = B.rows(db, "SELECT SUM(net) n FROM scanner_deals WHERE account=? AND pos=?", (account, d["pos"]))[0]["n"]
+        out[d["pos"]] = {"pos": d["pos"], "s": d["sym"], "net": round(net or 0, 2), "end": {4: "STOP", 5: "TARGET"}.get(d["reason"])}
+    return list(out.values())[-10:]
+
+
 def mt5(db):
     got = B.rows(db, "SELECT v FROM settings WHERE k='scanner_mt5_account'"); a = json.loads(got[0]["v"]) if got else None
     if not a: return {"source": "mt5", "unit": "money", "currency": None, "per_r": None, "from": None, "to": None, "note": "MT5 hasn't connected yet. Your account's own trades appear here once it does.", "trades": []}

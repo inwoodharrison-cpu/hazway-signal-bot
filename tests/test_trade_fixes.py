@@ -155,4 +155,22 @@ class Server(unittest.TestCase):
         self.assertIn("not updating", marks[0][2])
 
 
+
+class ClosedTrades(unittest.TestCase):
+    def test_board_is_told_whether_the_stop_or_target_closed_it(self):
+        import sqlite3, tempfile, os
+        from scanner import book as B, history as HI
+        path = os.path.join(tempfile.mkdtemp(), "t.db")
+        def db():
+            con = sqlite3.connect(path); con.row_factory = sqlite3.Row; return con
+        B.init(db); now = 2_000_000_000
+        with db() as con:
+            for tick, pos, e, t, net, magic, why in (("1", "7", 0, now - 99, -1, 20270202, 3), ("2", "7", 1, now - 9, 50, 20270202, 5), ("3", "8", 1, now - 9, -20, 20270202, 4),
+                                                     ("4", "9", 1, now - 9, 5, 111, 5), ("5", "6", 1, now - 9999, 5, 20270202, 5)):
+                con.execute("INSERT INTO scanner_deals VALUES('a',?,?,?,?,'XAUUSD','BUY',1,1,?,?,?,'')", (tick, pos, e, t, net, magic, why))
+        got = {c["pos"]: (c["net"], c["end"]) for c in HI.just_closed(db, "a", now)}
+        self.assertEqual(got, {"7": (49, "TARGET"), "8": (-20, "STOP")})
+        self.assertEqual(HI.just_closed(db, "b", now), [])
+
+
 if __name__ == "__main__": unittest.main()

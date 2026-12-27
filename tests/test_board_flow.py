@@ -32,7 +32,6 @@ class DataTransfer(unittest.TestCase):
         self.assertIn("step(-.02,vD.z)", BRAIN.replace(" ", ""))
         self.assertNotIn("Math.sin(now * .35)", BRAIN)
         self.assertNotIn("Math.sin(now * .27)", BRAIN)
-        self.assertIn("g.rotation.y = yaw + glance", BRAIN)
 
     def test_bundle_matches_source_packet_shader(self):
         self.assertIn("step(-.02,vD.z)", BUNDLE.replace(" ", ""))

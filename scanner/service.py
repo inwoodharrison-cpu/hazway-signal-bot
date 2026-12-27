@@ -657,7 +657,7 @@ class Scanner:
             "dropped": R["dropped"], "missing": s["missing"], "verdicts": verdicts, "blocked": sum(not v["pass"] for v in verdicts),
             "rules": {k: rl[k] for k in ("risk_pct", "daily_stop_pct", "max_open", "min_score", "proof_trades", "live")},
             "proof": B.proof(self.S.db, rl["proof_trades"]), "paper": B.paper_account(self.S.db, rl["risk_pct"]),
-            "paper_open": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["live_r"] or 0, 2), "rr": t["rr"], "opened": t["opened"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' ORDER BY id DESC LIMIT 40")],
+            "paper_open": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["live_r"] or 0, 2), "rr": t["rr"], "opened": t["opened"], "px": [f"{t[k]:.{self.digits(t['sym'])}f}" for k in ("entry", "stop", "target")]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' ORDER BY id DESC LIMIT 40")],
             "paper_closed": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["r"], 2), "status": t["status"], "closed": t["closed"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status!='OPEN' ORDER BY closed DESC LIMIT 30")],
             "breadth": [[t["ts"], t["bull"], t["bear"]] for t in reversed(B.rows(self.S.db, "SELECT ts,bull,bear FROM scanner_scans ORDER BY ts DESC LIMIT 90"))]})
         base["agents"] = self.crew()
@@ -692,11 +692,13 @@ class Scanner:
             base["checks"] = B.checks(self.S.db, dt.datetime.fromtimestamp(now, LONDON).date().isoformat())
             base["activity"] = B.rows(self.S.db, "SELECT t,kind,text FROM scanner_log ORDER BY id DESC LIMIT 60")
             base["audit"] = desk.recent(self.S.db)
+            import go_live
+            ks = go_live.load(self.S.db); base["kill"] = {"on": bool(ks.get("killed")), "why": ks.get("reason"), "at": ks.get("at")}
             base["alert_prefs"] = desk.prefs(self.S.db)
             base["memory"] = desk.memory_get(self.S.db)
             b = self.bridge
             base["mt5"] = None if not b else {**{k: b.get(k) for k in ("demo", "algo", "currency", "balance", "equity", "day_start", "server", "login_tail", "bots")}, "age": round(now - b["at"]), "live": now - b["at"] <= B.BRIDGE_FRESH,
-                                              "positions": [{**p, "bot": B.MAGIC.get(p.get("magic"), "Manual / other")} for p in b.get("positions", [])]}
+                                              "positions": [{**p, "bot": B.MAGIC.get(p.get("magic"), "Manual / other")} for p in b.get("positions", [])], "closed": history.just_closed(self.S.db, b.get("login_hash"), now)}
             base["telegram"] = None if not (self.S.TG_TOKEN and self.S.TG_CHAT) else {**{k: self.tg_state.get(k) for k in ("ok", "why", "since")}, "bot": self.tg_name, "held": len(self.tg_held) + len(self.notify_pending), "code": self.link_code(now) if self.tg_state.get("why") in ("start", "blocked") else None}
             base["ask_ai"] = ask.ready()
             base["desk_health"] = self.desk_health()
@@ -935,7 +937,7 @@ def install(S):
         j = await owner(request); bot, cmd = j.get("bot"), j.get("cmd")
         import go_live
         if go_live.blocked(S) and cmd in ("resume", "on"):
-            return {"ok": False, "message": "Kill switch is on. Resume with Telegram /resume or the kill page."}
+            return {"ok": False, "message": "Kill switch is on. Turn it off first."}
         if bot == "scanner" and cmd in ("pause", "resume"):
             sc.set_paused(cmd == "pause"); desk.audit(sc.S.db, "owner", "control", cmd); return {"ok": True, "message": "Scanner paused: no new ideas will reach MT5." if sc.paused else "Scanner running."}
         if bot == "auto" and cmd in ("on", "off"):
@@ -945,6 +947,16 @@ def install(S):
             sc.cmds = [c for c in sc.cmds if c["bot"] != bot or c["cmd"] == "kill"] + [{"id": secrets.token_hex(5), "t": time.time(), "bot": bot, "cmd": cmd}]
             return {"ok": True, "message": f"{BOTS[bot]}: {cmd} on its way. It repeats until MT5 confirms."}
         raise HTTPException(400, "Unknown command")
+
+    @app.post("/api/scanner/kill")
+    async def scanner_kill(request: Request):
+        j = await owner(request)
+        if not isinstance(j.get("on"), bool): raise HTTPException(400, "Say on or off")
+        import go_live
+        if j["on"]: go_live.kill(S, "Red button on the site", "you")
+        else: go_live.resume(S, "you")
+        desk.audit(sc.S.db, "owner", "kill switch", "on" if j["on"] else "off"); await go_live.flush(S)
+        return JSONResponse({"ok": True, "on": go_live.blocked(S), "message": "Kill switch is on. No new trades." if j["on"] else "Kill switch is off. Auto stays off until you turn it on."}, headers=no_store)
 
     @app.post("/api/scanner/mt5/sync")
     async def scanner_mt5(request: Request):
