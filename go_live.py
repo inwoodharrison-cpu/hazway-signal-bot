@@ -9,6 +9,7 @@ import hmac
 import html
 import json
 import os
+import re
 import secrets
 import time
 from collections import deque
@@ -241,6 +242,51 @@ def _scan_age(S, now):
         return None
 
 
+def signal_modes(S=None):
+    """Process SIGNAL_MODE vs the current env. A Railway flip without a restart is stale, not live."""
+    env = "live" if os.getenv("HAZWAY_SIGNAL_MODE", "paper").strip().lower() == "live" else "paper"
+    proc = getattr(S, "SIGNAL_MODE", env) if S is not None else env
+    if proc not in ("paper", "live"):
+        proc = env
+    return {"process": proc, "env": env, "stale": proc != env}
+
+
+def feed_status(S, now=None):
+    """What /health should show besides process-up. Never writes SCANNER_LIVE or SIGNAL_MODE."""
+    now = now or time.time()
+    modes = signal_modes(S)
+    out = {"scanner_live": os.getenv("SCANNER_LIVE", "0") == "1", "auto_live": os.getenv("SCANNER_AUTO_LIVE", "0") == "1",
+           "signal_mode": modes["process"], "signal_mode_env": modes["env"], "signal_mode_stale": modes["stale"],
+           "ea_allow_real_default": False, "scanner": None, "gold": None, "gold_quote": None}
+    sc = _sc(S)
+    src = getattr(sc, "src", None) if sc else None
+    if src is not None:
+        st = getattr(src, "status", None) or {}
+        if not isinstance(st, dict):
+            st = {}
+        out["scanner"] = {"mode": getattr(src, "mode", None), "oanda": st.get("oanda"),
+                          "kraken": st.get("kraken"), "yahoo": st.get("yahoo")}
+    feed = getattr(S, "FEED", None)
+    if feed is not None and hasattr(feed, "status"):
+        try:
+            gs = feed.status(now)
+            if isinstance(gs, dict):
+                out["gold"] = {"active": gs.get("active"), "label": gs.get("active_label"),
+                               "order": gs.get("order"), "providers": list(gs.get("providers") or [])}
+        except Exception:
+            pass
+    qfn = getattr(S, "shared_quote", None)
+    if callable(qfn):
+        try:
+            q = qfn()
+            if isinstance(q, dict):
+                out["gold_quote"] = {"status": q.get("status"), "streaming": q.get("streaming"),
+                                     "age_s": q.get("age_s"), "provider": q.get("provider")}
+        except Exception:
+            pass
+    return out
+
+
 def health_faults(S, now):
     out = []
     sc = _sc(S)
@@ -260,6 +306,15 @@ def health_faults(S, now):
     b = getattr(sc, "bridge", None) if sc else None
     if b and now - (b.get("at") or 0) > STALE_MT5:
         out.append(("mt5_stale", "MT5 has not reported in."))
+    fs = feed_status(S, now)
+    scn = fs.get("scanner") or {}
+    if scn.get("mode") == "yahoo":
+        out.append(("yahoo_mode", "Scanner is on delayed Yahoo prices."))
+    gq = fs.get("gold_quote") or {}
+    if gq.get("status") == "POLLED SPOT":
+        out.append(("gold_polled", "Gold quote is polled, not streaming."))
+    if fs.get("signal_mode_stale"):
+        out.append(("signal_mode_stale", "HAZWAY_SIGNAL_MODE changed without a restart."))
     return out
 
 
@@ -269,7 +324,33 @@ def public_status(S, now=None):
     watch = st.get("watch_at") or 0
     return {"killed": bool(st.get("killed")), "watch_age_s": round(now - watch) if watch else None,
             "daily_hit": bool(st.get("killed") and (st.get("by") == "daily-loss")),
-            "token_set": bool(secret())}
+            "token_set": bool(secret()), "feed": feed_status(S, now),
+            "faults": [k for k, _ in health_faults(S, now)]}
+
+
+def _recent_scan(S, now):
+    sc = _sc(S)
+    if sc and getattr(sc, "last_error", None):
+        return False
+    age = _scan_age(S, now)
+    return age is not None and age < 90
+
+
+def desk_alerts(S, now):
+    """Desk Watch on the independent watch loop, so a dead scan loop still pages the owner."""
+    sc = _sc(S)
+    if not sc or getattr(sc, "src", None) is None:
+        return []
+    if not getattr(S, "TG_TOKEN", None) or not getattr(S, "TG_CHAT", None):
+        return []
+    if os.getenv("SCANNER_ALERTS", "1") == "0":
+        return []
+    from scanner.alerts import Watch
+    w = getattr(sc, "desk_watch", None)
+    if w is None:
+        w = Watch(sc, now)
+        sc.desk_watch = w
+    return w.check(now, _recent_scan(S, now))
 
 
 def tick(S, now=None):
@@ -288,6 +369,8 @@ def tick(S, now=None):
         if k not in keys:
             sent.pop(k, None)
             note_trade("HEALTH recovered", k.replace("_", " "), "health")
+    for text in desk_alerts(S, now):
+        note_trade("SCANNER ALERT", re.sub(r"<[^>]+>", "", text), "health")
     st = load(S.db)
     st["watch_at"] = now
     st["faults"] = sent

@@ -29,7 +29,9 @@ class Host:
         async def send(chat, text, **k):
             self.sent.append((chat, text)); return 1
         self.tg_send = send
-        self.SCANNER = types.SimpleNamespace(S=self, paused=False, auto=True, cmds=[], bridge=None,
+        self.SIGNAL_MODE = "paper"
+        self.SCANNER = types.SimpleNamespace(S=self, paused=False, auto=True, cmds=[], bridge=None, src=None,
+                                             last_error=None, desk_watch=None,
                                              set_paused=lambda on: setattr(self.SCANNER, "paused", on),
                                              set_auto=lambda on: setattr(self.SCANNER, "auto", on),
                                              live_bridge=lambda now: self.SCANNER.bridge if self.SCANNER.bridge and now - self.SCANNER.bridge["at"] <= 30 else None)
@@ -239,6 +241,79 @@ class GoLive(unittest.TestCase):
         st = go_live.tick(self.H, time.time())
         self.assertTrue(st.get("watch_at"))
         self.assertFalse(st.get("killed"))
+
+    def _feed_src(self, mode="oanda", oanda="live 104", kraken="live 16", yahoo="standby", quote_ts=None):
+        from scanner.alerts import Watch
+        now = quote_ts if quote_ts is not None else NOW
+        src = types.SimpleNamespace(mode=mode, status={"oanda": oanda, "kraken": kraken, "yahoo": yahoo},
+                                    markets={"BTCUSD": types.SimpleNamespace(source="kraken", quote={"ts": now})})
+        self.H.SCANNER.src = src
+        self.H.SCANNER.last_error = None
+        self.H.SCANNER.desk_watch = Watch(self.H.SCANNER, NOW)
+        return src
+
+    def test_health_reports_feed_status(self):
+        self._feed_src()
+        self.H.FEED = types.SimpleNamespace(status=lambda now: {
+            "active": "oanda", "active_label": "OANDA practice XAU_USD", "order": ["oanda"],
+            "providers": {"oanda": "ok"}})
+        self.H.shared_quote = lambda: {"status": "STREAMING", "streaming": True, "age_s": 2, "provider": "oanda"}
+        pub = go_live.public_status(self.H, NOW)
+        feed = pub["feed"]
+        self.assertEqual(feed["scanner"]["mode"], "oanda")
+        self.assertIn("live", feed["scanner"]["oanda"])
+        self.assertEqual(feed["gold_quote"]["status"], "STREAMING")
+        self.assertFalse(feed["scanner_live"])
+        self.assertFalse(feed["auto_live"])
+        self.assertEqual(feed["signal_mode"], "paper")
+        self.assertFalse(feed["signal_mode_stale"])
+        self.assertFalse(feed["ea_allow_real_default"])
+        self.assertNotIn("yahoo_mode", pub["faults"])
+        self.assertNotIn(TOKEN, str(pub))
+
+    def test_yahoo_mode_is_a_health_fault(self):
+        self._feed_src(mode="yahoo", oanda="not connected", yahoo="delayed 90")
+        faults = dict(go_live.health_faults(self.H, NOW))
+        self.assertIn("yahoo_mode", faults)
+        feed = go_live.feed_status(self.H, NOW)
+        self.assertEqual(feed["scanner"]["mode"], "yahoo")
+        self.assertTrue(str(feed["scanner"]["oanda"]).startswith("not connected"))
+
+    def test_gold_polled_is_a_health_fault(self):
+        self.H.shared_quote = lambda: {"status": "POLLED SPOT", "streaming": False, "age_s": 8, "provider": "oanda"}
+        faults = dict(go_live.health_faults(self.H, NOW))
+        self.assertIn("gold_polled", faults)
+        self.H.shared_quote = lambda: {"status": "MARKET CLOSED", "streaming": False, "age_s": None}
+        faults = dict(go_live.health_faults(self.H, NOW))
+        self.assertNotIn("gold_polled", faults)
+
+    def test_signal_mode_stale_without_restart(self):
+        self.H.SIGNAL_MODE = "paper"
+        with mock.patch.dict(os.environ, {"HAZWAY_SIGNAL_MODE": "live"}):
+            fs = go_live.feed_status(self.H)
+            self.assertTrue(fs["signal_mode_stale"])
+            self.assertEqual(fs["signal_mode"], "paper")
+            self.assertEqual(fs["signal_mode_env"], "live")
+            self.assertIn("signal_mode_stale", dict(go_live.health_faults(self.H, NOW)))
+
+    def test_desk_alerts_survive_dead_scan_loop(self):
+        self._feed_src(quote_ts=NOW + 11 * 60)
+        done = mock.Mock(); done.done.return_value = True; done.cancelled.return_value = False
+        self.H.app.state.scanner_task = done
+        go_live.PENDING.clear()
+        go_live.tick(self.H, NOW + 11 * 60)
+        texts = " ".join(p["body"] for p in go_live.PENDING)
+        self.assertIn("scanner has stopped", texts.lower())
+        self.assertIn("scanner_task", dict(go_live.health_faults(self.H, NOW + 11 * 60)))
+
+    def test_oanda_quiet_with_kraken_live_is_not_a_price_alert(self):
+        from scanner.alerts import Watch
+        now = NOW + 11 * 60
+        self._feed_src(mode="yahoo", oanda="not connected", kraken="live 16", yahoo="delayed 90", quote_ts=now)
+        w = self.H.SCANNER.desk_watch
+        got = w.check(now, scanned=True)
+        self.assertFalse(any("Live prices have stopped" in x for x in got))
+        self.assertIn("yahoo_mode", dict(go_live.health_faults(self.H, now)))
 
 
 class ScannerControl(unittest.TestCase):

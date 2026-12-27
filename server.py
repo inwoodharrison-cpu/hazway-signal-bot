@@ -3025,8 +3025,9 @@ async def publish_city_bmw(request: Request):
 @app.get("/health")
 def health():
     import go_live
+    gl = go_live.public_status(sys.modules[__name__])
     return JSONResponse({"ok": True, "build": BUILD, "signal_mode": SIGNAL_MODE,"strategy_direct":SD.enabled(SIGNAL_MODE),
-                         "go_live": go_live.public_status(sys.modules[__name__])})
+                         "go_live": gl, "feed": gl.get("feed"), "faults": gl.get("faults")})
 
 @app.get("/api/desk/feed")
 async def desk_feed():

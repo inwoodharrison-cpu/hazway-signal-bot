@@ -71,7 +71,8 @@ On the server the Lab repeats the full study weekly with OANDA prices, adds and 
 ## Go-live controls
 - **Anywhere kill:** set `HAZWAY_KILL_TOKEN` (24+ characters). Open `https://your-host/kill?token=...` on your phone and tap KILL. Same token on `POST /api/kill`. Telegram, from the owner chat only: `/kill` `/resume` `/gostatus`. GET never kills (so link previews are safe). Does not use the owner cookie.
 - **Daily loss kills the bot:** MT5 2% (`SCANNER_DAILY_STOP_PCT`), gold city day limit (`HAZWAY_CITY_DAY_LIMIT_R`, default 3R), or paper 2% when MT5 is away. This is a latch, not only “no new trades”.
-- **Independent watch:** `go_live.watch_loop` runs even if the scanner task dies. It re-enforces the latch, alerts on a dead scanner loop, a stale scan in session hours, and a silent MT5 report, and sends queued trade alerts.
+- **Independent watch:** `go_live.watch_loop` runs even if the scanner task dies. It re-enforces the latch, runs desk Watch (MT5 / prices / scan stopped) so those alerts do not die with the scan loop, alerts on a dead scanner loop, a stale scan in session hours, and a silent MT5 report, and sends queued trade alerts.
+- **Health feed:** `GET /health` stays `ok: true` for Railway. It also reports scanner source mode (OANDA / Kraken / Yahoo), gold stream vs `POLLED SPOT`, `SCANNER_LIVE` / `SCANNER_AUTO_LIVE` as read-only flags, and process vs env `HAZWAY_SIGNAL_MODE`. Yahoo mode and polled gold are listed under `faults`.
 - **Trade alerts:** every paper open/close and every MT5 fill/close, private Telegram plus Web Push. `SCANNER_TRADE_ALERTS=0` turns those off. Kill and health alerts still send.
 - This module does **not** set `SCANNER_LIVE`.
 
