@@ -417,3 +417,59 @@ def live_signal(b, s):
     g, f, p, tf, x, sd = s; v = signals(b, f, p, tf)[-1]; k, r, hold = EXITS[x]
     if v == 0 or (sd == "long" and v < 0) or not b["atr"][-1] > 0: return None
     return {"side": "BUY" if v > 0 else "SELL", "risk": float(k * b["atr"][-1]), "rr": r, "hold": hold * tf * 60, "bar": int(b["t"][-1])}
+
+
+REGIME_LOOKBACK = 24
+REGIME_NEED = 20
+
+
+def regime_at(b, i):
+    """trending / ranging / volatile at bar i, using the same labels as desk.regime."""
+    if b is None or i is None or i < REGIME_LOOKBACK: return "unknown"
+    atr = float(b["atr"][i]) if b["atr"][i] == b["atr"][i] else 0.0
+    if atr <= 0: return "unknown"
+    window = b["c"][i - REGIME_LOOKBACK + 1:i + 1]
+    path = (window - window[0]) / atr
+    span = float(np.max(path) - np.min(path))
+    signed = np.diff(window)
+    denom = float(np.abs(signed).sum())
+    trend = abs(float(signed.sum()) / denom) if denom else 0.0
+    if span >= 2.4: return "volatile"
+    if trend >= 0.35: return "trending"
+    return "ranging"
+
+
+def regime_now(b):
+    if not b or "c" not in b or len(b["c"]) < REGIME_LOOKBACK: return "unknown"
+    return regime_at(b, len(b["c"]) - 1)
+
+
+def regime_split(trades, bars):
+    """{regime: {n, avg, total}} for simulated trades tagged by the regime at entry."""
+    out = {k: {"n": 0, "total": 0.0} for k in ("trending", "ranging", "volatile", "unknown")}
+    if trades is None or bars is None or len(trades) == 0: 
+        return {k: {"n": 0, "avg": None, "total": 0.0} for k in out}
+    times = bars["t"]
+    for row in trades:
+        t0, r = float(row[0]), float(row[2])
+        i = int(np.searchsorted(times, t0, side="right") - 1)
+        label = regime_at(bars, i)
+        out[label]["n"] += 1; out[label]["total"] += r
+    return {k: {"n": v["n"], "avg": round(v["total"] / v["n"], 3) if v["n"] else None, "total": round(v["total"], 3)} for k, v in out.items()}
+
+
+def merge_regime(a, b):
+    if not a: return b
+    if not b: return a
+    out = {}
+    for k in ("trending", "ranging", "volatile", "unknown"):
+        n = (a.get(k) or {}).get("n", 0) + (b.get(k) or {}).get("n", 0)
+        total = (a.get(k) or {}).get("total", 0.0) + (b.get(k) or {}).get("total", 0.0)
+        out[k] = {"n": n, "avg": round(total / n, 3) if n else None, "total": round(total, 3)}
+    return out
+
+
+def regime_blocked(stats, label, need=REGIME_NEED):
+    """Mute a strategy in a regime where its own backtest is clearly losing, once that regime has enough trades."""
+    rec = (stats or {}).get(label) or {}
+    return bool(label and label != "unknown" and rec.get("n", 0) >= need and rec.get("avg") is not None and rec["avg"] < 0)

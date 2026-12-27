@@ -63,19 +63,42 @@ def gaps(markets, bridge):
     return out
 
 
+def heat_peers(ctx):
+    """Open risk counted once. An MT5 position, its sent/filled idea, and a matching paper row are the same trade.
+
+    Paper-only trades that never went to MT5 stay out of the real MT5 correlation heat budget.
+    """
+    peers, seen = [], set()
+    bridge = ctx.get("bridge")
+    for p in (bridge or {}).get("positions") or []:
+        sym, side = p.get("sym"), p.get("side")
+        if not sym: continue
+        key = (sym, side)
+        if key in seen: continue
+        seen.add(key); peers.append(key)
+    for i in ctx.get("active") or []:
+        if i.get("state") == "WAITING": continue
+        sym, side = i.get("sym"), i.get("side")
+        if not sym: continue
+        key = (sym, side)
+        if key in seen: continue
+        seen.add(key); peers.append(key)
+    if not bridge:
+        for t in ctx.get("paper_open") or []:
+            sym, side = t.get("sym") or t.get("s"), t.get("side")
+            if not sym: continue
+            key = (sym, side)
+            if key in seen: continue
+            seen.add(key); peers.append(key)
+    return peers
+
+
 def heat(card, ctx):
     """Sum this trade's risk with open risk in correlated markets on the same side."""
     rules = ctx["rules"]
     unit = rules["risk_pct"] * ((card.get("size") or {}).get("size") or card.get("plan", {}).get("size") or 1)
     total, corr = unit, ctx.get("corr")
-    peers = []
-    for p in (ctx.get("bridge") or {}).get("positions") or []:
-        peers.append((p.get("sym"), p.get("side")))
-    for i in ctx.get("active") or []:
-        if i.get("state") != "WAITING": peers.append((i.get("sym"), i.get("side")))
-    for t in ctx.get("paper_open") or []:
-        peers.append((t.get("sym") or t.get("s"), t.get("side")))
-    for sym, side in peers:
+    for sym, side in heat_peers(ctx):
         if not sym or sym == card.get("sym"): continue
         r = corr(sym, card["sym"]) if corr else None
         if r is None: continue

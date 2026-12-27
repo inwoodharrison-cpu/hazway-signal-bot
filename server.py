@@ -29,6 +29,9 @@ SECRET          = os.getenv("WEBHOOK_SECRET", "change-me")
 TG_TOKEN        = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TG_CHAT         = os.getenv("TELEGRAM_CHAT_ID", "")
 DB_PATH         = os.getenv("DB_PATH", "signals.db")
+_db_parent      = os.path.dirname(os.path.abspath(DB_PATH))
+if _db_parent:
+    os.makedirs(_db_parent, exist_ok=True)
 HERE            = Path(__file__).parent
 TD_KEY          = os.getenv("TWELVEDATA_API_KEY", "").strip().strip("\"'").replace("apikey=", "").strip()      # free key: twelvedata.com
 CHART_SYMBOL    = os.getenv("CHART_SYMBOL", "XAU/USD")
@@ -3025,12 +3028,23 @@ async def publish_city_bmw(request: Request):
         if tmp is not None: tmp.unlink(missing_ok=True)
     return {"ok":True,"sha256":_BMW_SHA}
 
+def db_health():
+    """Whether SQLite sits on a persistent volume, and whether the kill token is set. Never returns the token."""
+    path = os.path.abspath(DB_PATH)
+    mount = os.path.abspath(os.getenv("RAILWAY_VOLUME_MOUNT_PATH", "/data"))
+    persistent = path == mount or path.startswith(mount.rstrip(os.sep) + os.sep)
+    token = os.getenv("HAZWAY_KILL_TOKEN", "")
+    return {"path": DB_PATH, "persistent": persistent, "kill_token_set": len(token) >= 24}
+
+
 @app.get("/health")
 def health():
     import go_live
     gl = go_live.public_status(sys.modules[__name__])
+    db = db_health()
     return JSONResponse({"ok": True, "build": BUILD, "signal_mode": SIGNAL_MODE,"strategy_direct":SD.enabled(SIGNAL_MODE),
-                         "go_live": gl, "feed": gl.get("feed"), "faults": gl.get("faults")})
+                         "go_live": gl, "feed": gl.get("feed"), "faults": gl.get("faults"),
+                         "db_path": db["path"], "db_persistent": db["persistent"], "kill_token_set": db["kill_token_set"]})
 
 @app.get("/api/desk/feed")
 async def desk_feed():

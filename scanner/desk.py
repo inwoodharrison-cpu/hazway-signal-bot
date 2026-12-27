@@ -101,7 +101,14 @@ def risk_view(rules, paper, paper_open, today_r, mt5=None):
     if mt5:
         base = mt5.get("day_start") or mt5.get("balance") or 0
         day = None if not base else round((mt5.get("equity", 0) - base) / base * 100, 2)
-        out["mt5"] = {"equity": mt5.get("equity"), "balance": mt5.get("balance"), "day_pct": day, "positions": len(mt5.get("positions") or []), "live": mt5.get("live"), "demo": mt5.get("demo")}
+        positions = mt5.get("positions") or []
+        today_pnl = None if mt5.get("equity") is None or not base else round(mt5.get("equity", 0) - base, 2)
+        out["mt5"] = {"equity": mt5.get("equity"), "balance": mt5.get("balance"), "day_pct": day, "today_pnl": today_pnl,
+                      "positions": len(positions), "open_pnl": round(sum((p.get("profit") or 0) for p in positions), 2),
+                      "live": mt5.get("live"), "demo": mt5.get("demo")}
+        out["lead"] = "mt5"
+    else:
+        out["lead"] = "paper"
     return out
 
 
