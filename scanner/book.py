@@ -474,7 +474,7 @@ def run_gates(card, ctx):
             return {"gate": 5, "pass": True, "kind": "live", "why": ready + ", half size until proven live"}
         if not demo: return stop(4, "real trading is switched off")
     edge = (ctx.get("edge") or {}).get(p.get("tag")) or card.get("edge") or {}
-    if card["origin"] == "gold" and not demo: return stop(4, "daily set: paper and demo only" if R["live"] else "real trading is switched off")
+    if card["origin"] == "gold" and not demo: return stop(4, "paper and demo only for this rule" if R["live"] else "real trading is switched off")
     if card["origin"] in ("lab", "gold") and demo:
         paused = lab_trial_paused(edge)
         if paused: return stop(4, paused)

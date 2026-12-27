@@ -14,21 +14,23 @@ import os
 
 import numpy as np
 
-TF = {15: 900, 60: 3600, 240: 14400, 1440: 86400}
+TF = {5: 300, 15: 900, 60: 3600, 240: 14400, 1440: 86400}
 FRESH = 1800                       # a signal is acted on for 30 minutes after its candle closes; the core test held up to 60 late
 NO_TARGET = 10.0                   # trailing rules have no target in the test; MT5 needs one, so it sits far away
-FRAME = {15: "M15", 60: "H1", 240: "H4", 1440: "daily"}
+FRESH_M5 = 420                     # a 5-minute entry goes stale sooner; the test still held 5 minutes late
+FRAME = {5: "M5", 15: "M15", 60: "H1", 240: "H4", 1440: "daily"}
 CORE = {
     "gold-break": ("Gold H4 breakout", "Buys a new 55-candle 4-hour high while gold is above its 200-day average."),
     "gold-pull4": ("Gold H4 pullback", "Buys or sells the turn after a dip to the 4-hour average, with the daily trend."),
     "gold-asia": ("Gold Asia pullback", "The same turn on the 1-hour chart, only from midnight to 7am UK."),
 }
+SMC = ("Gold 5m sweep + shift + gap", "Sweep of a 1-hour level, a break the other way, then the retest of the gap it left, with the 4-hour trend. Paper and demo only.")
 NAME = {"trend": "breakout", "pullback": "pullback", "sweep": "sweep", "dip": "dip"}
 WHEN = {"all": (0, 1440), "london_ny": (420, 1020), "london": (420, 660), "ny": (780, 1020), "asia": (0, 420)}
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gold_rules.json")) as f:
     RULES = {r["id"]: r for r in json.load(f)}
 for key, r in RULES.items():
-    r["tag"], r["about"] = CORE.get(key) or (f"Gold daily {NAME[r['kind']]} {FRAME[r['tf']]}", "Daily set: paper and demo only.")
+    r["tag"], r["about"] = CORE.get(key) or (SMC if r["kind"] == "smc" else None) or (f"Gold daily {NAME[r['kind']]} {FRAME[r['tf']]}", "Daily set: paper and demo only.")
     r["seconds"] = TF[r["tf"]] * r["hold"]
 
 
@@ -83,7 +85,7 @@ def signals(bars, now, london):
             continue
         t, o, h, l, c = got
         closed_at = t[-1] + TF[tf]
-        if not 0 <= now - closed_at <= FRESH:
+        if not 0 <= now - closed_at <= (FRESH_M5 if tf == 5 else FRESH):
             continue
         a = atr(h, l, c)[-1]
         if not a > 0:
@@ -112,6 +114,9 @@ def watch(bars, now, prices=True):
             continue
         line = ema(np.array([r[4] for r in rows], float), 20)[-1]
         out[key] = f"Daily trend {'up' if trend > 0 else 'down'}: waiting for a dip to {level(line, 'the average')} and a turn {'up' if trend > 0 else 'down'}{when}"
+    way = _h4_way(_cols(h4), now)
+    out["gold-smc"] = (f"4-hour trend {'up' if way > 0 else 'down'}: waiting for a sweep of 1-hour {'support' if way > 0 else 'resistance'}, a break back and a gap retest, 7am to 5pm UK"
+                       if way else "Off: no clear 4-hour trend")
     return out
 
 
@@ -229,4 +234,66 @@ def _dip(rule, t, o, h, l, c, a, closed_at, get, daily, london):
     return side, a * rule["stop"]
 
 
-_FIRE = {"trend": _trend, "pullback": _pullback, "sweep": _sweep, "dip": _dip}
+def _swing_levels(h, l, k=3):
+    """The last swing high and low known as each candle closes. A swing needs k lower (higher) candles either side."""
+    n = len(h); hi = np.full(n, np.nan); lo = np.full(n, np.nan); a = b = np.nan
+    for i in range(n):
+        j = i - k
+        if j >= k:
+            if h[j] == h[j - k:i + 1].max(): a = h[j]
+            if l[j] == l[j - k:i + 1].min(): b = l[j]
+        hi[i], lo[i] = a, b
+    return hi, lo
+
+
+def _h4_way(h4, before):
+    """4-hour direction from the last candle that had closed: close beyond a 50 average that is moving the same way."""
+    c = h4[4][h4[0] + TF[240] <= before]
+    if len(c) < 120:
+        return 0
+    e = ema(c, 50)
+    return 1 if c[-1] > e[-1] > e[-4] else -1 if c[-1] < e[-1] < e[-4] else 0
+
+
+def _smc(rule, t, o, h, l, c, a, closed_at, get, daily, london):
+    """Liquidity sweep of a 1-hour swing, then a close through the pre-sweep extreme that leaves a gap, then the first candle
+    that dips back into the gap and closes with the trade. Longs are written out; shorts are the same on flipped prices."""
+    hours, four = get(60), get(240)
+    uk = london(closed_at)
+    if hours is None or four is None or len(t) < 300 or not 7 <= uk.hour < 17:
+        return 0, 0
+    side = _h4_way(four, closed_at)
+    if not side:
+        return 0, 0
+    n = len(c)
+    O, C = side * o, side * c
+    H, L = (h, l) if side > 0 else (-l, -h)
+    Hh, Hl = (hours[2], hours[3]) if side > 0 else (-hours[3], -hours[2])
+    level = _swing_levels(Hh, Hl)[1]
+    known = np.searchsorted(hours[0] + TF[60], t + TF[rule["tf"]], side="right") - 1      # last closed hour at each candle
+    every = atr(h, l, c)
+    state = None
+    for i in range(max(60, n - 360), n):
+        j = known[i - 1]
+        sup = level[j] if j >= 0 else np.nan
+        if L[i] < sup and C[i] > sup and L[i - 12:i].min() >= sup:
+            state = [i, L[i], H[i - 6:i + 1].max(), None]
+        if not state:
+            continue
+        start, low, top, gap = state
+        if i - start > 48 or C[i] < low:
+            state = None
+        elif gap is None:
+            if i > start + 1 and C[i] > top:
+                for q in range(i, start + 1, -1):
+                    if L[q] > H[q - 2]:
+                        state[3] = (H[q - 2], L[q], i); break
+        elif i > gap[2] and L[i] <= gap[1] and C[i] > gap[0] and C[i] > O[i]:
+            if i == n - 1:
+                hourly = atr(hours[2], hours[3], hours[4])[-1]
+                return side, float(max(C[i] - (low - .1 * every[i]), rule["stop"] * hourly))
+            state = None
+    return 0, 0
+
+
+_FIRE = {"smc": _smc, "trend": _trend, "pullback": _pullback, "sweep": _sweep, "dip": _dip}

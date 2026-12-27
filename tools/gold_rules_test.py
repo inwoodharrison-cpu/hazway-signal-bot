@@ -23,15 +23,15 @@ def bars(sec):
     return list(zip((k[a] * sec).tolist(), o[a].tolist(), np.maximum.reduceat(h, a).tolist(), np.minimum.reduceat(l, a).tolist(), c[b - 1].tolist()))
 
 
-B = {tf: bars(sec) for tf, sec in R.TF.items()}
+B = {tf: bars(sec) for tf, sec in R.TF.items() if tf != 5}
 starts = {tf: np.array([r[0] for r in B[tf]]) for tf in B}
 found, seen = [], set()
 for close in sorted({r[0] + R.TF[tf] for tf in (60, 240) for r in B[tf]}):
     window = {}
-    for tf in B:                                                   # the same length of history the live feed holds
+    for tf in (60, 240, 1440):                                                   # the same length of history the live feed holds
         j = np.searchsorted(starts[tf], close - R.TF[tf], side="right")
         window[tf] = B[tf][max(0, j - (400 if tf != 1440 else 400)):j]
-    for s in R.signals(window, close, lambda x: uk(x).hour):
+    for s in (x for x in R.signals(window, close, uk) if x["core"]):
         if (s["rule"], s["bar"]) not in seen:
             seen.add((s["rule"], s["bar"])); found.append((close, s))
 
@@ -47,7 +47,7 @@ def play(close, s):
     e, risk = o[i], s["risk"]; stop, target, best = e - side * risk, e + side * s["rr"] * risk, e
     days_to_fri = (4 - when.weekday()) % 7
     flat = dt.datetime.combine(when.date() + dt.timedelta(days=days_to_fri), dt.time(20, 30), LONDON).timestamp()
-    end = min(flat, t[i] + R.RULES[s["rule"]]["hold"])
+    end = min(flat, t[i] + R.RULES[s["rule"]]["seconds"])
     for j in range(i, len(t)):
         if j > i and t[j] >= end:
             x = o[j]; break
@@ -67,7 +67,7 @@ def play(close, s):
     return (side * (x - e) - .35) / risk - (.05 if side > 0 else .01) * e * nights / 365 / risk, int(t[i]), int(t[j]), j
 
 
-free = {k: 0 for k in R.RULES}; each = {k: [] for k in R.RULES}; one = []; busy = 0
+free = {k: 0 for k, rule in R.RULES.items() if rule["core"]}; each = {k: [] for k, rule in R.RULES.items() if rule["core"]}; one = []; busy = 0
 for close, s in found:
     got = play(close, s)
     if not got:
@@ -85,7 +85,7 @@ def report(name, rows):
     print(f"{name:20} n {len(r)}  total {r.sum():+.0f}R  win {np.mean(r > 0):.0%}  worst drop {(np.maximum.accumulate(eq) - eq).max():.0f}R  {part}  2021-25 {r[(y >= 2021) & (y <= 2025)].sum():+.0f}R")
 
 
-for k in R.RULES:
+for k, rule in R.RULES.items() if rule["core"]:
     report(k, each[k])
 report("one at a time", one)
 for year in range(2009, 2027):

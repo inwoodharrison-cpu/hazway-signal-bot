@@ -32,7 +32,7 @@ class Rules(unittest.TestCase):
 
     def test_three_core_rules_and_a_daily_set(self):
         self.assertEqual([k for k, r in R.RULES.items() if r["core"]].__len__(), 3)
-        self.assertEqual(len(R.RULES), 34)
+        self.assertEqual(len(R.RULES), 35)
 
     def test_breakout_fires_once_the_candle_has_closed(self):
         got = self.fired(gold_bars(self.close), self.close + 60)["gold-break"]
@@ -105,6 +105,40 @@ class Gates(unittest.TestCase):
             src = (pathlib.Path(__file__).parent.parent / "mt5" / f"{name}.mq5").read_text()
             self.assertRegex(src, r"InpAllowRealAccount = false")
             self.assertRegex(src, r"int OnInit\(\)\s*\{\s*if\(!InpAllowRealAccount")
+
+    def test_sweep_shift_gap_fires_on_the_retest_both_ways(self):
+        import numpy as np
+        from zoneinfo import ZoneInfo
+        london = lambda ts: dt.datetime.fromtimestamp(ts, ZoneInfo("Europe/London"))
+        start = int(dt.datetime(2027, 1, 12, 10, tzinfo=dt.timezone.utc).timestamp())
+        n = 320
+        t = start - 300 * (n - 1) + np.arange(n) * 300.0
+        o = np.full(n, 101.0); c = o + .1; h = o + .5; l = o - .5
+        put = lambda i, row: [a.__setitem__(i, v) for a, v in zip((o, h, l, c), row)]
+        put(n - 6, (100.2, 100.6, 99.0, 100.4))        # sweeps the hourly low at 100 and closes back above
+        put(n - 5, (100.4, 101.4, 100.3, 101.3))
+        put(n - 4, (101.3, 103.2, 101.2, 103.0))       # breaks the pre-sweep high
+        put(n - 3, (103.0, 104.0, 102.2, 103.8))       # leaves a gap above 101.4
+        put(n - 2, (103.8, 104.0, 103.0, 103.2))
+        put(n - 1, (101.2, 102.0, 101.0, 101.8))       # dips into the gap and closes up
+        for i in range(n - 1 - 12 - 6, n - 6):
+            l[i] = 100.5
+        ht = t[-1] + 300 - 3600 * np.arange(200, 0, -1)
+        hours = (ht, np.full(200, 101.0), np.full(200, 102.0), np.full(200, 100.5), np.full(200, 101.0))
+        hours[3][150] = 100.0
+        hours[3][151:] += np.arange(49) * .001                   # no newer swing low
+        ft = t[-1] + 300 - 14400 * np.arange(200, 0, -1)
+        up = np.linspace(50, 101, 200)
+        four = (ft, up, up + 1, up - 1, up)
+        rule = R.RULES["gold-smc"]
+        self.assertFalse(rule["core"])
+        a = R.atr(h, l, c)[-1]
+        side, risk = R._smc(rule, t, o, h, l, c, a, t[-1] + 300, {60: hours, 240: four}.get, None, london)
+        self.assertEqual(side, 1); self.assertGreater(risk, 2.8)
+        flip = lambda x: (x[0], 200 - x[1], 200 - x[3], 200 - x[2], 200 - x[4])
+        m5 = flip((t, o, h, l, c))
+        side, risk2 = R._smc(rule, *m5, a, t[-1] + 300, {60: flip(hours), 240: flip(four)}.get, None, london)
+        self.assertEqual(side, -1); self.assertAlmostEqual(risk, risk2)
 
 
 if __name__ == "__main__":

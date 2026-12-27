@@ -17,7 +17,7 @@ import httpx
 
 from . import universe as U
 
-TF_OANDA = {15: "M15", 60: "H1", 240: "H4", 1440: "D"}
+TF_OANDA = {5: "M5", 15: "M15", 60: "H1", 240: "H4", 1440: "D"}
 DEEP, TOP_UP, KEEP = 320, 12, 400
 SETTLE = 6                # seconds after a bar closes before asking for it
 OANDA_RETRY = 300
@@ -293,7 +293,7 @@ class Sources:
                 except Exception as exc: errors.append(type(exc).__name__)
         jobs = []
         if cfg:
-            jobs = [one(self._oanda_candles(client, cfg, m, tf, now)) for m in self.markets.values() if m.source == "oanda" for tf in TF_OANDA if self.due(m, tf, now)[0]]
+            jobs = [one(self._oanda_candles(client, cfg, m, tf, now)) for m in self.markets.values() if m.source == "oanda" for tf in TF_OANDA if (tf != 5 or m.sym == "XAUUSD") and self.due(m, tf, now)[0]]   # only gold has a 5-minute rule
         elif self.mode == "yahoo":
             jobs = [one(self._yahoo_candles(client, m, now)) for m in self.markets.values() if m.source == "yahoo" if any(self.due(m, tf, now)[0] for tf in (15, 60, 1440))]
         await asyncio.gather(*jobs)
