@@ -1218,6 +1218,12 @@ async def telegram_loop(S):
                     else:
                         await S.tg_send(chat, f"So far: {rec['closed']} closed calls, {rec['win_rate'] * 100:.0f}% winners, {rec['total_R']:+.1f}R.\n"
                                         f"The £10,000 paper account is at £{pa['balance']:,.0f} ({pa['pct']:+.1f}%), {pa['week']:+,.0f} this week.", reply_to=mid)
+                elif cmd == "/start" and m.get("chat", {}).get("type") == "private" and getattr(S, "SCANNER", None) and \
+                        await S.SCANNER.link_chat((txt.split() + [""])[1], chat, (m.get("from") or {}).get("id")):
+                    pass                                     # linked: the scanner has just said so in this chat
+                elif cmd == "/start" and m.get("chat", {}).get("type") == "private" and S.TG_CHAT and str(chat) == str(S.TG_CHAT):
+                    if getattr(S, "SCANNER", None): S.SCANNER.tg_next = 0
+                    await S.tg_send(chat, "You're connected. Alerts and the 9pm summary will arrive here.")
                 elif cmd in ("/start", "/help") and m.get("chat", {}).get("type") == "private":
                     await S.tg_send(chat, f"Hi 👋 Your chat ID is <code>{chat}</code>. Add it in Railway as TELEGRAM_CHAT_ID and I'll message you here if anything on the bot stops working, plus the full details of every call.")
                 elif cmd in ("/start", "/help"):

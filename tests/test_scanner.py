@@ -135,15 +135,23 @@ class Gates(Base):
         iid = B.queue(self.db, x, v, NOW); self.assertTrue(B.decide(self.db, iid, True, "web", self.ctx(bridge=real), self.Q, NOW)[0])
         f = self.take(NOW, bridge=real)[0].split("|"); self.assertEqual((f[8], f[9]), ("0.25", "0"))
 
-    def test_account_cap_includes_other_bots_and_reservations(self):
-        positions = [dict(sym=str(i), side="BUY", magic=0, comment="manual") for i in range(4)]
-        def check(pos, active=()):
-            return B.risk_block(self.card(), self.ctx(bridge=self.bridge(positions=pos), active=active))
-        self.assertEqual(check(positions), "too many open trades")
-        split = [dict(sym="GBPUSD", side="BUY", magic=20270202, comment="HZS0123456789")] * 2
-        self.assertIsNone(check(positions[:2] + split))
-        self.assertEqual(check(positions[:2] + split, [dict(id="other", state="SENT")]), "too many open trades")
+    def test_limit_counts_only_the_scanners_own_trades(self):
+        other = [dict(sym=str(i), side="BUY", magic=0, comment="manual") for i in range(5)]
+        mine = [dict(sym="M%d" % i, side="BUY", magic=20270202, comment="HZS%010d" % i) for i in range(4)]
+        check = lambda pos, active=(): B.risk_block(self.card(), self.ctx(bridge=self.bridge(positions=pos), active=active))
+        self.assertIsNone(check(other)); self.assertIsNone(check(other + mine[:3])); self.assertIsNone(check(mine[:3] + mine[:1]))       # a split order is one trade
+        self.assertEqual(check(other + mine), "too many open trades")
+        self.assertEqual(check(mine[:3], [dict(id="x", state="SENT", sym="Z", side="BUY")]), "too many open trades")
+        self.assertIn("already holds", check([dict(sym="EURUSD", side="BUY", magic=0, comment="")]))                                      # never the same market twice
         self.assertEqual(B.risk_block(self.card(), self.ctx(bridge=self.bridge(equity=980))), "daily stop reached")
+
+    def test_trade_left_on_another_account_does_not_block_this_one(self):
+        old, new = self.bridge(login_hash="old"), self.bridge(login_hash="new")
+        for state in ("SENT", "CHECK", "FILLED"):
+            a = [dict(id=str(i), state=state, sym="EURUSD", side="BUY", account=B.account_of(old)) for i in range(4)]
+            self.assertIsNone(B.risk_block(self.card(), self.ctx(bridge=new, active=a)), state)
+            self.assertIsNotNone(B.risk_block(self.card(), self.ctx(bridge=old, active=a)), state)
+            self.assertIsNotNone(B.risk_block(self.card(), self.ctx(bridge=new, active=[{**a[0], "state": "WAITING", "account": None}])))
 
     def test_limits_cannot_be_loosened_past_the_ceiling(self):
         os.environ.update(SCANNER_RISK_PCT="25", SCANNER_DAILY_STOP_PCT="90", SCANNER_MAX_OPEN="99", SCANNER_PROOF_TRADES="1")
@@ -341,6 +349,21 @@ class Service(Base):
         run(sc.private("daily loss", now=NOW)); run(sc.private("old", now=NOW - 13 * 3600)); self.assertEqual(T()["held"], 2)
         ok[0] = True; run(sc.tg_check(NOW + 10)); self.assertEqual(box, [])                                       # not asked again within the minute
         run(sc.tg_check(NOW + 60)); self.assertTrue(T()["ok"]); self.assertIn("can reach you", box[0]); self.assertEqual(box[1:], ["daily loss"]); run(sc.tg_check(NOW + 4000)); self.assertEqual(len(box), 2)
+    def test_start_button_links_the_owners_chat_once(self):
+        sc, box = self.sc, []
+        async def tg(m, **b):
+            if m == "getMe": return {"ok": True, "result": {"username": "hz_bot"}}
+            if b["chat_id"] == "42": return {"ok": False, "error_code": 403, "description": "Forbidden: bot can't initiate conversation with a user"}
+            if m == "sendMessage": box.append((b["chat_id"], b["text"]))
+            return {"ok": True}
+        sc.tg = tg; run = asyncio.run; sc.compute(NOW, self.news); T = lambda: sc.view(True)["telegram"]
+        self.assertIsNone(T()["code"]); run(sc.tg_check(NOW)); now = time.time(); code = T()["code"]; self.assertRegex(code, r"^[\w-]{20,64}$"); self.assertEqual(T()["code"], code)
+        for bad in (("", 77, 77), ("wrong", 77, 77), (code, -100, 77), (code, 77, 78), (code, -5, -5)): self.assertFalse(run(sc.link_chat(*bad)), bad)
+        self.assertFalse(run(sc.link_chat(code, 77, 77, now + 4000))); self.assertEqual(self.S.TG_CHAT, "42")
+        self.assertTrue(run(sc.link_chat(code, 77, 77))); self.assertEqual(self.S.TG_CHAT, "77"); self.assertTrue(T()["ok"]); self.assertIsNone(T()["code"]); self.assertEqual(box[0][0], "77")
+        self.assertFalse(run(sc.link_chat(code, 88, 88))); self.assertEqual(self.S.TG_CHAT, "77")
+        self.S.TG_CHAT = "42"; sc.tg_env = "42"; sc.load_owner_chat(); self.assertEqual(self.S.TG_CHAT, "77")                       # kept after a restart
+        self.S.TG_CHAT = sc.tg_env = "55"; sc.load_owner_chat(); self.assertEqual(self.S.TG_CHAT, "55")                              # a changed server setting wins
     def test_chart_for_any_market_is_owner_only_and_fits_its_price(self):
         from scanner import chart as CH
         self.sc.compute(NOW, self.news); m = next(iter(self.sc.src.markets.values())); c = self.client(); u = f"/api/scanner/chart?sym={m.sym}&tf="

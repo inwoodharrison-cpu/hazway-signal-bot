@@ -95,6 +95,7 @@ class Scanner:
         self.paused, self.auto = bool(r and r[0] == "1"), not a or a[0] == "1"       # automatic on demo from the start; a real account needs its own switches
         self.lab, self.lab_task = labrun.Lab(S.db), None
         self.tg_state, self.tg_held, self.tg_next, self.tg_name = {"ok": None}, [], 0, None
+        self.tg_codes = {}; self.tg_env = str(S.TG_CHAT or ""); self.load_owner_chat()
         self.replays = replay.Desk(self); self.drivers = drivers.Drivers(S.db); self.shares = shares.Shares(S.db); self.abroad = {k: shares.Shares(S.db, k) for k in shares.WORLD}; self.shares_task = None
 
     def set_paused(self, on):
@@ -342,6 +343,29 @@ class Scanner:
             if why: return False, "Not right now: " + why + "."
         return B.decide(self.S.db, iid, yes, who, self.context(now), m.quote if m else None, now)
 
+    def load_owner_chat(self):
+        """A chat linked from the page replaces the server setting, until that setting itself is changed."""
+        with self.S.db() as con: r = con.execute("SELECT v FROM settings WHERE k='telegram_owner_chat'").fetchone()
+        try: saved = json.loads(r[0]) if r else {}
+        except ValueError: saved = {}
+        if self.tg_env and saved.get("env") == self.tg_env and re.fullmatch(r"\d{1,20}", str(saved.get("chat") or "")): self.S.TG_CHAT = str(saved["chat"])
+
+    def link_code(self, now):
+        """One-time code for the page's Open the bot button. Only the signed-in owner is ever shown it."""
+        self.tg_codes = {c: t for c, t in self.tg_codes.items() if now - t < 3600}
+        fresh = [c for c, t in self.tg_codes.items() if now - t < 1800]
+        if fresh: return fresh[-1]
+        c = secrets.token_urlsafe(18); self.tg_codes[c] = now; return c
+
+    async def link_chat(self, code, chat, who, now=None):
+        """The owner tapped Start through that button, so this private chat is his. Works once, and only while he can't be reached."""
+        now = now or time.time(); made = self.tg_codes.get(str(code or ""))
+        if made is None or now - made >= 3600 or not self.tg_env or self.tg_state["ok"] is not False or str(chat) != str(who) or not re.fullmatch(r"\d{1,20}", str(chat)): return False
+        self.tg_codes = {}
+        with self.S.db() as con: con.execute("INSERT OR REPLACE INTO settings(k,v) VALUES('telegram_owner_chat',?)", (json.dumps({"chat": str(chat), "env": self.tg_env}),))
+        self.S.TG_CHAT = str(chat); self.tg_next = 0
+        await self.tg_check(now); return True
+
     def tg_mark(self, r, now):
         """Remembers whether Telegram accepted the last private message, and why not."""
         if r.get("ok"): self.tg_state = {"ok": True, "at": now}; return True
@@ -430,7 +454,7 @@ class Scanner:
             b = self.bridge
             base["mt5"] = None if not b else {**{k: b.get(k) for k in ("demo", "algo", "currency", "balance", "equity", "day_start", "server", "login_tail", "bots")}, "age": round(now - b["at"]), "live": now - b["at"] <= B.BRIDGE_FRESH,
                                               "positions": [{**p, "bot": B.MAGIC.get(p.get("magic"), "Manual / other")} for p in b.get("positions", [])]}
-            base["telegram"] = None if not (self.S.TG_TOKEN and self.S.TG_CHAT) else {**{k: self.tg_state.get(k) for k in ("ok", "why", "since")}, "bot": self.tg_name, "held": len(self.tg_held)}
+            base["telegram"] = None if not (self.S.TG_TOKEN and self.S.TG_CHAT) else {**{k: self.tg_state.get(k) for k in ("ok", "why", "since")}, "bot": self.tg_name, "held": len(self.tg_held), "code": self.link_code(now) if self.tg_state.get("why") in ("start", "blocked") else None}
             base["ask_ai"] = ask.ready()
             base["desk_health"] = self.desk_health()
             base["mt5_ready"] = len(os.getenv("HAZWAY_MT5_TOKEN", "")) >= 24
