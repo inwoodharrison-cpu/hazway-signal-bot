@@ -360,10 +360,21 @@ class Service(Base):
         self.assertIsNone(T()["code"]); run(sc.tg_check(NOW)); now = time.time(); code = T()["code"]; self.assertRegex(code, r"^[\w-]{20,64}$"); self.assertEqual(T()["code"], code)
         for bad in (("", 77, 77), ("wrong", 77, 77), (code, -100, 77), (code, 77, 78), (code, -5, -5)): self.assertFalse(run(sc.link_chat(*bad)), bad)
         self.assertFalse(run(sc.link_chat(code, 77, 77, now + 4000))); self.assertEqual(self.S.TG_CHAT, "42")
+        self.S.TG_CHAT = "42"; self.assertIn(code, V.Scanner(self.S)._codes(now))                                                       # a server update keeps the code
         self.assertTrue(run(sc.link_chat(code, 77, 77))); self.assertEqual(self.S.TG_CHAT, "77"); self.assertTrue(T()["ok"]); self.assertIsNone(T()["code"]); self.assertEqual(box[0][0], "77")
         self.assertFalse(run(sc.link_chat(code, 88, 88))); self.assertEqual(self.S.TG_CHAT, "77")
         self.S.TG_CHAT = "42"; sc.tg_env = "42"; sc.load_owner_chat(); self.assertEqual(self.S.TG_CHAT, "77")                       # kept after a restart
         self.S.TG_CHAT = sc.tg_env = "55"; sc.load_owner_chat(); self.assertEqual(self.S.TG_CHAT, "55")                              # a changed server setting wins
+    def test_plain_start_links_only_the_groups_creator(self):
+        sc = self.sc; self.S.TG_GROUP = "-100"
+        async def tg(m, **b):
+            if m == "getMe": return {"ok": True, "result": {"username": "hz_bot"}}
+            if m == "getChatMember": return {"ok": True, "result": {"status": "creator" if b["user_id"] == 77 else "administrator"}}
+            return {"ok": False, "error_code": 400, "description": "Bad Request: chat not found"} if b["chat_id"] == "42" else {"ok": True}
+        sc.tg = tg; run = asyncio.run
+        self.assertFalse(run(sc.link_chat("", 88, 88))); self.assertFalse(run(sc.link_chat("", -100, 77))); self.assertEqual(self.S.TG_CHAT, "42")
+        self.assertTrue(run(sc.link_chat("", 77, 77))); self.assertEqual(self.S.TG_CHAT, "77"); self.assertTrue(sc.tg_state["ok"])
+        self.assertFalse(run(sc.link_chat("", 77, 77)))                                                                               # already reachable: nothing to change
     def test_chart_for_any_market_is_owner_only_and_fits_its_price(self):
         from scanner import chart as CH
         self.sc.compute(NOW, self.news); m = next(iter(self.sc.src.markets.values())); c = self.client(); u = f"/api/scanner/chart?sym={m.sym}&tf="

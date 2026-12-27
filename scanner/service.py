@@ -96,7 +96,7 @@ class Scanner:
         self.paused, self.auto = bool(r and r[0] == "1"), not a or a[0] == "1"       # automatic on demo from the start; a real account needs its own switches
         self.lab, self.lab_task = labrun.Lab(S.db), None
         self.tg_state, self.tg_held, self.tg_next, self.tg_name = {"ok": None}, [], 0, None
-        self.tg_codes = {}; self.tg_env = str(S.TG_CHAT or ""); self.load_owner_chat()
+        self.tg_env = str(S.TG_CHAT or ""); self.load_owner_chat()
         self.replays = replay.Desk(self); self.drivers = drivers.Drivers(S.db); self.shares = shares.Shares(S.db); self.abroad = {k: shares.Shares(S.db, k) for k in shares.WORLD}; self.shares_task = None
 
     def set_paused(self, on):
@@ -351,18 +351,38 @@ class Scanner:
         except ValueError: saved = {}
         if self.tg_env and saved.get("env") == self.tg_env and re.fullmatch(r"\d{1,20}", str(saved.get("chat") or "")): self.S.TG_CHAT = str(saved["chat"])
 
+    def _codes(self, now, new=None):
+        """One-time codes live in the database, so a server update between showing the button and tapping it does no harm."""
+        with self.S.db() as con: r = con.execute("SELECT v FROM settings WHERE k='telegram_link_codes'").fetchone()
+        try: codes = json.loads(r[0]) if r else {}
+        except ValueError: codes = {}
+        codes = {c: t for c, t in codes.items() if now - t < 3600}
+        if new: codes[new] = now
+        if new or new == "":
+            with self.S.db() as con: con.execute("INSERT OR REPLACE INTO settings(k,v) VALUES('telegram_link_codes',?)", (json.dumps(codes if new else {}),))
+        return codes
+
     def link_code(self, now):
         """One-time code for the page's Open the bot button. Only the signed-in owner is ever shown it."""
-        self.tg_codes = {c: t for c, t in self.tg_codes.items() if now - t < 3600}
-        fresh = [c for c, t in self.tg_codes.items() if now - t < 1800]
+        fresh = [c for c, t in self._codes(now).items() if now - t < 1800]
         if fresh: return fresh[-1]
-        c = secrets.token_urlsafe(18); self.tg_codes[c] = now; return c
+        c = secrets.token_urlsafe(18); self._codes(now, c); return c
 
     async def link_chat(self, code, chat, who, now=None):
-        """The owner tapped Start through that button, so this private chat is his. Works once, and only while he can't be reached."""
-        now = now or time.time(); made = self.tg_codes.get(str(code or ""))
-        if made is None or now - made >= 3600 or not self.tg_env or self.tg_state["ok"] is not False or str(chat) != str(who) or not re.fullmatch(r"\d{1,20}", str(chat)): return False
-        self.tg_codes = {}
+        """Someone tapped Start in a private chat. It becomes the owner's chat only if he can't be reached now, and either it carries
+        the code his signed-in page showed, or Telegram itself says this person created the Hazway signals group."""
+        now = now or time.time()
+        if not self.tg_env or str(chat) != str(who) or not re.fullmatch(r"\d{1,20}", str(chat)): return False
+        if self.tg_state["ok"] is None: self.tg_next = 0; await self.tg_check(now)
+        if self.tg_state["ok"] is not False or self.tg_state.get("why") not in ("start", "blocked"): return False
+        how = "page code" if code and str(code) in self._codes(now) else None
+        if not how and str(chat) != str(self.S.TG_CHAT) and getattr(self.S, "TG_GROUP", ""):
+            try: r = await self.tg("getChatMember", chat_id=self.S.TG_GROUP, user_id=who) or {}
+            except Exception: r = {}
+            if r.get("ok") and (r.get("result") or {}).get("status") == "creator": how = "group creator"
+        print("HAZWAY_TELEGRAM_LINK", how or "not the owner", flush=True)
+        if not how: return False
+        self._codes(now, "")
         with self.S.db() as con: con.execute("INSERT OR REPLACE INTO settings(k,v) VALUES('telegram_owner_chat',?)", (json.dumps({"chat": str(chat), "env": self.tg_env}),))
         self.S.TG_CHAT = str(chat); self.tg_next = 0
         await self.tg_check(now); return True
