@@ -24,7 +24,7 @@ Every market gets a verdict on every scan, so "blocked x of 120" really is all o
 ## Automation
 - **Demo:** automatic from the start for Lab strategies and proven setups. Scanner setups stay on paper until they pass gate 4.
 - **Real account:** a strategy that passed the Lab trades at half size (0.25%); a setup proven on live prices trades at full size (0.5%). Trial strategies and scanner setups never touch it. All of these must also be true: `SCANNER_LIVE=1`, `SCANNER_AUTO_LIVE=1` (or a tap from you), `InpAllowRealAccount=true` in the EA, and a net profit over the last five years (`lab.five_year`, enforced in `book.run_gates`). Missing years are a no. Paper proof alone cannot clear that bar.
-- Lab strategies trade round the clock because that is how they were tested. Scanner setups keep London and New York hours.
+- Lab strategies trade round the clock because that is how they were tested. Scanner setups on OANDA FX, metals, indices, energy, bonds and gold keep London and New York hours. Kraken crypto pairs trade all week, including weekends.
 
 ## The Strategy Lab
 5,040 versions of 24 published strategies (Donchian, Connors, Bollinger, Supertrend, MACD, Ichimoku and so on; sources are in `lab.SOURCE`), tested on 47 markets with hourly bid and ask prices since 2015: about 23 million simulated trades.

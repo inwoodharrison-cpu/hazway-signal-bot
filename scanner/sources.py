@@ -151,7 +151,8 @@ def quote_live(q, now, rest_age=300):
             rec = float(q["received_at"])
         except (KeyError, TypeError, ValueError):
             return False
-        return -QUOTE_FUTURE <= now - ts <= rest_age and 0 <= now - rec <= QUOTE_STALE
+        # received_at can land a moment after the scan clock: compute() runs in a thread while the stream keeps ticking.
+        return -QUOTE_FUTURE <= now - ts <= rest_age and -QUOTE_FUTURE <= now - rec <= QUOTE_STALE
     return now - ts <= rest_age
 
 
