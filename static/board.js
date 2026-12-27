@@ -34,7 +34,7 @@ class Board {
     if (window.IntersectionObserver) new IntersectionObserver((r) => { this.hid = !r[r.length - 1].isIntersecting; }).observe(host);
     setInterval(() => { if (this.shown && !document.hidden && !this.hid) this.fit(); }, 1200);
     let last = performance.now(); const loop = (n) => { requestAnimationFrame(loop); const dt = clamp((n - last) / 1000, 0, .05), real = clamp((n - last) / 1000, 0, 90); last = n; if (!this.shown || document.hidden || this.hid || !this.D || !this.L) return; this.clk += real > 1.5 ? real : real - dt; this.lag = Math.min(.5, real) - dt;
-      if (this.calm.matches) { this.ct = (this.ct || 9) + real; if (this.ct > 1) { const g = this.ct; this.ct = 0; for (let i = 0; i < 20; i++) this.step(.05, i < 19, 1); } return; } this.step(dt); };
+      if (this.calm.matches) { this.ct = (this.ct ?? 9) + real; if (this.ct > 1) { const g = this.ct; this.ct = 0; for (let i = 0; i < 20; i++) this.step(.05, i < 19, 1); } return; } this.step(dt); };
     requestAnimationFrame(loop);
   }
   // ── a new scan arrived ──
