@@ -111,6 +111,7 @@ class Gates(Base):
         for bad in ({"held": "market closed"}, {"verify": "bad candle"}, {"live": False}, {"spread_atr": None}, {"spread_atr": .5}): self.assertEqual(g(self.card(**bad))[:2], (2, False), bad)
         self.assertEqual(g(self.card(plan={**self.PLAN, "ready": False, "wait": "wait for retest", "problem": "reward too small"}))[2], "wait for retest")
         self.assertEqual(g(self.card(), paused=True)[:2], (3, False))
+        self.assertEqual(g(self.card(), killed=True)[2], "kill switch is on")
         self.assertEqual(g(self.card(), bridge=self.bridge(equity=979))[2], "daily stop reached")
         pos = lambda **k: {"sym": "EURUSD", "side": "BUY", "magic": 20270101, "comment": "", **k}
         self.assertIn("Hazway Gold already holds", g(self.card(), bridge=self.bridge(positions=[pos()]))[2])

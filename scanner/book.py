@@ -226,6 +226,7 @@ def risk_block(card, ctx):
     R, b = ctx["rules"], ctx.get("bridge")
     active = ctx.get("active", [])
     if b: active = [i for i in active if not i.get("account") or i["account"] == account_of(b)]        # a trade left on another account must not block this one
+    if ctx.get("killed"): return "kill switch is on"
     if ctx.get("paused"): return "scanner is paused"
     if b:
         base = b.get("day_start") or b.get("balance") or 0

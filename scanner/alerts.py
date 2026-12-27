@@ -42,7 +42,7 @@ class Watch:
         if b and now - b["at"] <= B.BRIDGE_FRESH:
             base = b.get("day_start") or 0; lost = (b["equity"] - base) / base * 100 if base > 0 else 0
             if (b.get("stop_latched") or lost <= -B.rules()["daily_stop_pct"]) and self.st.get("stop") != str(day.date()):
-                self.st["stop"] = str(day.date()); out.append(f"🛑 <b>Daily loss limit reached</b> ({lost:+.1f}% today). No new trades until tomorrow.")
+                self.st["stop"] = str(day.date()); out.append(f"🛑 <b>Daily loss limit reached</b> ({lost:+.1f}% today). Kill switch is on. Resume with /resume or the kill page.")
         for i in B.ideas(self.db, "state='CHECK'"):
             if i["id"] not in self.st.get("asked", []):
                 self.st["asked"] = (self.st.get("asked", []) + [i["id"]])[-50:]; out.append(f"⚠️ <b>{i['sym']} {i['side']}: MT5 never confirmed this order.</b> Check MT5 to see if it opened.")
