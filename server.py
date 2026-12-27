@@ -3103,3 +3103,7 @@ scanner.service.install(sys.modules[__name__])
 # Anywhere kill, daily-loss latch, independent watch. Does not set SCANNER_LIVE.
 import go_live
 go_live.install(sys.modules[__name__])
+
+# Hazway Quant: the chart app at /quant.
+import quant_app
+quant_app.install(app)

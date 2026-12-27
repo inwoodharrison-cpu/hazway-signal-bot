@@ -1,0 +1,223 @@
+/* Voice call: commands run on the words as they arrive, with no trip to the AI. Only extended requests use the model. */
+const Voice = (() => {
+  const MARKETS = [['DXY', /\b(dxy|dollar index|the dollar)\b/], ['USDJPY', /\b(dollar[ -]?yen|usd[ /]?jpy|the yen)\b/], ['EURUSD', /\b(euro([ -]?dollar)?|eur[ /]?usd|fibre)\b/], ['GBPUSD', /\b(pound([ -]?dollar)?|gbp[ /]?usd|cable|sterling)\b/], ['NAS100', /\b(nas ?daq|nas(100| 100)?|us ?tech|nq)\b/], ['SPX500', /\b(s ?(&|and|n) ?p( ?500)?|spx(500)?|sp ?500)\b/], ['US30', /\b(dow( jones)?|us ?30)\b/], ['US2000', /\b(russell|us ?2000)\b/], ['GER40', /\b(dax|ger(many)? ?40|german index)\b/], ['UK100', /\b(footsie|ftse|uk ?100)\b/], ['XAGUSD', /\b(silver|xag(usd)?)\b/], ['XAUUSD', /\b(gold|xau(usd)?)\b/], ['USOIL', /\b(oil|crude|wti)\b/], ['BTCUSD', /\b(bit ?coin|btc)\b/], ['ETHUSD', /\b(ethereum|ether|eth)\b/]];
+  const TF = [['1m', /\b(1|one)[ -]?(minute|min|m)\b/], ['5m', /\b(5|five)[ -]?(minutes?|mins?|m)\b/], ['15m', /\b(15|fifteen)[ -]?(minutes?|mins?|m)\b|\b(on|to) the (15|fifteen)\b(?! ?(ema|sma))/], ['30m', /\b(30|thirty)[ -]?(minutes?|mins?|m)\b/], ['4h', /\b(4|four|for)[ -]?(hours?|hr|h)\b/], ['1h', /(?<!\b(4|four|for)[ -])\b((1|one|an)[ -]?)?(hourly|hour|1h)\b/], ['1D', /\b(daily|(1|one) day|day chart)\b/], ['1W', /\b(weekly|(1|one) week|week chart)\b/]];
+  const KIND = [['order_block', /\border ?blocks?\b|\bob'?s?\b/], ['fvg', /\b(fair ?value ?gaps?|fvgs?|imbalances?|gaps?)\b/], ['day_week,liquidity', /\b(key levels?|support( and |,? ?& ?)resistance|important levels|levels)\b(?! at)/], ['liquidity', /\b(liquidity|equal (highs?|lows?)|stops above|stops below)\b/], ['structure', /\b(market structure|structure|break of structure|bos)\b/], ['sessions', /\b(sessions?|asian? range|london open|new york open|kill ?zones?)\b/], ['swings', /\b(swing (highs?|lows?|points?)|highs and lows)\b/], ['day_week', /\b(previous day|yesterday'?s|last week'?s?) (high|low|levels?)\b/]];
+  const WORDS = { order_block: 'order blocks', fvg: 'gaps', 'day_week,liquidity': 'key levels', liquidity: 'liquidity', structure: 'structure', sessions: 'sessions', swings: 'swing points', day_week: 'day and week levels' };
+  const ASK = /\b(build|write|create|code|backtest|back test|strategy|why|how|what|should|explain|tell me|fix|make (me )?(a|an))\b/;
+  const REMOVE = /\b(remove|delete|hide|clear|take (off|away)|get rid of|turn off)\b[^.]{0,24}$/;
+  const num = s => +String(s).replace(/,/g, '');
+  /* every command found in the words, in the order spoken */
+  function parse(text) {
+    const t = ' ' + text.toLowerCase().replace(/[.?!]+(\s|$)/g, ' ').replace(/\s+/g, ' ') + ' ', out = [], asking = ASK.test(t);
+    const add = (re, fn) => { for (const m of t.matchAll(new RegExp(re.source, 'g'))) out.push({ at: m.index, ...fn(m, t.slice(0, m.index)) }); };
+    for (const [k, re] of MARKETS) add(re, () => ({ kind: 'sym', arg: k, say: MK[k].name }));
+    for (const [k, re] of TF) add(re, () => ({ kind: 'tf', arg: k, say: k }));
+    add(/\b(heikin|heiken)[ -]?ashi\b/, () => ({ kind: 'style', arg: 'heikin', say: 'Heikin Ashi' })); add(/\bline chart\b/, () => ({ kind: 'style', arg: 'line', say: 'line chart' })); add(/\b(candle ?stick|candles( chart)?|candle chart)\b/, () => ({ kind: 'style', arg: 'candles', say: 'candles' })); add(/\bbar chart\b/, () => ({ kind: 'style', arg: 'bars', say: 'bars' })); add(/\barea chart\b/, () => ({ kind: 'style', arg: 'area', say: 'area chart' })); add(/\b(one|two|four|1|2|4) charts?\b/, m => ({ kind: 'layout', arg: { one: 1, two: 2, four: 4 }[m[1]] || +m[1], say: m[0] }));
+    add(/\bzoom (right )?(in|out)\b/, m => ({ kind: 'zoom', arg: m[2], say: 'zoom ' + m[2] })); add(/\b(go|scroll|move) (back|left)\b/, () => ({ kind: 'scroll', arg: 1, say: 'back' })); add(/\b(go|scroll|move) (forward|right)\b/, () => ({ kind: 'scroll', arg: -1, say: 'forward' })); add(/\b(go to (now|the end|latest)|latest candles?|back to now)\b/, () => ({ kind: 'latest', say: 'latest candles' }));
+    add(/\b(stop|end|exit|close) (the )?replay\b/, () => ({ kind: 'rend', say: 'replay off' })); add(/(?<!\b(stop|end|exit|close) (the )?)\breplay\b/, () => ({ kind: 'replay', say: 'replay' })); add(/\bpause\b/, () => ({ kind: 'pause', say: 'pause' })); add(/\b(press )?play\b/, () => ({ kind: 'play', say: 'play' })); add(/\bnext candle\b/, () => ({ kind: 'next', say: 'next candle' }));
+    add(/\b(end|hang up)( the)? call\b|\bstop listening\b|\bhang up\b/, () => ({ kind: 'end', say: 'call ended' })); add(/\bundo\b( that)?/, () => ({ kind: 'undo', say: 'undone' }));
+    add(/\b(clear|wipe|clean)( up)?( (the )?(chart|drawings?|everything|it all|all( of it| that)?))\b|\bremove (everything|it all|all( the)? (drawings|lines|that))\b/, () => ({ kind: 'clear', say: 'chart cleared' }));
+    {
+      for (const [k, re] of KIND) add(re, (m, before) => { const near = /\b(nearest|closest|next)\b[^,]{0,18}$/.test(before), side = /\b(sell|bearish|supply)\b[^,]{0,12}$/.test(before) ? 'dn' : /\b(buy|bullish|demand)\b[^,]{0,12}$/.test(before) ? 'up' : ''; return REMOVE.test(before) ? { kind: 'drop', arg: k, say: WORDS[k] + ' removed' } : { kind: 'find', arg: k, near, side, say: (near ? 'nearest ' : '') + WORDS[k] }; });
+      add(/\bfib(onacci)?s?\b/, (m, b) => REMOVE.test(b) ? { kind: 'drop', arg: 'fib', say: 'fib removed' } : { kind: 'fib', say: 'fib' });
+      add(/\b(?:(\d{1,3}) ?)?(ema|sma|moving average|rsi)(?: (\d{1,3}))?\b/, (m, b) => { const n = +(m[1] || m[3]) || (m[2] === 'rsi' ? 14 : 50), ty = m[2] === 'moving average' ? 'ema' : m[2]; return { kind: REMOVE.test(b) ? 'unind' : 'ind', arg: ty + n, ty, n, say: `${n} ${ty.toUpperCase()}${REMOVE.test(b) ? ' removed' : ''}` }; });
+      add(/\b(?:line|level|mark)( it)? (?:at|on) (\d[\d,]*(?:\.\d+)?)/, m => ({ kind: 'level', arg: num(m[2]), say: 'level at ' + m[2], late: true }));
+    }
+    return { cmds: out.sort((a, b) => a.at - b.at), asking };
+  }
+  let last = [];
+  const mark = q => { const before = new Set(S.draws); addDraws(q.map(x => ({ ...x, by: 'ai' }))); last.push(S.draws.filter(x => !before.has(x))); };
+  async function run(c) {
+    const ch = cell().chart, sym = cell().sym;
+    if (c.kind === 'sym') return setSym(c.arg);
+    if (c.kind === 'tf') return setTf(c.arg);
+    if (c.kind === 'style') { ch.type = c.arg; $('#ctype').value = c.arg; return ch.paint(); }
+    if (c.kind === 'layout') return setLayout(c.arg);
+    if (c.kind === 'zoom') return ch.zoom(c.arg === 'in' ? 1.6 : .62, ch.pw);
+    if (c.kind === 'scroll') { ch.off -= c.arg * ch.pw / ch.w * .6; return ch.lim(); }
+    if (c.kind === 'latest') { ch.off = 6; ch.pz = 1; ch.po = 0; return ch.paint(); }
+    if (c.kind === 'replay') return Rep.on ? 0 : Rep.start(); if (c.kind === 'rend') return Rep.on ? Rep.stop() : 0; if (c.kind === 'pause') return Rep.pause(); if (c.kind === 'play') return Rep.on ? Rep.go() : 0; if (c.kind === 'next') return Rep.on ? Rep.step(1) : 0;
+    if (c.kind === 'end') return close();
+    if (c.kind === 'clear') { S.draws = S.draws.filter(d => (d.sym || GOLD) !== sym); ch.notes = []; return syncDraws(); }
+    if (c.kind === 'undo') { const g = new Set(last.pop() || []); S.draws = S.draws.filter(d => !g.has(d)); return syncDraws(); }
+    if (c.kind === 'drop') { const ks = c.arg.split(','); S.draws = S.draws.filter(d => (d.sym || GOLD) !== sym || !(ks.includes(d.what) || d.kind === c.arg)); return syncDraws(); }
+    if (c.kind === 'level') { const p = priceNow(sym); if (Math.abs(c.arg / p - 1) > .4) throw new Error('that price is far from the chart'); return mark([{ kind: 'level', p1: c.arg, t1: ch.d.t[Math.max(0, ch.n - 120)], text: fp(c.arg), what: 'mine' }]); }
+    const tf = cell().tf, d = await series(sym, tf), n = nOf(tf, d), dg = MK[sym].dg;
+    if (c.kind === 'find') { const ks = c.arg.split(','); let q = Studies.find(d, tf, n, ks, 600, dg); if (c.side) q = q.filter(x => x.color === (c.side === 'up' ? '#3cc88f' : '#f0616d')); if (c.near) { const p = d.c[n - 1], far = x => x.p2 != null && p <= Math.max(x.p1, x.p2) && p >= Math.min(x.p1, x.p2) ? 0 : Math.min(Math.abs(x.p1 - p), Math.abs((x.p2 ?? x.p1) - p)); q = q.sort((a, b) => far(a) - far(b)).slice(0, 1); } if (!q.length) throw new Error('none found on this chart'); S.draws = S.draws.filter(x => (x.sym || GOLD) !== sym || !ks.includes(x.what)); mark(q); if (c.near) c.say += ` ${fp(q[0].p1)}${q[0].p2 != null ? ' to ' + fp(q[0].p2) : ''}`; return; }
+    if (c.kind === 'fib') { const pv = Studies.pivots(d, Math.max(0, n - 200), n, 8), H = pv.filter(x => x.up).sort((a, b) => b.p - a.p)[0], L = pv.filter(x => !x.up).sort((a, b) => a.p - b.p)[0]; if (!H || !L) throw new Error('no clear swing to measure'); const [a, b] = H.i < L.i ? [H, L] : [L, H]; return mark([{ kind: 'fib', t1: d.t[a.i], p1: a.p, t2: d.t[b.i], p2: b.p, what: 'fib' }]); }
+    const name = `${c.n} ${c.ty.toUpperCase()}`; let s = S.scripts.find(x => x.voice === c.arg);
+    if (c.kind === 'unind') { if (s) detach(s); return; }
+    if (!s) { s = newScript(name, c.ty === 'rsi' ? `//@version=6\nindicator("${name}")\nplot(ta.rsi(close, ${c.n}), "${name}", color=#b69cff)\nhline(70)\nhline(30)\n` : `//@version=6\nindicator("${name}", overlay=true)\nplot(ta.${c.ty}(close, ${c.n}), "${name}", color=${c.n >= 150 ? '#eaf2f5' : c.n >= 40 ? '#d7bb80' : '#6fd3e8'}, linewidth=2)\n`); s.voice = c.arg; }
+    return attach(s);
+  }
+  let on = false, D = null, T = null, done = new Set(), chain = Promise.resolve(), idle = 0, used = 0, wasDictating = false, speakNext = false;
+  const show = (id, v) => { $('#' + id).textContent = v; };
+  /* called with the words so far, as often as they change */
+  let generation=0,background=null;
+  const extended=t=>/\b(build|write|code|create|backtest|back test|explain|why|optimise|optimize|debug|compare|pine script|strategy)\b/i.test(t);
+  async function extraTask(text){
+    if(AI.busy)return show('did','AI busy. Chart commands are ready.');
+    const job=background={};
+    show('did','Working in chat · chart ready');
+    try{
+      const reply=AI.send(text,[],'(Keep the summary under 16 words. Use tools for code.)',{status:()=>{}});
+      job.ctl=AI.busy;
+      const m=await reply;
+      if(background===job&&on)show('did',m?.err?.slice(0,130)||'Done. See chat.');
+    }catch(e){if(background===job)show('did',e.message)}
+    finally{if(background===job)background=null}
+  }
+  async function special(text,kind){
+    for(const cmd of parse(text).cmds)if(['sym','tf'].includes(cmd.kind))await run(cmd);
+    const c=cell(),{sym,tf}=c,d=await series(sym,tf),n=nOf(tf,d),dg=MK[sym].dg;
+    if(n<32)throw Error('Need at least 32 candles.');
+    if(kind==='best'){
+      const watch=async why=>{
+        const result=await quickPlan([1,-1],generation,true);
+        return 'No confirmed trade · '+why+'\nWatch only · '+result;
+      };
+      const avg=k=>d.c.slice(n-k,n).reduce((a,b)=>a+b,0)/k;
+      const side=avg(10)>avg(30)?1:-1;
+      if(Math.abs(avg(10)-avg(30))<Studies.atr(d,n)*.2||(d.c[n-1]-avg(30))*side<=0)return watch('mixed trend');
+      const v=levelsFor(d,n,side,sym===GOLD,+sp(sym)||0,dg);
+      if(!v)return watch('no trend-side swing within stop rules');
+      const wall=Studies.pivots(d,Math.max(0,n-100),n,3).some(p=>p.up===(side>0)&&(p.p-d.c[n-1])*side>0&&(v[2]-p.p)*side>0);
+      if(wall)return watch('opposing swing before TP1');
+      return quickPlan([side],generation,true);
+    }
+    let q;
+    if(kind==='zones')q=chartZones(text,d,n,dg);
+    else{
+      const get=()=>S.draws.slice().reverse().find(x=>x.kind==='fib'&&(x.sym||GOLD)===sym&&x.t2<=d.t[n-1]);
+      if(!get())await run({kind:'fib'});
+      const f=get();if(!f)throw Error('Draw a Fibonacci swing first.');
+      const r=/78\.6|786/.test(text)?.786:/50%|0\.5\b/.test(text)?.5:.618;
+      const at=k=>f.p2+(f.p1-f.p2)*k;
+      q=[{kind:'zone',p1:at(.618),p2:at(.705),what:'pocket',t1:f.t2,color:'#f1bf56',text:'Golden pocket'},
+         {kind:'level',what:'fibEntry',p1:at(r),t1:f.t2,color:'#ffd16a',text:'Fib entry '+(100*r).toFixed(1)+'% · '+at(r).toFixed(dg)}];
+    }
+    if(!q.length)return 'No qualifying level on these candles.';
+    S.draws=S.draws.filter(x=>x.sym!==sym||!q.some(y=>y.what===x.what));
+    if(!S.draws.some(x=>x.paperBox&&x.sym===sym&&x.quick===tf))c.chart.off=6;
+    c.chart.pz=1;c.chart.po=0;mark(q.map(x=>({...x,studyTf:tf})));
+    return q.map(x=>x.text).join(' · ');
+  }
+  async function typedFast(text){
+    if(chartRequest(text))return special(text,chartRequest(text));
+    const sides=positionIntent(text),commands=parse(text).cmds;
+    if(sides.length)return typedPlan(text,sides);
+    for(const c of commands)await run(c);
+    return commands.map(c=>c.say).join(' · ');
+  }
+  function fast(text){
+    return !!chartRequest(text)||!extended(text)&&(positionIntent(text).length||parse(text).cmds.some(c=>['find','fib','ind','level','zoom','latest','tf','sym'].includes(c.kind)));
+  }
+  function interrupt(){
+    generation++;background?.ctl?.abort();background=null;
+    T?.stop();
+    
+    
+    show('did','Listening');
+  }
+  async function quickPlan(sides,token,typedOnly=false){
+    const c=cell(),{sym,tf}=c,d=await series(sym,tf);
+    if(token!==generation||(!typedOnly&&!on)||cell()!==c||c.tf!==tf||c.sym!==sym)return;
+    const n=nOf(tf,d),dg=MK[sym].dg,lines=[],rows=[];
+    S.draws=S.draws.filter(x=>!(x.quick===tf&&x.sym===sym));
+    for(const side of sides){
+      const name=side>0?'Long':'Short',color=side>0?'#44d9b2':'#ff8289';
+      const values=levelsFor(d,n,side,sym===GOLD,+sp(sym)||0,dg);
+      if(!values){rows.push(name+' · '+(n<32?'need 32 bars':sym===GOLD&&Studies.atr(d,n)*1.2>10?'stop above 100 pips':'no intact swing within 4 ATR'));continue}
+      const labels=['Entry','SL','TP1','TP2'];
+      rows.push(name+' · '+values.map((v,i)=>labels[i]+' '+v.toFixed(dg)).join('  '));
+      values.forEach((v,i)=>lines.push({kind:'level',paperBox:name,quick:tf,t1:d.t[n-1],p1:v,color,dash:i!==0,text:name+' '+labels[i]+' '+v.toFixed(dg)}));
+    }
+    if(innerWidth<861)view('chart');
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    c.chart.off=Math.min(c.chart.pw*.55,lines.length>4?325:172)/c.chart.w;
+    c.chart.boxCount=0;c.chart.pz=1;c.chart.po=0;
+    if(lines.length)mark(lines);else syncDraws();
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    if(lines.length&&c.chart.boxCount!==lines.length/4)throw Error('Boxes not visible. Open Chart and press Long + Short.');
+    const result=sym+' · '+tfName(tf)+' · Paper · '+(n?new Date(d.t[n-1]*1000).toISOString().slice(0,16).replace('T',' ')+' UTC':'No bars')+'\n'+rows.join('\n')+'\nWait for a touch and close back through entry.';
+    if(typedOnly)return result;
+    show('did',result);
+    T?.speak(lines.length?'Levels marked. Wait for confirmation.':'No clean setup here.');
+  }
+  function hear(text, final) {
+    if(!on||!text.trim())return;
+    if(final&&window.TVCmd&&TVCmd(text)){done=new Set();show('heard',text.trim());show('did','Done');return}
+    text=text.replace(/\balong and (?:a )?short\b/ig,'a long and short').replace(/\b(fibber nachi|fibb|phib)\b/ig,'fib');
+    const halt=/^(?:hey |please )?(?:stop(?: speaking| talking| now)?|quiet|wait|hold on|cancel|shush|interrupt|shut up)[.!?, ]*$/i;
+    if(halt.test(text.trim())&&(final||window.speechSynthesis?.speaking)){interrupt();return}
+    if(chartRequest(text)){
+      if(!final)return;
+      interrupt();done=new Set();show('heard',text);
+      chain=chain.then(()=>special(text,chartRequest(text))).then(r=>{show('did',r);if(on)T?.speak(/^No |no qualifying swing/.test(r)?'No clean setup here.':'Levels marked.')}).catch(e=>show('did',e.message));
+      return;
+    }
+    if(extended(text)){if(final){done=new Set();extraTask(text)}return}
+    const sides=positionIntent(text.trim());
+    if(window.speechSynthesis?.speaking){
+      if(!sides.length&&!parse(text).cmds.length&&!/^(hey quant|wait|hold on|show me|switch to|draw|mark)\b/i.test(text.trim()))return;
+      interrupt();
+    }
+    show('heard', text.trim()); const { cmds, asking } = parse(text), count = {};
+    if(background&&(cmds.length||sides.length))interrupt();
+    if(sides.length){
+      if(!final)return;
+      interrupt();done=new Set();
+      const token=generation;
+      chain=chain.then(async()=>{
+        for(const c of cmds)if(['sym','tf'].includes(c.kind)&&!done.has(c.kind+':'+c.arg+':0'))await run(c);
+        await quickPlan(sides,token);
+      }).catch(e=>show('did',e.message));
+      return;
+    }
+    for (const c of cmds) { const k = `${c.kind}:${c.arg ?? ''}:${c.near ? 1 : 0}${c.side || ''}`; count[k] = (count[k] || 0) + 1; const key = k + ':' + count[k]; if (done.has(key) || c.late && !final) continue; done.add(key);
+      chain = chain.then(async () => { try { loom(c.kind === 'sym' || c.kind === 'tf' ? 'read' : 'draw', true); await run(c); show('did', c.say.charAt(0).toUpperCase() + c.say.slice(1)); } catch (e) { show('did', `${c.say}: ${e.message}`); } finally { loom(c.kind === 'sym' || c.kind === 'tf' ? 'read' : 'draw', false); } }); }
+    if(!final)return;
+    done=new Set();
+    if(!cmds.length)show('did','No action taken. Try “long and short”, “mark liquidity” or “show support and resistance”.');
+  }
+  async function typedPlan(text,sides){
+    for(const c of parse(text).cmds)if(['sym','tf'].includes(c.kind))await run(c);
+    return quickPlan(sides,generation,true);
+  }
+  function listen() { if (!D) return false; D.start().then(() => { show('cstate', 'Listening'); $('#call').classList.remove('off'); }).catch(e => typed(e.code === 'not_granted' ? 'The microphone was not allowed' : 'The microphone did not start')); return true; }
+  function typed(why) { $('#call').classList.add('off'); show('cstate', why); $('#ctext').hidden = false; $('#ctext').focus(); }
+  function open() { if (on) return; on = true; done = new Set(); used = 0; $('#call').hidden = false; $('#callBtn').textContent = 'On call'; $('#ctext').value = ''; last = []; show('heard', ''); show('did', 'Say a market, a timeframe or what to draw'); preload(cell().tf); if (innerWidth < 861) view('chart'); if (D) { $('#ctext').hidden = true; show('cstate', 'Starting'); listen(); } else typed('Use your keyboard mic'); }
+  function close() { interrupt();   $('#vstop').hidden=false; on = false; $('#call').hidden = true; $('#callBtn').textContent = 'Call'; D?.stop().catch(() => { }); T?.stop().catch(() => { }); clearTimeout(idle); $('#ctext').blur(); }
+  async function boot() {
+    $('#callBtn').onclick = () => on ? close() : open(); $('#cend').onclick = close; $('#vstop').onclick=interrupt;
+    document.addEventListener('keydown',e=>{if(on&&e.key==='Escape')interrupt()});
+    $('#bothNow').onclick=()=>{T?.stop();typedPlan('long and short',[1,-1]).then(r=>{if(on)show('did',r);else toast(r.split('\n').slice(1,3).join(' · '))}).catch(e=>toast(e.message))};
+    const choice=$('#vchoice');
+    function refreshVoices(){
+      choice.length=3;
+      for(const v of window.speechSynthesis?.getVoices()||[])if(/^en/i.test(v.lang))choice.add(new Option(v.name,v.voiceURI));
+      choice.value=localStorage.hqVoiceV3??'studio';
+    }
+    refreshVoices();window.speechSynthesis?.addEventListener('voiceschanged',refreshVoices);
+    choice.onchange=()=>{localStorage.hqVoiceV3=choice.value;T?.stop();T?.speak('Ready when you are.')};
+    /* keyboard dictation types into the box as you speak, so read it on every change */
+    $('#ctext').oninput = () => { const v = $('#ctext').value; if (v.length < used || !v) { used = 0; done = new Set(); } hear(v.slice(used), false); clearTimeout(idle); idle = setTimeout(() => { const x = $('#ctext').value; hear(x.slice(used), true); used = x.length; if (used > 200) { $('#ctext').value = ''; used = 0; } }, 1400); };
+    $('#ctext').onkeydown = e => { if (e.key === 'Enter') { clearTimeout(idle); const x = $('#ctext').value; hear(x.slice(used), true); $('#ctext').value = ''; used = 0; } };
+    try { T = await window.hazLocal?.use('tts') || null; } catch { }
+    try { D = await window.hazLocal?.use('dictation') || null; } catch { } if (!D) return;
+    const mic = $('#mic'); mic.hidden = false; let base0 = '';
+    let fragment='',at=0;
+    D.onPartial(({ text }) => { if (on) hear(text, false); else { $('#say').value = base0 + text; grow(); } });
+    D.onFinal(({ text }) => { if (on) {
+      if(Date.now()-at<1600&&/^(and |a |or )?(short|long|sell|buy)/i.test(text.trim())&&positionIntent(fragment).length===1)text=fragment+' '+text;
+      fragment=text;at=Date.now();hear(text,true);
+    } else if(!base0.trim()&&(positionIntent(text).length||chartRequest(text))&&!extended(text)){
+      D.stop().catch(()=>{});$('#say').value=text;submit();
+    } else { base0 = (base0 + text).trimStart() + ' '; $('#say').value = base0; grow(); } });
+    D.onState(({ state, reason }) => { wasDictating = state === 'listening'; mic.classList.toggle('on', wasDictating && !on); if (on && state === 'idle' && reason !== 'stopped') { $('#call').classList.add('off'); show('cstate', 'Paused. Tap here to carry on'); } });
+    $('#cstate').onclick = () => { if ($('#call').classList.contains('off')) listen(); };
+    mic.onclick = () => { if (on) return; if (wasDictating) return D.stop(); base0 = $('#say').value ? $('#say').value.trimEnd() + ' ' : ''; D.start().catch(e => { if (e.code === 'not_granted') mic.hidden = true; }); };
+  }
+  return { boot, open, close, parse, hear, typedPlan, fast, typedFast };
+})();

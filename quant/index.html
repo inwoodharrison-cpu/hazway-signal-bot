@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>Hazway Quant · V3</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;800&family=Martian+Mono:wght@400&display=swap"><base href="/quant/"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="tv.css"></head>
+<body>
+<header id="top">
+  <button id="brand" aria-label="About Hazway Quant"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7 5v22M25 5v22" stroke="#d7bb80" stroke-width="4.5"/><path d="M7 13C15 13 17 19 25 19" stroke="#6fd3e8" stroke-width="2.6" fill="none"/><path d="M7 18C14 18 18 13 25 13" stroke="#b69cff" stroke-width="2.6" fill="none"/></svg><b>Hazway Quant</b></button>
+  <select id="sym" aria-label="Market"></select><button id="bothNow" class="sec">Long + Short</button><button id="callBtn" class="go">Call</button>
+  <div id="tfs" role="group" aria-label="Timeframe"></div>
+  <div class="tools">
+    <button id="showChat" class="q" hidden>Show chat</button>
+    <select id="ctype" aria-label="Chart style"><option value="candles">Candles</option><option value="hollow">Hollow candles</option><option value="bars">Bars</option><option value="line">Line</option><option value="area">Area</option><option value="heikin">Heikin Ashi</option></select>
+    <select id="layout" aria-label="Chart layout"><option value="1">1 chart</option><option value="2">2 charts</option><option value="4">4 charts</option></select>
+    <button id="replayBtn" class="q">Replay</button><button id="dataBtn" class="q">Prices</button><button id="setBtn" class="q">Settings</button>
+  </div>
+</header>
+<main id="work">
+  <section id="chat" aria-label="Chat">
+    <div id="chead"><button id="allChats" class="q">Chats</button><span id="ctitle"></span><button id="panel" class="q">Panel</button><button id="newChat" class="q">New chat</button></div>
+    <div id="log" aria-live="polite"></div>
+    <div id="dock">
+      <div id="sugg"></div><div id="modes"></div><div id="atts"></div>
+      <div id="box"><textarea id="say" rows="1" placeholder="Describe an idea, or ask about the chart" aria-label="Message"></textarea>
+        <div class="row"><button id="plus" class="ic" aria-label="Add or change mode" aria-expanded="false">+</button><select id="model" aria-label="How hard to think"><option value="auto">Local AI · Auto</option><option value="fast">Fast</option><option value="deep">Deep</option></select><span id="ring" title="How full this chat is"></span><button id="mic" class="ic" hidden aria-label="Speak"><svg viewBox="0 0 20 20" width="18"><path d="M10 2a2.5 2.5 0 0 1 2.5 2.5v5a2.5 2.5 0 0 1-5 0v-5A2.5 2.5 0 0 1 10 2ZM5 9.5a5 5 0 0 0 10 0M10 14.5V18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button><button id="send" class="go">Send</button></div></div>
+    </div>
+  </section>
+  <div id="loom" aria-hidden="true"></div>
+  <section id="desk" aria-label="Chart and tests">
+    <div id="cells"></div>
+    <div id="tray"><nav id="tabs" role="tablist"></nav><div id="pane"></div></div>
+  </section>
+</main>
+<nav id="mob"><button data-v="chat">Chat</button><button data-v="chart">Chart</button><button data-v="tray">Tests</button></nav>
+<div id="call" hidden><div class="ch"><i></i><b id="cstate">Listening</b><button id="vstop" class="sec">Stop</button><button id="cend" class="sec">End</button></div><select id="vchoice" aria-label="Speaking voice" style="max-width:100%;margin-top:6px"><option value="studio">Hazway UK · recorded</option><option value="">Auto · UK English</option><option value="off">Silent</option></select><p id="heard"></p><p id="did"></p><input id="ctext" type="text" autocomplete="off" aria-label="Say or type a command" placeholder="Tap here, then your keyboard mic"></div>
+<div id="pop" hidden></div><dialog id="dlg"></dialog><div id="toast" role="status"></div><input id="file" type="file" hidden multiple>
+<script src="local.js"></script><script src="engine.js"></script><script src="chart.js"></script><script src="studies.js"></script><script src="library.js"></script><script src="agent.js"></script><script src="quick.js"></script><script src="voice.js"></script><script src="indicators.js"></script><script src="types.js"></script><script src="draw.js"></script><script src="app.js"></script><script src="tv.js"></script>
+</body></html>
