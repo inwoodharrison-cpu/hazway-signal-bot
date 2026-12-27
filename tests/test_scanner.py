@@ -211,6 +211,21 @@ class Checks(Base):
 
 class Paper(Base):
     T = {"side": "BUY", "entry": 100.05, "stop": 98.0, "target": 106.0, "spread": .1, "opened": NOW, "last_bar": int(NOW), "live_r": 0}
+    def test_open_loss_can_veto_but_open_gain_cannot_prove(self):
+        with self.db() as con:
+            con.executemany("INSERT INTO scanner_paper(opened,sym,side,setup,status,closed,r) VALUES(1,?,'BUY','PULLBACK','TIME',?,.1)", [(str(i), i*86400) for i in range(30)])
+        self.assertTrue(B.proof(self.db, 30)["PULLBACK"]["proven"])
+        B.open_paper(self.db, self.card(), NOW)
+        with self.db() as con:
+            con.execute("UPDATE scanner_paper SET live_r=-4 WHERE status='OPEN'")
+        self.assertFalse(B.proof(self.db, 30)["PULLBACK"]["proven"])
+        a = B.paper_account(self.db, .5)
+        self.assertEqual((a["n"], a["balance"], a["equity"], a["max_dd_r"]), (30, 10150, 9950, 4))
+        with self.db() as con:
+            con.execute("UPDATE scanner_paper SET live_r=10 WHERE status='OPEN'")
+            con.execute("UPDATE scanner_paper SET r=-.1 WHERE status='TIME'")
+        self.assertFalse(B.proof(self.db, 30)["PULLBACK"]["proven"])
+
     def test_outcomes(self):
         t0 = int(NOW // 900 + 1) * 900; bar = lambda o, h, l, c: [(t0, o, h, l, c, 1)]
         s = lambda b, q=None: B.paper_step(self.T, b, q, NOW)
