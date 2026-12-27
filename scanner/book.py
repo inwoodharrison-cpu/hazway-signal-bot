@@ -34,8 +34,8 @@ def _num(name, default, lo, hi):
 
 def rules():
     """Hard limits. The ceilings are in code, so a mistyped setting can tighten risk but never loosen it past them."""
-    return {"risk_pct": _num("SCANNER_RISK_PCT", .5, .05, .5), "daily_stop_pct": _num("SCANNER_DAILY_STOP_PCT", 2, .5, 3),
-            "max_open": int(_num("SCANNER_MAX_OPEN", 4, 1, 6)), "min_score": _num("SCANNER_MIN_SCORE", 70, 60, 95),
+    return {"risk_pct": _num("SCANNER_RISK_PCT", .5, .05, .5), "daily_stop_pct": _num("SCANNER_DAILY_STOP_PCT", 2, .5, 2),
+            "max_open": int(_num("SCANNER_MAX_OPEN", 4, 1, 4)), "min_score": _num("SCANNER_MIN_SCORE", 70, 60, 95),
             "proof_trades": int(_num("SCANNER_PROOF_TRADES", 30, 30, 500)),
             "live": os.getenv("SCANNER_LIVE", "0") == "1", "auto_live": os.getenv("SCANNER_AUTO_LIVE", "0") == "1", "demo_before_proof": os.getenv("SCANNER_DEMO_BEFORE_PROOF", "1") == "1"}
 
@@ -212,7 +212,8 @@ def risk_block(card, ctx):
         mine = [p for p in b.get("positions", []) if p.get("magic") == 20270202]
         ids = {p["comment"] for p in mine if p.get("comment")}                  # a two-part trade counts once; a blank comment counts by itself
         flying = sum(i["state"] in ("APPROVED", "SENT", "CHECK") and "HZS" + i["id"] not in ids for i in ctx.get("active", []))
-        if len(ids) + sum(not p.get("comment") for p in mine) + flying >= R["max_open"]: return "too many open trades"
+        external = len(b.get("positions", [])) - len(mine)
+        if external + len(ids) + sum(not p.get("comment") for p in mine) + flying >= R["max_open"]: return "too many open trades"
         for p in b.get("positions", []):
             if p["sym"] == card["sym"]: return f"{MAGIC.get(p.get('magic'), 'another trade')} already holds {card['sym']}"
             r = ctx["corr"](p["sym"], card["sym"])
