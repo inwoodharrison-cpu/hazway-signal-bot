@@ -118,6 +118,8 @@ class Scanner:
         self.tg_state, self.tg_held, self.tg_next, self.tg_name = {"ok": None}, [], 0, None
         self.tg_env = str(S.TG_CHAT or ""); self.load_owner_chat()
         self.replays = replay.Desk(self); self.drivers = drivers.Drivers(S.db); self.shares = shares.Shares(S.db); self.abroad = {k: shares.Shares(S.db, k) for k in shares.WORLD}; self.shares_task = None
+        self.desk_watch = alerts.Watch(self, time.time())
+        self.trade_events = []
 
     def set_paused(self, on):
         self.paused = on
@@ -321,7 +323,7 @@ class Scanner:
             return None
 
     async def loop(self):
-        await asyncio.sleep(12); watch = alerts.Watch(self, time.time())
+        await asyncio.sleep(12)
         async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=10)) as client:
             while True:
                 t0 = time.time()
@@ -348,8 +350,7 @@ class Scanner:
                     self.last_error = type(exc).__name__ + ": " + str(exc)[:120]
                     print("HAZWAY_SCANNER_ERROR", self.last_error, flush=True)
                 try:
-                    if self.S.TG_TOKEN and self.S.TG_CHAT and os.getenv("SCANNER_ALERTS", "1") != "0":
-                        for text in await asyncio.to_thread(watch.check, time.time(), self.last_error is None): await self.private(text)
+                    if self.S.TG_TOKEN and self.S.TG_CHAT:
                         await self.tg_check(time.time())
                 except asyncio.CancelledError: raise
                 except Exception as exc: print("HAZWAY_SCANNER_ALERT", type(exc).__name__, flush=True)
