@@ -1163,6 +1163,9 @@ async def doctor_loop():
     while True:
         try:
             open_, _ = agents.market_status(); t_now = dt.datetime.now(dt.timezone.utc); hour = int(_t.time() // 3600)
+            scanner = globals().get("SCANNER")
+            if scanner is not None and scanner.recover_worker():
+                fixed("Auto scanner worker restarted. Waiting for the next scan.")
             # 1. any agent loop that crashed -> restart it
             for name, task in list(TASKS.items()):
                 if name == "doctor_loop": continue
