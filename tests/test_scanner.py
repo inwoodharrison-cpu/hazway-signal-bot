@@ -135,9 +135,19 @@ class Gates(Base):
         iid = B.queue(self.db, x, v, NOW); self.assertTrue(B.decide(self.db, iid, True, "web", self.ctx(bridge=real), self.Q, NOW)[0])
         f = self.take(NOW, bridge=real)[0].split("|"); self.assertEqual((f[8], f[9]), ("0.25", "0"))
 
+    def test_account_cap_includes_other_bots_and_reservations(self):
+        positions = [dict(sym=str(i), side="BUY", magic=0, comment="manual") for i in range(4)]
+        def check(pos, active=()):
+            return B.risk_block(self.card(), self.ctx(bridge=self.bridge(positions=pos), active=active))
+        self.assertEqual(check(positions), "too many open trades")
+        split = [dict(sym="GBPUSD", side="BUY", magic=20270202, comment="HZS0123456789")] * 2
+        self.assertIsNone(check(positions[:2] + split))
+        self.assertEqual(check(positions[:2] + split, [dict(id="other", state="SENT")]), "too many open trades")
+        self.assertEqual(B.risk_block(self.card(), self.ctx(bridge=self.bridge(equity=980))), "daily stop reached")
+
     def test_limits_cannot_be_loosened_past_the_ceiling(self):
         os.environ.update(SCANNER_RISK_PCT="25", SCANNER_DAILY_STOP_PCT="90", SCANNER_MAX_OPEN="99", SCANNER_PROOF_TRADES="1")
-        r = B.rules(); self.assertEqual((r["risk_pct"], r["daily_stop_pct"], r["max_open"], r["proof_trades"]), (.5, 3, 6, 30))
+        r = B.rules(); self.assertEqual((r["risk_pct"], r["daily_stop_pct"], r["max_open"], r["proof_trades"]), (.5, 2, 4, 30))
         os.environ["SCANNER_RISK_PCT"] = "nan"; self.assertEqual(B.rules()["risk_pct"], .5)
 
     def test_waiting_idea_stays_waiting_next_scan(self):
