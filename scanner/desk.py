@@ -12,6 +12,7 @@ KEEP = 4000
 SAME = 0.85
 STYLES = ("scanner", "lab", "signal-bot")
 WHALE_BTC = 50
+POLL_AGE = 300          # same window as scanner.service.LIVE_AGE: polled bid/ask older than this is stale
 
 
 def init(db):
@@ -101,6 +102,31 @@ def risk_view(rules, paper, paper_open, today_r, mt5=None):
         base = mt5.get("day_start") or mt5.get("balance") or 0
         day = None if not base else round((mt5.get("equity", 0) - base) / base * 100, 2)
         out["mt5"] = {"equity": mt5.get("equity"), "balance": mt5.get("balance"), "day_pct": day, "positions": len(mt5.get("positions") or []), "live": mt5.get("live"), "demo": mt5.get("demo")}
+    return out
+
+
+def feed_kind(m, now, poll_age=POLL_AGE):
+    """One market: stream, poll, delayed (Yahoo), shut, stale, or missing. Never invent a stream."""
+    from .sources import quote_live
+    q = getattr(m, "quote", None)
+    if not q: return "missing"
+    if getattr(m, "source", None) == "yahoo": return "delayed"
+    if not q.get("tradeable"): return "shut"                     # the provider says that market is closed, so an old price is expected
+    if not quote_live(q, now, poll_age): return "stale"
+    return "stream" if q.get("streaming") is True else "poll"
+
+
+def feed_status(markets, now, scan_ts=None, mode=None, poll_age=POLL_AGE):
+    """Count how each scanned market is priced. Scanner quotes are HTTP polls unless a quote is marked streaming."""
+    rows = list(markets.values()) if isinstance(markets, dict) else list(markets or [])
+    counts = {"stream": 0, "poll": 0, "delayed": 0, "shut": 0, "stale": 0, "missing": 0}
+    for m in rows:
+        k = feed_kind(m, now, poll_age)
+        counts[k] = counts.get(k, 0) + 1
+    yahoo = mode == "yahoo"
+    scan_age = None if scan_ts is None else max(0, int(now - scan_ts))
+    out = {"yahoo": yahoo, "scan_age_s": scan_age, "poll_age_s": poll_age, 
+           "total": len(rows), **counts}
     return out
 
 

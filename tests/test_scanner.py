@@ -100,7 +100,7 @@ class Sources(unittest.TestCase):
         src.markets["XAUUSD"].quote = {**fresh, "ts": NOW - 90, "received_at": NOW - 40}; self.assertFalse(SRC.quote_live(src.markets["XAUUSD"].quote, NOW))
         src.apply_oanda_event({"type": "HEARTBEAT"}, NOW); self.assertTrue(SRC.quote_live(src.markets["XAUUSD"].quote, NOW)); self.assertFalse(SRC.quote_live(src.markets["XAUUSD"].quote, NOW + 16))
         weekend = SRC.Sources(lambda: None); weekend.markets = {"XAUUSD": U.from_oanda([{"name": "XAU_USD", "type": "METAL", "displayPrecision": 3}])[0]}; weekend.mode = "oanda"
-        self.assertTrue(weekend.apply_oanda_event({"type": "PRICE", "instrument": "XAU_USD", "time": "2026-12-23T15:00:00Z", "status": "tradeable", "bids": [{"price": "2600"}], "asks": [{"price": "2600.4"}]}, NOW))
+        self.assertTrue(weekend.apply_oanda_event({"type": "PRICE", "instrument": "XAU_USD", "time": "2026-12-23T10:00:00Z", "status": "non-tradeable", "bids": [{"price": "2600"}], "asks": [{"price": "2600.4"}]}, NOW))
         self.assertFalse(SRC.quote_live(weekend.markets["XAUUSD"].quote, NOW))                                     # first stale snapshot can rank, never live
 
         class Boom:
@@ -546,6 +546,39 @@ class Service(Base):
         for k in ("ideas", "mt5", "recent", "audit", "memory", "alert_prefs"): self.assertNotIn(k, pub)
         self.assertIn("risk", pub); self.assertIn("alerts", pub); self.assertIn("confidence", pub["longs"][0] if pub["longs"] else {"confidence": 1})
         json.dumps(prv, allow_nan=False)
+    def test_feed_status_stream_versus_poll_from_mocked_quotes(self):
+        ms = list(self.sc.src.markets.values())
+        self.sc.src.mode = "oanda"
+        self.sc.src.status["yahoo"] = "standby"
+        ms[0].quote = {**ms[0].quote, "streaming": True, "received_at": NOW, "ts": NOW}
+        ms[1].quote = {**ms[1].quote, "ts": NOW - 400}
+        ms[2].source = "yahoo"
+        ms[2].quote = {"bid": None, "ask": None, "mid": ms[2].quote["mid"], "ts": NOW, "tradeable": False}
+        self.sc.compute(NOW, self.news)
+        f = self.sc.view(False, now=NOW)["feed"]
+        self.assertEqual(f["stream"], 1)
+        self.assertEqual(f["stale"], 1)
+        self.assertEqual(f["delayed"], 1)
+        self.assertEqual(f["poll"], len(ms) - 3)
+        self.assertFalse(f["yahoo"])
+        self.assertEqual(f["scan_age_s"], 0)
+        kinds = {m["s"]: m["feed"] for m in self.sc.view(False, now=NOW)["markets"]}
+        self.assertEqual(kinds[ms[0].sym], "stream")
+        self.assertEqual(kinds[ms[1].sym], "stale")
+        self.assertEqual(kinds[ms[2].sym], "delayed")
+        self.assertEqual(kinds[ms[3].sym], "poll")
+        with open(os.path.join(os.path.dirname(__file__), "..", "scanner.html"), encoding="utf-8") as fh:
+            html = fh.read()
+        self.assertIn("feedLine", html)
+        self.assertIn("phoneDesk", html)
+        self.assertIn("m.feed", html)
+        self.assertNotIn("SCANNER_LIVE=1", html)
+        for m in ms:
+            m.source, m.quote = "yahoo", {"bid": None, "ask": None, "mid": 1.0, "ts": NOW, "tradeable": False}
+        self.sc.src.mode = "yahoo"
+        self.sc.compute(NOW, self.news)
+        y = self.sc.view(False, now=NOW)["feed"]
+        self.assertTrue(y["yahoo"]); self.assertEqual(y["stream"], 0); self.assertEqual(y["delayed"], len(ms))
     def test_endpoints_are_locked(self):
         c = self.client(); H = {"x-hazway-request": "1"}
         self.assertEqual(c.post("/api/scanner/decide", json={"id": "a", "answer": "yes"}, headers=H).status_code, 401)
