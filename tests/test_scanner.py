@@ -169,6 +169,18 @@ class Ask(Base):
         for bad in ("post(", "http://", "https://", "eval(", "localStorage", "GROQ_API_KEY="): self.assertNotIn(bad, code)
         self.assertEqual(code.count("fetch("), 1); self.assertIn("fetch('/api/scanner/ask'", code); self.assertIn("E(t).split", code)
 
+    def test_live_board_files_and_agents(self):
+        import gzip, pathlib, types as ty
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from scanner import service as SV
+        here = pathlib.Path(__file__).resolve().parent.parent; page = (here / "scanner.html").read_text()
+        for n in SV.PAGE_FILES: self.assertIn("/scanner-file/" + n, page)                      # the page asks for exactly the files we serve
+        data, tag, small = SV.page_file(here, "board.js"); self.assertEqual(gzip.decompress(small), data); self.assertEqual(len(tag), 12); self.assertIsNone(SV.page_file(here, "geist.woff2")[2])
+        for bad in ("fetch(", "http://", "https://", "eval(", "localStorage", "post("): self.assertNotIn(bad, data.decode())      # it only shows things: it can't ask, store or trade
+        fake = ty.SimpleNamespace(S=ty.SimpleNamespace(AGENTS={"risk": {"status": "idle", "last": "t", "note": "Market closed, secret note"}, "notifier": {"status": "failed", "last": None, "note": "telegram updates error"}, "x": {"status": "<b>"}}))
+        got = SV.Scanner.crew(fake); self.assertEqual(got["risk"], {"s": "idle", "at": "t", "why": "shut"}); self.assertEqual(got["notifier"]["why"], "telegram"); self.assertEqual(got["x"]["s"], "idle"); self.assertNotIn("secret", str(got))
+
     def test_sums_are_ours(self):
         from scanner import ask
         sc = types.SimpleNamespace(S=types.SimpleNamespace(db=self.db)); z = ask.results(sc, {"source": "backtest", "split_by": "year"}); T = ask.history.seed()["trades"]

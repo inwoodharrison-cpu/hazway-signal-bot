@@ -2,6 +2,7 @@
 import asyncio
 import datetime as dt
 import gzip
+import hashlib
 import hmac
 import html
 import json
@@ -10,6 +11,7 @@ import os
 import re
 import secrets
 import time
+from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -54,6 +56,16 @@ def _ts(v):
         t = dt.datetime.fromisoformat(str(v).replace("Z", "+00:00"))
         return (t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).timestamp()
     except (TypeError, ValueError): return None
+
+
+PAGE_FILES = {"brain.js": "text/javascript", "board.js": "text/javascript", "geist.woff2": "font/woff2"}
+
+
+@lru_cache(maxsize=8)
+def page_file(here, name):
+    """One of the page's own files: its bytes, a short fingerprint for the address, and a zipped copy for browsers that take it."""
+    data = (here / "static" / name).read_bytes()
+    return data, hashlib.sha256(data).hexdigest()[:12], None if name.endswith("woff2") else gzip.compress(data, 9, mtime=0)
 
 
 class NewsGuard:
@@ -234,7 +246,8 @@ class Scanner:
         return fresh, closed
 
     def page(self):
-        return HTMLResponse(self.S.hazway_brand.page((self.S.HERE / "scanner.html").read_text(), "scanner"), headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff"})
+        text = re.sub(r"/scanner-file/([a-z.0-9]+)", lambda m: f"{m[0]}?v={page_file(self.S.HERE, m[1])[1]}", (self.S.HERE / "scanner.html").read_text())
+        return HTMLResponse(self.S.hazway_brand.page(text, "scanner"), headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff"})
 
     def expected(self):
         """The Lab's strategies and what its own test made with each."""
@@ -249,6 +262,15 @@ class Scanner:
         task.exception()  # consume without logging exception details
         state.scanner_task = asyncio.create_task(self.loop())
         return True
+
+    def crew(self):
+        """What the live board shows for each agent: its status, when it last reported and whether it is only waiting for the market. Never its notes."""
+        out = {}
+        for k, a in (getattr(self.S, "AGENTS", None) or {}).items():
+            note = str(a.get("note") or "").lower(); st = str(a.get("status") or "idle")
+            out[k] = {"s": st if st in ("ok", "running", "idle", "failed") else "idle", "at": a.get("last"),
+                      "why": "shut" if "market closed" in note else "telegram" if st == "failed" and "telegram" in note else ""}
+        return out
 
     def desk_health(self):
         """Share the City roster, never raw notes, account details or trade authority."""
@@ -465,9 +487,10 @@ class Scanner:
             "dropped": R["dropped"], "missing": s["missing"], "verdicts": verdicts, "blocked": sum(not v["pass"] for v in verdicts),
             "rules": {k: rl[k] for k in ("risk_pct", "daily_stop_pct", "max_open", "min_score", "proof_trades", "live")},
             "proof": B.proof(self.S.db, rl["proof_trades"]), "paper": B.paper_account(self.S.db, rl["risk_pct"]),
-            "paper_open": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["live_r"] or 0, 2), "opened": t["opened"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' ORDER BY id DESC LIMIT 40")],
+            "paper_open": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["live_r"] or 0, 2), "rr": t["rr"], "opened": t["opened"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' ORDER BY id DESC LIMIT 40")],
             "paper_closed": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["r"], 2), "status": t["status"], "closed": t["closed"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status!='OPEN' ORDER BY closed DESC LIMIT 30")],
             "breadth": [[t["ts"], t["bull"], t["bear"]] for t in reversed(B.rows(self.S.db, "SELECT ts,bull,bear FROM scanner_scans ORDER BY ts DESC LIMIT 90"))]})
+        base["agents"] = self.crew()
         base["lab"] = self.lab.view(base["proof"], rl["proof_trades"])
         if private: base["lab"]["lined"] = self.drivers.view(); base["lab"]["writer"] = self.lab.writing(base["proof"], rl["proof_trades"])
         day = dt.datetime.fromtimestamp(now, LONDON).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
@@ -553,6 +576,14 @@ def install(S):
     @app.get("/scanner", response_class=HTMLResponse)
     @app.get("/scanner/", response_class=HTMLResponse)
     def scanner_page(): return sc.page()
+
+    @app.get("/scanner-file/{name}")
+    def scanner_file(name: str, request: Request):
+        if name not in PAGE_FILES: raise HTTPException(404, "Not found")
+        data, _, small = page_file(S.HERE, name)
+        head = {"Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff", "Vary": "Accept-Encoding"}
+        if small and "gzip" in request.headers.get("accept-encoding", ""): return Response(small, media_type=PAGE_FILES[name], headers={**head, "Content-Encoding": "gzip"})
+        return Response(data, media_type=PAGE_FILES[name], headers=head)
 
     @app.get("/api/scanner/state")
     def scanner_state(request: Request): return JSONResponse(sc.view(S.broker_authorized(request)), headers=no_store)
