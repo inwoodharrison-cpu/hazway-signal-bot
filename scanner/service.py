@@ -27,6 +27,7 @@ from . import history
 from . import labrun
 from . import replay
 from . import universe as U
+from . import xaumap
 from .sources import Sources
 
 LONDON, NEW_YORK = ZoneInfo("Europe/London"), ZoneInfo("America/New_York")
@@ -534,6 +535,16 @@ def install(S):
         if source != "backtest" and not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
         if source == "check": return JSONResponse(history.check(S.db, [(labrun.L.name(sc.lab.spec(q["id"])), q["id"], q["avg"]) for q in sc.lab.trading()]), headers=no_store)
         return JSONResponse(history.get(S.db, source), headers=no_store)
+
+    xmap = xaumap.Map(lambda: sc.src.oanda_cfg())
+
+    @app.get("/api/scanner/xaumap")
+    async def scanner_xaumap(request: Request, tf: int = 5):
+        """The owner's own TradingView indicator, for the gold chart. Drawn only: no trade ever reads it."""
+        if not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
+        got = await xmap.view(tf)
+        if not got: raise HTTPException(503, "Gold candles are not available right now")
+        return JSONResponse(got, headers=no_store)
 
     @app.get("/api/scanner/chart")
     def scanner_chart(request: Request, sym: str = "", tf: int = 60):

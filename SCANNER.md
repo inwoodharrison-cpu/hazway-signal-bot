@@ -213,3 +213,10 @@ Previous configuration accepted 3% daily loss and six scanner trades. The bridge
 - **Trade limit:** the four-trade cap counts the scanner's own trades again. Other bots' trades still stop it doubling up on the same market or the same bet, and still count towards the daily loss stop. Bridge 1.22 matches; it has not been compiled or run on demo here.
 - **Account switch:** a trade left on another MT5 account no longer blocks this one. It is kept as it was and settled when that account reconnects.
 - **Telegram:** the page's "Open the bot" button carries a one-time code. Tapping Start links that private chat as the owner's, so a wrong chat ID on the server no longer matters. The code is shown only to the signed-in owner, lasts an hour, works once, and only while he can't be reached.
+
+## XAU Map on the gold chart (27 December 2026)
+- `scanner/xaumap.py` works out the owner's TradingView indicator (source kept in `indicators/XAU_Map_V4.pine`) on closed candles; `GET /api/scanner/xaumap?tf=5|15|60|240`, owner only. Gold only, on when the gold chart opens. **Nothing in the auto trader reads it.**
+- Checked against his own chart for 23 and 24 December: both signals, entries within 2 cents, same grades. VWAP differs by about a dollar because each feed counts activity differently.
+- Prices are OANDA's with New York days, loaded only while the map is open (about two months of 5-minute candles, then top-ups).
+- Left out: scalp mode (needs 3-minute candles or faster), the tables his chart hides by default, and the 1-hour sweep watch his clean view doesn't draw.
+- Its own results are shown with it. On his TradingView chart: 34 trades, +0.03R each. That is not an edge.
