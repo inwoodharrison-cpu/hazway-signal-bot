@@ -12,6 +12,8 @@ KEEP = 4000
 SAME = 0.85
 STYLES = ("scanner", "lab", "signal-bot")
 WHALE_BTC = 50
+POLL_AGE = 300          # same window as scanner.service.LIVE_AGE: polled bid/ask older than this is stale
+STREAM_AGE = 15         # same freshness as the gold/city stream quotes
 
 
 def init(db):
@@ -101,6 +103,64 @@ def risk_view(rules, paper, paper_open, today_r, mt5=None):
         base = mt5.get("day_start") or mt5.get("balance") or 0
         day = None if not base else round((mt5.get("equity", 0) - base) / base * 100, 2)
         out["mt5"] = {"equity": mt5.get("equity"), "balance": mt5.get("balance"), "day_pct": day, "positions": len(mt5.get("positions") or []), "live": mt5.get("live"), "demo": mt5.get("demo")}
+    return out
+
+
+def feed_kind(m, now, poll_age=POLL_AGE, stream_age=STREAM_AGE):
+    """One market: stream, poll, delayed (Yahoo), stale, or missing. Never invent a stream."""
+    q = getattr(m, "quote", None)
+    if not q:
+        return "missing"
+    try:
+        age = now - float(q.get("ts") or 0)
+    except (TypeError, ValueError):
+        return "stale"
+    if q.get("streaming") is True:
+        return "stream" if -3 <= age <= stream_age else "stale"
+    if getattr(m, "source", None) == "yahoo":
+        return "delayed"
+    if not q.get("tradeable") or age > poll_age or age < -3:
+        return "stale"
+    return "poll"
+
+
+def feed_line(f, age=None):
+    """One muted strip: stream vs poll counts, Yahoo takeover, stale quotes, last scan age."""
+    age = f.get("scan_age_s") if age is None else age
+    bits = []
+    if f.get("yahoo"):
+        bits.append("Yahoo takeover")
+    bits.append(f"{int(f.get('stream') or 0)} stream")
+    bits.append(f"{int(f.get('poll') or 0)} poll")
+    delayed = int(f.get("delayed") or 0)
+    if delayed:
+        bits.append(f"{delayed} delayed")
+    stale = int(f.get("stale") or 0) + int(f.get("missing") or 0)
+    if stale:
+        bits.append(f"{stale} stale")
+    if age is None:
+        bits.append("no scan yet")
+    elif age > 200:
+        bits.append(f"scan {max(1, round(age / 60))} min late")
+    elif age >= 90:
+        bits.append(f"scan {max(1, round(age / 60))} min ago")
+    else:
+        bits.append(f"scan {int(age)}s ago")
+    return " · ".join(bits)
+
+
+def feed_status(markets, now, scan_ts=None, mode=None, poll_age=POLL_AGE, stream_age=STREAM_AGE):
+    """Count how each scanned market is priced. Scanner quotes are HTTP polls unless a quote is marked streaming."""
+    rows = list(markets.values()) if isinstance(markets, dict) else list(markets or [])
+    counts = {"stream": 0, "poll": 0, "delayed": 0, "stale": 0, "missing": 0}
+    for m in rows:
+        k = feed_kind(m, now, poll_age, stream_age)
+        counts[k] = counts.get(k, 0) + 1
+    yahoo = mode == "yahoo"
+    scan_age = None if scan_ts is None else max(0, int(now - scan_ts))
+    out = {"yahoo": yahoo, "scan_age_s": scan_age, "poll_age_s": poll_age, "stream_age_s": stream_age,
+           "total": len(rows), **counts}
+    out["line"] = feed_line(out)
     return out
 
 
