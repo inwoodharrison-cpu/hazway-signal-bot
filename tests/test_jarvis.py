@@ -95,6 +95,13 @@ class Speech(unittest.TestCase):
         self.assertEqual(J.tts_provider(), "edge")
         self.assertEqual(J.tts_voice(), "en-GB-RyanNeural")
         self.assertEqual(J.tts_voice("en-GB-SoniaNeural"), "en-GB-RyanNeural")
+        page = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scanner.html"), encoding="utf-8").read()
+        js = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "jarvis.js"), encoding="utf-8").read()
+        self.assertNotIn('id="tkVoice"', page)
+        self.assertIn("Sound on", page)
+        self.assertIn("decodeAudioData", js)
+        self.assertIn("playsInline", js)
+        self.assertNotIn("new Audio(url)", js)
         os.environ["OPENAI_API_KEY"] = "sk-test"
         self.assertEqual(J.tts_provider(), "openai")
         self.assertEqual(J.tts_voice(), "onyx")

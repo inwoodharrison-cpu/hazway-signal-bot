@@ -120,7 +120,14 @@ assert.match(js, /\/api\/scanner\/jarvis\/ask/);
 assert.match(page, /drawLevels/);
 assert.match(js, /interimResults = true/);
 assert.match(js, /\/api\/scanner\/jarvis\/tts/);
-assert.match(js, /audio\.pause/);
+assert.match(js, /audio\.pause|player\.pause/);
+assert.match(js, /AudioContext/);
+assert.match(js, /decodeAudioData/);
+assert.match(js, /playsInline/);
+assert.match(js, /createBufferSource/);
+assert.doesNotMatch(js, /new Audio\(url\)/);
+assert.match(js, /10000/);
+assert.match(page, /Sound on/);
 assert.match(js, /currentUtterance/);
 assert.doesNotMatch(js, /\[\.\.\.e\.results\]\.map/);
 
