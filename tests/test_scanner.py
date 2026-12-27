@@ -246,13 +246,25 @@ class Paper(Base):
 
 
 class Approvals(Base):
+    def test_wrong_account_cannot_confirm_reject_or_close(self):
+        i = self.waiting()
+        self.yes(i)
+        self.take(NOW + 1)
+        other = self.bridge(login_hash="different")
+        self.assertFalse(B.order_result(self.db, {"id": i, "ok": False}, other))
+        B.settle_filled(self.db, dict(other, positions=[{"comment":"HZS"+i}]), NOW + 30)
+        self.assertEqual(B.ideas(self.db)[0]["state"], "SENT")
+        self.assertTrue(B.order_result(self.db, {"id": i, "ok": True}, self.bridge()))
+        B.settle_filled(self.db, other, NOW + 60)
+        self.assertEqual(B.ideas(self.db)[0]["state"], "FILLED")
+
     def yes(self, iid, **k):
         a = {"bridge": self.bridge(), **k}; q = a.pop("q", self.Q); now = a.pop("now", NOW + 5); return B.decide(self.db, iid, True, "web", self.ctx(**a), q, now)
     def test_happy_path_sends_exactly_once(self):
         i = self.waiting(); self.assertTrue(self.yes(i)[0]); self.assertFalse(self.yes(i)[0])
         o = self.take(NOW + 8); self.assertEqual(len(o), 1); f = o[0].split("|"); self.assertEqual((f[1], f[2], f[3], f[9]), (i, "EURUSD", "BUY", "1")); self.assertEqual(len(f), 12)
         self.assertEqual(self.take(NOW + 9), [])
-        B.order_result(self.db, {"id": i, "ok": True, "ticket": "5", "price": 100, "lots": .1}); self.assertEqual(B.ideas(self.db)[0]["state"], "FILLED")
+        B.order_result(self.db, {"id": i, "ok": True, "ticket": "5", "price": 100, "lots": .1}, self.bridge()); self.assertEqual(B.ideas(self.db)[0]["state"], "FILLED")
         B.settle_filled(self.db, self.bridge(positions=[{"comment": "HZS" + i}]), NOW + 60); self.assertEqual(B.ideas(self.db)[0]["state"], "FILLED")
         B.settle_filled(self.db, self.bridge(), NOW + 60); self.assertEqual(B.ideas(self.db)[0]["state"], "CLOSED")
     def test_refusals(self):
