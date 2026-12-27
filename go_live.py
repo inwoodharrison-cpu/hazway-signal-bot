@@ -287,7 +287,9 @@ async def emit(S, ev):
     chat, send = getattr(S, "TG_CHAT", None), getattr(S, "tg_send", None)
     if send and chat:
         try:
-            await send(chat, f"<b>{html.escape(title)}</b>\n{html.escape(body)}")
+            receipt = await send(chat, f"<b>{html.escape(title)}</b>\n{html.escape(body)}")
+            if "XAUUSD" in title:
+                print("HAZWAY_GOLD_TELEGRAM", "accepted" if receipt else "unconfirmed", flush=True)
         except Exception as exc:
             print("HAZWAY_TRADE_ALERT", type(exc).__name__, flush=True)
     if kind == "trade" or kind in ("kill", "resume", "health"):
