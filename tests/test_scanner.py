@@ -374,6 +374,9 @@ class Service(Base):
         self.assertEqual(c.get(u + "7").json()["tf"], 60); self.assertEqual(c.get("/api/scanner/chart?sym=NOPE").status_code, 404)
         big = [(r[0], *(x * 1e-5 for x in r[1:5]), r[5]) for r in m.bars[60]]; a, b = CH.zones(m.bars[60]), CH.zones(big); self.assertEqual(len(a), len(b))      # tiny prices find the same zones
         for x, y in zip(a, b): self.assertAlmostEqual(x["top"], y["top"] * 1e5, delta=x["top"] * 1e-5)
+    def test_xau_map_is_owner_only(self):
+        c = self.client(); self.assertEqual(c.get("/api/scanner/xaumap").status_code, 401); c.cookies.set("ok", "1")
+        self.sc.src.oanda_cfg = lambda: None; self.assertEqual(c.get("/api/scanner/xaumap?tf=5").status_code, 503)
     def test_chart_levels_use_closed_days_only(self):
         from scanner import chart as CH
         mon = 1797811200; d = 86400; self.assertEqual(V.dt.datetime.fromtimestamp(mon, V.dt.timezone.utc).weekday(), 0)

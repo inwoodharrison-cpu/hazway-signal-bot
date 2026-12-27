@@ -1,0 +1,1250 @@
+//@version=6
+indicator("XAU Smart Map v4 - Multi-Mode", shorttitle = "XAU Map v4", overlay = true, max_boxes_count = 300, max_lines_count = 300, max_labels_count = 300, max_bars_back = 5000)
+
+// ───────── Inputs
+gT = "1 Trend: EMA / VWAP / RSI"
+gS = "2 Structure"
+gO = "3 Order blocks"
+gF = "4 Fair value gaps"
+gK = "5 Key levels"
+gG = "6 Signals"
+gI = "7 Intermarket"
+
+showEma  = input.bool(true, "EMAs", group = gT)
+lenE1    = input.int(9, "EMA 1 momentum", group = gT)
+lenE2    = input.int(21, "EMA 2 pullback", group = gT)
+lenE3    = input.int(50, "EMA 3 trend", group = gT)
+lenE4    = input.int(200, "EMA 4 macro", group = gT)
+showVw   = input.bool(true, "Session VWAP", group = gT)
+showVwB  = input.bool(false, "VWAP 1 and 2 sigma bands", group = gT)
+rsiLen   = input.int(14, "RSI length", group = gT)
+rsiHi    = input.int(70, "RSI overbought", group = gT)
+rsiLo    = input.int(30, "RSI oversold", group = gT)
+
+pn       = input.int(5, "Swing length", minval = 2, group = gS)
+showSt   = input.bool(true, "BOS / CHoCH", group = gS)
+showEq   = input.bool(true, "Equal highs / lows", group = gS)
+showPD   = input.bool(false, "Premium / Discount zones", group = gS)
+showSW   = input.bool(false, "Strong / Weak high and low", group = gS)
+
+showOB   = input.bool(true, "Order blocks", group = gO)
+dispMult = input.float(1.2, "Displacement size (ATR)", step = 0.1, group = gO)
+minTouch = input.int(0, "Show only blocks that held at least N times", minval = 0, group = gO)
+strongT  = input.int(2, "Strong block = held N times", minval = 1, group = gO)
+maxOB    = input.int(4, "Max blocks tracked", minval = 3, group = gO)
+showBrk  = input.bool(false, "Breaker blocks", group = gO)
+
+showFvg  = input.bool(true, "Strong FVGs", group = gF)
+fvgMin   = input.float(0.5, "Min gap size (ATR)", step = 0.1, group = gF)
+maxFvg   = input.int(4, "Max FVGs tracked", minval = 3, group = gF)
+
+showKL   = input.bool(true, "Previous day / week / month levels", group = gK)
+
+useFib   = input.bool(true, "Signal: fib pullback (0.618 / 0.75)", group = gG)
+useFvgS  = input.bool(true, "Signal: FVG retest", group = gG)
+fibA     = input.float(0.618, "Fib A", step = 0.005, group = gG)
+fibB     = input.float(0.75, "Fib B (deeper)", step = 0.005, group = gG)
+tp1R     = input.float(1.0, "TP1 distance (x risk)", step = 0.05, group = gG)
+tp2R     = input.float(2.0, "TP2 distance (x risk)", step = 0.25, group = gG)
+rSpread = input.float(0.25, "Spread cost per trade in $ (used in the R results)", step = 0.05, group = gG)
+minLeg   = input.float(2.0, "Min impulse for fib (ATR)", step = 0.5, group = gG)
+fibConf  = input.int(2, "Fib signals need confluence of (0-3)", minval = 0, maxval = 3, group = gG)
+fvgConf  = input.int(1, "FVG signals need confluence of (0-3)", minval = 0, maxval = 3, group = gG)
+useSess  = input.bool(true, "Strict: only signal in London / New York hours", group = gG)
+sessFrom = input.int(7, "Session start hour (UTC)", minval = 0, maxval = 23, group = gG)
+sessTo   = input.int(17, "Session end hour (UTC)", minval = 1, maxval = 24, group = gG)
+fvgHtf   = input.bool(true, "FVG retests must agree with mode trend", group = gG)
+
+emaLen   = input.int(50, "Confluence EMA length", group = gI)
+symSil   = input.symbol("OANDA:XAGUSD", "Silver", group = gI)
+symPlat  = input.symbol("OANDA:XPTUSD", "Platinum", group = gI)
+symDxy   = input.symbol("TVC:DXY", "US Dollar Index", group = gI)
+
+// ───────── Colours
+cBull = color.new(#26a69a, 0)
+cBear = color.new(#ef5350, 0)
+cGold = color.new(#ffb300, 0)
+
+// ───────── Core series
+atr     = ta.atr(14)
+volAvg  = ta.sma(volume, 20)
+e1 = ta.ema(close, lenE1)
+e2 = ta.ema(close, lenE2)
+e3 = ta.ema(close, lenE3)
+e4 = ta.ema(close, lenE4)
+// V4: mode-specific, confirmed execution and session clocks
+string gQ = "10 Smart execution"
+float tfSec = timeframe.in_seconds()
+string modeChoice = input.string("Auto", "Trading mode", options=["Auto", "Scalp", "Intraday", "Swing"], group=gQ)
+string tradeMode = modeChoice == "Auto" ? (tfSec <= 180 ? "Scalp" : tfSec <= 1800 ? "Intraday" : "Swing") : modeChoice
+bool qClean = input.bool(true, "Clean chart: nearby levels and recent signals only", group=gQ)
+bool useTokyo = input.bool(false, "Allow Asia entries", group=gQ)
+bool legacyUTC = input.bool(false, "Use custom UTC session above", group=gQ)
+bool enableSweep = input.bool(true, "Liquidity sweep + reclaim", group=gQ)
+bool enableOrb = input.bool(true, "Opening range break + retest", group=gQ)
+string orbSize = input.string("15 min", "Opening range", options=["15 min", "60 min"], group=gQ)
+float minImpulse = input.float(0.4, "Confirmation candle body (ATR)", minval=0.1, step=0.1, group=gQ)
+float stopBuffer = input.float(0.2, "Structural stop buffer (ATR)", minval=0.05, step=0.05, group=gQ)
+float extraCosts = input.float(0.15, "Extra round-trip slippage / commission ($ per oz)", minval=0, step=0.05, group=gQ)
+float pipSize = input.float(0.1, "Gold pip size ($)", minval=0.001, step=0.01, group=gQ)
+float minPips = input.float(60, "Scalp/intraday minimum stop (pips)", minval=1, group=gQ)
+float maxPips = input.float(100, "Scalp/intraday maximum stop (pips)", minval=1, group=gQ)
+float swingMaxAtr = input.float(4.0, "Swing maximum stop (ATR)", minval=1, step=0.25, group=gQ)
+float partialPct = input.float(50, "Take off at TP1 (%)", minval=0, maxval=95, group=gQ) / 100.0
+float minRoomR = input.float(1.0, "Minimum room to opposing key level (R)", minval=0, step=0.25, group=gQ)
+int cooldownBars = input.int(5, "Minimum bars between confirmed calls", minval=1, group=gQ)
+int setupExpiry = input.int(10, "Sweep / breakout retest expiry (bars)", minval=2, group=gQ)
+bool showPivots = input.bool(true, "Daily/weekly floor pivots", group=gQ)
+bool showLiquidity = input.bool(true, "Asia and opening range liquidity", group=gQ)
+bool newsBlock = input.bool(false, "Block new tracked trades near manual news time", group=gQ)
+newsT = input.time(timestamp("2026-12-30 13:30"), "Manual news time (set before enabling)", group=gQ)
+bool newsNear = newsBlock and time_close >= newsT - 30 * 60000 and time <= newsT + 15 * 60000
+bool modeScalp = tradeMode == "Scalp"
+bool modeSwing = tradeMode == "Swing"
+bool modeTfOk = modeSwing ? tfSec >= 3600 and tfSec <= 14400 : modeScalp ? tfSec <= 300 : tfSec <= 1800
+bool qLondon = not na(time(timeframe.period, "0700-1200:23456", "Europe/London"))
+bool qNy = not na(time(timeframe.period, "0800-1200:23456", "America/New_York"))
+bool qAsia = not na(time(timeframe.period, "0000-0700:23456", "Europe/London"))
+int hrUtc = hour(time, "UTC")
+bool inSess = modeSwing or not useSess or (legacyUTC ? (hrUtc >= sessFrom and hrUtc < sessTo) : (qLondon or qNy or (useTokyo and qAsia)))
+float qVisualRange = math.max(12*atr,close*(modeSwing?0.03:0.012))
+bool qClose = barstate.isconfirmed
+float qCost = rSpread + extraCosts
+float qPad = math.max(stopBuffer * atr, qCost + syminfo.mintick)
+bool qBodyUp = close > open and close - open >= minImpulse * atr
+bool qBodyDn = close < open and open - close >= minImpulse * atr
+bool qNewsOk = not newsBlock or not newsNear
+bool qBaseOk = qClose and modeTfOk and inSess and qNewsOk
+float qFast = request.security(syminfo.tickerid, "15", ta.ema(close, 50)[1], lookahead=barmerge.lookahead_on)
+float qFastC = request.security(syminfo.tickerid, "15", close[1], lookahead=barmerge.lookahead_on)
+float qHour = request.security(syminfo.tickerid, "60", ta.ema(close, 50)[1], lookahead=barmerge.lookahead_on)
+float qHourC = request.security(syminfo.tickerid, "60", close[1], lookahead=barmerge.lookahead_on)
+float qSwing = request.security(syminfo.tickerid, "240", ta.ema(close, 50)[1], lookahead=barmerge.lookahead_on)
+float qSwingC = request.security(syminfo.tickerid, "240", close[1], lookahead=barmerge.lookahead_on)
+f_qBias(float c,float e) => na(c) or na(e) ? 0 : c>e ? 1 : c<e ? -1 : 0
+int qBias = modeSwing ? f_qBias(qSwingC,qSwing) : modeScalp ? f_qBias(qFastC,qFast) : f_qBias(qHourC,qHour)
+rsiV = ta.rsi(close, rsiLen)
+float bodyPct = math.abs(close - open) / math.max(high - low, syminfo.mintick)
+
+plot(showEma and not qClean ? e1 : na, "EMA 1", color.new(#00bcd4, 20), 1)
+plot(showEma ? e2 : na, "EMA 2", color.new(#ffeb3b, 10), 1)
+plot(showEma and (not qClean or modeSwing) ? e3 : na, "EMA 3", color.new(#ff9800, 0), 2)
+plot(showEma ? e4 : na, "EMA 4", color.new(#e0e0e0, 0), 2)
+
+[vw, vwU1, vwL1] = ta.vwap(hlc3, timeframe.change("D"), 1.0)
+[vw2, vwU2, vwL2] = ta.vwap(hlc3, timeframe.change("D"), 2.0)
+float qWeeklyVw = ta.vwap(hlc3,timeframe.change("W"))
+plot(showVw and modeSwing ? qWeeklyVw : na, "Weekly anchored VWAP", color.new(#ab47bc,10), 2)
+pVw  = plot(showVw and (not modeSwing or not qClean) ? vw : na, "VWAP", color.new(#ab47bc, 0), 2)
+pU1  = plot(showVw and showVwB ? vwU1 : na, "VWAP +1s", color.new(#ab47bc, 60), 1)
+pL1  = plot(showVw and showVwB ? vwL1 : na, "VWAP -1s", color.new(#ab47bc, 60), 1)
+pU2  = plot(showVw and showVwB ? vwU2 : na, "VWAP +2s", color.new(#ab47bc, 80), 1)
+pL2  = plot(showVw and showVwB ? vwL2 : na, "VWAP -2s", color.new(#ab47bc, 80), 1)
+fill(pU1, pL1, color.new(#ab47bc, 94))
+fill(pU2, pU1, color.new(#ab47bc, 97))
+fill(pL1, pL2, color.new(#ab47bc, 97))
+
+// ───────── Intermarket confluence
+f_up() => close > ta.ema(close, emaLen)
+silUp  = request.security(symSil,  timeframe.period, f_up())
+platUp = request.security(symPlat, timeframe.period, f_up())
+dxyUp  = request.security(symDxy,  timeframe.period, f_up())
+confL = (silUp ? 1 : 0) + (platUp ? 1 : 0) + (dxyUp ? 0 : 1)
+confS = (silUp ? 0 : 1) + (platUp ? 0 : 1) + (dxyUp ? 1 : 0)
+
+// ───────── Key levels
+f_level(float px, string nm, color col, int w, string sty, bool isHigh) =>
+    var line ln = na
+    var label lb = na
+    var float lastPx = na
+    var bool swept = false
+    if showKL and not na(px)
+        if na(lastPx) or px != lastPx
+            if not na(ln)
+                line.delete(ln)
+                label.delete(lb)
+            ln := line.new(bar_index, px, bar_index + 1, px, extend = extend.right, color = col, width = w, style = sty)
+            lb := label.new(bar_index + 2, px, nm + "  " + str.tostring(px, format.mintick), style = label.style_none, textcolor = col, size = size.small)
+            lastPx := px
+            swept := false
+        if not swept and not na(ln)
+            if (isHigh and high > px) or (not isHigh and low < px)
+                swept := true
+                line.set_color(ln, color.new(col, 75))
+                label.set_textcolor(lb, color.new(col, 60))
+                label.set_text(lb, nm + "  " + str.tostring(px, format.mintick) + "  taken")
+        if not na(lb)
+            label.set_x(lb, bar_index + 2)
+            bool near = not qClean or math.abs(px-close)<=qVisualRange
+            line.set_color(ln, color.new(col, near ? (swept?75:15) : 100))
+            label.set_textcolor(lb,color.new(col,near?(swept?30:0):100))
+    0
+
+pdh = request.security(syminfo.tickerid, "D", high[1], lookahead = barmerge.lookahead_on)
+pdl = request.security(syminfo.tickerid, "D", low[1], lookahead = barmerge.lookahead_on)
+pwh = request.security(syminfo.tickerid, "W", high[1], lookahead = barmerge.lookahead_on)
+pwl = request.security(syminfo.tickerid, "W", low[1], lookahead = barmerge.lookahead_on)
+pmh = request.security(syminfo.tickerid, "M", high[1], lookahead = barmerge.lookahead_on)
+pml = request.security(syminfo.tickerid, "M", low[1], lookahead = barmerge.lookahead_on)
+f_level(pdh, "PDH", #26c6da, 1, line.style_dashed, true)
+f_level(pdl, "PDL", #26c6da, 1, line.style_dashed, false)
+f_level(pwh, "PWH ★", #ffb300, 2, line.style_solid, true)
+f_level(pwl, "PWL ★", #ffb300, 2, line.style_solid, false)
+f_level(pmh, "PMH ★★", #ab47bc, 3, line.style_solid, true)
+f_level(pml, "PML ★★", #ab47bc, 3, line.style_solid, false)
+
+// ───────── Market structure
+var float lastSH = na
+var int   lastSHx = na
+var bool  shBroken = true
+var float lastSL = na
+var int   lastSLx = na
+var bool  slBroken = true
+var int   trendS = 0
+var line[] eqLines = array.new<line>()
+var label[] eqLabels = array.new<label>()
+var line[] msLines = array.new_line()
+var label[] msLabels = array.new_label()
+
+ph = ta.pivothigh(high, pn, pn)
+pl = ta.pivotlow(low, pn, pn)
+
+// previous swing points before update (for fib leg + EQ)
+float prevSH = lastSH
+float prevSL = lastSL
+int prevSHx = lastSHx
+int prevSLx = lastSLx
+
+bool newPH = qClose and not na(ph)
+bool newPL = qClose and not na(pl)
+if newPH
+    if showEq and not na(prevSH) and math.abs(ph - prevSH) <= 0.15 * atr
+        array.push(eqLines, line.new(prevSHx, prevSH, bar_index - pn, ph, color = color.new(#ef5350, 20), style = line.style_dotted, width = 2))
+        array.push(eqLabels, label.new(bar_index - pn, ph, "EQH", style = label.style_label_down, color = color.new(#ef5350, 100), textcolor = #ef5350, size = size.tiny))
+    lastSH := ph
+    lastSHx := bar_index - pn
+    shBroken := false
+if newPL
+    if showEq and not na(prevSL) and math.abs(pl - prevSL) <= 0.15 * atr
+        array.push(eqLines, line.new(prevSLx, prevSL, bar_index - pn, pl, color = color.new(#26a69a, 20), style = line.style_dotted, width = 2))
+        array.push(eqLabels, label.new(bar_index - pn, pl, "EQL", style = label.style_label_up, color = color.new(#26a69a, 100), textcolor = #26a69a, size = size.tiny))
+    lastSL := pl
+    lastSLx := bar_index - pn
+    slBroken := false
+if array.size(eqLines) > (qClean ? 4 : 8)
+    line.delete(array.shift(eqLines))
+    label.delete(array.shift(eqLabels))
+
+if qClose and not na(lastSH) and not shBroken and close > lastSH + syminfo.mintick
+    shBroken := true
+    if showSt
+        array.push(msLines,line.new(lastSHx, lastSH, bar_index, lastSH, color = color.new(cBull,30), style = line.style_dashed, width = 1))
+        array.push(msLabels,label.new(math.round(math.avg(lastSHx, bar_index)), lastSH, trendS == -1 ? "CHoCH" : "BOS", style = label.style_none, textcolor = cBull, size = size.tiny))
+    trendS := 1
+if qClose and not na(lastSL) and not slBroken and close < lastSL - syminfo.mintick
+    slBroken := true
+    if showSt
+        array.push(msLines,line.new(lastSLx, lastSL, bar_index, lastSL, color = color.new(cBear,30), style = line.style_dashed, width = 1))
+        array.push(msLabels,label.new(math.round(math.avg(lastSLx, bar_index)), lastSL, trendS == 1 ? "CHoCH" : "BOS", style = label.style_none, textcolor = cBear, size = size.tiny))
+    trendS := -1
+
+while array.size(msLines) > (qClean ? 8 : 60)
+    line.delete(array.shift(msLines))
+    label.delete(array.shift(msLabels))
+
+// ───────── Order blocks
+type OB
+    float top
+    float bot
+    int dir
+    int born
+    int touches
+    bool inZone
+    bool brk
+    box bx
+
+var OB[] obs = array.new<OB>()
+
+float obPrevHigh = ta.highest(high, 10)[1]
+float obPrevLow = ta.lowest(low, 10)[1]
+bool bullDisp = close > open and bodyPct >= 0.6 and (high - low) >= dispMult * atr and close > obPrevHigh and volume >= 1.1 * volAvg
+bool bearDisp = close < open and bodyPct >= 0.6 and (high - low) >= dispMult * atr and close < obPrevLow and volume >= 1.1 * volAvg
+
+if qClose and bullDisp
+    int k = 0
+    for j = 1 to 6
+        if close[j] < open[j]
+            k := j
+            break
+    if k > 0
+        array.push(obs, OB.new(top = high[k], bot = low[k], dir = 1, born = bar_index - k, touches = 0, inZone = false, brk = false, bx = na))
+if qClose and bearDisp
+    int k = 0
+    for j = 1 to 6
+        if close[j] > open[j]
+            k := j
+            break
+    if k > 0
+        array.push(obs, OB.new(top = high[k], bot = low[k], dir = -1, born = bar_index - k, touches = 0, inZone = false, brk = false, bx = na))
+
+if array.size(obs) > maxOB
+    OB oldest = array.shift(obs)
+    if not na(oldest.bx)
+        box.delete(oldest.bx)
+
+if array.size(obs) > 0
+    for i = array.size(obs) - 1 to 0
+        OB o = array.get(obs, i)
+        bool dead = false
+        if not o.brk
+            if o.dir == 1
+                if close < o.bot
+                    if showBrk
+                        o.brk := true
+                        o.dir := -1
+                    else
+                        dead := true
+                else
+                    if low <= o.top and not o.inZone
+                        o.inZone := true
+                    if o.inZone and close > o.top
+                        o.touches := o.touches + 1
+                        o.inZone := false
+            else
+                if close > o.top
+                    if showBrk
+                        o.brk := true
+                        o.dir := 1
+                    else
+                        dead := true
+                else
+                    if high >= o.bot and not o.inZone
+                        o.inZone := true
+                    if o.inZone and close < o.bot
+                        o.touches := o.touches + 1
+                        o.inZone := false
+        else
+            if o.dir == -1 and close > o.top
+                dead := true
+            if o.dir == 1 and close < o.bot
+                dead := true
+        if dead
+            if not na(o.bx)
+                box.delete(o.bx)
+            array.remove(obs, i)
+        else
+            bool visible = showOB and (o.brk or o.touches >= minTouch) and (not qClean or math.abs((o.top+o.bot)/2-close)<=qVisualRange)
+            if not visible and not na(o.bx)
+                box.delete(o.bx)
+                o.bx := na
+            if visible
+                bool strong = not o.brk and o.touches >= strongT
+                color baseC = o.brk ? color.new(cGold, 0) : (o.dir == 1 ? cBull : cBear)
+                string txt = o.brk ? "Breaker" : ((strong ? "STRONG OB " : "OB ") + "held x" + str.tostring(o.touches))
+                if na(o.bx)
+                    o.bx := box.new(o.born, o.top, bar_index, o.bot, border_color = baseC, border_width = 1, extend = extend.right, bgcolor = color.new(baseC, 88), text = txt, text_size = size.tiny, text_color = baseC, text_halign = text.align_right)
+                else
+                    box.set_border_color(o.bx, baseC)
+                    box.set_bgcolor(o.bx, color.new(baseC, strong ? 72 : 88))
+                    box.set_border_width(o.bx, strong ? 2 : 1)
+                    box.set_text(o.bx, txt)
+                    box.set_text_color(o.bx, baseC)
+
+// ───────── Fair value gaps
+type FVG
+    float top
+    float bot
+    int dir
+    int born
+    float atr0
+    bool trendOk
+    bool used
+    int tb = 0
+    box bx
+
+var FVG[] fvgs = array.new<FVG>()
+
+bool gapBull = low > high[2] and (low - high[2]) >= fvgMin * atr and close[1] > open[1] and bodyPct[1] >= 0.6
+bool gapBear = high < low[2] and (low[2] - high) >= fvgMin * atr and close[1] < open[1] and bodyPct[1] >= 0.6
+
+if qClose and (showFvg or useFvgS) and gapBull
+    array.push(fvgs, FVG.new(top = low, bot = high[2], dir = 1, born = bar_index, atr0 = atr, trendOk = close > e4, used = false, bx = showFvg ? box.new(bar_index - 2, low, bar_index, high[2], border_color = color.new(cBull, 40), bgcolor = color.new(cBull, 90), extend = extend.right, text = "FVG", text_size = size.tiny, text_color = cBull, text_halign = text.align_right) : na))
+if qClose and (showFvg or useFvgS) and gapBear
+    array.push(fvgs, FVG.new(top = low[2], bot = high, dir = -1, born = bar_index, atr0 = atr, trendOk = close < e4, used = false, bx = showFvg ? box.new(bar_index - 2, low[2], bar_index, high, border_color = color.new(cBear, 40), bgcolor = color.new(cBear, 90), extend = extend.right, text = "FVG", text_size = size.tiny, text_color = cBear, text_halign = text.align_right) : na))
+
+if array.size(fvgs) > maxFvg
+    FVG old = array.shift(fvgs)
+    box.delete(old.bx)
+
+int   sigDir = 0
+float sigEntry = na
+float sigSl = na
+string sigTag = ""
+
+// A touch is a watch, not a fill. Confirm a real reclaim at the bar close.
+if qClose and array.size(fvgs) > 0
+    for i = array.size(fvgs) - 1 to 0
+        FVG f = array.get(fvgs, i)
+        bool gone = f.dir == 1 ? close < f.bot : close > f.top
+        bool showGap = showFvg and (not qClean or math.abs((f.top+f.bot)/2-close)<=qVisualRange)
+        if not showGap and not na(f.bx)
+            box.delete(f.bx)
+            f.bx := na
+        if showGap and na(f.bx) and not gone
+            color gapC = f.dir == 1 ? cBull : cBear
+            f.bx := box.new(f.born-2, f.top, bar_index, f.bot, extend=extend.right, border_color=color.new(gapC,50),bgcolor=color.new(gapC,90),text=f.used or f.tb>0?"FVG tested":"FVG",text_color=gapC,text_size=size.tiny,text_halign=text.align_right)
+        if gone
+            box.delete(f.bx)
+            array.remove(fvgs, i)
+        else
+            float slx = f.dir == 1 ? math.min(f.bot, nz(lastSL, f.bot)) - qPad : math.max(f.top, nz(lastSH, f.top)) + qPad
+            bool invalid = f.dir == 1 ? low <= f.bot - qPad : high >= f.top + qPad
+            bool touch = f.dir == 1 ? low <= f.top - 0.05 * f.atr0 : high >= f.bot + 0.05 * f.atr0
+            if invalid or bar_index > f.born + 40
+                f.used := true
+                f.tb := 0
+            else if not f.used and f.tb == 0 and bar_index >= f.born + 2 and touch
+                f.tb := bar_index
+                if not na(f.bx)
+                    box.set_bgcolor(f.bx, color.new(f.dir == 1 ? cBull : cBear, 80))
+                    box.set_text(f.bx, "FVG tested")
+            if f.tb > 0 and bar_index > f.tb + 6
+                f.used := true
+                f.tb := 0
+            if f.tb > 0 and not f.used and qBaseOk and sigDir == 0 and useFvgS
+                int cf = f.dir == 1 ? confL[1] : confS[1]
+                bool trendOk = not fvgHtf or qBias == f.dir
+                bool reclaim = f.dir == 1 ? qBodyUp and close > f.top : qBodyDn and close < f.bot
+                if reclaim and trendOk and cf >= fvgConf
+                    sigDir := f.dir
+                    sigEntry := close
+                    sigSl := slx
+                    sigTag := "FVG reclaim"
+                    f.used := true
+                    f.tb := 0
+
+// ───────── Fib pullback setups
+var int   pDir = 0
+var float pLvlA = na
+var float pLvlB = na
+var float pSl = na
+var float pOrigin = na
+var int   pBar = 0
+
+if useFib and (newPH or newPL)
+    if newPH and trendS != 0 and not na(prevSL)
+        float leg = ph - prevSL
+        if leg >= minLeg * atr and close > e4 and pn > 0 and prevSLx < bar_index - pn
+            pDir := 1
+            pLvlA := ph - fibA * leg
+            pLvlB := ph - fibB * leg
+            pOrigin := prevSL
+            pSl := prevSL - qPad
+            pBar := bar_index
+    if newPL and trendS != 0 and not na(prevSH)
+        float leg = prevSH - pl
+        if leg >= minLeg * atr and close < e4 and prevSHx < bar_index - pn
+            pDir := -1
+            pLvlA := pl + fibA * leg
+            pLvlB := pl + fibB * leg
+            pOrigin := prevSH
+            pSl := prevSH + qPad
+            pBar := bar_index
+
+if qClose and pDir != 0
+    bool inv = pDir == 1 ? low <= pOrigin : high >= pOrigin
+    if inv or bar_index - pBar > 30
+        pDir := 0
+    else
+        bool tA = pDir == 1 ? low <= pLvlA - 0.1 * atr : high >= pLvlA + 0.1 * atr
+        bool tB = pDir == 1 ? low <= pLvlB - 0.1 * atr : high >= pLvlB + 0.1 * atr
+        int cf2 = pDir == 1 ? confL[1] : confS[1]
+        float retestLvl = tB ? pLvlB : pLvlA
+        bool reject = pDir == 1 ? qBodyUp and close > retestLvl : qBodyDn and close < retestLvl
+        if bar_index > pBar and (tA or tB) and reject and cf2 >= fibConf and qBaseOk and qBias == pDir and sigDir == 0
+            sigDir := pDir
+            sigEntry := close
+            sigSl := pSl
+            sigTag := tB ? "Fib " + str.tostring(fibB) : "Fib " + str.tostring(fibA)
+            pDir := 0
+
+// ───────── V4 confirmed liquidity map / pivots
+float qDayC = request.security(syminfo.tickerid, "D", close[1], lookahead=barmerge.lookahead_on)
+float qWeekC = request.security(syminfo.tickerid, "W", close[1], lookahead=barmerge.lookahead_on)
+float qPivot = (pdh + pdl + qDayC) / 3.0
+float qWeekP = (pwh + pwl + qWeekC) / 3.0
+float qR1 = 2.0 * qPivot - pdl
+float qS1 = 2.0 * qPivot - pdh
+float qR2 = qPivot + pdh - pdl
+float qS2 = qPivot - pdh + pdl
+float qWR1 = 2.0 * qWeekP - pwl
+float qWS1 = 2.0 * qWeekP - pwh
+// Current, directly labelled decision levels instead of historical staircases.
+f_liveLevel(float value, string nm, color col, bool allowed, int width) =>
+    var line ll = na
+    var label la = na
+    if barstate.islast
+        bool visible = allowed and not na(value) and (not qClean or math.abs(value-close)<=qVisualRange)
+        if visible
+            int leftX = math.max(0,bar_index-(modeSwing?100:60))
+            if na(ll)
+                ll := line.new(leftX,value,bar_index+4,value,color=color.new(col,10),style=line.style_dotted,width=width)
+                la := label.new(bar_index+5,value,nm+"  "+str.tostring(value,format.mintick),style=label.style_label_left,color=color.new(col,76),textcolor=color.white,size=size.small)
+            else
+                line.set_xy1(ll,leftX,value)
+                line.set_xy2(ll,bar_index+4,value)
+                label.set_xy(la,bar_index+5,value)
+                label.set_text(la,nm+"  "+str.tostring(value,format.mintick))
+        else
+            line.delete(ll)
+            label.delete(la)
+            ll := na
+            la := na
+    0
+f_liveLevel(qPivot,"Daily P",color.yellow,showPivots and not modeSwing,1)
+f_liveLevel(qR1,"Daily R1",cBear,showPivots and not modeSwing,1)
+f_liveLevel(qS1,"Daily S1",cBull,showPivots and not modeSwing,1)
+f_liveLevel(qR2,"Daily R2",cBear,showPivots and not qClean,1)
+f_liveLevel(qS2,"Daily S2",cBull,showPivots and not qClean,1)
+f_liveLevel(qWeekP,"Weekly P",color.orange,showPivots,2)
+f_liveLevel(qWR1,"Weekly R1",cBear,showPivots and modeSwing,1)
+f_liveLevel(qWS1,"Weekly S1",cBull,showPivots and modeSwing,1)
+[qDIp, qDIm, qAdx] = ta.dmi(14, 14)
+float qRV = volume / math.max(nz(volAvg), 1.0)
+bool qVwBull = close < close[10] and vw > vw[10]
+bool qVwBear = close > close[10] and vw < vw[10]
+string qRegime = qAdx >= 25 ? "TRENDING" : qAdx < 18 ? "RANGING" : "TRANSITION"
+
+// Asia range and true 15m/60m opening ranges, using local session time zones.
+bool qRangeOk = tfSec <= 900
+bool qDayFlip = dayofmonth(time, "Europe/London") != dayofmonth(time[1], "Europe/London")
+bool qLonOrb = qRangeOk and not na(time(timeframe.period, orbSize == "15 min" ? "0800-0815:23456" : "0800-0900:23456", "Europe/London"))
+bool qNyOrb = qRangeOk and not na(time(timeframe.period, orbSize == "15 min" ? "0930-0945:23456" : "0930-1030:23456", "America/New_York"))
+var float qAsiaH = na
+var float qAsiaL = na
+var float qLonH = na
+var float qLonL = na
+var float qNyH = na
+var float qNyL = na
+var bool qAsiaReady = false
+var bool qLonReady = false
+var bool qNyReady = false
+if qClose and qRangeOk
+    if qDayFlip
+        qAsiaH := na
+        qAsiaL := na
+        qLonH := na
+        qLonL := na
+        qNyH := na
+        qNyL := na
+        qAsiaReady := false
+        qLonReady := false
+        qNyReady := false
+    if qAsia
+        qAsiaH := math.max(nz(qAsiaH,high), high)
+        qAsiaL := math.min(nz(qAsiaL,low), low)
+    if qAsia[1] and not qAsia and not na(qAsiaH)
+        qAsiaReady := true
+    if qLonOrb
+        qLonH := math.max(nz(qLonH,high), high)
+        qLonL := math.min(nz(qLonL,low), low)
+    if qLonOrb[1] and not qLonOrb and not na(qLonH)
+        qLonReady := true
+    if qNyOrb
+        qNyH := math.max(nz(qNyH,high), high)
+        qNyL := math.min(nz(qNyL,low), low)
+    if qNyOrb[1] and not qNyOrb and not na(qNyH)
+        qNyReady := true
+// Only today's completed ranges, with labels that identify their source.
+f_liveLevel(qAsiaH,"Asia H",#00bcd4,showLiquidity and qAsiaReady and not modeSwing,1)
+f_liveLevel(qAsiaL,"Asia L",#00bcd4,showLiquidity and qAsiaReady and not modeSwing,1)
+f_liveLevel(qLonH,"London OR H",color.blue,showLiquidity and qLonReady and not modeSwing and (qLondon or not qNyReady or not qClean),1)
+f_liveLevel(qLonL,"London OR L",color.blue,showLiquidity and qLonReady and not modeSwing and (qLondon or not qNyReady or not qClean),1)
+f_liveLevel(qNyH,"NY OR H",color.fuchsia,showLiquidity and qNyReady and not modeSwing and (qNyReady or not qClean),1)
+f_liveLevel(qNyL,"NY OR L",color.fuchsia,showLiquidity and qNyReady and not modeSwing and (qNyReady or not qClean),1)
+
+// Sweep + close back inside + subsequent market structure confirmation.
+f_reclaimLow(float level) => not na(level) and low < level - syminfo.mintick and close > level
+f_reclaimHigh(float level) => not na(level) and high > level + syminfo.mintick and close < level
+bool qSweepLo = f_reclaimLow(pdl) or f_reclaimLow(pwl) or (qAsiaReady and f_reclaimLow(qAsiaL)) or (qClose and not newPL and f_reclaimLow(lastSL))
+bool qSweepHi = f_reclaimHigh(pdh) or f_reclaimHigh(pwh) or (qAsiaReady and f_reclaimHigh(qAsiaH)) or (qClose and not newPH and f_reclaimHigh(lastSH))
+var int qSwDir = 0
+var int qSwBar = 0
+var float qSwWick = na
+var float qSwBreak = na
+float qMinorHigh = ta.highest(high, 3)[1]
+float qMinorLow = ta.lowest(low, 3)[1]
+if qClose and enableSweep and modeTfOk
+    if qSweepLo and not qSweepHi
+        qSwDir := 1
+        qSwBar := bar_index
+        qSwWick := low
+        qSwBreak := qMinorHigh
+    else if qSweepHi and not qSweepLo
+        qSwDir := -1
+        qSwBar := bar_index
+        qSwWick := high
+        qSwBreak := qMinorLow
+    if qSwDir != 0 and (bar_index - qSwBar > setupExpiry or (qSwDir == 1 and low < qSwWick) or (qSwDir == -1 and high > qSwWick))
+        qSwDir := 0
+    if qBaseOk and sigDir == 0 and qSwDir != 0 and bar_index > qSwBar and ((qSwDir == 1 and qBodyUp and close > qSwBreak) or (qSwDir == -1 and qBodyDn and close < qSwBreak))
+        sigDir := qSwDir
+        sigEntry := close
+        sigSl := qSwDir == 1 ? qSwWick - qPad : qSwWick + qPad
+        sigTag := "Liquidity sweep + MSS"
+        qSwDir := 0
+
+// Only take a completed opening range break followed by a later retest.
+int qOrbKey = qNy and qNyReady ? 2 : qLondon and qLonReady ? 1 : 0
+float qOrbH = qOrbKey == 2 ? qNyH : qOrbKey == 1 ? qLonH : na
+float qOrbL = qOrbKey == 2 ? qNyL : qOrbKey == 1 ? qLonL : na
+var int qOrbDir = 0
+var int qOrbBar = 0
+var int qOrbSession = 0
+var float qOrbLevel = na
+if qClose and enableOrb and not modeSwing and qRangeOk
+    if qOrbKey != qOrbSession or qDayFlip
+        qOrbDir := 0
+        qOrbSession := qOrbKey
+    if qOrbKey != 0
+        if qOrbDir == 0 and qBodyUp and close > qOrbH + 0.1 * atr and close[1] <= qOrbH and qBias == 1
+            qOrbDir := 1
+            qOrbBar := bar_index
+            qOrbLevel := qOrbH
+        else if qOrbDir == 0 and qBodyDn and close < qOrbL - 0.1 * atr and close[1] >= qOrbL and qBias == -1
+            qOrbDir := -1
+            qOrbBar := bar_index
+            qOrbLevel := qOrbL
+        if qOrbDir != 0 and (bar_index - qOrbBar > setupExpiry or (qOrbDir == 1 and close < qOrbLevel - 0.3 * atr) or (qOrbDir == -1 and close > qOrbLevel + 0.3 * atr))
+            qOrbDir := 0
+        if qBaseOk and sigDir == 0 and bar_index > qOrbBar and qBias == qOrbDir
+            bool qRetestBuy = qOrbDir == 1 and low <= qOrbLevel + 0.15 * atr and qBodyUp and close > qOrbLevel
+            bool qRetestSell = qOrbDir == -1 and high >= qOrbLevel - 0.15 * atr and qBodyDn and close < qOrbLevel
+            if qRetestBuy or qRetestSell
+                sigDir := qOrbDir
+                sigEntry := close
+                sigSl := qOrbDir == 1 ? math.min(low,qOrbLevel) - qPad : math.max(high,qOrbLevel) + qPad
+                sigTag := qOrbKey == 1 ? "London ORB retest" : "NY ORB retest"
+                qOrbDir := 0
+
+// Scalp-only VWAP reclaim, direction agrees with confirmed 15m trend.
+if modeScalp and qBaseOk and sigDir == 0 and qAdx >= 18 and timeframe.isintraday
+    bool qVwBuy = qBias == 1 and low <= vw + 0.1*atr and close > vw and qBodyUp and close > high[1]
+    bool qVwSell = qBias == -1 and high >= vw - 0.1*atr and close < vw and qBodyDn and close < low[1]
+    if qVwBuy or qVwSell
+        sigDir := qVwBuy ? 1 : -1
+        sigEntry := close
+        sigSl := sigDir == 1 ? math.min(low,nz(lastSL,low)) - qPad : math.max(high,nz(lastSH,high)) + qPad
+        sigTag := "VWAP scalp reclaim"
+
+// Swing continuation: confirmed daily + H4 trend and actual value/major-level retest.
+dG = request.security(syminfo.tickerid, "D", close[1] > ta.ema(close, 20)[1], lookahead = barmerge.lookahead_on)
+if modeSwing and qBaseOk and sigDir == 0 and qAdx >= 18
+    bool qValueBuy = (math.abs(low-qWeeklyVw)<=0.6*atr and close>qWeeklyVw) or (math.abs(low-qWeekP)<=0.6*atr and close>qWeekP) or (math.abs(low-qPivot)<=0.6*atr and close>qPivot)
+    bool qValueSell = (math.abs(high-qWeeklyVw)<=0.6*atr and close<qWeeklyVw) or (math.abs(high-qWeekP)<=0.6*atr and close<qWeekP) or (math.abs(high-qPivot)<=0.6*atr and close<qPivot)
+    bool qSwingBuy = qBias == 1 and dG and close > qWeeklyVw and close > e3 and qValueBuy and qBodyUp and close > high[1]
+    bool qSwingSell = qBias == -1 and not dG and close < qWeeklyVw and close < e3 and qValueSell and qBodyDn and close < low[1]
+    if qSwingBuy or qSwingSell
+        sigDir := qSwingBuy ? 1 : -1
+        sigEntry := close
+        sigSl := sigDir == 1 ? math.min(low,nz(lastSL,low)) - qPad : math.max(high,nz(lastSH,high)) + qPad
+        sigTag := "Swing trend pullback"
+
+// ───────── Trend rule: no counter-trend signals unless at a strong zone or right after a flip
+hG = request.security(syminfo.tickerid, "240", close[1] > ta.ema(close, 50)[1], lookahead = barmerge.lookahead_on)
+int trG = (dG ? 1 : 0) + (hG ? 1 : 0)
+f_tapG(int d, float hh, float ll) =>
+    bool hit = false
+    if array.size(obs) > 0
+        for i = 0 to array.size(obs) - 1
+            OB o = array.get(obs, i)
+            if o.dir == d and not o.brk and o.touches >= strongT
+                hit := hit or (d == -1 ? hh >= o.bot and hh <= o.top + 0.5 * atr : ll <= o.top and ll >= o.bot - 0.5 * atr)
+    hit
+bool flipUp = ta.barssince(trendS == 1 and trendS[1] != 1) <= 12
+bool flipDn = ta.barssince(trendS == -1 and trendS[1] != -1) <= 12
+bool ctrSig = (sigDir == 1 and trG == 0) or (sigDir == -1 and trG == 2)
+bool okSig = f_tapG(sigDir, high, low) or (sigDir == 1 and flipUp) or (sigDir == -1 and flipDn)
+// Sweep reversals have their own MSS confirmation; trend-following entries use mode bias.
+bool swingAligned = not modeSwing or (sigDir == 1 ? dG and qBias == 1 : not dG and qBias == -1) or (str.startswith(sigTag,"Liquidity") and okSig and qBias == sigDir)
+sigDir := (ctrSig and not okSig and not str.startswith(sigTag,"Liquidity")) or not qBaseOk or not swingAligned ? 0 : sigDir
+// A structural stop may be widened but NEVER tightened to fit the pip/ATR cap.
+float qMinStop = modeSwing ? 0.5 * atr : minPips * pipSize
+float qMaxStop = modeSwing ? swingMaxAtr * atr : maxPips * pipSize
+if sigDir != 0
+    if na(sigSl) or (sigDir == 1 ? sigSl >= sigEntry : sigSl <= sigEntry)
+        sigDir := 0
+    else
+        sigSl := sigDir == 1 ? math.min(sigSl, sigEntry - qMinStop) : math.max(sigSl, sigEntry + qMinStop)
+        sigSl := sigDir == 1 ? math.floor(sigSl / syminfo.mintick) * syminfo.mintick : math.ceil(sigSl / syminfo.mintick) * syminfo.mintick
+f_room(int dir, float px) =>
+    float distance = 1e10
+    array<float> levels = array.from(pdh,pdl,pwh,pwl,pmh,pml,lastSH,lastSL)
+    for i = 0 to array.size(levels)-1
+        float lv = array.get(levels,i)
+        if not na(lv) and (dir == 1 ? lv > px : lv < px)
+            distance := math.min(distance,math.abs(lv-px))
+    distance
+float qRoom = sigDir != 0 ? f_room(sigDir,sigEntry) : na
+float qRisk = sigDir != 0 ? math.abs(sigEntry-sigSl) : na
+string qReject = not modeTfOk ? "Choose a matching timeframe" : not inSess ? "Outside trading session" : not qNewsOk ? "Manual news blackout" : sigDir == 0 ? "Waiting for confirmed setup" : qRisk > qMaxStop ? "Structural stop too wide" : qMaxStop < qMinStop ? "Invalid stop settings" : qRisk <= 0 or qCost/qRisk > 0.2 ? "Costs too high vs risk" : qRoom < minRoomR*qRisk ? "Opposing liquidity too close" : "Setup confirmed"
+bool qRiskOk = sigDir != 0 and qRisk >= qMinStop - syminfo.mintick and qRisk <= qMaxStop and qMaxStop >= qMinStop and qCost / qRisk <= 0.2 and qRoom >= minRoomR*qRisk and tp1R > 0 and tp2R > tp1R
+// ───────── Trade tracker (signals, TP1 / SL stats, previous signals)
+var bool  tAct = false
+var int   tDir = 0
+var float tEntry = na
+var float tSl = na
+var float tTp1 = na
+var float tTp2 = na
+var int   tBar = 0
+var int tTime = 0
+var int qLastCall = -10000
+var int[] qStatsN = array.new_int(6, 0)
+var int[] qStatsT1 = array.new_int(6, 0)
+var int[] qStatsT2 = array.new_int(6, 0)
+var int[] qStatsSL = array.new_int(6, 0)
+var float[] qStatsR = array.new_float(6, 0.0)
+f_type(string tag) => str.startswith(tag,"Fib") ? 0 : str.startswith(tag,"FVG") ? 1 : str.startswith(tag,"Liquidity") ? 2 : str.contains(tag,"ORB") ? 3 : str.startswith(tag,"VWAP") ? 5 : 4
+var bool  tTp1Hit = false
+var string tTag = ""
+var int   nClosed = 0
+var int   nTp1 = 0
+var int   nSl = 0
+var int   nTp2 = 0
+var int   fN = 0
+var int   fT1 = 0
+var int   fT2 = 0
+var int   fSL = 0
+var int   vN = 0
+var int   vT1 = 0
+var int   vT2 = 0
+var int   vSL = 0
+var line  lnE = na
+var line  lnS = na
+var line  lnT1 = na
+var line  lnT2 = na
+var label lbE = na
+var label lbS = na
+var label lbT1 = na
+var label lbT2 = na
+var string[] hist = array.new<string>()
+var line[] tLines = array.new<line>()
+var label[] tLabels = array.new<label>()
+var label[] signalTags = array.new_label()
+
+bool buyNow = false
+bool sellNow = false
+var string tGrade = "C"
+var float rAll = 0.0
+var float qGrossWin = 0.0
+var float qGrossLoss = 0.0
+var float qPeak = 0.0
+var float qDrawdown = 0.0
+var int qPositive = 0
+var float rFib = 0.0
+var float rFvg = 0.0
+var array<float> rGs = array.new<float>(3, 0.0)
+var array<int> nGs = array.new<int>(3, 0)
+
+// Single active model trade; conservative OHLC ordering, no retroactive limit fills.
+if qClose and tAct and bar_index > tBar
+    float stp = tTp1Hit ? tEntry : tSl
+    bool stopHit = tDir == 1 ? low <= stp : high >= stp
+    bool t1 = tDir == 1 ? high >= tTp1 : low <= tTp1
+    bool t2 = tDir == 1 ? high >= tTp2 : low <= tTp2
+    bool beTouched = tDir == 1 ? low <= tEntry : high >= tEntry
+    string res = ""
+    if stopHit
+        res := tTp1Hit ? "TP1 + BE" : "SL"
+    else
+        bool newT1 = t1 and not tTp1Hit
+        if newT1
+            tTp1Hit := true
+        // When TP1 and its new BE stop are both touched on one candle, use the conservative sequence.
+        if newT1 and beTouched
+            res := "TP1 + BE"
+        else if t2 and tTp1Hit
+            res := "TP2"
+        else if time - tTime > (modeSwing ? 14 * 86400000 : modeScalp ? 3 * 3600000 : 12 * 3600000)
+            res := "Timeout"
+    if res != ""
+        tAct := false
+        nClosed += 1
+        float rkT = math.abs(tEntry - tSl)
+        float markR = (close - tEntry) * tDir / rkT
+        float rrGross = res == "SL" ? -1.0 : res == "TP2" ? partialPct * tp1R + (1.0 - partialPct) * tp2R : res == "TP1 + BE" ? partialPct * tp1R : tTp1Hit ? partialPct * tp1R + (1.0-partialPct) * markR : markR
+        float rr = rrGross - qCost / rkT
+        int si = f_type(tTag)
+        array.set(qStatsN, si, array.get(qStatsN,si)+1)
+        array.set(qStatsR, si, array.get(qStatsR,si)+rr)
+        if tTp1Hit
+            nTp1 += 1
+            array.set(qStatsT1,si,array.get(qStatsT1,si)+1)
+        if res == "TP2"
+            nTp2 += 1
+            array.set(qStatsT2,si,array.get(qStatsT2,si)+1)
+        if res == "SL"
+            nSl += 1
+            array.set(qStatsSL,si,array.get(qStatsSL,si)+1)
+        rAll += rr
+        qGrossWin += math.max(rr,0)
+        qGrossLoss += math.max(-rr,0)
+        qPositive += rr > 0 ? 1 : 0
+        qPeak := math.max(qPeak,rAll)
+        qDrawdown := math.max(qDrawdown,qPeak-rAll)
+        fN := array.get(qStatsN,0)
+        fT1 := array.get(qStatsT1,0)
+        fT2 := array.get(qStatsT2,0)
+        fSL := array.get(qStatsSL,0)
+        rFib := array.get(qStatsR,0)
+        vN := array.get(qStatsN,1)
+        vT1 := array.get(qStatsT1,1)
+        vT2 := array.get(qStatsT2,1)
+        vSL := array.get(qStatsSL,1)
+        rFvg := array.get(qStatsR,1)
+        int gi = tGrade == "A" ? 0 : tGrade == "B" ? 1 : 2
+        array.set(rGs, gi, array.get(rGs, gi) + rr)
+        array.set(nGs, gi, array.get(nGs, gi) + 1)
+        array.push(hist, (tDir == 1 ? "BUY " : "SELL ") + tTag + "  " + str.tostring(tEntry, format.mintick) + "  " + res + "  " + str.tostring(rr,"#.##")+"R")
+        if array.size(hist) > 6
+            array.shift(hist)
+        line.set_extend(lnE, extend.none)
+        line.set_extend(lnS, extend.none)
+        line.set_extend(lnT1, extend.none)
+        line.set_extend(lnT2, extend.none)
+        line.set_x2(lnE, bar_index)
+        line.set_x2(lnS, bar_index)
+        line.set_x2(lnT1, bar_index)
+        line.set_x2(lnT2, bar_index)
+    else if tTp1Hit
+        line.set_color(lnT1, color.new(color.lime, 70))
+        line.set_y1(lnS, tEntry)
+        line.set_y2(lnS, tEntry)
+        label.set_y(lbS,tEntry)
+        label.set_text(lbS,"BE " + str.tostring(tEntry,format.mintick))
+
+if qClose and qRiskOk and not tAct and bar_index - qLastCall >= cooldownBars
+    float rk = math.abs(sigEntry - sigSl)
+    if rk > 0
+        tAct := true
+        tDir := sigDir
+        tEntry := sigEntry
+        tSl := sigSl
+        tTp1 := sigEntry + sigDir * rk * tp1R
+        tTp2 := sigEntry + sigDir * rk * tp2R
+        tBar := bar_index
+        tTime := time
+        qLastCall := bar_index
+        tTp1Hit := false
+        tTag := sigTag
+        buyNow := sigDir == 1
+        sellNow := sigDir == -1
+        if array.size(tLines) >= (qClean ? 12 : 24)
+            for q = 1 to 4
+                line.delete(array.shift(tLines))
+                label.delete(array.shift(tLabels))
+        lnE := line.new(bar_index, tEntry, bar_index + 1, tEntry, extend = extend.right, color = color.new(#ff9800, 0), width = 1)
+        lnS := line.new(bar_index, tSl, bar_index + 1, tSl, extend = extend.right, color = color.new(#ef5350, 0), width = 1)
+        lnT1 := line.new(bar_index, tTp1, bar_index + 1, tTp1, extend = extend.right, color = color.new(color.lime, 0), width = 1)
+        lnT2 := line.new(bar_index, tTp2, bar_index + 1, tTp2, extend = extend.right, color = color.new(#2e7d32, 0), width = 1)
+        lbE := label.new(bar_index + 3, tEntry, "Signal close " + str.tostring(tEntry, format.mintick), style = label.style_label_left, color = color.new(#ff9800, 0), textcolor = color.white, size = size.tiny)
+        lbS := label.new(bar_index + 3, tSl, "SL " + str.tostring(tSl, format.mintick), style = label.style_label_left, color = color.new(#ef5350, 0), textcolor = color.white, size = size.tiny)
+        lbT1 := label.new(bar_index + 3, tTp1, "TP1 " + str.tostring(tTp1, format.mintick), style = label.style_label_left, color = color.new(color.green, 0), textcolor = color.white, size = size.tiny)
+        lbT2 := label.new(bar_index + 3, tTp2, "TP2 " + str.tostring(tTp2, format.mintick), style = label.style_label_left, color = color.new(#2e7d32, 0), textcolor = color.white, size = size.tiny)
+        array.push(tLines, lnE)
+        array.push(tLines, lnS)
+        array.push(tLines, lnT1)
+        array.push(tLines, lnT2)
+        array.push(tLabels, lbE)
+        array.push(tLabels, lbS)
+        array.push(tLabels, lbT1)
+        array.push(tLabels, lbT2)
+        array.push(signalTags,label.new(bar_index, sigDir == 1 ? low : high, (sigDir == 1 ? "BUY " : "SELL ") + sigTag, style = sigDir == 1 ? label.style_label_up : label.style_label_down, color = sigDir == 1 ? cBull : cBear, textcolor = color.white, size = size.small))
+
+alertcondition(buyNow, "XAU BUY confirmed", "XAU Map v4 BUY - confirmed bar close")
+alertcondition(sellNow, "XAU SELL confirmed", "XAU Map v4 SELL - confirmed bar close")
+
+// ───────── Strong / weak swing labels + premium / discount (last bar only)
+var label lbSH = na
+var label lbSL = na
+var box bPrem = na
+var box bDisc = na
+var line lEq = na
+if barstate.islast
+    if showSW and not na(lastSH) and not na(lastSL)
+        label.delete(lbSH)
+        label.delete(lbSL)
+        lbSH := label.new(lastSHx, lastSH, trendS == -1 ? "Strong High" : "Weak High", style = label.style_label_down, color = color.new(#ef5350, 100), textcolor = #ef5350, size = size.tiny)
+        lbSL := label.new(lastSLx, lastSL, trendS == 1 ? "Strong Low" : "Weak Low", style = label.style_label_up, color = color.new(#26a69a, 100), textcolor = #26a69a, size = size.tiny)
+    if showPD and not na(lastSH) and not na(lastSL) and lastSH > lastSL
+        box.delete(bPrem)
+        box.delete(bDisc)
+        line.delete(lEq)
+        float eq = (lastSH + lastSL) / 2
+        int x0 = math.min(lastSHx, lastSLx)
+        bPrem := box.new(x0, lastSH, bar_index + 6, eq, border_color = na, bgcolor = color.new(#ef5350, 96), text = "Premium", text_size = size.tiny, text_color = color.new(#ef5350, 30), text_halign = text.align_right, text_valign = text.align_top)
+        bDisc := box.new(x0, eq, bar_index + 6, lastSL, border_color = na, bgcolor = color.new(#26a69a, 96), text = "Discount", text_size = size.tiny, text_color = color.new(#26a69a, 30), text_halign = text.align_right, text_valign = text.align_bottom)
+        lEq := line.new(x0, eq, bar_index + 6, eq, color = color.new(color.gray, 40), style = line.style_dotted)
+
+// ───────── Dashboard
+f_trend() =>
+    float a = ta.ema(close, 50)
+    float b = ta.ema(close, 200)
+    close > a and a > b ? 1 : (close < a and a < b ? -1 : 0)
+t15 = tfSec <= 900 ? request.security(syminfo.tickerid, "15", f_trend()[1], lookahead=barmerge.lookahead_on) : 0
+t60 = tfSec <= 3600 ? request.security(syminfo.tickerid, "60", f_trend()[1], lookahead=barmerge.lookahead_on) : 0
+t240 = tfSec <= 14400 ? request.security(syminfo.tickerid, "240", f_trend()[1], lookahead=barmerge.lookahead_on) : 0
+tD = request.security(syminfo.tickerid, "D", f_trend()[1], lookahead=barmerge.lookahead_on)
+
+var table tb = table.new(position.top_left, 2, 13, bgcolor = color.new(#131c2e, 0), border_color = color.new(#2a3a57, 0), border_width = 1)
+var table th = table.new(position.bottom_right, 1, 7, bgcolor = color.new(#131c2e, 0), border_color = color.new(#2a3a57, 0), border_width = 1)
+
+f_cell(table t, int r, string a, string b, color bg) =>
+    table.cell(t, 0, r, a, text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(t, 1, r, b, text_color = color.white, bgcolor = bg, text_size = size.small)
+
+f_tr(int v) => v == 1 ? "Bullish" : (v == -1 ? "Bearish" : "Neutral")
+f_trc(int v) => v == 1 ? color.new(#26a69a, 0) : (v == -1 ? color.new(#ef5350, 0) : color.new(#78909c, 0))
+
+if barstate.islast
+    table.cell(tb, 0, 0, "XAU Smart Map v4", text_color = color.white, bgcolor = color.new(#1c2a47, 0), text_size = size.small)
+    table.merge_cells(tb, 0, 0, 1, 0)
+    f_cell(tb, 1, "15m", f_tr(t15), f_trc(t15))
+    f_cell(tb, 2, "1H", f_tr(t60), f_trc(t60))
+    f_cell(tb, 3, "4H", f_tr(t240), f_trc(t240))
+    f_cell(tb, 4, "Daily", f_tr(tD), f_trc(tD))
+    f_cell(tb, 5, "Structure", trendS == 1 ? "Bullish" : (trendS == -1 ? "Bearish" : "-"), f_trc(trendS))
+    f_cell(tb, 6, "RSI " + str.tostring(rsiLen), str.tostring(rsiV, "#.0"), rsiV >= rsiHi ? color.new(#ef5350, 0) : (rsiV <= rsiLo ? color.new(#26a69a, 0) : color.new(#78909c, 0)))
+    f_cell(tb, 7, "VWAP", close > vw ? "Above" : "Below", close > vw ? color.new(#26a69a, 0) : color.new(#ef5350, 0))
+    f_cell(tb, 8, "Silver / Plat", (silUp ? "Up" : "Dn") + " / " + (platUp ? "Up" : "Dn"), color.new(#37474f, 0))
+    f_cell(tb, 9, "Dollar", dxyUp ? "Up" : "Down", dxyUp ? color.new(#ef5350, 0) : color.new(#26a69a, 0))
+    f_cell(tb, 10, "Signals closed", str.tostring(nClosed), color.new(#37474f, 0))
+    f_cell(tb, 11, "TP1 hit rate", nClosed > 0 ? str.tostring(nTp1 * 100.0 / nClosed, "#.0") + "%" : "-", nClosed > 0 and nTp1 * 4 >= nClosed * 3 ? color.new(#26a69a, 0) : color.new(#78909c, 0))
+    f_cell(tb, 12, "Open trade", tAct ? (tDir == 1 ? "BUY " : "SELL ") + tTag : "none", tAct ? (tDir == 1 ? color.new(#26a69a, 0) : color.new(#ef5350, 0)) : color.new(#37474f, 0))
+    table.cell(th, 0, 0, "Previous signals", text_color = color.white, bgcolor = color.new(#1c2a47, 0), text_size = size.small)
+    int hn = array.size(hist)
+    for r = 1 to 6
+        if r <= hn
+            string s = array.get(hist, hn - r)
+            bool good = str.contains(s, "TP")
+            table.cell(th, 0, r, s, text_color = color.white, bgcolor = good ? color.new(#1b5e20, 0) : (str.contains(s, "SL") ? color.new(#7f1d1d, 0) : color.new(#37474f, 0)), text_size = size.small, text_halign = text.align_left)
+        else
+            table.cell(th, 0, r, "", text_size = size.tiny)
+
+// ───────── Strategy win-rate box
+var table ts = table.new(position.bottom_left, 5, 9, bgcolor = color.new(#131c2e, 0), border_color = color.new(#2a3a57, 0), border_width = 1)
+f_pct(int a, int n) => n > 0 ? str.tostring(a * 100.0 / n, "#") + "%" : "-"
+f_row(int r, string nm, int n, int t1, int t2, int sl) =>
+    table.cell(ts, 0, r, nm, text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(ts, 1, r, str.tostring(n), text_color = color.white, text_size = size.small)
+    table.cell(ts, 2, r, f_pct(t1, n), text_color = color.white, bgcolor = n > 0 and t1 * 4 >= n * 3 ? color.new(#26a69a, 0) : color.new(#78909c, 0), text_size = size.small)
+    table.cell(ts, 3, r, f_pct(t2, n), text_color = color.white, text_size = size.small)
+    table.cell(ts, 4, r, f_pct(sl, n), text_color = color.white, bgcolor = n > 0 and sl * 4 > n ? color.new(#ef5350, 0) : color.new(#131c2e, 0), text_size = size.small)
+if barstate.islast
+    table.cell(ts, 0, 0, "Strategy win rates", text_color = color.white, bgcolor = color.new(#1c2a47, 0), text_size = size.small)
+    table.merge_cells(ts, 0, 0, 4, 0)
+    table.cell(ts, 0, 1, "Strategy", text_color = color.gray, text_size = size.tiny, text_halign = text.align_left)
+    table.cell(ts, 1, 1, "Trades", text_color = color.gray, text_size = size.tiny)
+    table.cell(ts, 2, 1, "TP1 hit", text_color = color.gray, text_size = size.tiny)
+    table.cell(ts, 3, 1, "TP2 hit", text_color = color.gray, text_size = size.tiny)
+    table.cell(ts, 4, 1, "SL", text_color = color.gray, text_size = size.tiny)
+    f_row(2, "Fib pullback", fN, fT1, fT2, fSL)
+    f_row(3, "FVG retest", vN, vT1, vT2, vSL)
+    f_row(4, "Liquidity + MSS", array.get(qStatsN,2), array.get(qStatsT1,2), array.get(qStatsT2,2), array.get(qStatsSL,2))
+    f_row(5, "ORB retest", array.get(qStatsN,3), array.get(qStatsT1,3), array.get(qStatsT2,3), array.get(qStatsSL,3))
+    f_row(6, "Swing pullback", array.get(qStatsN,4), array.get(qStatsT1,4), array.get(qStatsT2,4), array.get(qStatsSL,4))
+    f_row(7, "VWAP scalp", array.get(qStatsN,5), array.get(qStatsT1,5), array.get(qStatsT2,5), array.get(qStatsSL,5))
+    f_row(8, "All", nClosed, nTp1, nTp2, nSl)
+
+// ───────── v3 Gold drivers panel
+symY10 = input.symbol("TVC:US10Y", "US 10 year yield", group = "8 Gold drivers")
+symY2  = input.symbol("TVC:US02Y", "US 2 year yield", group = "8 Gold drivers")
+symVix = input.symbol("TVC:VIX", "VIX fear index", group = "8 Gold drivers")
+symJpy = input.symbol("FX:USDJPY", "USD/JPY", group = "8 Gold drivers")
+symGdx = input.symbol("AMEX:GDX", "Gold miners ETF", group = "8 Gold drivers")
+y10Up = request.security(symY10, timeframe.period, f_up())
+y2Up  = request.security(symY2, timeframe.period, f_up())
+vixUp = request.security(symVix, timeframe.period, f_up())
+jpyUp = request.security(symJpy, timeframe.period, f_up())
+gdxUp = request.security(symGdx, timeframe.period, f_up())
+int drvBull = (silUp ? 1 : 0) + (platUp ? 1 : 0) + (dxyUp ? 0 : 1) + (y10Up ? 0 : 1) + (y2Up ? 0 : 1) + (vixUp ? 1 : 0) + (jpyUp ? 0 : 1) + (gdxUp ? 1 : 0) // Context only, correlated drivers are not independent votes.
+int drvBear = 8 - drvBull
+var table tdr = table.new(position.middle_right, 1, 10, bgcolor = color.new(color.black, 25), border_width = 1)
+f_drv(int r, string nm, bool good) => table.cell(tdr, 0, r, nm + (good ? "  supportive*" : "  adverse*"), text_color = color.white, text_size = size.small, bgcolor = good ? color.new(cBull, 35) : color.new(cBear, 35))
+table.cell(tdr, 0, 0, "Gold drivers: " + str.tostring(drvBull) + " supportive*, " + str.tostring(drvBear) + " adverse*", text_color = color.white, text_size = size.small, bgcolor = drvBull >= 6 ? color.new(cBull, 10) : drvBear >= 6 ? color.new(cBear, 10) : color.new(color.gray, 20))
+f_drv(1, "Silver", silUp)
+f_drv(2, "Platinum", platUp)
+f_drv(3, "Dollar (DXY)", not dxyUp)
+f_drv(4, "US 10y yield", not y10Up)
+f_drv(5, "US 2y yield", not y2Up)
+f_drv(6, "VIX fear", vixUp)
+f_drv(7, "USD/JPY", not jpyUp)
+f_drv(8, "Gold miners", gdxUp)
+table.cell(tdr, 0, 9, "*Heuristic context, not a forecast", text_color = color.white, text_size = size.small, bgcolor = color.new(color.gray, 30))
+
+// ───────── v3 Direction panel (daily and 4 hour)
+dUp = request.security(syminfo.tickerid, "D", close[1] > ta.ema(close, 20)[1], lookahead = barmerge.lookahead_on)
+hUp = request.security(syminfo.tickerid, "240", close[1] > ta.ema(close, 50)[1], lookahead = barmerge.lookahead_on)
+tUp = close > request.security(syminfo.tickerid, "D", open, lookahead = barmerge.lookahead_on)
+int dirUp = (dUp ? 1 : 0) + (hUp ? 1 : 0) + (tUp ? 1 : 0)
+[realYield, realYieldPrev] = request.security("FRED:DFII10","D",[close[1],close[6]],lookahead=barmerge.lookahead_on,ignore_invalid_symbol=true)
+string realTone = na(realYield) or na(realYieldPrev) ? "n/a" : str.tostring(realYield,"#.##")+"% "+(realYield>realYieldPrev?"UP":realYield<realYieldPrev?"DOWN":"FLAT")
+var table tdi = table.new(position.top_right, 1, 6, bgcolor = color.new(color.black, 25), border_width = 1)
+f_dir(int r, string nm, bool up) => table.cell(tdi, 0, r, nm + (up ? "  UP" : "  DOWN"), text_color = color.white, text_size = size.small, bgcolor = up ? color.new(cBull, 35) : color.new(cBear, 35))
+f_dir(0, "Daily trend", dUp)
+f_dir(1, "4 hour trend", hUp)
+f_dir(2, "Today vs open", tUp)
+table.cell(tdi, 0, 3, dirUp == 3 ? "Higher TF bias: bullish" : dirUp == 0 ? "Higher TF bias: bearish" : "Higher TF bias: mixed", text_color = color.white, text_size = size.small, bgcolor = dirUp == 3 ? color.new(cBull, 10) : dirUp == 0 ? color.new(cBear, 10) : color.new(color.gray, 30))
+table.cell(tdi,0,4,"DXY "+(dxyUp?"UP":"DOWN")+" | US10Y "+(y10Up?"UP":"DOWN"),text_color=color.white,text_size=size.tiny,bgcolor=color.new(color.gray,40))
+table.cell(tdi,0,5,"Real yield (daily) "+realTone,text_color=color.white,text_size=size.tiny,bgcolor=color.new(color.gray,40))
+
+// ───────── v3 Verdict, trade plan and session shading
+int bias = dirUp >= 2 and drvBull >= 5 ? 1 : dirUp <= 1 and drvBull <= 3 ? -1 : 0
+bool strongB = (dirUp == 3 and drvBull >= 6) or (dirUp == 0 and drvBull <= 2)
+string biasTxt = bias == 1 ? (strongB ? "BIAS: BUY (strong)" : "BIAS: BUY") : bias == -1 ? (strongB ? "BIAS: SELL (strong)" : "BIAS: SELL") : "BIAS: MIXED, WAIT"
+color cOn = color.new(color.gray, 35)
+var table tvp = table.new(position.bottom_center, 1, 7, border_width = 1, bgcolor = na, border_color = color.new(color.gray, 100), frame_color = na) // color.new(color.black, 25), border_width = 1)
+f_pl(int r, string s, color bg) => table.cell(tvp, 0, r, s, text_color = color.white, text_size = size.small, bgcolor = bg)
+if barstate.islast
+    f_pl(0, tradeMode + " | " + qRegime + " | " + (qBias == 1 ? "TREND UP" : qBias == -1 ? "TREND DOWN" : "TREND NEUTRAL"), qBias == 1 ? color.new(cBull,30) : qBias == -1 ? color.new(cBear,30) : cOn)
+    string qWatch = qSwDir != 0 ? "Sweep watch " + (qSwDir == 1 ? "BUY" : "SELL") + " - wait for MSS" : qOrbDir != 0 ? "ORB: waiting for retest" : pDir != 0 ? "Fib pullback watch" : "Scanning FVG / liquidity / structure"
+    f_pl(1, tAct ? "PAPER MODEL " + (tDir == 1 ? "BUY " : "SELL ") + tTag : qRiskOk and bar_index-qLastCall < cooldownBars ? "Cooldown" : qReject != "Waiting for confirmed setup" ? qReject : qWatch, tAct ? color.new(tDir==1?cBull:cBear,20) : cOn)
+    f_pl(2, tAct ? "Signal close " + str.tostring(tEntry,format.mintick) + " | SL " + str.tostring(tTp1Hit?tEntry:tSl,format.mintick) : biasTxt + " (context only)", cOn)
+    f_pl(3, tAct ? "TP1 " + str.tostring(tTp1,format.mintick) + " | TP2 " + str.tostring(tTp2,format.mintick) : "VWAP " + (qVwBull?"bull divergence":qVwBear?"bear divergence":close>vw?"above":"below"), cOn)
+    f_pl(4, "Closed " + str.tostring(nClosed) + " | Net avg " + (nClosed > 0 ? str.tostring(rAll/nClosed,"#.##")+"R" : "n/a") + " | PF " + (qGrossLoss > 0 ? str.tostring(qGrossWin/qGrossLoss,"#.##") : "n/a"), cOn)
+    f_pl(5, "Positive " + (nClosed > 0 ? str.tostring(100.0*qPositive/nClosed,"#")+"%" : "n/a") + " | Max closed DD " + str.tostring(qDrawdown,"#.##")+"R", cOn)
+    f_pl(6, "Paper model • estimated costs • " + (not newsBlock ? "news time not enabled" : qNewsOk ? "manual news window clear" : "NEWS BLOCK"), qNewsOk ? cOn : color.new(color.orange,15))
+bgcolor(inSess ? color.new(#2962ff, 96) : na, title = "London and New York hours")
+
+// ───────── v3 Reversal watch (strong zone tapped, then change of character)
+f_tap(int d, float hh, float ll) =>
+    bool hit = false
+    if array.size(obs) > 0
+        for i = 0 to array.size(obs) - 1
+            OB o = array.get(obs, i)
+            if o.dir == d and not o.brk and o.touches >= strongT
+                hit := hit or (d == -1 ? hh >= o.bot and hh <= o.top + 0.5 * atr : ll <= o.top and ll >= o.bot - 0.5 * atr)
+    hit
+hhN = ta.highest(high, 24)
+llN = ta.lowest(low, 24)
+bool tapSup = f_tap(-1, hhN, llN)
+bool tapDem = f_tap(1, hhN, llN)
+bool chochDn = trendS == -1 and trendS[1] == 1
+bool chochUp = trendS == 1 and trendS[1] == -1
+bool rwSellRaw = chochDn and tapSup
+bool rwBuyRaw = chochUp and tapDem
+var int lastRwS = -1000
+var int lastRwB = -1000
+bool rwSell = qClose and modeTfOk and qNewsOk and rwSellRaw and bar_index - lastRwS > 120
+bool rwBuy = qClose and modeTfOk and qNewsOk and rwBuyRaw and bar_index - lastRwB > 120
+if rwSell
+    lastRwS := bar_index
+if rwBuy
+    lastRwB := bar_index
+plotshape(not qClean and rwSell and dirUp > 1, "Reversal watch SELL (against daily/4h)", shape.labeldown, location.abovebar, color.new(cBear, 40), text = "WATCH SELL", textcolor = color.white, size = size.small)
+plotshape(not qClean and rwSell and dirUp <= 1, "Reversal watch SELL (trend agrees)", shape.labeldown, location.abovebar, color.new(cBear, 0), text = "WATCH SELL +", textcolor = color.white, size = size.normal)
+plotshape(not qClean and rwBuy and dirUp < 2, "Reversal watch BUY (against daily/4h)", shape.labelup, location.belowbar, color.new(cBull, 40), text = "WATCH BUY", textcolor = color.white, size = size.small)
+plotshape(not qClean and rwBuy and dirUp >= 2, "Reversal watch BUY (trend agrees)", shape.labelup, location.belowbar, color.new(cBull, 0), text = "WATCH BUY +", textcolor = color.white, size = size.normal)
+alertcondition(rwSell, "Reversal watch SELL", "XAU: strong supply zone tapped, then change of character down")
+alertcondition(rwBuy, "Reversal watch BUY", "XAU: strong demand zone tapped, then change of character up")
+
+// ───────── v3 News window (set the time of the next big news yourself)
+// News clock and execution guard are defined above.
+bgcolor(newsNear ? color.new(color.orange, 82) : na, title = "News window")
+var table tnw = table.new(position.middle_left, 1, 1)
+table.cell(tnw, 0, 0, barstate.islast and newsNear ? "NEWS WINDOW: no new trades" : "", text_color = color.white, text_size = size.normal, bgcolor = barstate.islast and newsNear ? color.new(color.orange, 10) : na)
+
+
+// ───────── v3 Daily trend system (40-day breakout, 20-day exit, 3 ATR stop, EMA200 filter) and key lines
+[dHi40, dLo40, dHi20, dLo20, dAtrD, dEma] = request.security(syminfo.tickerid, "D", [ta.highest(high, 40)[1], ta.lowest(low, 40)[1], ta.highest(high, 20)[1], ta.lowest(low, 20)[1], ta.atr(14)[1], ta.ema(close, 200)[1]], lookahead = barmerge.lookahead_on)
+var int dPos = 0
+var float dStp = na
+// Daily strategy updates from a completed daily close, not the current 5m/1h candle.
+[dStamp,dCloseDone,dHiPrev,dLoPrev,dExitLoPrev,dExitHiPrev] = request.security(syminfo.tickerid,"D",[time[1],close[1],ta.highest(high,40)[2],ta.lowest(low,40)[2],ta.lowest(low,20)[2],ta.highest(high,20)[2]],lookahead=barmerge.lookahead_on)
+int dStampChange = ta.change(dStamp)
+bool dNew = qClose and dStampChange != 0
+bool dEnL = dNew and dPos != 1 and dCloseDone > dHiPrev and dCloseDone > dEma
+bool dEnS = dNew and dPos != -1 and dCloseDone < dLoPrev and dCloseDone < dEma
+bool dExL = dNew and dPos == 1 and (dCloseDone < dExitLoPrev or dCloseDone < dStp)
+bool dExS = dNew and dPos == -1 and (dCloseDone > dExitHiPrev or dCloseDone > dStp)
+if dNew
+    dPos := dEnL ? 1 : dEnS ? -1 : (dExL or dExS) ? 0 : dPos
+    dStp := dEnL ? dCloseDone - 3 * dAtrD : dEnS ? dCloseDone + 3 * dAtrD : dPos == 1 ? math.max(nz(dStp), dCloseDone - 3 * dAtrD) : dPos == -1 ? math.min(nz(dStp, 1000000), dCloseDone + 3 * dAtrD) : na
+var table dtT = table.new(position.bottom_right, 1, 3, bgcolor = color.new(color.black, 25), border_width = 1)
+if barstate.islast
+    table.cell(dtT, 0, 0, "DAILY SWING WATCH", text_color = color.white, text_size = size.small)
+    table.cell(dtT, 0, 1, dPos == 1 ? "LONG (hold)" : dPos == -1 ? "SHORT (hold)" : "FLAT (no trade)", text_color = color.white, text_size = size.normal, bgcolor = dPos == 1 ? color.new(cBull, 20) : dPos == -1 ? color.new(cBear, 20) : color.new(color.gray, 40))
+    table.cell(dtT, 0, 2, dPos == 0 ? "Buy above " + str.tostring(dHi40, "#.##") + " / sell below " + str.tostring(dLo40, "#.##") : "Stop " + str.tostring(dStp, "#.##") + " | exit " + str.tostring(dPos == 1 ? dLo20 : dHi20, "#.##"), text_color = color.white, text_size = size.tiny)
+alertcondition(dEnL, "Daily trend system LONG", "Daily trend system: go LONG gold")
+alertcondition(dEnS, "Daily trend system SHORT", "Daily trend system: go SHORT gold")
+alertcondition(dExL or dExS, "Daily trend system EXIT", "Daily trend system: exit gold trade")
+// Session ranges and daily VWAP are now drawn once in the V4 liquidity map and core series.
+// ───────── v3 Higher-timeframe zones (4H and Daily order blocks and FVGs = supply and demand)
+f_htf(string tf) =>
+    request.security(syminfo.tickerid, tf, [time[1], high[1], low[1], open[1], close[1], high[2], low[2], open[2], close[2], high[3], low[3], ta.atr(14)[1]], lookahead = barmerge.lookahead_on)
+f_ovl(array<box> zbx, array<int> zdr, int d, float zT, float zB) =>
+    bool hit = false
+    for k = 0 to math.max(array.size(zbx) - 1, 0)
+        if array.size(zbx) > 0 and math.sign(array.get(zdr, k)) == d
+            box zq = array.get(zbx, k)
+            if zT >= box.get_bottom(zq) and zB <= box.get_top(zq)
+                hit := true
+    hit
+f_zones(string tf, color cDem, color cSup, string nm, int bw, array<box> zbx, array<int> zdr) =>
+    [t1, h1, l1, o1, c1, h2, l2, o2, c2, h3, l3, a1] = f_htf(tf)
+    bool nw = ta.change(t1) != 0
+    float zcap = 0.75 * a1
+    int zfa = bw == 3 ? 75 : 88
+    bool bF = l1 > h3 and l1 - h3 >= 0.25 * a1
+    bool sF = h1 < l3 and l3 - h1 >= 0.25 * a1
+    bool bO = c2 < o2 and c1 > o1 and c1 > h2 and c1 > h3 and c1 - o1 >= 0.9 * a1
+    bool sO = c2 > o2 and c1 < o1 and c1 < l2 and c1 < l3 and o1 - c1 >= 0.9 * a1
+    if nw and bF
+        float zT = l1
+        float zB = math.max(h3, l1 - zcap)
+        if not f_ovl(zbx, zdr, 1, zT, zB)
+            array.push(zbx, box.new(bar_index, zT, bar_index + 1, zB, border_color = color.new(cDem, 30), border_width = bw, extend = extend.right, bgcolor = color.new(cDem, zfa), text = nm + " demand FVG", text_color = cDem, text_size = size.small, text_halign = text.align_right))
+            array.push(zdr, 1)
+    if nw and sF
+        float zT = math.min(l3, h1 + zcap)
+        float zB = h1
+        if not f_ovl(zbx, zdr, -1, zT, zB)
+            array.push(zbx, box.new(bar_index, zT, bar_index + 1, zB, border_color = color.new(cSup, 30), border_width = bw, extend = extend.right, bgcolor = color.new(cSup, zfa), text = nm + " supply FVG", text_color = cSup, text_size = size.small, text_halign = text.align_right))
+            array.push(zdr, -1)
+    if nw and bO
+        float zT = o2
+        float zB = math.max(c2, o2 - zcap)
+        if not f_ovl(zbx, zdr, 1, zT, zB)
+            array.push(zbx, box.new(bar_index, zT, bar_index + 1, zB, border_color = color.new(cDem, 30), border_width = bw, extend = extend.right, bgcolor = color.new(cDem, zfa), text = nm + " demand OB", text_color = cDem, text_size = size.small, text_halign = text.align_right))
+            array.push(zdr, 1)
+    if nw and sO
+        float zT = math.min(c2, o2 + zcap)
+        float zB = o2
+        if not f_ovl(zbx, zdr, -1, zT, zB)
+            array.push(zbx, box.new(bar_index, zT, bar_index + 1, zB, border_color = color.new(cSup, 30), border_width = bw, extend = extend.right, bgcolor = color.new(cSup, zfa), text = nm + " supply OB", text_color = cSup, text_size = size.small, text_halign = text.align_right))
+            array.push(zdr, -1)
+    int zi = array.size(zbx) - 1
+    while zi >= 0
+        box zb = array.get(zbx, zi)
+        int zd1 = int(math.sign(array.get(zdr, zi)))
+        color zc = zd1 == 1 ? cDem : cSup
+        bool zDead = (zd1 == 1 and close < box.get_bottom(zb)) or (zd1 == -1 and close > box.get_top(zb))
+        if zDead
+            box.delete(zb)
+            array.remove(zbx, zi)
+            array.remove(zdr, zi)
+        else
+            bool zTch = (zd1 == 1 and low <= box.get_top(zb)) or (zd1 == -1 and high >= box.get_bottom(zb))
+            if zTch and bar_index > box.get_left(zb) + 1 and math.abs(array.get(zdr, zi)) == 1
+                box.set_text(zb, nm + (zd1 == 1 ? " demand" : " supply") + " (tested)")
+                array.set(zdr, zi, zd1 * 2)
+                box.set_bgcolor(zb, color.new(zc, 94))
+            bool zVisible = not qClean or math.abs((box.get_top(zb)+box.get_bottom(zb))/2-close)<=qVisualRange
+            box.set_border_color(zb,color.new(zc,zVisible?35:100))
+            box.set_text_color(zb,color.new(zc,zVisible?10:100))
+            box.set_bgcolor(zb,color.new(zc,zVisible?(math.abs(array.get(zdr,zi))==2?95:88):100))
+        zi -= 1
+    while array.size(zbx) > 6
+        box.delete(array.shift(zbx))
+        array.shift(zdr)
+    0
+var array<box> z4b = array.new<box>()
+var array<int> z4d = array.new<int>()
+var array<box> zdb = array.new<box>()
+var array<int> zdd = array.new<int>()
+int z4 = f_zones("240", color.green, color.red, "4H", 1, z4b, z4d)
+int zdy = f_zones("D", color.green, color.red, "Daily", 3, zdb, zdd)
+
+// ───────── v4 Signal grade (A / B / C) and results in R after spread
+f_nearZone(array<box> bx, array<int> dr, int d, float px, float tol) =>
+    bool hit = false
+    for k = 0 to array.size(bx) - 1
+        box zq = array.size(bx) > 0 ? array.get(bx, k) : na
+        if array.size(bx) > 0 and math.sign(array.get(dr, k)) == d and px >= box.get_bottom(zq) - tol and px <= box.get_top(zq) + tol
+            hit := true
+    hit
+if tAct and tBar == bar_index
+    bool gZone = f_nearZone(z4b, z4d, tDir, tEntry, atr) or f_nearZone(zdb, zdd, tDir, tEntry, atr)
+    bool gHtf = tDir == 1 ? trG == 2 : trG == 0
+    bool gVw = tDir == 1 ? close > vw or qVwBull : close < vw or qVwBear
+    int gSc = (qBias == tDir ? 1 : 0) + (gHtf ? 1 : 0) + (gZone ? 1 : 0) + (gVw ? 1 : 0) + (qCost/math.abs(tEntry-tSl)<=0.1 ? 1 : 0)
+    tGrade := gSc >= 4 ? "A" : gSc >= 3 ? "B" : "C"
+    if buyNow or sellNow
+        alert("XAU MAP V4 | " + tradeMode + " | " + (tDir==1?"BUY":"SELL") + " | " + tTag + " | Grade " + tGrade + " | Signal close " + str.tostring(tEntry,format.mintick) + " | SL " + str.tostring(tSl,format.mintick) + " | TP1 " + str.tostring(tTp1,format.mintick) + " | TP2 " + str.tostring(tTp2,format.mintick), alert.freq_once_per_bar_close)
+    array.push(signalTags,label.new(bar_index, tDir == 1 ? low - atr : high + atr, tGrade, style = tDir == 1 ? label.style_label_up : label.style_label_down, color = tGrade == "A" ? color.new(color.lime, 10) : tGrade == "B" ? color.new(color.orange, 10) : color.new(color.gray, 10), textcolor = color.white, size = size.tiny))
+    while array.size(signalTags) > (qClean ? 6 : 30)
+        label.delete(array.shift(signalTags))
+f_rrow(table t, int r, string nm, int n, float tot) =>
+    table.cell(t, 0, r, nm, text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(t, 1, r, str.tostring(n), text_color = color.white, text_size = size.small)
+    table.cell(t, 2, r, n > 0 ? str.tostring(tot / n, "#.##") + "R" : "-", text_color = n > 0 and tot / n > 0 ? color.lime : color.new(color.red, 20), text_size = size.small)
+    0
+var table rT = table.new(position.middle_left, 3, 11, bgcolor = color.new(color.black, 30), border_width = 1)
+if barstate.islast
+    table.cell(rT, 0, 0, "AVG RESULT PER TRADE", text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(rT, 1, 0, "n", text_color = color.white, text_size = size.small)
+    table.cell(rT, 2, 0, "avg R", text_color = color.white, text_size = size.small)
+    int q1 = f_rrow(rT, 1, "All setups", nClosed, rAll)
+    int q2 = f_rrow(rT, 2, "Fib pullback", fN, rFib)
+    int q3 = f_rrow(rT, 3, "FVG retest", vN, rFvg)
+    int q4 = f_rrow(rT, 4, "Liquidity + MSS", array.get(qStatsN,2), array.get(qStatsR,2))
+    int q5 = f_rrow(rT, 5, "ORB retest", array.get(qStatsN,3), array.get(qStatsR,3))
+    int q6 = f_rrow(rT, 6, "Swing pullback", array.get(qStatsN,4), array.get(qStatsR,4))
+    int q7 = f_rrow(rT, 7, "VWAP scalp", array.get(qStatsN,5), array.get(qStatsR,5))
+    int q8 = f_rrow(rT, 8, "Grade A", array.get(nGs, 0), array.get(rGs, 0))
+    int q9 = f_rrow(rT, 9, "Grade B", array.get(nGs, 1), array.get(rGs, 1))
+    int q10 = f_rrow(rT, 10, "Grade C", array.get(nGs, 2), array.get(rGs, 2))
+// ───────── v5 Clean chart: hide the stats panels unless switched on
+bool showPanels = input.bool(false, "Show stats panels (dashboard, win rates, gold drivers, R results)")
+if not showPanels
+    table.clear(tb, 0, 0, 1, 12)
+    table.clear(th, 0, 0, 0, 6)
+    table.clear(ts, 0, 0, 4, 8)
+    table.clear(tdr, 0, 0, 0, 9)
+    table.clear(rT, 0, 0, 2, 10)
+
+
+// ───────── v6 Nearest round numbers (drop off when broken, next one appears)
+bool showRn = input.bool(true, "Nearest round numbers above and below price")
+float rnStep = input.float(50.0, "Round number spacing ($)", minval = 5.0)
+var line rnUpL = na
+var line rnDnL = na
+var label rnUpT = na
+var label rnDnT = na
+if barstate.islast and showRn
+    float rnUp = math.floor(close / rnStep) * rnStep + rnStep
+    float rnDn = math.floor(close / rnStep) * rnStep
+    line.delete(rnUpL)
+    line.delete(rnDnL)
+    label.delete(rnUpT)
+    label.delete(rnDnT)
+    rnUpL := line.new(bar_index - 150, rnUp, bar_index, rnUp, extend = extend.right, color = color.new(color.gray, 35), style = line.style_dashed)
+    rnDnL := line.new(bar_index - 150, rnDn, bar_index, rnDn, extend = extend.right, color = color.new(color.gray, 35), style = line.style_dashed)
+    rnUpT := label.new(bar_index + 2, rnUp, str.tostring(rnUp, "#"), style = label.style_none, textcolor = color.gray, size = size.small)
+    rnDnT := label.new(bar_index + 2, rnDn, str.tostring(rnDn, "#"), style = label.style_none, textcolor = color.gray, size = size.small)
+
+
+// ───────── v7 Sweep of yesterday's high / low (tested on 1h gold: close back inside, stop past the wick, 3R target)
+bool showSw = input.bool(true, "Sweep of yesterday's high / low signal (1h)")
+float swR = input.float(3.0, "Sweep target (R)", minval = 1.0, step = 0.5)
+[swT, swO, swH, swL, swC, swA] = request.security(syminfo.tickerid, "60", [time[1], open[1], high[1], low[1], close[1], ta.atr(14)[1]], lookahead = barmerge.lookahead_on)
+[swPH, swPL] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+bool swNew = ta.change(swT) != 0
+var int swLast = 0
+bool swCool = time - swLast > 6 * 3600000
+bool swSell = showSw and qClose and tfSec <= 3600 and swNew and swCool and swH > swPH and swC < swPH and swC < swO
+bool swBuy = showSw and qClose and tfSec <= 3600 and swNew and swCool and swL < swPL and swC > swPL and swC > swO
+float swStop = swSell ? swH + 0.1 * swA : swL - 0.1 * swA
+float swRisk = math.abs(swC - swStop)
+bool swOk = swRisk >= 0.4 * swA and swRisk <= 3.0 * swA
+if (swSell or swBuy) and swOk
+    swLast := time
+    int swD = swSell ? -1 : 1
+    float swTp = swC + swD * swR * swRisk
+    color swCol = swSell ? color.red : color.green
+    if not qClean
+        line.new(time, swStop, time + 24 * 3600000, swStop, xloc = xloc.bar_time, color = color.new(color.red, 20), style = line.style_dashed)
+        line.new(time, swTp, time + 24 * 3600000, swTp, xloc = xloc.bar_time, color = color.new(color.green, 20), style = line.style_dashed)
+        label.new(bar_index, swSell ? high : low, (swSell ? "1H SWEEP WATCH SELL" : "1H SWEEP WATCH BUY") + "\nSL " + str.tostring(swStop, "#") + "  TP " + str.tostring(swTp, "#"), style = swSell ? label.style_label_down : label.style_label_up, color = swCol, textcolor = color.white, size = size.small)
+alertcondition(swSell and swOk, "1H Sweep watch SELL", "Gold swept yesterday's high and closed back below it")
+alertcondition(swBuy and swOk, "1H Sweep watch BUY", "Gold swept yesterday's low and closed back above it")
