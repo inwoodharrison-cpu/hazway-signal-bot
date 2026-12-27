@@ -80,7 +80,7 @@ On the server the Lab repeats the full study weekly with OANDA prices, adds and 
 - OANDA is the only source with FX, index and metal spreads. If it is down at start-up, Yahoo's delayed prices rank markets but gate 2 stops every card.
 - Broker index and oil prices can differ from OANDA's. The EA keeps the planned stop and target distances from its own price and refuses if the gap is over half the stop.
 - Bank holidays are caught by "price is not live", not a holiday calendar.
-- The first Lab run on the server takes a while (about 1,500 small downloads). The bundled results are used until it finishes.
+- The first Lab run on the server takes a while (about 1,500 small downloads). Markets are fetched several at a time (`SCANNER_LAB_FETCH`, default 8) and scored on every core (`SCANNER_LAB_JOBS`). Strategies, costs, slippage and the five-year bar are unchanged. The bundled results are used until it finishes.
 - Crypto strategies were tested on three coins and are applied to all of Kraken's.
 - Paper trades ignore the 15-minute candle they open in, apart from the once-a-minute live price.
 - `XAU_Straddle_EA`, `XAU_SAR_EA` and `Hazway_Gold_EA` are unchanged.
