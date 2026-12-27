@@ -21,6 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 from . import alerts
 from . import ask
 from . import book as B
+from . import desk
 from . import chart
 from . import drivers
 from . import shares
@@ -101,7 +102,10 @@ class Scanner:
         self.S, self.src, self.news = S, Sources(intermarket.oanda_cfg), NewsGuard()
         self.state, self.rets, self.bridge, self.cmds = None, {}, None, []
         self.last_error, self.bad_keys, self.ctx = None, [], None
-        B.init(S.db)
+        B.init(S.db); desk.init(S.db)
+        self.seen_verdicts = {}
+        self.whales = {"available": False, "moves": [], "why": "On-chain feed has not been read yet."}
+        self.whale_at = 0
         with S.db() as con:
             r = con.execute("SELECT v FROM settings WHERE k='scanner_paused'").fetchone()
             a = con.execute("SELECT v FROM settings WHERE k='scanner_auto'").fetchone()
@@ -187,7 +191,9 @@ class Scanner:
             return self.news.block(m.currencies, now)
 
         cards = []
+        styles = desk.styles(S.db)
         for side, syms in (("BUY", R["longs"]), ("SELL", R["shorts"])):
+            if not styles["scanner"]: break
             for k, sym in enumerate(syms):
                 m, q = ms[sym], ms[sym].quote
                 raw = sc[sym]["raw"]
@@ -198,6 +204,7 @@ class Scanner:
         proof = B.proof(S.db, B.rules()["proof_trades"])
         self.drivers.update(ms, now)
         for f in self.lab.fired(ms, now, proof):
+            if not styles["lab"] or f["id"] in styles["off"]: continue
             m = ms[f["sym"]]; q = m.quote
             if not q or not q.get("bid"): continue
             s = 1 if f["side"] == "BUY" else -1; e = q["ask"] if s > 0 else q["bid"]; sp, a = spreads.get(f["sym"], (q["ask"] - q["bid"], E.atr(m.bars[60])))
@@ -208,7 +215,7 @@ class Scanner:
                           "spread_atr": sp / f["risk"], "held": held(m, False), "verify": E.verify(m.bars, sc[f["sym"]]) if f["sym"] in sc else "not enough price history", "live": bool(q["tradeable"] and now - q["ts"] <= LIVE_AGE),
                           "ref": f["key"]})
         gold = ms.get("XAUUSD")
-        for c in B.signal_cards(S, now, gold.quote if gold else None):
+        for c in B.signal_cards(S, now, gold.quote if gold else None) if styles["signal-bot"] else []:
             q = gold.quote if gold else None
             c.update(rank=0, source=gold.source if gold else None, spread=spreads.get("XAUUSD", (None,))[0], spread_atr=scored.get("XAUUSD", {}).get("spread_atr"),
                      held=held(gold) if q else "no gold price", verify=None, live=bool(q and q.get("bid") and q["tradeable"] and now - q["ts"] <= LIVE_AGE))
@@ -239,6 +246,8 @@ class Scanner:
             else: v = {"gate": 1, "pass": False, "why": "score too low" if max(raw, 100 - raw) < R0 else "outside the top 18"}
             rest.append({"sym": sym, "side": "BUY" if raw is None or raw >= 50 else "SELL", "origin": "scanner", "verdict": v})
         B.log_checks(S.db, dt.datetime.fromtimestamp(now, LONDON).date().isoformat(), [{**c, "setup": c["plan"]["tag"] if c["origin"] != "scanner" else ""} for c in cards] + rest, now)
+        desk.attach(S.db, cards, now)
+        self.note_verdicts(cards, rest, now)
         with S.db() as con:
             con.execute("INSERT OR REPLACE INTO scanner_scans VALUES(?,?,?,?,?,?)", (int(now), sum(x["raw"] >= 50 for x in sc.values()), sum(x["raw"] < 50 for x in sc.values()), len(sc), ms_taken, json.dumps(R["order"][:3])))
             con.execute("DELETE FROM scanner_scans WHERE ts<?", (int(now) - 7 * 86400,))
@@ -289,7 +298,7 @@ class Scanner:
             while True:
                 t0 = time.time()
                 try:
-                    await self.src.refresh(client, t0); await self.drivers.refresh(client, t0)
+                    await self.src.refresh(client, t0); await self.drivers.refresh(client, t0); await self.refresh_whales(client, t0)
                     fresh, _ = await asyncio.to_thread(self.compute, time.time())
                     self.last_error = None
                     cfg = self.src.oanda_cfg() if self.src.mode == "oanda" else None
@@ -326,7 +335,13 @@ class Scanner:
         if not got: return
         i, p = got[0], got[0]["plan"]
         d = self.digits(i["sym"])
-        text = (f"{'🟢' if i['side'] == 'BUY' else '🔴'} <b>{i['sym']} {i['side']}</b> · {i['score']:.0f}/100\n{html.escape(p['tag'].title())}\n\nEntry {p['entry']:.{d}f}\nStop {p['stop']:.{d}f}\nTarget {p['target']:.{d}f}  (1:{p['rr']:g})\n\n"
+        conf = desk.confidence(S.db, i.get("setup") or p.get("tag") or "", time.time())
+        pref = desk.prefs(S.db).get(i.get("setup") or p.get("tag") or "") or {}
+        learned = ""
+        if pref.get("skipped") or pref.get("acted"):
+            learned = f"\nYou have answered this setup {pref.get('acted') or 0} times and skipped it {pref.get('skipped') or 0} times. This alert is still shown."
+        win = f"\nPaper win record {conf['pct']}% over {conf['n']} closed trades. Past results, not a forecast." if conf.get("ready") else f"\nNo win record yet ({conf.get('n') or 0} of 30 closed paper trades). The rank score is not a win chance."
+        text = (f"{'🟢' if i['side'] == 'BUY' else '🔴'} <b>{i['sym']} {i['side']}</b> · {i['score']:.0f}/100\n{html.escape(p['tag'].title())}{win}{learned}\n\nEntry {p['entry']:.{d}f}\nStop {p['stop']:.{d}f}\nTarget {p['target']:.{d}f}  (1:{p['rr']:g})\n\n"
                 + ("Demo only, this setup hasn't proven itself on paper yet." if i["kind"] == "demo" else "Cleared for your live account.") + ("\n\nAuto is on, so it's gone to MT5." if taken else " Good for 30 minutes."))
         try:
             await self.private(text, hold=False, reply_markup={"inline_keyboard": []} if taken else {"inline_keyboard": [[{"text": "✅ Yes, take it", "callback_data": f"sc:y:{iid}"}, {"text": "Skip", "callback_data": f"sc:n:{iid}"}]]})
@@ -370,8 +385,46 @@ class Scanner:
         m = self.src.markets.get(got[0]["sym"]) if got else None
         if yes and got and got[0]["state"] == "WAITING":
             why = self.recheck(got[0], now)
-            if why: return False, "Not right now: " + why + "."
-        return B.decide(self.S.db, iid, yes, who, self.context(now), m.quote if m else None, now)
+            if why:
+                desk.audit(self.S.db, who, "approve-blocked", why, got[0]["sym"], got[0]["side"], got[0].get("setup") or "", now)
+                return False, "Not right now: " + why + "."
+        ok, msg = B.decide(self.S.db, iid, yes, who, self.context(now), m.quote if m else None, now)
+        if got: desk.audit(self.S.db, who, "approve" if yes else "reject", msg, got[0]["sym"], got[0]["side"], got[0].get("setup") or "", now)
+        if got and who in ("web", "telegram"): desk.learn(self.S.db, got[0].get("setup") or got[0]["sym"], yes, now)
+        return ok, msg
+
+    def note_verdicts(self, cards, rest, now):
+        for c in cards:
+            v = c["verdict"]; key = (c.get("origin"), c["sym"], c["side"]); mark = (v.get("gate"), v.get("why"), v.get("pass"))
+            if self.seen_verdicts.get(key) == mark: continue
+            self.seen_verdicts[key] = mark
+            desk.audit(self.S.db, c.get("origin") or "scanner", "gate", v.get("why") or "", c["sym"], c["side"], f"gate {v.get('gate')}", now)
+        if len(self.seen_verdicts) > 800: self.seen_verdicts = dict(list(self.seen_verdicts.items())[-400:])
+
+    def alert(self, sym, side, yes, who):
+        now = time.time()
+        waiting = B.ideas(self.S.db, "state='WAITING' AND sym=? AND side=?", (sym, side))
+        if waiting: return self.decide(waiting[0]["id"], yes, who)
+        card = next((c for c in (self.state or {}).get("cards", []) if c["sym"] == sym and c["side"] == side), None)
+        why = (card or {}).get("verdict", {}).get("why") or "no live alert for that market"
+        if not yes:
+            desk.audit(self.S.db, who, "reject", "dismissed: " + why, sym, side, now=now)
+            desk.learn(self.S.db, ((card or {}).get("plan") or {}).get("tag") or sym, False, now)
+            return True, "Rejected. " + why
+        desk.audit(self.S.db, who, "approve-blocked", why, sym, side, now=now)
+        return False, "Not approved. " + why
+
+    async def refresh_whales(self, client, now):
+        if now - self.whale_at < 180: return
+        self.whale_at = now
+        try:
+            r = await client.get("https://blockchain.info/unconfirmed-transactions?format=json")
+            r.raise_for_status()
+            moves = desk.whales_from_unconfirmed(r.json())
+            self.whales = {"available": True, "moves": moves, "floor_btc": desk.WHALE_BTC,
+                           "why": "Public unconfirmed Bitcoin outputs of 50 BTC or more. An address is not a named person, and this does not place a trade."}
+        except Exception as exc:
+            self.whales = {"available": False, "moves": [], "why": "On-chain feed did not answer: " + type(exc).__name__}
 
     def load_owner_chat(self):
         """A chat linked from the page replaces the server setting, until that setting itself is changed."""
@@ -457,6 +510,7 @@ class Scanner:
         s, now = self.state, now or time.time()
         base = {"ready": bool(s), "private": private, "error": self.last_error if private else bool(self.last_error), "every": EVERY, "paused": self.paused, "auto": self.auto, "auto_live": os.getenv("SCANNER_AUTO_LIVE", "0") == "1", "gates": B.GATES}
         base["sources"] = {"mode": self.src.mode, **self.src.status}
+        base["styles"] = desk.styles(self.S.db)
         if not s: return base
         R, ms, sc = s["rank"], s["markets"], s["score"]
         short = {(c["sym"], c["side"]): c for c in s["cards"] if c["origin"] == "scanner"}
@@ -467,7 +521,10 @@ class Scanner:
             m, p = ms[c["sym"]], c["plan"]
             h = m.bars[60][-18:]; a = p["atr"]
             q = {"s": c["sym"], "side": c["side"], "rank": c["rank"], "score": int(c["strength"]), "tag": p["tag"], "ready": p["ready"], "held": c["held"], "wait": p["wait"] or p["problem"],
-                 "bars": [round((b[2] - b[3]) / a, 2) for b in h], "up": [int(b[4] >= b[1]) for b in h], "verdict": c["verdict"] if private or c["verdict"]["gate"] != 3 or c["verdict"]["pass"] else {**c["verdict"], "why": "risk cap"}, "group": m.group}
+                 "bars": [round((b[2] - b[3]) / a, 2) for b in h], "up": [int(b[4] >= b[1]) for b in h], "verdict": c["verdict"] if private or c["verdict"]["gate"] != 3 or c["verdict"]["pass"] else {**c["verdict"], "why": "risk cap"}, "group": m.group,
+                 "confidence": c.get("confidence") or desk.confidence(self.S.db, p["tag"], now),
+                 "regime": desk.regime(sc.get(c["sym"]), s["paths"].get(c["sym"])),
+                 "mtf": desk.mtf_check(c["side"], (sc.get(c["sym"]) or {}).get("tf"))}
             if full:
                 n = lambda x: round((x - p["entry"]) / a, 3)
                 q.update(badge=m.badge, name=m.name, rr=p["rr"], held_level=p["held"], target_why=p["target_why"], tf=sc[c["sym"]]["tf"], parts=sc[c["sym"]]["parts"], no_volume=sc[c["sym"]]["no_volume"],
@@ -482,7 +539,7 @@ class Scanner:
             "ts": s["now"], "ms": round(s["ms"], 1), "session": s["session"], "news": {"ok": self.news.ok, "next": self.news.next(now)},
             "count": {"total": len(ms), "scored": len(sc), "bull": sum(x["raw"] >= 50 for x in sc.values()), "bear": sum(x["raw"] < 50 for x in sc.values()), "live": sum(bool(m.quote and m.quote["tradeable"] and now - m.quote["ts"] < LIVE_AGE) for m in ms.values())},
             "groups": [{"name": g, "score": round(sum(sc[x]["raw"] for x in s["groups"][g]) / len(s["groups"][g])), "n": len(s["groups"][g]), "path": [round(v, 2) for v in thin(s["avg"][g])]} for g in U.GROUPS if g in s["groups"]],
-            "markets": [{"s": x, "g": ms[x].group, "raw": round(sc[x]["raw"], 1), "path": [round(v, 2) for v in thin(s["paths"][x])], "hr": round(s["paths"][x][-1] - s["paths"][x][-5], 2)} for x in R["order"]],
+            "markets": [{"s": x, "g": ms[x].group, "raw": round(sc[x]["raw"], 1), "path": [round(v, 2) for v in thin(s["paths"][x])], "hr": round(s["paths"][x][-1] - s["paths"][x][-5], 2), "regime": desk.regime(sc[x], s["paths"][x])} for x in R["order"]],
             "longs": [card(short[(x, "BUY")], True) for x in R["longs"]], "shorts": [card(short[(x, "SELL")], True) for x in R["shorts"]],
             "dropped": R["dropped"], "missing": s["missing"], "verdicts": verdicts, "blocked": sum(not v["pass"] for v in verdicts),
             "rules": {k: rl[k] for k in ("risk_pct", "daily_stop_pct", "max_open", "min_score", "proof_trades", "live")},
@@ -495,6 +552,18 @@ class Scanner:
         if private: base["lab"]["lined"] = self.drivers.view(); base["lab"]["writer"] = self.lab.writing(base["proof"], rl["proof_trades"])
         day = dt.datetime.fromtimestamp(now, LONDON).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         base["today_r"] = round(sum(t["r"] for t in B.rows(self.S.db, "SELECT r FROM scanner_paper WHERE status!='OPEN' AND closed>=?", (day,))), 2)
+        base["risk"] = desk.risk_view(rl, base["paper"], base["paper_open"], base["today_r"], self.bridge if private else None)
+        syms = [c["s"] for c in base["longs"] + base["shorts"]] + [t["s"] for t in base["paper_open"]]
+        base["correlation"] = desk.correlation_view(syms, self.corr)
+        base["anomalies"] = desk.anomalies(self.S.db, s, base["paper_open"], rl, now, EVERY)
+        base["sandbox"] = desk.sandbox(base["lab"], base["proof"], rl["proof_trades"], rl["live"])
+        base["alerts"] = [{"s": c["sym"], "side": c["side"], "origin": c["origin"], "score": int(c["strength"]), "tag": c["plan"]["tag"], "confidence": c.get("confidence"),
+                           "gate": c["verdict"]["gate"], "pass": c["verdict"]["pass"], "why": public(c["verdict"])["why"],
+                           "regime": desk.regime(sc.get(c["sym"]), s["paths"].get(c["sym"])),
+                           "mtf": desk.mtf_check(c["side"], (sc.get(c["sym"]) or {}).get("tf"))} for c in s["cards"]]
+        base["regimes"] = {sym: desk.regime(sc.get(sym), s["paths"].get(sym)) for sym in sc}
+        base["scorecard"] = desk.scorecard(base["lab"])
+        base["whales"] = self.whales
         waiting = B.ideas(self.S.db, "state='WAITING'")
         base["waiting"] = len(waiting)
         if private:
@@ -502,6 +571,9 @@ class Scanner:
             base["ideas"], base["recent"] = [f(i) for i in waiting], [f(i) for i in B.ideas(self.S.db, "state!='WAITING'", limit=12)]
             base["checks"] = B.checks(self.S.db, dt.datetime.fromtimestamp(now, LONDON).date().isoformat())
             base["activity"] = B.rows(self.S.db, "SELECT t,kind,text FROM scanner_log ORDER BY id DESC LIMIT 60")
+            base["audit"] = desk.recent(self.S.db)
+            base["alert_prefs"] = desk.prefs(self.S.db)
+            base["memory"] = desk.memory_get(self.S.db)
             b = self.bridge
             base["mt5"] = None if not b else {**{k: b.get(k) for k in ("demo", "algo", "currency", "balance", "equity", "day_start", "server", "login_tail", "bots")}, "age": round(now - b["at"]), "live": now - b["at"] <= B.BRIDGE_FRESH,
                                               "positions": [{**p, "bot": B.MAGIC.get(p.get("magic"), "Manual / other")} for p in b.get("positions", [])]}
@@ -647,6 +719,37 @@ def install(S):
             if len(sound) > 1_500_000: raise HTTPException(413, "Too long")
         return JSONResponse(await asker.hear(bytes(sound), request.headers.get("content-type")), headers=no_store)
 
+    @app.post("/api/scanner/alert")
+    async def scanner_alert(request: Request):
+        j = await owner(request)
+        if j.get("answer") not in ("yes", "no"): raise HTTPException(400, "Answer yes or no")
+        sym, side = re.sub(r"[^A-Z0-9]", "", str(j.get("sym") or "").upper())[:12], "SELL" if j.get("side") == "SELL" else "BUY"
+        ok, msg = sc.alert(sym, side, j["answer"] == "yes", "web")
+        return JSONResponse({"ok": ok, "message": msg}, headers=no_store)
+
+    @app.post("/api/scanner/styles")
+    async def scanner_styles(request: Request):
+        j = await owner(request)
+        ok, msg = desk.set_style(sc.S.db, str(j.get("key") or "")[:80], j.get("on") is True)
+        return JSONResponse({"ok": ok, "message": msg}, headers=no_store)
+
+    @app.post("/api/scanner/command")
+    async def scanner_command(request: Request):
+        j = await owner(request)
+        got = desk.command(j.get("q"))
+        if not got: return JSONResponse({"ok": False, "message": "That phrase is not a desk command."}, headers=no_store)
+        if got["do"] == "pause": sc.set_paused(True); desk.audit(sc.S.db, "owner", "command", "pause", detail=str(j.get("q"))[:120]); msg = "Scanner paused: no new ideas will reach MT5."
+        elif got["do"] == "resume": sc.set_paused(False); desk.audit(sc.S.db, "owner", "command", "resume", detail=str(j.get("q"))[:120]); msg = "Scanner running."
+        elif got["do"] == "auto_off": sc.set_auto(False); desk.audit(sc.S.db, "owner", "command", "auto off", detail=str(j.get("q"))[:120]); msg = "Auto is off. Ideas wait for your yes."
+        elif got["do"] == "auto_on": sc.set_auto(True); desk.audit(sc.S.db, "owner", "command", "auto on", detail=str(j.get("q"))[:120]); msg = "Auto is on. Ideas that pass every check go to MT5 by themselves."
+        else: msg = got["say"]
+        return JSONResponse({"ok": True, "message": msg, "go": got.get("go"), "say": got["say"]}, headers=no_store)
+
+    @app.post("/api/scanner/memory")
+    async def scanner_memory(request: Request):
+        j = await owner(request, 8192)
+        return JSONResponse({"ok": True, "past": desk.memory_set(sc.S.db, j.get("past"))}, headers=no_store)
+
     @app.post("/api/scanner/decide")
     async def scanner_decide(request: Request):
         j = await owner(request)
@@ -658,9 +761,9 @@ def install(S):
     async def scanner_control(request: Request):
         j = await owner(request); bot, cmd = j.get("bot"), j.get("cmd")
         if bot == "scanner" and cmd in ("pause", "resume"):
-            sc.set_paused(cmd == "pause"); return {"ok": True, "message": "Scanner paused: no new ideas will reach MT5." if sc.paused else "Scanner running."}
+            sc.set_paused(cmd == "pause"); desk.audit(sc.S.db, "owner", "control", cmd); return {"ok": True, "message": "Scanner paused: no new ideas will reach MT5." if sc.paused else "Scanner running."}
         if bot == "auto" and cmd in ("on", "off"):
-            sc.set_auto(cmd == "on"); return {"ok": True, "message": "Auto is on. Ideas that pass every check go to MT5 by themselves." if sc.auto else "Auto is off. Ideas wait for your yes."}
+            sc.set_auto(cmd == "on"); desk.audit(sc.S.db, "owner", "control", "auto " + cmd); return {"ok": True, "message": "Auto is on. Ideas that pass every check go to MT5 by themselves." if sc.auto else "Auto is off. Ideas wait for your yes."}
         if bot in BOTS and cmd in ("pause", "resume", "kill"):
             if not sc.live_bridge(time.time()): return {"ok": False, "message": "MT5 isn't connected, so the command can't be delivered."}
             sc.cmds = [c for c in sc.cmds if c["bot"] != bot or c["cmd"] == "kill"] + [{"id": secrets.token_hex(5), "t": time.time(), "bot": bot, "cmd": cmd}]
