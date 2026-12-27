@@ -5,8 +5,10 @@ import logging
 import os
 import json
 import httpx
+from zoneinfo import ZoneInfo
 
 UTC=dt.timezone.utc
+NEW_YORK=ZoneInfo("America/New_York")
 FF="Forex Factory"
 TE="Trading Economics"
 KEY="calendar_reliability_v1"
@@ -20,6 +22,28 @@ def parse_time(value, documented_utc=False):
         if not documented_utc: raise ValueError("calendar timestamp lacks offset")
         t=t.replace(tzinfo=UTC)
     return t.astimezone(UTC)
+
+def week_covers(events, now):
+    """True while a Forex Factory week (Sunday to Saturday, New York) still says everything that matters.
+
+    The feed is one week at a time and is replaced on Sunday. Markets are shut until Sunday 17:00 New York, so the finished
+    week stays good until 15:00 (the scanner may lean on a verified calendar for two more hours). After that only the new
+    week will do. Counting recent US events instead wrongly rejected a healthy feed over Christmas."""
+    starts={}
+    for e in events:
+        day=parse_time(e["time"]).astimezone(NEW_YORK).date()
+        sunday=day-dt.timedelta(days=(day.weekday()+1)%7)
+        starts[sunday]=starts.get(sunday,0)+1
+    if not starts: return False
+    sunday=max(starts,key=starts.get)
+    begin=dt.datetime.combine(sunday,dt.time(0),NEW_YORK)
+    end=dt.datetime.combine(sunday+dt.timedelta(days=7),dt.time(15),NEW_YORK)
+    week=[e for e in events if begin<=parse_time(e["time"])<end]
+    usd=[e for e in week if e["country"]=="USD"]
+    # A cut-off file must not pass: a real week has events on several days and more than US ones.
+    days={parse_time(e["time"]).astimezone(NEW_YORK).date() for e in week}
+    whole=len(week)>=20 and len(days)>=4 and len({e["country"] for e in week})>=4 and len(usd)>=3 and any(e["impact"]=="High" for e in usd)
+    return whole and begin<=now<end
 
 def normalize(rows, source, now):
     if not isinstance(rows,list) or not rows or len(rows)>2000:
@@ -43,6 +67,7 @@ def normalize(rows, source, now):
         if k in seen: continue
         seen.add(k)
         out.append(dict(title=title,country=country,impact=impact,time=t.isoformat(timespec="minutes"),forecast=f or "",previous=p or "",actual=a or ""))
+    if source==FF and week_covers(out,now): return sorted(out,key=lambda e:e["time"])
     # Nonempty, current calendar, with USD event coverage; no empty-success or stale week.
     recent=[e for e in out if e["country"]=="USD" and now-dt.timedelta(days=3)<=parse_time(e["time"])<=now+dt.timedelta(days=7)]
     if len(recent)<3 or not any(e["impact"]=="High" for e in recent): raise ValueError("insufficient current USD coverage")

@@ -25,6 +25,16 @@ class Reliability(unittest.TestCase):
         with self.assertRaises(ValueError): normalize([],FF,NOW)
         e=ff_events(); e[0]["date"]="2025-01-01T12:00:00+00:00"
         with self.assertRaises(ValueError): normalize(e,FF,NOW)
+    def test_quiet_holiday_week_stays_valid_until_the_next_one_is_due(self):
+        ny=dt.timezone(dt.timedelta(hours=-5)); at=lambda d,h: dt.datetime(2026,12,d,h,tzinfo=ny)
+        week=[{"date":at(d,h).isoformat(),"title":f"{c} {d} {h}","country":c,"impact":"Low"} for d in (20,21,22,23) for h in (19,20) for c in ("AUD","CNY","EUR")]
+        week+=[{"date":at(23,8).isoformat(),"title":t,"country":"USD","impact":"High"} for t in ("Core PCE","Final GDP","Claims")]
+        week+=[{"date":at(25,8).isoformat(),"title":"Bank Holiday","country":"USD","impact":"Holiday"}]
+        for d,h in ((21,9),(25,20),(26,9),(26,23),(27,14)): self.assertEqual(len(normalize(week,FF,at(d,h))),len(week),(d,h))
+        for d,h in ((27,15),(27,18),(28,9)):
+            with self.assertRaises(ValueError): normalize(week,FF,at(d,h))
+        with self.assertRaises(ValueError): normalize(week[:15],FF,at(26,9))
+        with self.assertRaises(ValueError): normalize([e for e in week if e["country"]!="USD"],FF,at(26,9))
     def test_backup_and_gate_fail_closed(self):
         items=[{"Country":"United States","Event":f"x{i}","CalendarId":str(i),"Date":(NOW+dt.timedelta(hours=i)).replace(tzinfo=None).isoformat(),"DateSpan":"0","Importance":3} for i in (2,8,25)]
         events=normalize(items,TE,NOW)

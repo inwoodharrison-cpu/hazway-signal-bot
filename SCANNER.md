@@ -199,7 +199,7 @@ Same rules, unchanged, on `scanner/shares_world.json` (42, 56 and 67 big compani
 - Not worth adding: quantstats and pyfolio (the Results page does it), aiomql and PyTrader (the bridge does it), vectorbt, NautilusTrader and Lean (engines, not edges).
 
 ## Account limit audit, 27 December 2026
-Previous configuration accepted 3% daily loss and six scanner trades. The bridge defaulted to 3%. Both ignored other positions in the count. Server and bridge 1.21 now limit new scanner entries to four account trades, 2% daily loss and 0.5% planned risk. Each external position uses one slot. A split scanner order uses one. Other EAs can still place their own orders. Installing a server release cannot update a running terminal. No strategy return was tested by this change.
+Previous configuration accepted 3% daily loss and six scanner trades. The bridge defaulted to 3%. Both ignored other positions in the count. Server and bridge now limit new scanner entries to four scanner trades, 2% daily loss and 0.5% planned risk. A split scanner order uses one. (Bridge 1.21 also counted other bots' trades; undone the same day, see below.) Installing a server release cannot update a running terminal. No strategy return was tested by this change.
 
 ## Execution audit, 27 December 2026
 - Paper proof previously ignored floating losses. Open losses now veto clearance when they exhaust the last exam's lower-bound margin. Gains cannot qualify an idea. The account curve includes the latest open mark only. Earlier intratrade drawdowns cannot be reconstructed from these rows. Marks may be stale. Slippage, commission and swaps are still missing from this paper proof. Do not use it as evidence for real trading.
@@ -207,3 +207,9 @@ Previous configuration accepted 3% daily loss and six scanner trades. The bridge
 - Final dispatch now rejects stale, invalid, crossed, delayed, wide or drifted provider quotes. The EA still checks its own broker quote.
 - A missed timed exit now takes the first available M15 open at or after the deadline before looking at that bar's extremes. Gap stops still apply. A candle straddling the deadline remains ambiguous. This is an approximation, not tick data.
 - These are regression checks. No unseen return or broker-cost claim. Existing key-level studies failed and were not rerun.
+
+## Calendar, trade limit, account switch and Telegram (27 December 2026)
+- **News calendar:** the check wanted three US events within three days back or seven ahead. Christmas week had one, so a healthy feed was rejected from 26 December 13:30 UTC and every new entry was blocked. A complete Forex Factory week is now good until Sunday 15:00 New York, two hours before forex opens; after that only the new week counts. A cut-off or old file is still rejected (`calendar_reliability.week_covers`).
+- **Trade limit:** the four-trade cap counts the scanner's own trades again. Other bots' trades still stop it doubling up on the same market or the same bet, and still count towards the daily loss stop. Bridge 1.22 matches; it has not been compiled or run on demo here.
+- **Account switch:** a trade left on another MT5 account no longer blocks this one. It is kept as it was and settled when that account reconnects.
+- **Telegram:** the page's "Open the bot" button carries a one-time code. Tapping Start links that private chat as the owner's, so a wrong chat ID on the server no longer matters. The code is shown only to the signed-in owner, lasts an hour, works once, and only while he can't be reached.

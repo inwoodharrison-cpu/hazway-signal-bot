@@ -224,21 +224,22 @@ def paper_account(db, risk_pct):
 def risk_block(card, ctx):
     """Gate 3. ctx carries what every bot is doing right now."""
     R, b = ctx["rules"], ctx.get("bridge")
+    active = ctx.get("active", [])
+    if b: active = [i for i in active if not i.get("account") or i["account"] == account_of(b)]        # a trade left on another account must not block this one
     if ctx.get("paused"): return "scanner is paused"
     if b:
         base = b.get("day_start") or b.get("balance") or 0
         if b.get("stop_latched") or base <= 0 or (b["equity"] - base) / base * 100 <= -R["daily_stop_pct"]: return "daily stop reached"
         mine = [p for p in b.get("positions", []) if p.get("magic") == 20270202]
         ids = {p["comment"] for p in mine if p.get("comment")}                  # a two-part trade counts once; a blank comment counts by itself
-        flying = sum(i["state"] in ("APPROVED", "SENT", "CHECK") and "HZS" + i["id"] not in ids for i in ctx.get("active", []))
-        external = len(b.get("positions", [])) - len(mine)
-        if external + len(ids) + sum(not p.get("comment") for p in mine) + flying >= R["max_open"]: return "too many open trades"
+        flying = sum(i["state"] in ("APPROVED", "SENT", "CHECK") and "HZS" + i["id"] not in ids for i in active)
+        if len(ids) + sum(not p.get("comment") for p in mine) + flying >= R["max_open"]: return "too many open trades"
         for p in b.get("positions", []):
             if p["sym"] == card["sym"]: return f"{MAGIC.get(p.get('magic'), 'another trade')} already holds {card['sym']}"
             r = ctx["corr"](p["sym"], card["sym"])
             if r is not None and r * (1 if p["side"] == card["side"] else -1) >= .85: return f"same bet as open {p['sym']}"
     elif ctx.get("in_flight", 0) >= R["max_open"]: return "too many open trades"
-    for i in ctx.get("active", []):
+    for i in active:
         if i["sym"] == card["sym"]: return "already waiting or sent"
         if i["state"] != "WAITING":
             r = ctx["corr"](i["sym"], card["sym"])

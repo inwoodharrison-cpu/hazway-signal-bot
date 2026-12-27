@@ -19,7 +19,7 @@
 //| the server address below, paste your key into InpKey.             |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.21"
+#property version   "1.22"
 #property description "Connects MT5 to the Hazway scanner. Demo only by default."
 
 #include <Trade/Trade.mqh>
@@ -34,7 +34,7 @@ input bool   InpAllowRealAccount  = false;    // false = demo accounts only
 input double InpMaxRiskPct        = 0.5;      // Most a scanner trade may risk, % of balance
 input double InpDailyStopPct      = 2.0;      // No new scanner trades once the whole account is down this % today
 input bool   InpPauseBotsAtStop   = true;     // At that point also pause Hazway Gold and Stop & Reverse
-input int    InpMaxOpen           = 4;        // Most account trades open at once
+input int    InpMaxOpen           = 4;        // Most scanner trades open at once (your other bots do not count)
 input double InpMaxSpreadOfStop   = 0.15;     // Skip if the spread is more than this share of the stop distance
 input double InpMaxPriceGap       = 0.5;      // Skip if the broker price is more than this share of the stop away from the plan
 input double InpMaxMarginUsePct   = 50.0;     // Skip if margin would use more than this % of free margin
@@ -378,13 +378,13 @@ void Result(const string id, const bool ok, const string msg, const ulong ticket
 }
 
 //+------------------------------------------------------------------+
-int OpenIdeas()                 // account trades open now: a two-part trade counts once, a trade with no known owner counts on its own
+int OpenIdeas()                 // scanner trades open now: a two-part trade counts once, a trade with no known owner counts on its own
 {
    string seen = ","; int n = 0;
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong t = PositionGetTicket(i);
-      if(t == 0 || PositionGetInteger(POSITION_MAGIC) != BRIDGE_MAGIC) { n++; continue; }
+      if(t == 0 || PositionGetInteger(POSITION_MAGIC) != BRIDGE_MAGIC) continue;
       string who = IdeaOf(t, PositionGetString(POSITION_COMMENT));
       if(who == "") { n++; continue; }
       if(StringFind(seen, "," + who + ",") < 0) { seen += who + ","; n++; }
@@ -574,7 +574,7 @@ void OnTimer()
       }
       if(Online()) Sync(start); else g_note = "MT5 is offline";
       Comment("Hazway bridge  |  ", IsDemo() ? "DEMO" : "REAL", Hedging() ? "" : " NETTING (orders refused)", "  |  ", g_note, "\nToday ", start > 0 ? DoubleToString(Eq() - start, 2) : "?", " ", AccountInfoString(ACCOUNT_CURRENCY),
-              StopLatched() ? "  |  DAILY STOP" : "", "  |  account trades open: ", OpenIdeas());
+              StopLatched() ? "  |  DAILY STOP" : "", "  |  scanner trades open: ", OpenIdeas());
    }
    g_busy = false;
 }
