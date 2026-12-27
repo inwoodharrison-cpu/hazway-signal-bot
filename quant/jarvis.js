@@ -1,0 +1,321 @@
+/* Say it and it happens: marks on the chart from real structure, exact lines and zones, timeframe and
+   market changes, and a chart read that names a trade only when the rules are met. Works with no AI. */
+'use strict';
+const Jarvis = (() => {
+  const UP = '#089981', DN = '#f23645', BLUE = '#2962ff', AMBER = '#ffb300';
+  const NAMES = { fvg: 'FVG', ob: 'order block', demand: 'demand', supply: 'supply', sr: 'support/resistance', liq: 'liquidity', level: 'key level' };
+  const MARKETS = { gold: 'XAUUSD', xauusd: 'XAUUSD', silver: 'XAGUSD', nasdaq: 'NAS100', nas100: 'NAS100', 's&p': 'SPX500', spx: 'SPX500', dow: 'US30', us30: 'US30', dax: 'GER40', oil: 'USOIL', bitcoin: 'BTCUSD', btc: 'BTCUSD', ethereum: 'ETHUSD', euro: 'EURUSD', eurusd: 'EURUSD', pound: 'GBPUSD', gbpusd: 'GBPUSD', yen: 'USDJPY' };
+  const NUM = String.raw`(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)`;
+  const num = s => +s.replace(/,/g, '');
+  let lastMarks = null;      // so "do that on the 1 hour" knows what "that" was
+  const ALL_TFS = [5, 15, 60, 240, 1440];
+  /* What is kept up to date for each market, so broken levels go and new ones appear. */
+  let LIVE = {}; try { LIVE = JSON.parse(localStorage.getItem('hzLive') || '{}'); } catch { }
+  const keep = () => { try { localStorage.setItem('hzLive', JSON.stringify(LIVE)); } catch { } };
+
+  /* ── what was asked ── */
+  function timeframe(q) {
+    let m;
+    const take = (mins, hit) => ({ tf: mins, rest: q.replace(new RegExp(`(?:(?:switch|change|go|move|flip)(?: the| this| my)?(?: chart| time ?frame| time ?zone)? (?:to |on |into )?|(?:on|to|in|at|for) )?(?:the |a )?${hit}(?: time ?frame| time ?zone| chart| candles?)?`), ' ').replace(/\s+/g, ' ').trim() });
+    if ((m = /\b(\d{1,3}) ?-?(minutes?|mins?|m|hours?|hrs?|h)\b/.exec(q))) return take(+m[1] * (m[2][0] === 'h' ? 60 : 1), m[0]);
+    if ((m = /\b([mh])(\d{1,2})\b/.exec(q))) return take(+m[2] * (m[1] === 'h' ? 60 : 1), m[0]);
+    const words = { 'one minute': 1, 'five minute': 5, 'fifteen minute': 15, 'thirty minute': 30, 'one hour': 60, 'two hour': 120, 'four hour': 240, hourly: 60, daily: 1440, weekly: 10080, monthly: 43200, '1d': 1440, '1w': 10080, 'the day': 1440 };
+    for (const [w, v] of Object.entries(words)) if (new RegExp(`\\b${w}\\b`).test(q)) return take(v, w);
+    return { tf: null, rest: q };
+  }
+
+  function parse(input) {
+    let q = String(input).toLowerCase().replace(/\s+/g, ' ').replace(/^(hey |ok |okay |yo )?(quant|jarvis)[, ]*/, '').replace(/^(can|could|will|would) you (please )?/, '').replace(/^(please|now|and|then) /, '').replace(/ please$/, '').replace(/[.!?]+$/, '').trim();
+    if (!q || q.length > 220) return null;
+    const steps = [];
+    let market = null;
+    const mk = /\b(?:on |to |for )?(gold|xauusd|silver|nasdaq|nas100|s&p|spx|dow|us30|dax|oil|bitcoin|btc|ethereum|eurusd|euro|gbpusd|pound|yen)\b/.exec(q);
+    if (mk) { market = MARKETS[mk[1]]; }
+    if (market) steps.push({ do: 'market', sym: market });
+    const bare = mk ? q.replace(mk[0], ' ').replace(/\s+/g, ' ').trim() : q;
+    let { tf, rest } = timeframe(bare);
+    let tfs = null;
+    const every = /\b(?:on |across )?(?:all|every|each)(?: the| of the)? time ?frames?\b|\b(?:multi|multiple)[ -]?time ?frames?\b|\bmtf\b|\bon all of them\b/.exec(rest);
+    if (every) { tfs = [...ALL_TFS]; rest = rest.replace(every[0], ' ').replace(/\s+/g, ' ').trim(); }
+    else if (tf) {
+      const more = [tf]; let next = timeframe(rest);
+      while (next.tf) { more.push(next.tf); rest = next.rest; next = timeframe(rest); }
+      if (more.length > 1) { tfs = [...new Set(more)].sort((a, b) => a - b); tf = null; rest = rest.replace(/\b(and|plus)\b\s*$|^\s*(and|plus)\b/g, '').replace(/\s+(and|,)\s+(?=$)/, '').trim(); }
+    }
+    if (tf) steps.push({ do: 'tf', tf });
+    let r = rest.replace(/\b(the |a )?(chart|graph)\b/g, m => /analy/.test(rest) ? m : '').replace(/\s+/g, ' ').trim();
+    const only = !r || /^(switch|change|go|show|now|do|put it)( it| this| that)?( on| to)?$/.test(r);
+    if ((tf || market) && only) return steps;
+
+    if (/^(do|redo|run|show)( me)? (it|this|that|the same|them)( again)?( on| there| here)?$|^same( again| thing)?$/.test(r)) return lastMarks ? [...steps, lastMarks] : null;
+
+    if (/\banaly[sz](e|is)\b|\bbreak (it|this|the chart) down\b|^what (do|can) you see\b|\b(any|is there an?) (setup|trade|entry|position)\b|^(should i|do i) (buy|sell|enter)\b|\bgive me an? (position|trade|setup|entry)\b|^(buy|sell) or (wait|sell|buy)\b/.test(q)) return [...steps, { do: 'analyse', tfs }];
+
+    let m = new RegExp(`(?:zone|box|rectangle|area|range)\\D{0,24}?${NUM} ?(?:to|-|–|and|until) ?${NUM}(?:.*?(?:called|labell?ed|label(?: it)?|named?|as) (.+))?`).exec(q);
+    if (m) return [...steps.filter(s => s.do === 'market'), { do: 'zone', a: num(m[1]), b: num(m[2]), text: (m[3] || '').trim() }];
+    m = new RegExp(`(?:(line|level|support|resistance|target|stop|entry))(?: line| level)? (?:at |on |of )?${NUM}(?:.*?(?:called|labell?ed|label(?: it)?|named?|as) (.+))?$`).exec(q) || new RegExp(`(?:draw|mark|put)(?: a| me a)? (line) .*?${NUM}(?:.*?(?:called|labell?ed|label(?: it)?|named?|as) (.+))?$`).exec(q);
+    if (m && /\b(draw|mark|put|add|line|level|set)\b/.test(q) && !/alert/.test(q)) return [...steps.filter(s => s.do === 'market'), { do: 'line', p: num(m[2]), text: (m[3] || (m[1] === 'line' || m[1] === 'level' ? '' : m[1])).trim() }];
+
+    if (/^(why|what|how|when|is|are|does|did|explain|tell me)\b/.test(r)) return null;
+    if (/\bindicator\b/.test(r)) return null;
+    const clearing = /\b(clear|remove|delete|hide|get rid of|take off|wipe)\b/.test(r);
+    const kinds = [], add = k => kinds.includes(k) || kinds.push(k);
+    let side = 0;
+    if (/\border ?blocks?\b|\bobs?\b/.test(r)) add('ob');
+    if (/\bfvgs?\b|\bfair value( gaps?)?\b|\bimbalances?\b/.test(r)) add('fvg');
+    if (/\bsupply\b|\bdemand\b/.test(r)) { add('sd'); if (!/\bdemand\b/.test(r)) side = -1; else if (!/\bsupply\b/.test(r)) side = 1; }
+    if (/\bsupport\b|\bresistance\b|\bs ?(&|and|\/) ?r\b|\bsr\b/.test(r)) { add('sr'); if (!/\bresistance\b|&|\br\b/.test(r)) side = 1; else if (!/\bsupport\b|&|\bs\b/.test(r)) side = -1; }
+    if (/\bliquidity\b|\bequal (highs?|lows?)\b|\bstop hunts?\b/.test(r)) add('liq');
+    if (/\bkey levels?\b|\b(previous|prior|yesterday'?s?) (day|high|low)|\bpd[hl]\b|\basian? (range|session|high|low)|\bsession levels?\b|\bweekly (high|low)/.test(r)) add('session');
+    if (/\btrend ?lines?\b/.test(r)) add('trend');
+    if (/\bfib(s|onacci)?\b/.test(r)) add('fib');
+    if (!kinds.length && /\bzones?\b|^mark (it|this|them|everything)?( up)?$|\bmark ?up\b|\bmark (the )?(levels?|everything)\b/.test(r)) kinds.push('ob', 'sd', 'sr', 'fvg');
+    const jargon = /\b(zones?|marks?|markings?|levels?|lines?|everything you (drew|marked)|your drawings?|them)\b/;
+    if (!kinds.length && tfs && /\b(mark|draw|show)\b/.test(r)) kinds.push('ob', 'sd', 'sr', 'fvg');
+    if (clearing && (kinds.length || jargon.test(r)) && !/\bindicators?\b|\bmy drawings\b|\balerts?\b|bot|\bprofile\b|watch ?list/.test(r)) return [...steps, { do: 'clear', kinds: /everything|all|zones?|mark/.test(r) || !kinds.length ? null : kinds }];
+    if (kinds.length && !clearing && (/\b(mark|draw|show|find|add|put|plot|give|highlight|where|get|label)\b/.test(r) || r.split(' ').length <= 6)) {
+      const n = /\b(?:top |best |strongest )?(\d) (?:strongest |best )?(?:zones?|order|fvg|support|demand|supply)/.exec(r);
+      const step = { do: 'mark', kinds, side, tfs, also: /\b(also|as well|too|keep|add)\b/.test(r), each: n ? +n[1] : /\ball\b|\bevery\b/.test(r) ? 8 : kinds.length > 1 || tfs ? 3 : 2 };
+      return [...steps, step];
+    }
+    return null;
+  }
+
+  /* ── doing it ── */
+  async function candles(tf) {
+    const c = cell(), want = tf || c.tf, d = await series(c.sym, want);
+    let n = d.t.length;
+    if (Rep.on) { const now = (await series(c.sym, c.tf)).t[nOf(c.tf, await series(c.sym, c.tf)) - 1] + c.tf * 60; while (n && d.t[n - 1] + want * 60 > now + 1) n--; n = Math.min(d.t.length, n + 1); }
+    return { c, tf: want, d: n === d.t.length ? d : { t: d.t.slice(0, n), o: d.o.slice(0, n), h: d.h.slice(0, n), l: d.l.slice(0, n), c: d.c.slice(0, n) } };
+  }
+  const mine = (sym, tag) => Draw.list(sym).filter(s => s.by === 'jv' && (!tag || tag.includes(s.tag)));
+  const wipe = (sym, tags) => { for (const s of [...mine(sym, tags)]) Draw.delete(s); };
+  const price = (sym, v) => v.toFixed(MK[sym].dg);
+  const ahead = (d, tf, k) => d.t[d.t.length - 1] + tf * 60 * k;
+  function box(sym, d, tf, t0, z, text, color, tag, extra) {
+    const dg = MK[sym].dg;
+    Draw.add(sym, 'rect', [{ t: t0, p: +z.hi.toFixed(dg) }, { t: ahead(d, tf, 30), p: +z.lo.toFixed(dg) }], { color, width: 1, fillA: .06 + .035 * (z.strength || 3), text, by: 'jv', tag, ...extra });
+  }
+  const line = (sym, t, p, text, color, tag, dash, extra) => Draw.add(sym, 'hray', [{ t, p: +p.toFixed(MK[sym].dg) }], { color, width: 1, text, by: 'jv', tag, dash, ...extra });
+  const tagOf = z => z.kind === 'demand' || z.kind === 'supply' ? 'sd' : z.kind;
+
+  function title(z) {
+    const dir = z.side > 0 ? 'Bullish' : 'Bearish';
+    const base = z.kind === 'ob' ? `${dir} order block` : z.kind === 'fvg' ? `${dir} FVG` : z.kind === 'demand' ? 'Demand' : z.kind === 'supply' ? 'Supply' : z.kind === 'sr' ? (z.side > 0 ? 'Support' : 'Resistance') : z.kind === 'liq' ? `${z.side > 0 ? 'Sell-side' : 'Buy-side'} liquidity` : z.name;
+    const tfs = [...(z.tfs || [z.tf])].sort((a, b) => b - a).map(tfName).join(' + ');
+    return `${base} ${tfs}${z.agree?.length ? ` (${z.agree.map(k => NAMES[k]).join(', ')})` : ''}  ${z.strength}/5`;
+  }
+
+  /* The zones on one or several timeframes, joined up. The candle data that each came from is returned too. */
+  async function survey(kinds, each, tfs) {
+    const sets = [], data = {};
+    for (const tf of tfs) {
+      let x; try { x = await candles(tf); } catch { continue; }
+      if (x.d.t.length < 60) continue;
+      data[tf] = x.d;
+      sets.push({ tf, zones: Marks.best(x.d, kinds, Math.max(each, 3)), d: x.d });
+    }
+    const base = data[tfs.find(t => data[t])]; if (!base) throw new Error('There is not enough price history to mark yet');
+    const atr = Marks.atrSeries(base), last = base.c[base.c.length - 1];
+    const a = atr[base.c.length - 1];
+    for (const s of sets) if (s.d !== base) s.zones = s.zones.filter(z => z.hi - z.lo <= 12 * a);     // too tall to be any use on this chart
+    return { zones: Marks.correlate(sets, last, each, .15 * a), data, base, last };
+  }
+
+  async function mark(step, quiet) {
+    const c = cell(), sym = c.sym, own = c.tf, tfs = step.tfs || [own], done = [];
+    const zoneKinds = step.kinds.filter(k => ['ob', 'fvg', 'sd', 'sr', 'liq'].includes(k));
+    const draws = [];                                   // work everything out first, then swap old for new in one go
+    if (zoneKinds.length) {
+      let { zones, data } = await survey(zoneKinds, step.each, tfs);
+      if (step.side) zones = zones.filter(z => z.side === step.side);
+      for (const z of zones) {
+        const d = data[z.tf], text = title(z), col = z.side > 0 ? UP : DN;
+        draws.push(z.lo === z.hi ? () => line(sym, d.t[z.i], z.lo, text, AMBER, tagOf(z), 'dash') : () => box(sym, d, z.tf, d.t[z.i], z, text, col, tagOf(z)));
+        done.push(`${text}: ${z.lo === z.hi ? price(sym, z.lo) : `${price(sym, z.lo)} to ${price(sym, z.hi)}`}`);
+      }
+    }
+    const { d, tf } = await candles(tfs[0]), atr = Marks.atrSeries(d), end = d.t.length - 2;
+    if (step.kinds.includes('session')) for (const z of Marks.sessions(d, end)) {
+      const after = z.name.startsWith('Asia') ? Math.max(z.i + 1, end - 1) : z.i + 1;
+      if (Marks.closedThrough(d, after, end, z.side, z.lo, z.hi)) continue;          // already broken
+      draws.push(() => line(sym, d.t[z.i], z.level, z.name, BLUE, 'session', undefined, { brk: -z.side, born: d.t[end] })); done.push(`${z.name}: ${price(sym, z.level)}`);
+    }
+    if (step.kinds.includes('trend')) for (const t of tfs) {
+      const x = await candles(t), a = Marks.atrSeries(x.d);
+      for (const z of Marks.trendlines(x.d, x.d.t.length - 2, a)) {
+        const text = `${z.side > 0 ? 'Rising' : 'Falling'} trend line ${tfName(t)}`;
+        draws.push(() => Draw.add(sym, 'trend', [{ t: x.d.t[z.a.i], p: z.a.p }, { t: x.d.t[z.b.i], p: z.b.p }], { color: z.side > 0 ? UP : DN, width: 2, extR: true, text, by: 'jv', tag: 'trend' }));
+        done.push(`${text} from ${price(sym, z.a.p)} through ${price(sym, z.b.p)}`);
+      }
+    }
+    if (step.kinds.includes('fib')) { const leg = Marks.swingLeg(d, end); draws.push(() => Draw.add(sym, 'fib', [{ t: d.t[leg.a.i], p: leg.a.p }, { t: d.t[leg.b.i], p: leg.b.p }], { color: AMBER, width: 1, by: 'jv', tag: 'fib' })); done.push(`Fibonacci on the swing ${price(sym, leg.a.p)} to ${price(sym, leg.b.p)}`); }
+    if (step.also) wipe(sym, step.kinds); else wipe(sym, ['ob', 'fvg', 'sd', 'sr', 'liq', 'session', 'trend', 'fib', 'trade']); draws.forEach(f => f());
+    lastMarks = step;
+    if (!quiet) { LIVE[sym] = { step: { ...step, tfs, also: true }, seen: d.t[end], n: mine(sym, step.kinds).length }; keep(); }
+    const head = `${MK[sym].name}, ${tfs.map(tfName).join(' + ')}`;
+    return done.length ? { head: `Marked on ${head}`, lines: done } : { head, lines: [`Nothing on ${tfs.map(tfName).join(' or ')} meets the rules for that right now, so nothing was drawn.`] };
+  }
+
+  const higher = tf => tf < 15 ? 60 : tf < 60 ? 240 : tf < 240 ? 1440 : 10080;
+  function trend(d) {
+    const n = d.c.length - 2; if (n < 60) return 0;
+    let e = d.c[0], was = e; for (let i = 1; i <= n; i++) { e += (d.c[i] - e) * 2 / 51; if (i === n - 10) was = e; }
+    return d.c[n] > e && e > was ? 1 : d.c[n] < e && e < was ? -1 : 0;
+  }
+  const word = t => t > 0 ? 'up' : t < 0 ? 'down' : 'sideways';
+
+  /* The read. A trade is named only when price has just turned at a level, the bigger picture does not
+     disagree, and the next level leaves at least 1.5 times the risk. Otherwise: wait, and for what. */
+  function decide(d, zones, big) {
+    const end = d.t.length - 2, atr = Marks.atrSeries(d)[end], o = d.o[end], c = d.c[end];
+    const low3 = Math.min(d.l[end], d.l[end - 1], d.l[end - 2]), high3 = Math.max(d.h[end], d.h[end - 1], d.h[end - 2]);
+    const why = [];
+    for (const side of [1, -1]) {
+      const at = zones.filter(z => z.side === side && z.kind !== 'liq' && (side > 0 ? low3 <= z.hi && low3 >= z.lo - .3 * atr : high3 >= z.lo && high3 <= z.hi + .3 * atr)).sort((a, b) => (b.strength || b.score) - (a.strength || a.score))[0];
+      if (!at) continue;
+      const turned = side > 0 ? c > o && c > at.hi : c < o && c < at.lo;
+      if (!turned) { why.push(`price is at the ${NAMES[at.kind]} but no ${side > 0 ? 'bullish' : 'bearish'} candle has closed away from it yet`); continue; }
+      if (big === -side) { why.push(`there is a turn here, but the bigger trend is ${word(big)}, against it`); continue; }
+      const entry = c, stop = side > 0 ? Math.min(at.lo, low3) - .25 * atr : Math.max(at.hi, high3) + .25 * atr, risk = Math.abs(entry - stop);
+      const next = zones.filter(z => z.side === -side && (side > 0 ? z.lo > entry : z.hi < entry)).map(z => side > 0 ? z.lo : z.hi).sort((a, b) => side * (a - b))[0];
+      const target = next ?? entry + side * 2 * risk, rr = Math.abs(target - entry) / risk;
+      if (risk > 3 * atr) { why.push('the stop would have to be too far away'); continue; }
+      if (rr < 1.5) { why.push(`the next level is too close: only ${rr.toFixed(1)} times the risk`); continue; }
+      return { side, entry, stop, target, rr, at };
+    }
+    const sup = zones.filter(z => z.side > 0).sort((a, b) => b.hi - a.hi)[0], res = zones.filter(z => z.side < 0).sort((a, b) => a.lo - b.lo)[0];
+    return { wait: true, why: why.length ? why : ['price is between levels, so there is nothing to react to'], sup, res };
+  }
+
+  async function analyse(step = {}, quiet) {
+    const c = cell(), sym = c.sym, tf = c.tf;
+    const bigTf = higher(tf), tfs = step.tfs || [...new Set([tf, bigTf, higher(bigTf)])].filter(t => t <= 10080);
+    const { zones, data } = await survey(['ob', 'sd', 'sr', 'fvg'], 3, tfs);
+    const d = data[tf] || (await candles(tf)).d, end = d.t.length - 2;
+    const big = data[bigTf] ? trend(data[bigTf]) : 0;
+    const marks = Marks.sessions(d, end).filter(z => /Previous day|Asia/.test(z.name) && !Marks.closedThrough(d, z.name.startsWith('Asia') ? end - 1 : z.i + 1, end, z.side, z.lo, z.hi));
+    wipe(sym);
+    for (const z of zones) { const x = data[z.tf]; box(sym, x, z.tf, x.t[z.i], z, title(z), z.side > 0 ? UP : DN, tagOf(z)); }
+    for (const z of marks) line(sym, d.t[z.i], z.level, z.name, BLUE, 'session', 'dot', { brk: -z.side, born: d.t[end] });
+    const v = decide(d, zones, big), p = x => price(sym, x);
+    const lines = [`Trend: ${word(trend(d))} on ${tfName(tf)}, ${word(big)} on ${tfName(bigTf)}. Levels from ${tfs.map(tfName).join(', ')}.`];
+    let head;
+    if (v.wait) {
+      head = 'Wait. No confirmed setup';
+      lines.push(`Why: ${v.why.join('; ')}.`);
+      if (v.sup) lines.push(`Buy only if price reaches ${p(v.sup.lo)} to ${p(v.sup.hi)} (${v.sup.strength}/5) and a candle closes back above it.`);
+      if (v.res) lines.push(`Sell only if price reaches ${p(v.res.lo)} to ${p(v.res.hi)} (${v.res.strength}/5) and a candle closes back below it.`);
+    } else {
+      head = `${v.side > 0 ? 'Buy' : 'Sell'} setup at the ${NAMES[v.at.kind]}`;
+      const t2 = ahead(d, tf, 24), dg = MK[sym].dg;
+      Draw.add(sym, v.side > 0 ? 'long' : 'short', [{ t: d.t[end], p: +v.entry.toFixed(dg) }, { t: t2, p: +v.stop.toFixed(dg) }, { t: t2, p: +v.target.toFixed(dg) }], { by: 'jv', tag: 'trade', born: d.t[end] });
+      lines.push(`Entry ${p(v.entry)}, stop ${p(v.stop)}, target ${p(v.target)} (${v.rr.toFixed(1)} times the risk). Level strength ${v.at.strength}/5.`, `The last closed candle turned away from the level. If price closes back through ${p(v.stop)}, the idea is wrong.`);
+    }
+    lines.push('This is a rules-based read, not a tested edge or advice. Nothing has been placed.');
+    lastMarks = { do: 'analyse', tfs: step.tfs };
+    if (!quiet) { const step = { do: 'mark', kinds: ['ob', 'sd', 'sr', 'fvg'], side: 0, each: 3, tfs, also: true }; LIVE[sym] = { step, seen: d.t[end], n: mine(sym, step.kinds).length }; keep(); }
+    return { head: `${MK[sym].name} ${tfName(tf)}: ${head}`, lines };
+  }
+
+  /* Each time a candle closes: rework the marks, and take away any exact line or zone that has been closed through. */
+  let tending = false;
+  async function tend() {
+    if (tending || document.hidden) return; tending = true;
+    try {
+      const sym = cell().sym, live = LIVE[sym]; if (!Draw.list(sym).some(s => s.by === 'jv') && !live?.step) return;
+      const tf = Math.min(...(live?.step?.tfs || [cell().tf])), { d } = await candles(tf), end = d.t.length - 2;
+      for (const s of [...mine(sym, ['manual'])]) {
+        if (!s.brk) continue;
+        let k = end; while (k >= 0 && d.t[k] + tf * 60 > s.born) k--;             // only candles that closed after it was drawn
+        const ps = s.pts.map(p => p.p);
+        if (Marks.closedThrough(d, k + 1, end, -s.brk, Math.min(...ps), Math.max(...ps))) { toast(`Broken and removed: ${s.text || 'line'}`); Draw.delete(s); }
+      }
+      for (const t of [...mine(sym, ['trade'])]) {                               // a setup is over once price closes past its stop or target
+        const [, stop, target] = t.pts, long = t.kind === 'long';
+        for (let k = end; k >= 0 && d.t[k] > t.born; k--) if (long ? d.c[k] < stop.p || d.h[k] >= target.p : d.c[k] > stop.p || d.l[k] <= target.p) { toast('Setup finished and removed from the chart'); Draw.delete(t); break; }
+      }
+      if (live?.step && live.seen !== d.t[end] && cell().sym === sym) {
+        if (live.n && !mine(sym).length) { delete LIVE[sym]; keep(); return; }      // the person removed them all
+        const chat0 = lastMarks; await mark(live.step, true); lastMarks = chat0; live.seen = d.t[end]; live.n = mine(sym, live.step.kinds).length; keep();
+      }
+    } catch (e) { console.warn('jarvis', e.message); } finally { tending = false; }
+  }
+  setInterval(() => { if (document.querySelector('#boot') == null) tend(); }, 5000);
+
+  async function manual(step) {
+    const { c, d } = await candles(), sym = c.sym, last = d.c[d.c.length - 1], p = x => price(sym, x);
+    const near = v => Math.abs(v / last - 1) < .4;
+    if (step.do === 'line') {
+      if (!near(step.p)) return { head: 'Not drawn', lines: [`${p(step.p)} is a long way from the ${MK[sym].name} price (${p(last)}). Check the number or the market.`] };
+      const text = step.text ? step.text[0].toUpperCase() + step.text.slice(1) : '';
+      Draw.add(sym, 'hline', [{ t: d.t[d.t.length - 1], p: step.p }], { color: AMBER, width: 1, text, by: 'jv', tag: 'manual', brk: step.p >= last ? 1 : -1, born: d.t[d.t.length - 1] });
+      return { head: 'Drawn', lines: [`${text || 'Line'} at ${p(step.p)}`] };
+    }
+    const lo = Math.min(step.a, step.b), hi = Math.max(step.a, step.b);
+    if (!near(lo) || !near(hi)) return { head: 'Not drawn', lines: [`Those numbers are a long way from the ${MK[sym].name} price (${p(last)}). Check them.`] };
+    const text = step.text ? step.text[0].toUpperCase() + step.text.slice(1) : `Zone ${p(lo)} to ${p(hi)}`;
+    box(sym, d, c.tf, d.t[Math.max(0, d.t.length - 80)], { lo, hi }, text, lo > last ? DN : hi < last ? UP : AMBER, 'manual', lo > last ? { brk: 1, born: d.t[d.t.length - 1] } : hi < last ? { brk: -1, born: d.t[d.t.length - 1] } : {});
+    return { head: 'Drawn', lines: [`${text}: ${p(lo)} to ${p(hi)}`] };
+  }
+
+  async function perform(steps) {
+    let out = null;
+    for (const s of steps) {
+      if (s.do === 'market') { await setSym(s.sym); out = { head: MK[s.sym].name, lines: [] }; }
+      else if (s.do === 'tf') { await TV.ui.goTf(s.tf); out = { head: tfName(s.tf), lines: [] }; }
+      else if (s.do === 'mark') out = await mark(s);
+      else if (s.do === 'analyse') out = await analyse(s);
+      else if (s.do === 'clear') { const sym = cell().sym, n = mine(sym, s.kinds).length; wipe(sym, s.kinds); delete LIVE[sym]; keep(); out = { head: n ? `Removed ${n} of my markings` : 'There was nothing of mine to remove', lines: [] }; }
+      else out = await manual(s);
+    }
+    return out;
+  }
+
+  /* a small card over the chart, so the answer never covers what was drawn */
+  function card(r) {
+    let el = document.getElementById('jcard');
+    if (!el) { el = document.createElement('div'); el.id = 'jcard'; el.setAttribute('role', 'status'); document.body.append(el); }
+    el.innerHTML = `<div class="jh"><b>${esc(r.head)}</b><button aria-label="Close">×</button></div>${r.lines.length ? `<ul>${r.lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}`;
+    el.hidden = false; el.querySelector('button').onclick = () => { el.hidden = true; };
+    clearTimeout(card.t); if (!r.lines.length) card.t = setTimeout(() => { el.hidden = true; }, 2500);
+  }
+
+  let queue = Promise.resolve();
+  function run(text, steps) {
+    queue = queue.then(async () => {
+      try {
+        const r = await perform(steps);
+        card(r);
+        const ch = chat(); ch.msgs.push({ id: uid(), role: 'u', text }, { id: uid(), role: 'a', text: [r.head, ...r.lines].join('\n'), steps: [], cards: [] }); ch.at = Date.now(); if (ch.title === 'New chat') ch.title = text.slice(0, 42); saveChat(ch); paintChat();
+      } catch (e) { console.warn('jarvis', e.message); card({ head: 'That did not work', lines: [e.message] }); }
+    });
+    return queue;
+  }
+
+  /* One request can hold several ("add rsi and go to 1 hour"). Each part must be understood, or none run. */
+  function handle(text, dry, basic) {
+    const whole = parse(text);
+    if (whole) { if (!dry) run(text, whole); return true; }
+    if (basic(text, true)) return dry ? true : basic(text);
+    const parts = String(text).split(/\s*(?:,|\band then\b|\bthen\b|\band\b)\s+/i).filter(Boolean);
+    if (parts.length < 2 || !parts.every(p => parse(p) || basic(p, true))) return false;
+    if (!dry) for (const p of parts) { const s = parse(p); if (s) run(p, s); else queue = queue.then(() => basic(p)); }
+    return true;
+  }
+
+  /* Anything said in another way: Jarvis on the site puts it into words this page knows (owner sign-in). */
+  async function translate(text) {
+    if (['127.0.0.1', 'localhost'].includes(location.hostname) && !window.HZ_TEST) return false;
+    if (/^(why|what|how|when|who|is|are|does|did|explain|tell)\b/i.test(text)) return false;
+    try {
+      const r = await fetch('/api/scanner/ask/chart', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'x-hazway-request': '1' }, body: JSON.stringify({ q: text.slice(0, 400) }) });
+      const j = r.ok ? await r.json() : null; if (!j?.ok) return false;
+      const good = j.commands.filter(c => handle(c, true, window.TVBasic)); if (!good.length) return false;
+      for (const c of good) handle(c, false, window.TVBasic);
+      return true;
+    } catch { return false; }
+  }
+
+  return { stop: sym => { delete LIVE[sym]; keep(); }, parse, handle, translate, mark, analyse, decide, perform, tend, live: () => LIVE };
+})();

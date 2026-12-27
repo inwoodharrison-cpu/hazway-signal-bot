@@ -14,6 +14,7 @@ autoTol  = input.float(5.0, "Auto: touch width ($)", minval = 0.5, group = gL)
 autoMin  = input.int(3, "Auto: minimum touches", minval = 2, group = gL)
 autoGap  = input.float(7.0, "Auto: minimum gap between lines ($)", minval = 1, group = gL)
 
+hideBroken = input.bool(true, "Hide levels price has broken (they return when price reacts again)", group = gL)
 pasteFrom = input.time(timestamp("2026-12-15T00:00:00+00:00"), "Pasted levels count from (stops them judging older candles)", group = gL)
 
 gZ = "Zones"
@@ -129,9 +130,28 @@ if (useAuto or autoAll or not pasted) and not na(autoLv)
 
 var array<line> lvLines = array.new<line>()
 var array<label> lvLabs = array.new<label>()
-f_level(float y) =>
-    lvLines.push(line.new(bar_index - 1, y, bar_index, y, extend = extend.both, color = color.new(YEL, 25), width = 1))
-    lvLabs.push(label.new(bar_index + 12, y, str.tostring(y, format.mintick), style = label.style_label_left, color = YEL, textcolor = color.black, size = size.tiny))
+f_level(float y, int pw) =>
+    lvLines.push(line.new(bar_index - 1, y, bar_index, y, extend = extend.both, color = color.new(YEL, 25), width = pw > 3 ? 2 : 1))
+    lvLabs.push(label.new(bar_index + 12, y, str.tostring(y, format.mintick) + "  " + str.tostring(pw) + "/5", style = label.style_label_left, color = YEL, textcolor = color.black, size = size.tiny))
+
+// Looking back from now: has price reacted at the level since it last closed through it, and how often has it turned there?
+f_state(float v) =>
+    int turns = 0
+    bool broken = false
+    bool decided = false
+    n = math.min(bar_index - 1, 600)
+    for i = 0 to n
+        turned = high[i] >= v - lvTol and low[i] <= v + lvTol and ((close[i] < v and close[i + 1] < v) or (close[i] > v and close[i + 1] > v))
+        crossed = (close[i] - v) * (close[i + 1] - v) < 0
+        if turned
+            turns += 1
+            decided := true
+        if crossed and not decided
+            broken := true
+            decided := true
+        if turns >= 5
+            break
+    [broken, math.max(1, math.min(5, turns))]
 
 if barstate.islast
     while lvLines.size() > 0
@@ -141,7 +161,9 @@ if barstate.islast
     if act.size() > 0
         for v in act
             if math.abs(v - close) < 200
-                f_level(v)
+                [broken, pw] = f_state(v)
+                if not (hideBroken and broken)
+                    f_level(v, pw)
 
 // ───── Orange supply / demand ─────
 // Supply = the last up candle before a strong drop. Demand = the last down candle before a strong rally.
@@ -166,8 +188,9 @@ var array<bool> supBig = array.new<bool>()
 var array<bool> demBig = array.new<bool>()
 var array<bool> supHeld = array.new<bool>()
 var array<bool> demHeld = array.new<bool>()
-f_zone(array<box> arr, array<bool> big, array<bool> held, float top, float bot, color c, bool isBig) =>
-    arr.push(box.new(bar_index, top, bar_index + 1, bot, border_color = color.new(c, 70), bgcolor = color.new(c, 72), extend = extend.right))
+f_zone(array<box> arr, array<bool> big, array<bool> held, float top, float bot, color c, bool isBig, float power) =>
+    pw = math.max(1, math.min(5, int(math.round(na(power) ? 1.0 : power))))
+    arr.push(box.new(bar_index, top, bar_index + 1, bot, border_color = color.new(c, 70), bgcolor = color.new(c, 72), extend = extend.right, text = str.tostring(pw) + "/5", text_color = c, text_size = size.tiny))
     big.push(isBig)
     held.push(false)
     if arr.size() > maxZones
@@ -176,9 +199,9 @@ f_zone(array<box> arr, array<bool> big, array<bool> held, float top, float bot, 
         held.shift()
 newSd = ta.change(sdTime) != 0
 if showSD and newSd and not na(sT)
-    f_zone(supply, supBig, supHeld, sT, sB, ORG, sdSs >= 3.0)
+    f_zone(supply, supBig, supHeld, sT, sB, ORG, sdSs >= 3.0, sdSs)
 if showSD and newSd and not na(dT)
-    f_zone(demand, demBig, demHeld, dT, dB, ORG, sdDs >= 3.0)
+    f_zone(demand, demBig, demHeld, dT, dB, ORG, sdDs >= 3.0, sdDs)
 
 f_clean(array<box> arr, array<bool> big, array<bool> held, bool isSupply) =>
     if arr.size() > 0
@@ -213,9 +236,9 @@ var array<bool> upHeld = array.new<bool>()
 var array<bool> dnHeld = array.new<bool>()
 newF = ta.change(fTime) != 0
 if showFvg and newF and not na(fuT) and fuT - fuB > 0.5
-    f_zone(gapUp, upBig, upHeld, fuT, fuB, BLU, fuS >= 1.0)
+    f_zone(gapUp, upBig, upHeld, fuT, fuB, BLU, fuS >= 1.0, fuS * 2 + 1)
 if showFvg and newF and not na(fdT) and fdT - fdB > 0.5
-    f_zone(gapDn, dnBig, dnHeld, fdT, fdB, BLU, fdS >= 1.0)
+    f_zone(gapDn, dnBig, dnHeld, fdT, fdB, BLU, fdS >= 1.0, fdS * 2 + 1)
 f_clean(gapUp, upBig, upHeld, false)
 f_clean(gapDn, dnBig, dnHeld, true)
 

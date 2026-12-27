@@ -36,6 +36,37 @@ class QuantAppTest(unittest.TestCase):
             reply = self.client.get("/quant/data/XAUUSD_15.csv")
         self.assertGreaterEqual(reply.status_code, 400)
 
+    def test_history_goes_back_to_2003_for_gold_and_refuses_unknown_blocks(self):
+        chunks = self.client.get("/quant/history-index?sym=XAUUSD&res=1").json()["chunks"]
+        self.assertEqual(chunks[0], "2003-01")
+        self.assertEqual(self.client.get("/quant/history?sym=XAUUSD&res=1&chunk=1990-01").status_code, 404)
+        self.assertEqual(self.client.get("/quant/history?sym=XAUUSD&res=1&chunk=..%2Fx").status_code, 404)
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_history_block_holds_only_its_own_dates(self):
+        import datetime as dt, tempfile
+        from pathlib import Path
+        inside = int(dt.datetime(2012, 3, 1, tzinfo=dt.timezone.utc).timestamp())
+        outside = int(dt.datetime(2014, 3, 1, tzinfo=dt.timezone.utc).timestamp())
+        rows = {inside: (1.0, 2.0, 0.5, 1.5, 1.0), outside: (1.0, 2.0, 0.5, 1.5, 1.0)}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(quant_app, "HIST", Path(tmp)), \
+             patch.object(quant_app, "_duka", return_value=rows):
+            reply = self.client.get("/quant/history?sym=XAUUSD&res=15&chunk=2012")
+        self.assertEqual(reply.status_code, 200)
+        self.assertEqual(len(reply.text.strip().splitlines()), 2)
+
+
+
+
+class ChartTradesTests(unittest.TestCase):
+    """HazView's bot-trade markers: an open trade's prices are for the owner only."""
+
+    def test_open_prices_hidden_from_public(self):
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        import mainframe, server
+        row = {"id": 1, "symbol": "XAUUSD", "side": "BUY", "status": "OPEN", "setup": "x", "entry": None, "sl": None, "tp1": None, "opened": 1, "closed_at": None, "auto_r": None, "live_r": 0.0}
+        with patch.object(mainframe, "trades", return_value=[row, {**row, "id": 2, "symbol": "EURUSD"}]) as trades:
+            r = TestClient(server.app).get("/api/chart-trades?sym=XAUUSD")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([t["id"] for t in r.json()["trades"]], [1])
+        self.assertIs(trades.call_args.args[1], False)
