@@ -83,6 +83,9 @@
     if (/\b(?:kill switch|killswitch|emergency stop)\b/.test(q)) return Object.assign(out, { do: "kill", go: "settings", say: "Kill switch is on screen. Confirm it there." });
     if (/\b(?:pause trading|pause the (?:bot|scanner)|pause new trades)\b/.test(q) || q === "pause" || q === "pause trading") return Object.assign(out, { do: "pause", go: "settings", say: "Opening Settings to pause new trades." });
     if (/\b(?:resume trading|unpause|resume the (?:bot|scanner))\b/.test(q)) return Object.assign(out, { do: "resume", go: "settings", say: "Opening Settings to resume." });
+    const draw = drawIntent(q);
+    if (draw) return Object.assign(out, draw);
+    if (isQuestion(q) && !/\b(?:show|open|go to|take me to)\b.{0,18}\b(?:chart|gold|bitcoin|news|trades|auto|markets|settings|strategy|lab|bots|brain)\b/.test(q)) return Object.assign(out, { do: "ask", say: "" });
     const tf = timeframe(q), sym = market(q, symbols);
     if (tf && !sym && q.split(" ").length <= 6 && !/\b(?:news|trade|trades)\b/.test(q)) return Object.assign(out, { do: "timeframe", tf: chartTf("XAUUSD", tf)[0], asked_tf: tf, say: tfName(chartTf("XAUUSD", tf)[0]).replace(" minute", "-minute") + "." });
     const wantsChart = /\b(?:chart|charts|candle|candles|graph)\b/.test(q) || (sym && tf) || (sym && /\b(?:show|open|display|pull up|switch to)\b/.test(q));
@@ -99,12 +102,117 @@
     if (/\b(?:show|open|go to|take me to)\b.{0,18}\b(?:markets|market)\b/.test(q) || q === "markets") return Object.assign(out, { do: "nav", go: "markets", say: "Markets." });
     if (/\b(?:show|open|go to|take me to)\b.{0,18}\b(?:results|result)\b/.test(q)) return Object.assign(out, { do: "nav", go: "results", say: "Results." });
     if (/\b(?:strategy page|strategies|strategy lab|open strategy|open lab|take me to the strategy|take me to strategy)\b/.test(q) || /\b(?:show|open|go to|take me to)\b.{0,18}\b(?:lab|strategy|strategies)\b/.test(q) || q === "lab" || q === "strategy" || q === "strategies") return Object.assign(out, { do: "nav", go: "lab", say: "Strategy." });
+    if (/\b(?:show|open|go to|take me to)\b.{0,22}\b(?:hazway city|the city|city)\b/.test(q) || q === "city" || q === "hazway city" || q === "open city") return Object.assign(out, { do: "city", go: "/city", say: "City." });
     if (/\b(?:show|open|go to|take me to)\b.{0,18}\bbots\b/.test(q) || q === "bots") return Object.assign(out, { do: "nav", go: "bots", say: "Bots." });
     if (/\b(?:show|open|go to|take me to)\b.{0,18}\b(?:brain|live|board|home)\b/.test(q) || q === "brain" || q === "show brain") return Object.assign(out, { do: "nav", go: "live", say: "Brain." });
     if (/\b(?:status|whats the status|are you (?:there|online)|system status)\b/.test(q)) return Object.assign(out, { do: "status", go: "auto", say: "Checking status." });
     if (/\b(?:mute|unmute|voice off|voice on|silence)\b/.test(q)) return Object.assign(out, { do: "mute", say: "Toggling spoken replies." });
     if (/\b(?:stop listening|thats all|goodbye|hang up|end call)\b/.test(q)) return Object.assign(out, { do: "standby", say: "Standing by." });
     return Object.assign(out, { do: "ask" });
+  }
+
+  function isQuestion(q) {
+    q = clean(q);
+    return /^(?:what|whats|why|how|when|where|who|is|are|am|does|did|do|has|have|any|can you tell)\b/.test(q) || /\b(?:bullish|bearish|overbought|oversold|the trend|key levels)\b/.test(q);
+  }
+
+  function drawIntent(q) {
+    q = clean(q);
+    if (/\b(?:clear|remove)\b.{0,18}\b(?:levels|drawings|lines|marks)\b/.test(q) || ["clear levels", "clear drawings", "remove lines", "clear lines", "remove drawings"].includes(q)) return { do: "draw", mode: "clear", say: "Cleared the levels." };
+    if (!/\b(?:draw|mark|plot)\b/.test(q)) return null;
+    const support = /\bsupport\b/.test(q), resist = /\bresistance\b/.test(q);
+    if (support && !resist) return { do: "draw", mode: "support", say: "Drawing support." };
+    if (resist && !support) return { do: "draw", mode: "resistance", say: "Drawing resistance." };
+    if (support || resist || /\b(?:key levels|highs and lows|support and resistance|the levels|levels)\b/.test(q)) return { do: "draw", mode: "both", say: "Marking key levels." };
+    return null;
+  }
+
+  function ema(closes, n) {
+    if (!closes.length) return [];
+    const k = 2 / (n + 1);
+    let e = closes[0];
+    return closes.map((c, i) => { e = i ? c * k + e * (1 - k) : c; return e; });
+  }
+
+  function rsi(closes, n) {
+    n = n || 14;
+    if (closes.length <= n) return null;
+    let gain = 0, loss = 0;
+    for (let i = 1; i <= n; i++) { const d = closes[i] - closes[i - 1]; if (d >= 0) gain += d; else loss -= d; }
+    gain /= n; loss /= n;
+    for (let i = n + 1; i < closes.length; i++) {
+      const d = closes[i] - closes[i - 1];
+      gain = (gain * (n - 1) + Math.max(d, 0)) / n;
+      loss = (loss * (n - 1) + Math.max(-d, 0)) / n;
+    }
+    if (!loss) return 100;
+    return 100 - 100 / (1 + gain / loss);
+  }
+
+  function swings(bars, left) {
+    left = left || 3;
+    const highs = [], lows = [];
+    for (let i = left; i < bars.length - left; i++) {
+      const h = bars[i][2], l = bars[i][3];
+      let hi = true, lo = true;
+      for (let j = i - left; j <= i + left; j++) { if (bars[j][2] > h) hi = false; if (bars[j][3] < l) lo = false; }
+      if (hi) highs.push(h);
+      if (lo) lows.push(l);
+    }
+    return { highs, lows };
+  }
+
+  function cluster(levels, tol) {
+    const sorted = levels.slice().sort((a, b) => a - b), out = [];
+    sorted.forEach((px) => {
+      const hit = out.find((c) => Math.abs(c.price - px) <= tol);
+      if (hit) { hit.price = (hit.price * hit.n + px) / (hit.n + 1); hit.n += 1; }
+      else out.push({ price: px, n: 1 });
+    });
+    return out.sort((a, b) => b.n - a.n || a.price - b.price);
+  }
+
+  function analyzeBars(bars, price) {
+    const rows = (bars || []).filter((b) => b && b.length >= 5);
+    if (rows.length < 20) return null;
+    const closes = rows.map((b) => +b[4]);
+    const last = price != null ? +price : closes[closes.length - 1];
+    const e20 = ema(closes, 20), e50 = ema(closes, Math.min(50, closes.length));
+    const ema20 = e20[e20.length - 1], ema50 = e50[e50.length - 1];
+    const sw = swings(rows, 3);
+    const span = Math.max(...rows.slice(-40).map((b) => b[2])) - Math.min(...rows.slice(-40).map((b) => b[3]));
+    const tol = Math.max(span * 0.04, Math.abs(last) * 0.0008);
+    const supports = cluster(sw.lows.filter((p) => p < last), tol).sort((a, b) => b.price - a.price).slice(0, 3);
+    const resistances = cluster(sw.highs.filter((p) => p > last), tol).sort((a, b) => a.price - b.price).slice(0, 3);
+    const look = closes[Math.max(0, closes.length - 16)];
+    const move = look ? ((last - look) / look) * 100 : 0;
+    let bias = "ranging";
+    if (last > ema20 && ema20 > ema50 && move >= 0) bias = "bullish";
+    else if (last < ema20 && ema20 < ema50 && move <= 0) bias = "bearish";
+    else if (last > ema20 && last > ema50) bias = "bullish";
+    else if (last < ema20 && last < ema50) bias = "bearish";
+    const mom = rsi(closes, 14);
+    return {
+      price: last, ema20, ema50, bias, rsi: mom, move,
+      support: supports.map((x) => x.price),
+      resistance: resistances.map((x) => x.price),
+      momentum: mom == null ? "steady" : mom >= 70 ? "overbought" : mom <= 30 ? "oversold" : "steady",
+    };
+  }
+
+  function levelMarks(analysis, mode) {
+    if (!analysis || mode === "clear") return [];
+    const marks = [];
+    if (mode === "support" || mode === "both") analysis.support.forEach((px, i) => marks.push({ price: px, title: "S" + (i + 1), color: i ? "#2bb673" : "#1fa88a" }));
+    if (mode === "resistance" || mode === "both") analysis.resistance.forEach((px, i) => marks.push({ price: px, title: "R" + (i + 1), color: i ? "#e0a100" : "#e25b4a" }));
+    return marks;
+  }
+
+  function chartSay(analysis, name, tf) {
+    if (!analysis) return "I don't have enough candles on that chart yet.";
+    const px = (n) => Number(n).toFixed(Math.abs(n) >= 100 ? 2 : 4).replace(/\.?0+$/, "");
+    const s = analysis.support[0], r = analysis.resistance[0];
+    return name + " on the " + tf + " is " + analysis.bias + " " + (analysis.price > analysis.ema20 ? "above" : "below") + " the 20 and 50 EMA. Nearest support is at " + (s != null ? px(s) : "not clear") + ", resistance around " + (r != null ? px(r) : "not clear") + ".";
   }
 
   function snapshot(state, intent) {
@@ -140,6 +248,7 @@
     else if (intent.do === "news") go("news", () => h.openNews && h.openNews());
     else if (intent.do === "trades") go("trades", () => h.openTrades && h.openTrades());
     else if (intent.do === "timeframe") go("timeframe", () => h.openChart && h.openChart(null, intent.tf));
+    else if (intent.do === "city") go("city", () => h.openCity && h.openCity());
     else if (intent.do === "nav" || intent.do === "status" || intent.do === "pause" || intent.do === "resume") go(intent.do, () => h.show && h.show(intent.go || "live"));
     else if (intent.do === "kill") go("kill", () => { if (h.show) h.show("settings"); if (h.killAsk) h.killAsk(); });
     else if (intent.do === "mute") go("mute", () => h.toggleMute && h.toggleMute());
@@ -203,7 +312,13 @@
       }
       const intent = parse(phrase, symbols);
       const last = i === chunks.length - 1;
-      const complete = intent.do && !["unknown", "ask"].includes(intent.do);
+      if (intent.do === "ask") {
+        if (last && !final) return { commands, consumed: consumed.join(" "), pending: phrase, wait: 650 };
+        commands.push(Object.assign({ phrase }, intent));
+        consumed.push(phrase);
+        continue;
+      }
+      const complete = intent.do && intent.do !== "unknown";
       if (!complete) {
         if (last && !final) return { commands, consumed: consumed.join(" "), pending: phrase };
         continue;
@@ -297,8 +412,10 @@
     const $ = (id) => document.getElementById(id);
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     const syn = window.speechSynthesis;
-    const KEY = "hazwayJarvis", MUTE = "hazwayVoice", VOICE = "hazwayJarvisVoice";
-    let armed = false, rec = null, n = 0, mode = "standby", activeUntil = 0, restartT = 0, speakT = 0, debounceT = 0, silenceT = 0, lastHeard = "", loud = true, voice = "en-GB-RyanNeural";
+    const KEY = "hazwayJarvis", MUTE = "hazwayVoice";
+    let armed = false, rec = null, n = 0, mode = "standby", activeUntil = 0, restartT = 0, speakT = 0, debounceT = 0, silenceT = 0, lastHeard = "", loud = true;
+    const voice = "en-GB-RyanNeural";
+    const past = [];
     let audio = null, pending = "", gate = createGate(), gen = 0, lastSpeak = "", echoUntil = 0, chartSym = null;
     const cursor = createCursor();
     const blobs = new Map();
@@ -306,7 +423,7 @@
     try { loud = localStorage.getItem(MUTE) !== "off"; } catch (e) {}
     try { voice = localStorage.getItem(VOICE) || voice; } catch (e) {}
 
-    const hud = $("hTalk"), panel = $("talk"), capQ = $("tkQ"), capA = $("tkA"), stateEl = $("tkS"), voiceEl = $("tkVoice");
+    const hud = $("hTalk"), panel = $("talk"), capQ = $("tkQ"), capA = $("tkA"), stateEl = $("tkS");
     const label = () => mode === "standby" ? "Standby" : mode === "listen" ? 'Listening for "Jarvis"' : mode === "active" ? "Active" : mode === "speak" ? "Speaking" : "Standby";
 
     function paint() {
@@ -322,7 +439,6 @@
         panel.dataset.s = mode === "listen" || mode === "active" ? "listen" : mode === "speak" ? "speak" : "idle";
       }
       if (stateEl) stateEl.textContent = label();
-      if (voiceEl && voiceEl.value !== voice) voiceEl.value = voice;
       document.documentElement.classList.toggle("onCall", armed);
       document.documentElement.dataset.jarvis = mode;
     }
@@ -338,7 +454,7 @@
     async function neural(text) {
       const key = voice + "|" + text;
       if (blobs.has(key)) return blobs.get(key);
-      const r = await fetch("/api/scanner/jarvis/tts", { method: "POST", headers: { "Content-Type": "application/json", "X-Hazway-Request": "1" }, body: JSON.stringify({ text, voice }) });
+      const r = await fetch("/api/scanner/jarvis/tts", { method: "POST", headers: { "Content-Type": "application/json", "X-Hazway-Request": "1" }, body: JSON.stringify({ text }) });
       if (!r.ok) throw new Error("tts");
       const blob = await r.blob();
       if (!blob || !blob.size) throw new Error("empty");
@@ -384,6 +500,18 @@
       return d && d.markets ? d.markets.map((m) => m.s) : [];
     }
 
+    function applyAction(action) {
+      if (!action) return;
+      if (action.type === "draw_levels" && host.drawLevels) {
+        if (action.sym && host.openChart) host.openChart(action.sym);
+        host.drawLevels(action.mode || "both", action.levels);
+      } else if (action.type === "chart" && host.openChart) host.openChart(action.sym, action.tf);
+      else if (action.type === "news" && host.openNews) host.openNews();
+      else if (action.type === "trades" && host.openTrades) host.openTrades();
+      else if (action.type === "city" && host.openCity) host.openCity();
+      else if ((action.type === "nav" || action.go) && host.show) host.show(action.go || action.type);
+    }
+
     function replyFor(intent) {
       if (intent.do === "news" || intent.do === "trades" || intent.do === "status") return snapshot(host.data && host.data(), intent) || intent.say;
       if (intent.do === "chart" && host.data && host.data() && !host.data().private && !host.snap) return "Sign in to see charts.";
@@ -408,18 +536,37 @@
       }
       if (intent.do === "standby") { activeUntil = 0; if (capA) capA.textContent = "Standing by."; speak("Standing by."); return; }
       mode = "active"; paint();
-      if (intent.do !== "ask" && intent.do !== "timeframe") dispatch(intent, host);
-      let say = replyFor(intent);
-      if (intent.do === "ask" && host.answer) {
+      let say = "";
+      if (intent.do === "draw") {
+        const chart = host.chart && host.chart();
+        if (intent.sym && host.openChart) host.openChart(intent.sym, intent.tf);
+        else if (chart && !chart.open && host.openChart) host.openChart(chart.sym || chartSym || "XAUUSD", chart.tf);
+        const drawn = host.drawLevels && host.drawLevels(intent.mode);
+        const analysis = (drawn && drawn.analysis) || analyzeBars(chart && chart.bars, chart && chart.price);
+        say = intent.mode === "clear" ? "Cleared the levels." : (analysis ? ("Drawn " + ((drawn && drawn.marks) || levelMarks(analysis, intent.mode)).map((m) => m.title + " " + Number(m.price).toFixed(2)).join(", ") + ".") : intent.say);
+      } else if (intent.do !== "ask" && intent.do !== "timeframe") dispatch(intent, host);
+      if (intent.do !== "draw") say = replyFor(intent);
+      if (intent.do === "ask") {
         try {
-          const a = await host.answer(intent.q || lastHeard);
-          if (id !== n) return;
-          if (a && a.h) {
-            const box = document.createElement("div"); box.innerHTML = a.h; say = String(box.textContent || "").split(/(?<=\.)\s/)[0] || box.textContent;
-            if (a.go && host.show) host.show(a.go);
-            if (a.mk && host.openNews) host.openNews();
+          const chart = host.chart && host.chart();
+          const local = chart && chart.bars && chart.bars.length >= 20 ? analyzeBars(chart.bars, chart.price) : null;
+          if (local && /\b(?:bullish|bearish|trend|support|resistance|overbought|oversold|looking|key levels)\b/.test(clean(intent.q || lastHeard))) {
+            say = chartSay(local, nice(chart.sym || "Chart"), tfName(chart.tf || 60));
           }
-        } catch (e) { say = "I couldn't work that out."; }
+          const r = await fetch("/api/scanner/jarvis/ask", { method: "POST", headers: { "Content-Type": "application/json", "X-Hazway-Request": "1" }, body: JSON.stringify({ question: intent.q || lastHeard, active_view: host.view && host.view(), active_symbol: (chart && chart.sym) || chartSym, active_timeframe: chart && chart.tf, past: past.slice(-6) }) });
+          if (id !== n) return;
+          if (r.ok) {
+            const a = await r.json();
+            if (a && a.answer) say = a.answer;
+            applyAction(a && a.action);
+          } else if (!say && host.answer) {
+            const a = await host.answer(intent.q || lastHeard);
+            if (a && a.h) { const box = document.createElement("div"); box.innerHTML = a.h; say = String(box.textContent || "").split(/(?<=\.)\s/)[0] || box.textContent; }
+          }
+        } catch (e) { say = say || "I couldn't work that out."; }
+        past.push({ role: "user", text: intent.q || lastHeard });
+        if (say) past.push({ role: "assistant", text: say });
+        while (past.length > 6) past.shift();
       }
       if (id !== n) return;
       if (capA) capA.textContent = say || "";
@@ -471,14 +618,30 @@
         }, scanned.grace);
         return;
       }
+      if (scanned.wait && scanned.pending) {
+        silenceT = setTimeout(() => {
+          if (clean(pending) !== clean(scanned.tail || scanned.pending)) return;
+          const flushed = cursor.ingest(phrase, resultIndex == null ? 0 : resultIndex, true, symbols());
+          (flushed.commands || []).forEach((intent) => {
+            const line = intent.phrase || phrase;
+            if (!gate.shouldFire(line)) return;
+            if (capQ) capQ.textContent = line;
+            run(line, !!intent.wake);
+          });
+        }, scanned.wait);
+        return;
+      }
       if (!scanned.commands.length && scanned.pending && isFinal) {
-        if (capA) capA.textContent = "I didn't catch a command.";
+        if (parse(scanned.pending, symbols()).do === "ask") {
+          if (gate.shouldFire(scanned.pending)) run(scanned.pending, false);
+        } else if (capA) capA.textContent = "I didn't catch a command.";
         cursor.reset();
       } else if (!scanned.commands.length && scanned.pending && !isFinal) {
         silenceT = setTimeout(() => {
           if (clean(pending) !== clean(scanned.pending)) return;
+          if (parse(scanned.pending, symbols()).do === "ask" && gate.shouldFire(scanned.pending)) run(scanned.pending, false);
           cursor.reset();
-        }, 1200);
+        }, 650);
       }
       if (isFinal) cursor.reset();
     }
@@ -545,11 +708,6 @@
     if (endBtn) endBtn.onclick = disarm;
     if (tapBtn) tapBtn.onclick = tap;
     if (muteBtn) muteBtn.onclick = () => { loud = !loud; try { localStorage.setItem(MUTE, loud ? "on" : "off"); } catch (e) {} muteBtn.textContent = loud ? "Mute" : "Unmute"; if (!loud) stopAudio(); };
-    if (voiceEl) {
-      voiceEl.value = voice;
-      voiceEl.onchange = () => { voice = voiceEl.value; try { localStorage.setItem(VOICE, voice); } catch (e) {} speak("Voice ready."); };
-    }
-
     document.addEventListener("keydown", (e) => {
       if (e.key !== "j" && e.key !== "J") return;
       if (/INPUT|TEXTAREA|SELECT/.test((document.activeElement && document.activeElement.tagName) || "")) return;
@@ -567,5 +725,5 @@
     };
   }
 
-  return { clean, wake, parse, market, timeframe, chartTf, snapshot, dispatch, readyIntent, createGate, currentUtterance, createTurnSession, commandChunks, scanCommands, createCursor, rankVoice, mount, NAMES, PREWARM };
+  return { clean, wake, parse, market, timeframe, chartTf, snapshot, dispatch, readyIntent, createGate, currentUtterance, createTurnSession, commandChunks, scanCommands, createCursor, rankVoice, analyzeBars, levelMarks, chartSay, isQuestion, drawIntent, mount, NAMES, PREWARM };
 });

@@ -1,0 +1,687 @@
+"""Jarvis live Q&A: Hazway dossier, City state, repo index, chart technicals, optional LLM.
+
+Read only. Answers stay short enough to speak. No keys are returned to the page.
+"""
+import json
+import os
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from urllib.parse import quote_plus
+
+import httpx
+
+from . import jarvis as J
+
+_NEWS = {}
+_NEWS_TTL = 180
+_REPO = None
+ROOT = Path(__file__).resolve().parent.parent
+
+
+DOSSIER = """Hazway is one person's trading desk at /scanner.
+It scans about 120 markets every 60 seconds on M15, H1, H4 and D1.
+OANDA supplies FX, metals, indices and energy. Kraken supplies crypto 24/7 and fills gaps. Yahoo is delayed ranking only if OANDA is down.
+Scores rank trend 35, momentum 30, structure 20, volume 15. A score is not a win chance.
+Five gates sit between an idea and an order:
+Gate 1 AI ranks: scanner setups need score 70+, Lab strategies must still be in favour.
+Gate 2 code checks: candles valid, trend and volatility recomputed, live price, spread under 12% of hourly ATR, no high-impact news in that currency, clean entry, at least 1:2 on scanner setups. When MT5 is connected, only symbols the broker offered can take an order slot. Unmatched symbols stay on paper.
+Gate 3 risk caps: 1.0% risk a trade, 2% daily stop that latches the kill switch, 4 open trades, no duplicate or same-bet exposure. Correlation heat counts an MT5 position, its idea and matching paper row once, and caps combined correlated risk at 1.25% of the account.
+Gate 4 paper first: real money needs paper proof. A Lab strategy may go first at half size. Live money also needs a net profit over the last five years.
+Gate 5 your yes: Auto sends a cleared demo idea. With Auto off it waits for a tap. Real money also needs SCANNER_LIVE, SCANNER_AUTO_LIVE and InpAllowRealAccount.
+size_factor scales the 1% risk by recent paper expectancy and the current drawdown from the peak, never above 1.
+Paper and MT5 scanner trades have a 5-day close_by time limit.
+Hazway_Bridge_EA.mq5 version 1.25 joins MT5 to the scanner, reports the account, sizes from the stop, includes commission-aware checks, and refuses real accounts unless InpAllowRealAccount is on.
+SQLite lives at DB_PATH, and on Railway that should be /data/signals.db so a restart does not wipe the record.
+The kill switch latches on a 2% day, the red button, or /kill. Scanner pauses, Auto turns off, gold and SAR are told to close.
+The Strategy Lab tests published strategies on years of prices and keeps the few that hold up. Failed or pruned strategies are dropped. Nothing is a promise of future profit.
+UI views: Live/Brain, Auto trader and Ideas, Results, Strategy lab, Bots, Markets and news, Settings.
+Hazway City is the 3D trading city at /city (city_v8.html and later city routes). /api/city/desk feeds Command and the City. City agent reports show on the scanner Bots tab. city_desk.py, city_trade_events.py, city_v8_brain.js, mainframe.py and the gold signal bridge are City systems. "The city" means Hazway City, not London.
+The gold signal bridge is server.py plus sdp_bridge.py, agents.py, council.py and the TradingView webhook. It never places City trades by itself.
+Jarvis can open those views, the City, and charts, answer from live state, and draw support and resistance. It cannot place trades or turn on real money.
+"""
+
+
+def analyze_bars(bars, price=None):
+    rows = [b for b in (bars or []) if b and len(b) >= 5]
+    if len(rows) < 20:
+        return None
+    closes = [float(b[4]) for b in rows]
+    last = float(price if price is not None else closes[-1])
+    ema20 = _ema(closes, 20)[-1]
+    ema50 = _ema(closes, min(50, len(closes)))[-1]
+    highs, lows = _swings(rows, 3)
+    window = rows[-40:]
+    span = max(b[2] for b in window) - min(b[3] for b in window)
+    tol = max(span * 0.04, abs(last) * 0.0008)
+    support = sorted((p for p in _cluster([x for x in lows if x < last], tol)), reverse=True)[:3]
+    resistance = sorted(p for p in _cluster([x for x in highs if x > last], tol))[:3]
+    look = closes[max(0, len(closes) - 16)]
+    move = ((last - look) / look) * 100 if look else 0
+    if last > ema20 and ema20 > ema50 and move >= 0:
+        bias = "bullish"
+    elif last < ema20 and ema20 < ema50 and move <= 0:
+        bias = "bearish"
+    elif last > ema20 and last > ema50:
+        bias = "bullish"
+    elif last < ema20 and last < ema50:
+        bias = "bearish"
+    else:
+        bias = "ranging"
+    mom = _rsi(closes, 14)
+    momentum = "steady" if mom is None else "overbought" if mom >= 70 else "oversold" if mom <= 30 else "steady"
+    return {
+        "price": last, "ema20": ema20, "ema50": ema50, "bias": bias, "rsi": mom, "move": move,
+        "support": support, "resistance": resistance, "momentum": momentum,
+    }
+
+
+def chart_say(analysis, name, tf_name):
+    if not analysis:
+        return "I don't have enough candles on that chart yet."
+    s = analysis["support"][0] if analysis["support"] else None
+    r = analysis["resistance"][0] if analysis["resistance"] else None
+    side = "above" if analysis["price"] > analysis["ema20"] else "below"
+    return (
+        f"{name} on the {tf_name} is {analysis['bias']} {side} the 20 and 50 EMA. "
+        f"Nearest support is at {_px(s) if s is not None else 'not clear'}, resistance around {_px(r) if r is not None else 'not clear'}."
+    )
+
+
+def draw_say(analysis, mode, name):
+    if mode == "clear":
+        return "Cleared the levels."
+    if not analysis:
+        return "I don't have enough candles to draw levels yet."
+    bits = []
+    if mode in ("support", "both") and analysis["support"]:
+        bits.append("support at " + " and ".join(_px(x) for x in analysis["support"][:2]))
+    if mode in ("resistance", "both") and analysis["resistance"]:
+        bits.append("resistance at " + " and ".join(_px(x) for x in analysis["resistance"][:2]))
+    if not bits:
+        return f"I couldn't find clean levels on {name} yet."
+    return f"Drawn {', '.join(bits)} on {name}."
+
+
+def level_marks(analysis, mode):
+    if not analysis or mode == "clear":
+        return []
+    marks = []
+    if mode in ("support", "both"):
+        for i, px in enumerate(analysis["support"][:3]):
+            marks.append({"price": px, "title": f"S{i+1}", "color": "#1fa88a" if i == 0 else "#2bb673"})
+    if mode in ("resistance", "both"):
+        for i, px in enumerate(analysis["resistance"][:3]):
+            marks.append({"price": px, "title": f"R{i+1}", "color": "#e25b4a" if i == 0 else "#e0a100"})
+    return marks
+
+
+def build_context(sc, role, active_view=None, active_symbol=None, active_timeframe=None):
+    view = sc.view(role == "owner", role=role) if sc else {}
+    markets = getattr(getattr(sc, "src", None), "markets", {}) or {}
+    quotes = []
+    for sym, m in list(markets.items())[:120]:
+        q = getattr(m, "quote", None) or {}
+        if not q:
+            continue
+        bid, ask = q.get("bid"), q.get("ask")
+        mid = q.get("mid")
+        if mid is None and bid and ask:
+            mid = (bid + ask) / 2
+        spread = (ask - bid) if bid and ask else None
+        quotes.append({"s": sym, "bid": bid, "ask": ask, "mid": mid, "spread": spread, "feed": getattr(m, "source", None)})
+    symbol = (active_symbol or "").upper() or None
+    tf = int(active_timeframe or 60)
+    chart = _chart_pack(markets, symbol, tf) if symbol else None
+    lab = view.get("lab") or {}
+    strategies = []
+    for s in (lab.get("strategies") or [])[:16]:
+        strategies.append({
+            "name": s.get("name"), "group": s.get("group"), "status": s.get("status"),
+            "about": s.get("about"), "held": s.get("held"),
+            "train_avg": (s.get("train") or {}).get("avg"), "train_n": (s.get("train") or {}).get("n"),
+            "paper_n": (s.get("paper") or {}).get("n"), "paper_avg": (s.get("paper") or {}).get("avg"),
+        })
+    mt5 = view.get("mt5")
+    return {
+        "ready": bool(view.get("ready")),
+        "role": role,
+        "view": active_view,
+        "auto": "paused" if view.get("paused") else "on" if view.get("auto") else "off",
+        "paused": view.get("paused"),
+        "rules": view.get("rules") or {},
+        "kill": view.get("kill"),
+        "risk": view.get("risk") or {},
+        "session": view.get("session"),
+        "news": view.get("news") or {},
+        "count": view.get("count") or {},
+        "feed": view.get("feed") or view.get("sources") or {},
+        "mt5": None if not mt5 else {
+            "live": mt5.get("live"), "demo": mt5.get("demo"), "currency": mt5.get("currency"),
+            "balance": mt5.get("balance"), "equity": mt5.get("equity"), "day_start": mt5.get("day_start"),
+            "positions": [{k: p.get(k) for k in ("sym", "side", "profit", "lots", "bot")} for p in (mt5.get("positions") or [])[:8]],
+            "closed": (mt5.get("closed") or [])[:8],
+            "offered": mt5.get("offered"),
+        },
+        "paper_open": view.get("paper_open") or [],
+        "paper_closed": (view.get("paper_closed") or [])[:8],
+        "today_r": view.get("today_r"),
+        "paper": view.get("paper") or {},
+        "checks": view.get("checks") or {},
+        "verdicts": (view.get("verdicts") or [])[:20],
+        "ideas": view.get("ideas") or [],
+        "recent": view.get("recent") or [],
+        "strategies": strategies,
+        "scorecard": (view.get("scorecard") or [])[:10],
+        "quotes": quotes,
+        "chart": chart,
+        "city": city_state(sc),
+        "repo": repo_index(),
+        "dossier": DOSSIER + "\n" + repo_index().get("summary", ""),
+    }
+
+
+def answer_local(question, ctx, headlines=None):
+    q = J.clean(question)
+    ctx = ctx or {}
+    headlines = headlines or []
+    chart = ctx.get("chart") or {}
+    analysis = chart.get("analysis")
+    name = _nice(chart.get("sym") or ctx.get("view") or "the chart")
+    tf_name = J._tf_name(chart.get("tf") or 60)
+
+    repo_hit = _repo_answer(q, ctx)
+    if repo_hit:
+        return {"answer": repo_hit, "action": None}
+
+    if _cityish(q):
+        return {"answer": _city_say(ctx), "action": {"type": "city"}}
+
+    if re.search(r"\b(?:bullish|bearish|trend|support|resistance|overbought|oversold|looking|key levels|rsi)\b", q):
+        if analysis:
+            extra = ""
+            if re.search(r"\boverbought|oversold|rsi|momentum\b", q):
+                extra = f" Momentum looks {analysis['momentum']}."
+            return {"answer": chart_say(analysis, name if chart.get("sym") else "This chart", tf_name) + extra, "action": {"type": "chart", "sym": chart.get("sym"), "tf": chart.get("tf")}}
+        return {"answer": "Open a chart first, then ask if it is bullish or bearish.", "action": None}
+
+    if re.search(r"\b(?:p and l|pnl|profit|loss|balance|equity|trades today|my trades)\b", q):
+        return {"answer": _pnl(ctx), "action": {"type": "trades"}}
+
+    if re.search(r"\b(?:why|no trade|haven.?t|watching|rejection|blocked|taken a trade)\b", q):
+        return {"answer": _why_no_trade(ctx), "action": {"type": "nav", "go": "live"}}
+
+    if re.search(r"\b(?:strateg(?:y|ies)|lab|running|pruned|best|worst)\b", q):
+        return {"answer": _strategies(ctx), "action": {"type": "nav", "go": "lab"}}
+
+    if re.search(r"\b(?:price|spread|bitcoin|gold|euro|at right now|quote)\b", q) or J.market(q):
+        got = _price(q, ctx)
+        if got:
+            return got
+
+    if re.search(r"\b(?:how does|how do|how it works|what is hazway|gate|size factor|close by|bridge|kraken|oanda|jarvis)\b", q):
+        return {"answer": _how(q), "action": None}
+
+    if re.search(r"\b(?:mt5|connected|auto|kill switch|risk|heat|drawdown|how much am i risking)\b", q):
+        return {"answer": _status(ctx), "action": {"type": "nav", "go": "auto"}}
+
+    if re.search(r"\b(?:news|calendar|headline)\b", q) and not _worldish(q):
+        return {"answer": _calendar(ctx), "action": {"type": "news"}}
+
+    if headlines:
+        lead = headlines[0]
+        more = f" Also: {headlines[1]}." if len(headlines) > 1 else ""
+        return {"answer": f"{lead}.{more}", "action": None}
+
+    if ctx.get("ready"):
+        return {"answer": _status(ctx) + " Ask me about P and L, a chart, a strategy, or the news.", "action": None}
+    return {"answer": "Hazway is still loading the first scan. Ask again in a moment.", "action": None}
+
+
+async def ask(sc, role, question, past=None, active_view=None, active_symbol=None, active_timeframe=None):
+    question = str(question or "").strip()[:400]
+    if not question:
+        return {"answer": "I didn't catch the question.", "action": None}
+    ctx = build_context(sc, role, active_view, active_symbol or _guess_symbol(question, active_symbol), active_timeframe)
+    if not ctx.get("chart") and (active_symbol or _guess_symbol(question, None)):
+        ctx["chart"] = _chart_pack(getattr(getattr(sc, "src", None), "markets", {}) or {}, active_symbol or _guess_symbol(question, None), active_timeframe or 60)
+    headlines = []
+    qn = J.clean(question)
+    if not _cityish(qn) and (_worldish(qn) or re.search(r"\b(?:news|happening|going on|moving)\b", qn)):
+        headlines = await lookup_news(_news_query(question))
+    local = answer_local(question, ctx, headlines)
+    draw = J.draw_intent(J.clean(question))
+    if draw:
+        analysis = (ctx.get("chart") or {}).get("analysis")
+        name = _nice((ctx.get("chart") or {}).get("sym") or "the chart")
+        return {
+            "answer": draw_say(analysis, draw["mode"], name),
+            "action": {"type": "draw_levels", "mode": draw["mode"], "levels": level_marks(analysis, draw["mode"]), "sym": (ctx.get("chart") or {}).get("sym")},
+        }
+    llm = await _llm(question, ctx, past or [], headlines)
+    if llm:
+        return llm
+    return local
+
+
+async def lookup_news(query, timeout=3.0):
+    q = re.sub(r"\s+", " ", str(query or "world news")).strip()[:80] or "world news"
+    now = time.time()
+    hit = _NEWS.get(q)
+    if hit and now - hit[0] < _NEWS_TTL:
+        return hit[1]
+    url = "https://news.google.com/rss/search?q=" + quote_plus(q) + "&hl=en-GB&gl=GB&ceid=GB:en"
+    try:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+            r = await client.get(url, headers={"User-Agent": "HazwayJarvis/1.0"})
+            r.raise_for_status()
+            titles = _rss_titles(r.text)
+    except Exception:
+        titles = hit[1] if hit else []
+    _NEWS[q] = (now, titles)
+    return titles
+
+
+def llm_provider():
+    if os.getenv("XAI_API_KEY", "").strip() or os.getenv("GROK_API_KEY", "").strip():
+        return "xai"
+    if os.getenv("OPENAI_API_KEY", "").strip():
+        return "openai"
+    if os.getenv("ANTHROPIC_API_KEY", "").strip():
+        return "anthropic"
+    if len(os.getenv("GROQ_API_KEY", "").strip()) >= 20:
+        return "groq"
+    return None
+
+
+def _ema(closes, n):
+    k = 2 / (n + 1)
+    e = closes[0]
+    out = []
+    for i, c in enumerate(closes):
+        e = c if i == 0 else c * k + e * (1 - k)
+        out.append(e)
+    return out
+
+
+def _rsi(closes, n=14):
+    if len(closes) <= n:
+        return None
+    gain = loss = 0.0
+    for i in range(1, n + 1):
+        d = closes[i] - closes[i - 1]
+        if d >= 0:
+            gain += d
+        else:
+            loss -= d
+    gain /= n
+    loss /= n
+    for i in range(n + 1, len(closes)):
+        d = closes[i] - closes[i - 1]
+        gain = (gain * (n - 1) + max(d, 0)) / n
+        loss = (loss * (n - 1) + max(-d, 0)) / n
+    if not loss:
+        return 100.0
+    return 100 - 100 / (1 + gain / loss)
+
+
+def _swings(bars, left=3):
+    highs, lows = [], []
+    for i in range(left, len(bars) - left):
+        h, l = bars[i][2], bars[i][3]
+        window = bars[i - left:i + left + 1]
+        if h == max(b[2] for b in window):
+            highs.append(h)
+        if l == min(b[3] for b in window):
+            lows.append(l)
+    return highs, lows
+
+
+def _cluster(levels, tol):
+    out = []
+    for px in sorted(levels):
+        hit = next((c for c in out if abs(c[0] - px) <= tol), None)
+        if hit:
+            hit[0] = (hit[0] * hit[1] + px) / (hit[1] + 1)
+            hit[1] += 1
+        else:
+            out.append([px, 1])
+    out.sort(key=lambda x: (-x[1], x[0]))
+    return [x[0] for x in out]
+
+
+def _chart_pack(markets, symbol, tf):
+    if not symbol:
+        return None
+    m = markets.get(symbol) or markets.get(str(symbol).upper())
+    if not m:
+        return None
+    tf = int(tf or 60)
+    bars = (m.bars or {}).get(tf) or (m.bars or {}).get(15 if tf == 5 else 60) or (m.bars or {}).get(60) or []
+    q = m.quote or {}
+    price = q.get("mid")
+    analysis = analyze_bars(bars, price)
+    return {"sym": m.sym, "tf": tf if (m.bars or {}).get(tf) else (15 if tf == 5 else 60), "price": price, "analysis": analysis, "bars": len(bars)}
+
+
+def _px(n):
+    n = float(n)
+    return f"{n:.2f}" if abs(n) >= 100 else f"{n:.4f}".rstrip("0").rstrip(".")
+
+
+def _nice(sym):
+    return {"XAUUSD": "Gold", "BTCUSD": "Bitcoin", "ETHUSD": "Ethereum", "EURUSD": "Euro", "GBPUSD": "Cable"}.get(sym, sym or "the chart")
+
+
+def _guess_symbol(question, active):
+    return J.market(question) or (str(active).upper() if active else None)
+
+
+def _pnl(ctx):
+    mt5 = ctx.get("mt5")
+    if mt5 and mt5.get("live"):
+        pnl = float(mt5.get("equity") or 0) - float(mt5.get("day_start") or 0)
+        pos = mt5.get("positions") or []
+        cur = mt5.get("currency") or ""
+        opened = ", ".join(f"{p.get('sym')} {str(p.get('side') or '').lower()}" for p in pos[:3]) or "none"
+        return f"MT5 {'demo' if mt5.get('demo') else 'real'} equity {float(mt5.get('equity') or 0):.2f} {cur}, today {pnl:+.2f}. Open: {opened}."
+    opened = ctx.get("paper_open") or []
+    r = ctx.get("today_r")
+    paper = f" Paper today {r:+.2f} R." if isinstance(r, (int, float)) else ""
+    return f"MT5 isn't connected. {len(opened)} paper trade{'s' if len(opened) != 1 else ''} open.{paper}"
+
+
+def _why_no_trade(ctx):
+    checks = ctx.get("checks") or {}
+    why = checks.get("why") or []
+    close = checks.get("close") or []
+    watching = [v for v in (ctx.get("verdicts") or []) if v.get("pass")]
+    if watching:
+        names = ", ".join(f"{v['s']} {v['side']}" for v in watching[:3])
+        return f"I'm watching {names}. Those cleared the gates."
+    if close:
+        c = close[0]
+        return f"No trade yet. Closest was {c.get('s')} {c.get('side')}, stopped because {c.get('why')}."
+    if why:
+        g, reason, n = why[0][0], why[0][1], why[0][2]
+        return f"No trade yet. Most stops were gate {g}: {reason} ({n})."
+    blocked = [v for v in (ctx.get("verdicts") or []) if not v.get("pass")]
+    if blocked:
+        v = blocked[0]
+        return f"No trade yet. {v.get('s')} is held because {v.get('why')}."
+    return "Nothing has cleared every gate on this scan."
+
+
+def _strategies(ctx):
+    rows = ctx.get("strategies") or []
+    if not rows:
+        return "The Strategy Lab has no live strategy list on this scan yet."
+    live = [s for s in rows if s.get("status") not in ("pruned", "dropped", "failed")]
+    names = ", ".join(s.get("name") or "strategy" for s in (live or rows)[:4])
+    best = max(rows, key=lambda s: (s.get("train_avg") is not None, s.get("train_avg") or -99))
+    return f"Running or on trial: {names}. Best Lab average is {best.get('name')} at {best.get('train_avg')} R."
+
+
+def _price(q, ctx):
+    sym = J.market(q) or ((ctx.get("chart") or {}).get("sym"))
+    quotes = {x["s"]: x for x in ctx.get("quotes") or []}
+    row = quotes.get(sym) if sym else None
+    if not row or row.get("mid") is None:
+        return None
+    spread = f", spread {_px(row['spread'])}" if row.get("spread") is not None else ""
+    return {"answer": f"{_nice(sym)} is {_px(row['mid'])}{spread} on the {row.get('feed') or 'live'} feed.", "action": {"type": "chart", "sym": sym}}
+
+
+def _status(ctx):
+    mt5 = ctx.get("mt5")
+    link = "MT5 connected" if mt5 and mt5.get("live") else "MT5 not connected"
+    risk = (ctx.get("rules") or {}).get("risk_pct", 1)
+    kill = ctx.get("kill") or {}
+    kill_s = " Kill switch is on." if kill.get("on") else " Kill switch is off."
+    feed = ctx.get("feed") or {}
+    mode = feed.get("mode") or feed.get("source") or "live feeds"
+    return f"Auto is {ctx.get('auto')}. {link}. Risk is {risk}% a trade.{kill_s} Prices are coming from {mode}."
+
+
+def _calendar(ctx):
+    news = ctx.get("news") or {}
+    nxt = news.get("next") or {}
+    if nxt.get("title"):
+        mins = nxt.get("in_min")
+        when = f" in {int(mins)} minutes" if isinstance(mins, (int, float)) else ""
+        return f"Next big event: {nxt['title']}{when}."
+    if news.get("ok"):
+        return "Nothing big is on the calendar right now."
+    return "The news calendar is not confirmed."
+
+
+def _how(q):
+    if "gate 2" in q or "gate two" in q:
+        return "Gate 2 checks live price, spread, news, candles and a clean entry. If MT5 is connected, the broker must also offer that symbol."
+    if "size" in q or "risk" in q:
+        return "Each trade risks 1 percent, then size_factor cuts that when paper expectancy is weak or current drawdown is using the daily stop."
+    if "heat" in q or "correlation" in q:
+        return "Correlation heat counts the same MT5 trade once and caps combined correlated risk at 1.25 percent of the account."
+    if "close" in q or "five day" in q or "5 day" in q:
+        return "Scanner trades carry a five-day close_by limit, and the Bridge EA closes them when that time is up."
+    if "bridge" in q or "ea" in q:
+        return "Hazway Bridge EA version 1.25 reports the MT5 account, places cleared trades, and stays demo-only unless real accounts are allowed in the EA."
+    if "kill" in q:
+        return "The kill switch latches on a 2 percent day or the red button. New trades stop until you resume."
+    return "Hazway scans 120 markets, scores them, runs five gates, then Auto or your yes can send a cleared demo trade to MT5. Real money stays locked unless every live switch is on."
+
+
+def city_state(sc):
+    """Live Hazway City snapshot: agents, desk health, events, risk mood. Never London news."""
+    out = {"route": "/city", "agents": {}, "desk_health": [], "events": [], "risk": None, "health": None, "decisions": [], "trades": []}
+    if not sc:
+        return out
+    try:
+        out["agents"] = sc.crew() or {}
+    except Exception:
+        pass
+    try:
+        out["desk_health"] = sc.desk_health() or []
+    except Exception:
+        pass
+    try:
+        import city_trade_events
+        out["events"] = city_trade_events.snapshot()[:8]
+    except Exception:
+        pass
+    try:
+        import mainframe
+        S = getattr(sc, "S", None)
+        if S is not None:
+            desk = mainframe.desk(S, getattr(getattr(S, "agents", None), "NEWS", None) or {}, True)
+            out["risk"] = desk.get("risk")
+            out["health"] = desk.get("health")
+            out["decisions"] = (desk.get("decisions") or [])[:6]
+            out["trades"] = (desk.get("trades") or [])[:6]
+            out["agents_board"] = desk.get("agents")
+    except Exception:
+        pass
+    return out
+
+
+def repo_index():
+    """Index the repo's key files, routes and recent commits for Jarvis."""
+    global _REPO
+    if _REPO is not None:
+        return _REPO
+    files = []
+    skip = {".git", "__pycache__", "node_modules"}
+    for path in sorted(ROOT.rglob("*")):
+        if not path.is_file() or any(part in skip for part in path.parts):
+            continue
+        if path.suffix.lower() not in {".py", ".js", ".html", ".md", ".mq5", ".pine"}:
+            continue
+        rel = str(path.relative_to(ROOT))
+        blurb = ""
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")[:400]
+            blurb = next((ln.strip(" #/\"'") for ln in text.splitlines() if ln.strip() and not ln.strip().startswith(("import ", "from ", "<"))), "")[:140]
+        except Exception:
+            blurb = ""
+        files.append({"path": rel, "about": blurb})
+    commits = []
+    try:
+        raw = subprocess.check_output(["git", "log", "-8", "--oneline"], cwd=ROOT, text=True, timeout=2)
+        commits = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    except Exception:
+        commits = []
+    routes = ["/", "/scanner", "/city", "/city-v8", "/command", "/gold", "/training", "/api/city/desk", "/api/scanner/state", "/api/scanner/jarvis/ask"]
+    summary = "Repo files: " + ", ".join(f["path"] for f in files[:80]) + ". Routes: " + ", ".join(routes) + ". Recent commits: " + "; ".join(commits[:5])
+    _REPO = {"files": files, "routes": routes, "commits": commits, "summary": summary[:4000]}
+    return _REPO
+
+
+def _city_say(ctx):
+    city = ctx.get("city") or {}
+    health_rows = city.get("desk_health") or []
+    agents = city.get("agents") or {}
+    events = city.get("events") or []
+    risk = city.get("risk") or {}
+    running = [r.get("role") for r in health_rows if str(r.get("worker") or "").lower() in ("running", "ok", "live")]
+    stale = [r.get("role") for r in health_rows if "stale" in str(r.get("heartbeat") or "").lower() or str(r.get("status") or "") == "failed"]
+    mood = risk.get("state") or "calm"
+    today = risk.get("today_r")
+    bits = [f"Hazway City is {mood}"]
+    if today is not None:
+        bits[0] += f", {today:+}R today" if isinstance(today, (int, float)) else ""
+    if running:
+        bits.append("Running: " + ", ".join(running[:4]))
+    elif agents:
+        bits.append(f"{len(agents)} city agents are on the board")
+    if stale:
+        bits.append("Needs a look: " + ", ".join(stale[:3]))
+    if events:
+        e = events[0]
+        bits.append(f"Latest event: {e.get('kind')} {e.get('strategy') or ''} {e.get('side') or ''}".strip())
+    elif city.get("trades"):
+        t = city["trades"][0]
+        bits.append(f"Latest gold trade: {t.get('side')} {t.get('status')}")
+    if len(bits) == 1:
+        bits.append("Open /city for the 3D desk, or the Bots tab for City agent reports")
+    return ". ".join(bits) + "."
+
+
+def _repo_answer(q, ctx):
+    index = (ctx or {}).get("repo") or repo_index()
+    files = index.get("files") or []
+    hit = None
+    wants_file = bool(re.search(r"(?:py|js|html|mq5|pine|md)\b|\b(?:what does|which file|repo|github|codebase)\b", q))
+    if wants_file:
+        for row in files:
+            name = J.clean(Path(row["path"]).name)
+            path = J.clean(row["path"])
+            if name in q or path in q:
+                hit = row
+                break
+    if not hit and re.search(r"\b(?:repo|github|which file|what file|codebase)\b", q):
+        return "This repo is hazway-signal-bot. Scanner lives in scanner/, City in city_v8 and /api/city/desk, the gold bridge in server.py, and MT5 in mt5/Hazway_Bridge_EA.mq5."
+    if not hit:
+        return None
+    about = hit.get("about") or "part of the Hazway desk"
+    return f"{hit['path']}: {about}."
+
+
+def _cityish(q):
+    q = J.clean(q)
+    return bool(re.search(r"\b(?:hazway city|the city|city desk|city agents?|in the city|going on in the city)\b", q) or q in ("city", "hazway city"))
+
+
+def _worldish(q):
+    if _cityish(q):
+        return False
+    return bool(re.search(r"\b(?:london|world|happening|going on|headline|election|war|weather)\b", q))
+
+
+def _news_query(question):
+    q = J.clean(question)
+    if "london" in q:
+        return "London news"
+    if "gold" in q:
+        return "gold price news"
+    if "bitcoin" in q:
+        return "bitcoin news"
+    return question[:80]
+
+
+def _rss_titles(xml_text):
+    titles = []
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return titles
+    for item in root.findall(".//item"):
+        title = (item.findtext("title") or "").strip()
+        title = re.sub(r"\s+-\s+[^-]{2,40}$", "", title)
+        if title:
+            titles.append(title)
+        if len(titles) >= 3:
+            break
+    return titles
+
+
+async def _llm(question, ctx, past, headlines):
+    provider = llm_provider()
+    if not provider:
+        return None
+    slim = {k: ctx.get(k) for k in ("auto", "rules", "kill", "risk", "news", "mt5", "paper_open", "today_r", "checks", "strategies", "chart", "feed", "count", "city")}
+    slim["repo"] = (ctx.get("repo") or {}).get("summary")
+    system = (
+        "You are Jarvis for Hazway. Speak 1 to 3 short British sentences. "
+        "Use the dossier, live telemetry and headlines. Never invent a live figure. "
+        "Never tell the user to buy, sell, or turn on real money. "
+        "If a screen would help, you may end with ACTION news, trades, lab, auto, or chart SYMBOL.\n\n"
+        + DOSSIER + "\nLIVE:\n" + json.dumps(slim, default=str)[:6000]
+        + ("\nHEADLINES:\n" + " | ".join(headlines) if headlines else "")
+    )
+    messages = [{"role": "system", "content": system}]
+    for turn in (past or [])[-6:]:
+        if isinstance(turn, dict) and turn.get("role") in ("user", "assistant") and turn.get("text"):
+            messages.append({"role": turn["role"], "content": str(turn["text"])[:400]})
+    messages.append({"role": "user", "content": question})
+    try:
+        text = await _llm_call(provider, messages)
+    except Exception:
+        return None
+    if not text:
+        return None
+    action = None
+    m = re.search(r"\bACTION\s+(news|trades|lab|auto|chart)\s*([A-Z0-9]{0,10})", text)
+    if m:
+        action = {"type": m.group(1), "go": m.group(1) if m.group(1) != "chart" else None, "sym": m.group(2) or None}
+        text = text[:m.start()].strip()
+    text = re.sub(r"\s+", " ", text).strip()
+    return {"answer": text[:400], "action": action} if text else None
+
+
+async def _llm_call(provider, messages):
+    timeout = httpx.Timeout(8, connect=4)
+    if provider == "anthropic":
+        key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+        sys = next((m["content"] for m in messages if m["role"] == "system"), "")
+        body = {"model": os.getenv("ANTHROPIC_MODEL", "claude-3-5-haiku-latest"), "max_tokens": 220, "system": sys,
+                "messages": [m for m in messages if m["role"] != "system"]}
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            r = await client.post("https://api.anthropic.com/v1/messages", headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}, json=body)
+            r.raise_for_status()
+            return "".join(p.get("text") or "" for p in r.json().get("content") or [])
+    if provider == "xai":
+        key = (os.getenv("XAI_API_KEY") or os.getenv("GROK_API_KEY") or "").strip()
+        url, model = "https://api.x.ai/v1/chat/completions", os.getenv("XAI_MODEL", "grok-2-latest")
+    elif provider == "openai":
+        key = os.getenv("OPENAI_API_KEY", "").strip()
+        url, model = "https://api.openai.com/v1/chat/completions", os.getenv("OPENAI_ASK_MODEL", "gpt-4o-mini")
+    else:
+        key = os.getenv("GROQ_API_KEY", "").strip()
+        url, model = "https://api.groq.com/openai/v1/chat/completions", os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        r = await client.post(url, headers={"Authorization": "Bearer " + key, "content-type": "application/json"},
+                              json={"model": model, "messages": messages, "temperature": 0.2, "max_tokens": 220})
+        r.raise_for_status()
+        return r.json()["choices"][0]["message"]["content"]

@@ -16,9 +16,16 @@ const gold = J.parse("Can you show me the gold chart on the five minute?");
 assert.deepEqual([gold.do, gold.sym, gold.tf], ["chart", "XAUUSD", 5]);
 assert.equal(J.parse("Open Bitcoin 15 minute chart").tf, 15);
 assert.equal(J.parse("Show EURUSD 1 hour").sym, "EURUSD");
-assert.equal(J.parse("Is there any news today?").do, "news");
-assert.equal(J.parse("Has there been any trades today?").do, "trades");
-assert.equal(J.parse("What's my P&L?").do, "trades");
+assert.equal(J.parse("Is there any news today?").do, "ask");
+assert.equal(J.parse("Has there been any trades today?").do, "ask");
+assert.equal(J.parse("What's my P&L?").do, "ask");
+assert.equal(J.parse("Show me the news").do, "news");
+assert.equal(J.parse("is it bullish or bearish").do, "ask");
+assert.equal(J.parse("draw the support levels").do, "draw");
+assert.equal(J.parse("draw the support levels").mode, "support");
+assert.equal(J.parse("draw resistance").mode, "resistance");
+assert.equal(J.parse("mark key levels").mode, "both");
+assert.equal(J.parse("clear levels").mode, "clear");
 assert.equal(J.parse("go live").do, "block");
 assert.equal(J.parse("Show Brain").go, "live");
 
@@ -32,7 +39,7 @@ const host = {
 };
 J.dispatch(gold, host);
 J.dispatch(J.parse("Show me the news"), host);
-J.dispatch(J.parse("Has there been any trades today?"), host);
+J.dispatch(J.parse("Show me today's trades"), host);
 J.dispatch(J.parse("kill switch"), host);
 assert.deepEqual(ran[0], ["chart", "XAUUSD", 5]);
 assert.deepEqual(ran[1], ["news"]);
@@ -90,6 +97,9 @@ assert.equal(J.parse("open markets").go, "markets");
 assert.equal(J.parse("open settings").go, "settings");
 assert.equal(J.parse("open brain").go, "live");
 assert.equal(J.parse("open bots").go, "bots");
+assert.equal(J.parse("open the city").do, "city");
+assert.equal(J.parse("take me to Hazway City").do, "city");
+assert.equal(J.parse("what's going on in the city").do, "ask");
 assert.equal(J.parse("open ideas").go, "auto");
 assert.equal(J.parse("open results").go, "results");
 assert.equal(J.parse("5 minute").do, "timeframe");
@@ -103,7 +113,11 @@ assert.match(page, /\/scanner-file\/jarvis.js/);
 assert.match(page, /CH\.open\(s,tf\)/);
 assert.match(page, /openChart:\(s,tf\)=>CH\.open\(s,tf\)/);
 assert.match(page, /Listening for "Jarvis"|Arm Jarvis/);
-assert.match(page, /id="tkVoice"/);
+assert.doesNotMatch(page, /id="tkVoice"/);
+assert.doesNotMatch(page, /Jarvis voice/);
+assert.match(js, /en-GB-RyanNeural/);
+assert.match(js, /\/api\/scanner\/jarvis\/ask/);
+assert.match(page, /drawLevels/);
 assert.match(js, /interimResults = true/);
 assert.match(js, /\/api\/scanner\/jarvis\/tts/);
 assert.match(js, /audio\.pause/);
@@ -130,8 +144,8 @@ const live = {
 
 const t1 = playTurn(session, "Jarvis is there any news today", true);
 assert.equal(t1.heard, "Jarvis is there any news today");
-assert.equal(t1.ready.intent.do, "news");
-J.dispatch(t1.ready.intent, live);
+assert.equal(t1.ready.intent.do, "ask");
+J.dispatch(J.parse("Show me the news"), live);
 
 const t2 = playTurn(session, "show me the gold chart on the five minute", true);
 assert.equal(t2.heard, "show me the gold chart on the five minute");
@@ -146,8 +160,8 @@ const t3 = playTurn(session, "has there been any trades today", true);
 assert.equal(t3.heard, "has there been any trades today");
 assert.equal(t3.accumulated.includes("news"), false);
 assert.equal(t3.accumulated.includes("gold"), false);
-assert.equal(t3.ready.intent.do, "trades");
-J.dispatch(t3.ready.intent, live);
+assert.equal(t3.ready.intent.do, "ask");
+J.dispatch(J.parse("open trades"), live);
 
 assert.deepEqual(turns, [["news"], ["chart", "XAUUSD", 5], ["trades"]]);
 
@@ -214,5 +228,35 @@ assert.deepEqual(rapid, [
 ]);
 assert.equal(fired.some((p) => p.includes("strategy") && p.includes("gold")), false);
 assert.equal(fired.some((p) => p.includes("gold") && p.includes("bitcoin")), false);
+
+function barsFrom(closes) {
+  return closes.map((c, i) => [i * 60, c, c + 1.2, c - 1.2, c]);
+}
+const up = barsFrom(Array.from({ length: 72 }, (_, i) => 2600 + i * 1.1 + Math.sin(i / 3) * 8));
+const down = barsFrom(Array.from({ length: 72 }, (_, i) => 2720 - i * 1.1 + Math.sin(i / 3) * 8));
+const bull = J.analyzeBars(up, up[up.length - 1][4]);
+const bear = J.analyzeBars(down, down[down.length - 1][4]);
+assert.equal(bull.bias, "bullish");
+assert.equal(bear.bias, "bearish");
+assert.ok(bull.support.length >= 1);
+assert.ok(bull.resistance.length >= 0);
+const drawn = [];
+const chart = {
+  marks: [],
+  drawLevels(mode) {
+    this.marks = mode === "clear" ? [] : J.levelMarks(bull, mode);
+    drawn.push([mode, this.marks.map((m) => m.title)]);
+    return { marks: this.marks, analysis: bull };
+  },
+};
+chart.drawLevels("support");
+chart.drawLevels("resistance");
+chart.drawLevels("both");
+chart.drawLevels("clear");
+assert.deepEqual(drawn[0][1].every((t) => t.startsWith("S")), true);
+assert.deepEqual(drawn[1][1].every((t) => t.startsWith("R")), true);
+assert.equal(drawn[2][1].some((t) => t.startsWith("S")) && drawn[2][1].some((t) => t.startsWith("R")), true);
+assert.deepEqual(drawn[3][1], []);
+assert.match(J.chartSay(bull, "Gold", "5 minute"), /bullish/);
 
 console.log("jarvis ok");
