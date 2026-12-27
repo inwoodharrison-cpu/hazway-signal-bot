@@ -55,15 +55,79 @@ class LiveSummary(unittest.TestCase):
     def test_trades_prefer_mt5_pnl_when_connected(self):
         mt5 = {"demo": True, "currency": "GBP", "equity": 10120.5, "day_start": 10000, "positions": [{"sym": "XAUUSD", "side": "BUY", "profit": 40}], "closed": [], "bots": {"gold": {"pnl_today": 12.5}}}
         say = J.snapshot({"mt5": mt5, "paper_open": [{"s": "EURUSD"}], "today_r": 1.2}, {"do": "trades"})
-        self.assertIn("MT5 demo", say); self.assertIn("+120.50", say); self.assertIn("XAUUSD", say); self.assertNotIn("paper book", say)
+        self.assertIn("MT5 demo", say); self.assertIn("+120.50", say); self.assertIn("XAUUSD", say); self.assertNotIn("paper trade", say)
         paper = J.snapshot({"mt5": None, "paper_open": [{}, {}], "paper_closed": [{}], "today_r": -0.4}, {"do": "trades"})
-        self.assertIn("paper book", paper); self.assertIn("2 paper trades", paper)
+        self.assertIn("paper trade", paper); self.assertIn("2 paper trades", paper)
 
     def test_news_and_status_summaries(self):
         news = J.snapshot({"news": {"ok": True, "next": {"title": "CPI", "in_min": 25}}}, {"do": "news", "high": True})
-        self.assertIn("CPI", news); self.assertIn("high-impact", news)
+        self.assertIn("CPI", news); self.assertIn("High-impact", news)
         st = J.snapshot({"paused": False, "auto": True, "count": {"scored": 120, "live": 80}, "mt5": {"live": True}}, {"do": "status"})
         self.assertIn("Auto is on", st); self.assertIn("MT5 connected", st)
+
+
+class Speech(unittest.TestCase):
+    def setUp(self):
+        J.cache_clear()
+        for k in ("ELEVENLABS_API_KEY", "OPENAI_API_KEY", "ELEVENLABS_VOICE_ID"):
+            os.environ.pop(k, None)
+
+    def test_provider_selection_prefers_optional_keys_then_edge(self):
+        self.assertEqual(J.tts_provider(), "edge")
+        self.assertEqual(J.tts_voice(), "en-GB-RyanNeural")
+        os.environ["OPENAI_API_KEY"] = "sk-test"
+        self.assertEqual(J.tts_provider(), "openai")
+        self.assertEqual(J.tts_voice(), "onyx")
+        os.environ["ELEVENLABS_API_KEY"] = "el-test"
+        self.assertEqual(J.tts_provider(), "elevenlabs")
+        self.assertEqual(J.tts_voice(), "onwK4e9ZLuTAKqWW03F9")
+
+    def test_cache_returns_the_same_mp3_without_calling_the_provider_twice(self):
+        calls = []
+        async def fake(text, voice):
+            calls.append((text, voice)); return b"ID3fake"
+        import asyncio
+        real = J._edge
+        J._edge = fake
+        try:
+            a = asyncio.run(J.speak_mp3("Welcome, Haz. Listening."))
+            b = asyncio.run(J.speak_mp3("Welcome, Haz. Listening."))
+        finally:
+            J._edge = real
+        self.assertEqual(a, b"ID3fake"); self.assertEqual(b, a); self.assertEqual(len(calls), 1)
+        self.assertEqual(J.cache_get("Welcome, Haz. Listening."), b"ID3fake")
+
+    def test_tts_endpoint_serves_cached_audio_and_falls_back_cleanly(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from scanner import service as V
+        import types, pathlib, tempfile, sqlite3
+        # Use the real scanner app wiring with a stubbed speaker.
+        async def fake(text, voice=None):
+            if text == "fail": raise RuntimeError("offline")
+            return b"ID3cached"
+        real = J.speak_mp3
+        J.speak_mp3 = fake
+        try:
+            f = tempfile.NamedTemporaryFile(suffix=".db", delete=False).name
+            def db():
+                c = sqlite3.connect(f); c.row_factory = sqlite3.Row; return c
+            with db() as con:
+                con.execute("CREATE TABLE settings(k TEXT PRIMARY KEY,v TEXT)")
+            S = types.SimpleNamespace(app=FastAPI(), db=db, agents=types.SimpleNamespace(NEWS={}), TG_TOKEN="", TG_CHAT="", TG_API="http://x",
+                                      tg_send=lambda *a, **k: 1, HERE=pathlib.Path(__file__).resolve().parent.parent,
+                                      broker_authorized=lambda r: False, hazway_brand=types.SimpleNamespace(page=lambda h, a: h))
+            os.environ["SCANNER_ENABLED"] = "0"
+            V.install(S)
+            c = TestClient(S.app)
+            h = {"x-hazway-request": "1"}
+            r = c.post("/api/scanner/jarvis/tts", json={"text": "Welcome, Haz. Listening."}, headers=h)
+            self.assertEqual(r.status_code, 200); self.assertEqual(r.content, b"ID3cached"); self.assertIn("audio/mpeg", r.headers.get("content-type", ""))
+            bad = c.post("/api/scanner/jarvis/tts", json={"text": "fail"}, headers=h)
+            self.assertEqual(bad.status_code, 503)
+            self.assertEqual(c.post("/api/scanner/jarvis/tts", json={"text": "hi"}).status_code, 403)
+        finally:
+            J.speak_mp3 = real
 
 
 if __name__ == "__main__":
