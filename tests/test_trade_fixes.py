@@ -142,7 +142,10 @@ class Server(unittest.TestCase):
         marks = []
         with mock.patch.object(self.S, "_spot_snapshot", lambda: None), \
              mock.patch.object(self.S, "mark", lambda agent, status, note, **k: marks.append((agent, status, note))):
-            asyncio.run(self.S.check_trades([]))
+            with mock.patch.object(self.S.agents, "market_status", lambda *a: (False, "shut")): asyncio.run(self.S.check_trades([]))
+            self.assertEqual(marks, [])                                                        # a shut market is not a fault
+            with mock.patch.object(self.S.agents, "market_status", lambda *a: (True, "open")): asyncio.run(self.S.check_trades([]))
+        self.assertFalse(hasattr(self.S, "tracker_loop"))                                      # the desk loop already tracks: a second one would send every close twice
         with self.db() as con:
             self.assertEqual(con.execute("SELECT status FROM signals").fetchone()[0], "OPEN")
         self.assertTrue(marks)

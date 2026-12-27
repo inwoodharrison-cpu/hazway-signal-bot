@@ -70,6 +70,45 @@ class Sources(unittest.TestCase):
         self.assertEqual(SRC.resample([(0, 1, 3, 1, 2, 5), (3600, 2, 4, .5, 3, 5)], 240, 14400), [(0, 1, 4, .5, 3, 10)])
         self.assertEqual(SRC.resample([(0, 1, 3, 1, 2, 5)], 240, 14399), [])
 
+    def test_stream_quotes_cover_oanda_and_kraken_without_polling(self):
+        self.assertEqual(SRC.stream_root("https://api-fxpractice.oanda.com/v3"), "https://stream-fxpractice.oanda.com/v3")
+        self.assertEqual(U.kraken_ws("BTCUSD"), "BTC/USD"); self.assertEqual(U.kraken_ws("DOGEUSD"), "DOGE/USD")
+        kind, payload = SRC.parse_oanda_stream_event({"instrument": "EUR_USD", "time": "2026-12-23T15:00:00.123456789Z", "status": "tradeable", "bids": [{"price": "1.1", "liquidity": 1000}], "asks": [{"price": "1.1002", "liquidity": 800}]})
+        self.assertEqual(kind, "price"); self.assertEqual(payload[0], "EUR_USD"); self.assertTrue(payload[1]["tradeable"]); self.assertEqual(payload[1]["bid_size"], 1000)
+        self.assertEqual(SRC.parse_oanda_stream_event({"type": "HEARTBEAT", "time": "2026-12-23T15:00:05Z"}), ("heartbeat", None))
+        src = SRC.Sources(lambda: None)
+        gold = U.from_oanda([{"name": "XAU_USD", "type": "METAL", "displayPrecision": 3}, {"name": "EUR_USD", "type": "CURRENCY", "displayPrecision": 5}])
+        coin = next(m for m in U.from_kraken() if m.sym == "BTCUSD")
+        src.markets = {m.sym: m for m in gold + [coin]}; src.mode = "oanda"
+        t0 = NOW - 120
+        self.assertTrue(src.apply_oanda_event({"type": "PRICE", "instrument": "XAU_USD", "time": "2026-12-23T15:00:00Z", "status": "tradeable", "bids": [{"price": "2600"}], "asks": [{"price": "2600.4"}]}, t0 + 1))
+        self.assertTrue(src.apply_oanda_event({"instrument": "EUR_USD", "time": "2026-12-23T15:00:01Z", "status": "non-tradeable", "bids": [{"price": "1.1"}], "asks": [{"price": "1.1002"}]}, t0 + 1))
+        self.assertAlmostEqual(src.markets["XAUUSD"].quote["mid"], 2600.2); self.assertFalse(src.markets["EURUSD"].quote["tradeable"])
+        self.assertTrue(src.markets["XAUUSD"].quote["streaming"]); self.assertEqual(src.markets["XAUUSD"].quote["received_at"], t0 + 1)
+        self.assertFalse(src.apply_oanda_event({"type": "PRICE", "instrument": "XAU_USD", "time": "2026-12-23T15:00:00Z", "status": "tradeable", "bids": [{"price": "2601"}], "asks": [{"price": "2601.4"}]}, NOW))
+        self.assertAlmostEqual(src.markets["XAUUSD"].quote["mid"], 2600.2)                                         # stale tradeable tick refused, same 15 s gold rule
+        self.assertFalse(src.apply_oanda_event({"type": "PRICE", "instrument": "XAU_USD", "time": "2026-12-23T15:02:10Z", "status": "tradeable", "bids": [{"price": "2602"}], "asks": [{"price": "2602.4"}]}, NOW))
+        self.assertTrue(src.apply_oanda_event({"type": "HEARTBEAT"}, NOW + 5)); self.assertTrue(src.oanda_streaming(NOW + 5))
+        tick = {"channel": "ticker", "type": "snapshot", "data": [{"symbol": "BTC/USD", "bid": 90000.0, "bid_qty": 1.2, "ask": 90010.0, "ask_qty": 0.8, "timestamp": "2026-12-23T15:00:00.000000Z"}]}
+        self.assertEqual(src.apply_kraken_ticker(tick, t0 + 1), 1); self.assertEqual(src.markets["BTCUSD"].quote["ask_size"], 0.8); self.assertTrue(src.kraken_streaming(t0 + 1))
+        self.assertEqual(src.apply_kraken_ticker(tick, NOW), 0); self.assertEqual(src.markets["BTCUSD"].quote["bid"], 90000.0)     # same stale Kraken tick refused
+        self.assertFalse(src.oanda_streaming(NOW + 5 + SRC.STREAM_IDLE + 1))
+        fresh = {"bid": 2600.0, "ask": 2600.4, "mid": 2600.2, "ts": NOW, "tradeable": True, "streaming": True, "received_at": NOW}
+        self.assertTrue(SRC.quote_live(fresh, NOW + 10)); self.assertFalse(SRC.quote_live(fresh, NOW + 16))
+        rest = {"bid": 99.95, "ask": 100.05, "mid": 100, "ts": NOW - 60, "tradeable": True}
+        self.assertTrue(SRC.quote_live(rest, NOW)); self.assertTrue(SRC.quote_live({**fresh, "ts": NOW - 60}, NOW)); self.assertFalse(SRC.quote_live({**fresh, "ts": NOW - 301}, NOW))      # a quiet market stays live while its stream answers
+        src.markets["XAUUSD"].quote = {**fresh, "ts": NOW - 90, "received_at": NOW - 40}; self.assertFalse(SRC.quote_live(src.markets["XAUUSD"].quote, NOW))
+        src.apply_oanda_event({"type": "HEARTBEAT"}, NOW); self.assertTrue(SRC.quote_live(src.markets["XAUUSD"].quote, NOW)); self.assertFalse(SRC.quote_live(src.markets["XAUUSD"].quote, NOW + 16))
+        weekend = SRC.Sources(lambda: None); weekend.markets = {"XAUUSD": U.from_oanda([{"name": "XAU_USD", "type": "METAL", "displayPrecision": 3}])[0]}; weekend.mode = "oanda"
+        self.assertTrue(weekend.apply_oanda_event({"type": "PRICE", "instrument": "XAU_USD", "time": "2026-12-23T15:00:00Z", "status": "tradeable", "bids": [{"price": "2600"}], "asks": [{"price": "2600.4"}]}, NOW))
+        self.assertFalse(SRC.quote_live(weekend.markets["XAUUSD"].quote, NOW))                                     # first stale snapshot can rank, never live
+
+        class Boom:
+            async def get(self, *a, **k): raise AssertionError("REST quote poll while streaming")
+        src.oanda_stream_at = src.kraken_stream_at = NOW
+        asyncio.run(src._quotes(Boom(), ("https://api-fxpractice.oanda.com/v3", "tok", "acc"), NOW))
+        self.assertEqual(src.status["oanda"], "live, streaming 2 prices"); self.assertEqual(src.status["kraken"], "streaming")
+
 
 class Guards(unittest.TestCase):
     def test_sessions(self):

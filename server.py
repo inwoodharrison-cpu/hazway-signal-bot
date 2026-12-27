@@ -1109,6 +1109,7 @@ async def check_trades(candles):
 
 def _pause_gold_tracking(spot=None):
     """Open gold calls must not stop updating in silence when the spot snapshot is gone."""
+    if not agents.market_status()[0]: return                 # shut at the weekend: nothing to update, nothing wrong
     try:
         with db() as con:
             n = con.execute("SELECT COUNT(*) FROM signals WHERE status IN ('OPEN','TP1')").fetchone()[0]
@@ -1117,19 +1118,6 @@ def _pause_gold_tracking(spot=None):
     if not n: return
     why = "no live spot snapshot" if not spot else f"snapshot source is {spot.get('source') or 'unknown'}"
     mark("archive", "failed", f"Gold tracking paused: {why}. {n} open call{'s' if n != 1 else ''} not updating.")
-
-async def tracker_loop():
-    while True:
-        await asyncio.sleep(min(CHART_REFRESH,60))
-        try:
-            # Never feed display candles (including forming bars or futures) to the trade tracker.
-            spot = _spot_snapshot()
-            if spot:
-                await check_trades([x for x in spot["c"] if x["time"]+300 <= _time.time()])
-            else:
-                await check_trades([])
-        except Exception as e:
-            mark("archive", "failed", f"tracker: {e}")
 
 try:
     _tj = json.load(open(Path(__file__).with_name("training.json")))
@@ -1641,7 +1629,6 @@ async def _start():
     for name in ("run", "stream_scan_loop", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "technical_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
     TASKS["doctor_loop"] = asyncio.create_task(doctor_loop())
-    TASKS["tracker_loop"] = asyncio.create_task(tracker_loop())
     import training_center as TC
     app.state.training_task=asyncio.create_task(TC.loop(sys.modules[__name__]))
     # Isolated regression checks never send alerts or touch the production trade ledger.

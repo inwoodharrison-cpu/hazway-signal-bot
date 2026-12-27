@@ -33,7 +33,7 @@ class Watch:
             quiet = now - (b["at"] if b else self.start)
             if quiet > MT5_QUIET or (b and quiet <= B.BRIDGE_FRESH):
                 out += self.flip("mt5", quiet > MT5_QUIET, "⚠️ <b>MT5 has disconnected.</b> No new trades can be placed. Open trades keep their stop and target at the broker, but time limits and moving stops wait for it. Check the PC is on and MT5 is open.", "✅ MT5 is connected again.")
-        fresh = {src: sum(bool(m.quote and now - m.quote["ts"] < 300) for m in sc.src.markets.values() if m.source == src) for src in ("oanda", "kraken")}
+        fresh = {src: sum(bool(m.quote and now - max(m.quote["ts"], m.quote.get("received_at") or 0) < 300) for m in sc.src.markets.values() if m.source == src) for src in ("oanda", "kraken")}
         st = sc.src.status; feed = fresh["kraken"] > 0 and str(st.get("oanda", "")).startswith(("live", "not connected"))       # forex shuts at weekends, so OANDA is judged by whether it answers
         if feed: self.prices_ok = now
         out += self.flip("prices", now - self.prices_ok > PRICE_QUIET, "⚠️ <b>Live prices have stopped.</b> New trades on those markets are blocked until they return.", "✅ Live prices are back.")
