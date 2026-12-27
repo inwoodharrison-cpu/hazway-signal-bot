@@ -22,6 +22,8 @@ from . import alerts
 from . import ask
 from . import book as B
 from . import desk
+from . import execution
+from . import sizing
 from . import chart
 from . import drivers
 from . import shares
@@ -106,6 +108,7 @@ class Scanner:
         self.seen_verdicts = {}
         self.whales = {"available": False, "moves": [], "why": "On-chain feed has not been read yet."}
         self.whale_at = 0
+        self.mids = {}
         with S.db() as con:
             r = con.execute("SELECT v FROM settings WHERE k='scanner_paused'").fetchone()
             a = con.execute("SELECT v FROM settings WHERE k='scanner_auto'").fetchone()
@@ -152,7 +155,8 @@ class Scanner:
             if city_desk.risk(rs, dt.datetime.fromtimestamp(now, dt.timezone.utc))["state"] == "locked": limit = "gold loss limit reached"
         except Exception: limit = "gold loss limit unknown"
         return {"rules": R, "bridge": self.live_bridge(now), "active": active, "gold_open": gold_open, "gold_limit": limit, "corr": self.corr, "paused": self.paused, "auto": self.auto,
-                "in_flight": sum(i["state"] in ("APPROVED", "SENT", "CHECK") for i in active), "proof": B.proof(self.S.db, R["proof_trades"]), "signal_proof": B.signal_proof(self.S, R["proof_trades"])}
+                "in_flight": sum(i["state"] in ("APPROVED", "SENT", "CHECK") for i in active), "proof": B.proof(self.S.db, R["proof_trades"]), "signal_proof": B.signal_proof(self.S, R["proof_trades"]),
+                "paper_open": B.rows(self.S.db, "SELECT sym,side FROM scanner_paper WHERE status='OPEN'")}
 
     def compute(self, now, news=None):
         """Pure of network: everything from prices already held. Returns new ideas for the owner."""
@@ -225,9 +229,24 @@ class Scanner:
         for t in closed: B.note(S.db, "paper", f"{t['sym']} {t['side']} paper trade {({'TARGET': 'hit its target', 'STOP': 'was stopped out', 'TIME': 'ran out of time'})[t['status']]}: {t['r']:+.2f}R", now)
         B.expire(S.db, ms, now)
         ctx = self.ctx = self.context(now)
+        paper_now = B.paper_account(S.db, ctx["rules"]["risk_pct"])
+        day0 = dt.datetime.fromtimestamp(now, LONDON).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        paper_now["today_r"] = round(sum(t["r"] for t in B.rows(S.db, "SELECT r FROM scanner_paper WHERE status!='OPEN' AND closed>=?", (day0,))), 2)
+        bridge = ctx.get("bridge")
+        for sym, m in ms.items():
+            if m.quote and m.quote.get("mid"):
+                hist = self.mids.setdefault(sym, [])
+                hist.append((now, m.quote["mid"]))
+                self.mids[sym] = hist[-6:]
         fresh = []
         for c in sorted(cards, key=lambda c: (("lab", "signal-bot", "scanner").index(c["origin"]), -c["strength"])):
+            m = ms.get(c["sym"])
+            if m:
+                sizing.apply(c, m, self.mids.get(c["sym"]), bridge, S.db, ctx["rules"], paper_now, now)
+                execution.apply(c, m)
             c["verdict"] = v = B.run_gates(c, ctx)
+            if v.get("pass"):
+                c["plan"]["size"] = min(c["plan"].get("size") or 1, (c.get("size") or {}).get("size") or 1)
             if c.get("checked") and c["origin"] == "lab": self.lab.seen[c["ref"]] = -1               # taken or stopped by a risk cap: do not offer it again
             if c.get("checked") and c["origin"] != "signal-bot" and B.open_paper(S.db, c, now): B.note(S.db, "paper", f"{c['sym']} {c['side']} opened on paper: {c['plan']['tag']}", now)
             if v["gate"] == 5 and not any(i["sym"] == c["sym"] and i["state"] == "WAITING" for i in ctx["active"]):
@@ -376,6 +395,14 @@ class Scanner:
                 return "price moved on at dispatch"
             if q["ask"] - q["bid"] > .12 * distance:
                 return "spread too wide at dispatch"
+            routed = sizing.route(idea["sym"], idea["side"], {**q, "source": m.source}, self.live_bridge(now))
+            blocked = sizing.thin(routed)
+            if blocked: return blocked
+            atr = plan.get("atr")
+            against = sizing.adverse(idea["side"], atr, self.mids.get(idea["sym"]))
+            if against: return against
+            flow = execution.flow(m.bars, q, idea["side"])
+            if flow["against"]: return "order flow is against this side"
         if idea["origin"] != "lab" and not session(now)["open"]: return "outside London and New York hours"
         return self.news.block(m.currencies, now)
 
@@ -564,6 +591,8 @@ class Scanner:
         base["regimes"] = {sym: desk.regime(sc.get(sym), s["paths"].get(sym)) for sym in sc}
         base["scorecard"] = desk.scorecard(base["lab"])
         base["whales"] = self.whales
+        base["profit"] = sizing.snapshot(s["cards"], self.S.db)
+        base["execution"] = execution.snapshot(s["cards"], ms, self.bridge if private else None)
         waiting = B.ideas(self.S.db, "state='WAITING'")
         base["waiting"] = len(waiting)
         if private:

@@ -69,7 +69,13 @@ def parse_oanda_prices(payload):
         try:
             bid, ask = float(p["bids"][0]["price"]), float(p["asks"][0]["price"])
             if 0 < bid <= ask:
-                out[p["instrument"]] = {"bid": bid, "ask": ask, "mid": (bid + ask) / 2, "ts": _iso(p["time"]), "tradeable": p.get("status") == "tradeable"}
+                q = {"bid": bid, "ask": ask, "mid": (bid + ask) / 2, "ts": _iso(p["time"]), "tradeable": p.get("status") == "tradeable"}
+                try:
+                    if p["bids"][0].get("liquidity") is not None: q["bid_size"] = float(p["bids"][0]["liquidity"])
+                    if p["asks"][0].get("liquidity") is not None: q["ask_size"] = float(p["asks"][0]["liquidity"])
+                except (TypeError, ValueError):
+                    pass
+                out[p["instrument"]] = q
         except (KeyError, IndexError, TypeError, ValueError):
             continue
     return out
@@ -218,6 +224,10 @@ class Sources:
                 x = res.get(m.code) or res.get(legacy)
                 if x:
                     b, a = float(x["b"][0]), float(x["a"][0])
-                    if 0 < b <= a: m.quote = {"bid": b, "ask": a, "mid": (a + b) / 2, "ts": now, "tradeable": True}
+                    if 0 < b <= a:
+                        q = {"bid": b, "ask": a, "mid": (a + b) / 2, "ts": now, "tradeable": True}
+                        try: q["bid_size"], q["ask_size"] = float(x["b"][2]), float(x["a"][2])
+                        except (KeyError, IndexError, TypeError, ValueError): pass
+                        m.quote = q
         except Exception as exc:
             self.status["kraken"] = "price error: " + type(exc).__name__
