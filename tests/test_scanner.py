@@ -222,9 +222,12 @@ class Gates(Base):
 class Ask(Base):
     def test_page_only_asks_its_own_server(self):
         page = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scanner.html")).read()
-        code = page[page.index("const AK=("):page.index("/* ═══ input ═══ */")]
-        for bad in ("post(", "http://", "https://", "eval(", "localStorage", "GROQ_API_KEY="): self.assertNotIn(bad, code)
-        self.assertEqual(code.count("fetch("), 1); self.assertIn("fetch('/api/scanner/ask'", code); self.assertIn("E(t).split", code)
+        code = page[page.index("const AK=("):page.index("/* ═══ Talk to Hazway")]
+        call = page[page.index("/* ═══ Talk to Hazway"):page.index("/* ═══ input ═══ */")]
+        for part in (code, call):
+            for bad in ("post(", "http://", "https://", "eval(", "localStorage", "GROQ_API_KEY="): self.assertNotIn(bad, part)
+        self.assertEqual(code.count("fetch("), 2); self.assertIn("fetch('/api/scanner/ask'", code); self.assertIn("fetch('/api/scanner/gold'", code); self.assertIn("E(t).split", code)
+        self.assertEqual(call.count("fetch("), 1); self.assertIn("fetch('/api/scanner/ask/voice'", call)       # turning speech into words, nothing else
 
     def test_live_board_files_and_agents(self):
         import gzip, pathlib, types as ty
