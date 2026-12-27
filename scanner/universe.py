@@ -141,6 +141,11 @@ def from_oanda(instruments):
     return out
 
 
+def kraken_ws(sym):
+    """Kraken WebSocket v2 name for one of our USD coin symbols: BTCUSD -> BTC/USD."""
+    return (sym[:-3] + "/USD") if sym.endswith("USD") and len(sym) > 3 else sym
+
+
 def from_kraken():
     return [Market(sym, "CRYPTO", "kraken", code, name, ("USD",), badge_for(sym, "CRYPTO"), 5) for code, (sym, name) in {**KRAKEN, **{c: (c, n) for c, n in RESERVE.items()}}.items()]
 

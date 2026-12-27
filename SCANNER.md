@@ -10,7 +10,7 @@ gold signal bot's approved calls ----------------------------------------------^
 ## What it does
 | Stage | Rule | Code |
 |---|---|---|
-| Scan | Every 60 s, M15 / H1 / H4 / D1, 120 markets. OANDA's own list decides what exists; Kraken supplies crypto and fills any gaps. | `scanner/sources.py`, `universe.py` |
+| Scan | Every 60 s, M15 / H1 / H4 / D1, 120 markets. OANDA's own list decides what exists; Kraken supplies crypto and fills any gaps. Live bid/ask streams: OANDA pricing stream for the OANDA markets, Kraken WebSocket ticker for the coins. Streamed quotes use the gold feed's 15 s stale / 3 s future / out-of-order reject. REST candles stay for history. REST quote polls only if a stream drops. Yahoo stays delayed ranking if OANDA is down. | `scanner/sources.py`, `universe.py` |
 | Score and rank | Trend 35, momentum 30, structure 20, volume 15. Rules, not an AI model and not a win probability. | `engine.score`, `engine.rank` |
 | Strategy Lab | Tests over a thousand strategies across every market group each week and trades the ones that pass. See below. | `lab.py`, `labrun.py` |
 | Gate 1 | Score 70+ for scanner setups; still in favour for Lab strategies | `book.run_gates` |
