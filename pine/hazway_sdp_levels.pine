@@ -1,0 +1,501 @@
+//@version=6
+// Hazway SDP Levels - our own build of the chart method Christian Clayton (Onlineboss) shows on stream.
+// Not his software. Best on XAUUSD, 10m (his chart). Gold: 1 pip = $0.10.
+indicator("Hazway SDP Levels", overlay = true, max_lines_count = 500, max_boxes_count = 500, max_labels_count = 500, max_bars_back = 2000)
+
+// ───── Inputs ─────
+gL = "Yellow key levels"
+useHis   = input.bool(true, "Show the pasted levels", group = gL)
+hisTxt   = input.text_area("3486.37,3508.64,3526.21,3540.16,3559.20,3579.19,3600.11,3613.79,3628.55,3637.00,3646.25,3659.39,3680.72,3717.74,3728.37,3748.31,3759.55,3772.67,3787.91,3799.14,3819.37,3831.71", "Paste levels (comma separated). Default = his stream of 15 Dec 2026", group = gL)
+useAuto  = input.bool(true, "Auto levels outside the pasted range", group = gL)
+autoAll  = input.bool(false, "Auto levels everywhere (ignore pasted)", group = gL)
+autoBars = input.int(11600, "Auto: 1H bars to study", minval = 500, maxval = 20000, group = gL)
+autoTol  = input.float(5.0, "Auto: touch width ($)", minval = 0.5, group = gL)
+autoMin  = input.int(3, "Auto: minimum touches", minval = 2, group = gL)
+autoGap  = input.float(7.0, "Auto: minimum gap between lines ($)", minval = 1, group = gL)
+
+pasteFrom = input.time(timestamp("2026-12-15T00:00:00+00:00"), "Pasted levels count from (stops them judging older candles)", group = gL)
+
+gZ = "Zones"
+showSD   = input.bool(true, "Orange supply / demand zones", group = gZ)
+sdTf     = input.timeframe("5", "Zone timeframe", group = gZ)
+sdMove   = input.float(1.5, "Move needed after the candle (x ATR)", minval = 0.5, step = 0.1, group = gZ)
+showFvg  = input.bool(true, "Blue inefficiency zones (FVG)", group = gZ)
+fvgTf    = input.timeframe("15", "FVG timeframe", group = gZ)
+maxZones = input.int(8, "Zones kept of each kind", minval = 1, maxval = 30, group = gZ)
+
+gF = "Fibonacci"
+showFib  = input.bool(true, "Fib from the last range", group = gF)
+fibLen   = input.int(12, "Swing strength (15m bars each side)", minval = 2, group = gF)
+
+gV = "Purple volume levels"
+showVP   = input.bool(true, "Last week POC / VAH / VAL", group = gV)
+showDVP  = input.bool(false, "Yesterday POC", group = gV)
+
+gS = "SDP entries (only off the levels)"
+entryMode = input.string("Flip, sweep, structure", "Entry model", options = ["Flip, sweep, structure", "Flip only"], group = gS)
+lvTol    = input.float(0.5, "How close counts as touching a level ($)", minval = 0.0, step = 0.1, group = gS)
+useVpLv  = input.bool(true, "Purple POC / VAH / VAL count as levels too", group = gS)
+showSig  = input.bool(true, "Show entry signals", group = gS)
+useZn    = input.bool(true, "Also take reactions off strong blue and orange zones", group = gS, tooltip = "Tested 2022 to 2026: adding these made results worse. Purple levels have their own switch above.")
+zoneRule = input.string("Big move away", "What makes a zone strong", options = ["Big move away", "Already reacted once", "Either"], group = gS)
+useSil   = input.bool(true, "Silver must close the same way", group = gS)
+useDxy   = input.bool(false, "Dollar index must close the opposite way", group = gS)
+silSym   = input.symbol("TVC:SILVER", "Silver", group = gS)
+dxySym   = input.symbol("CAPITALCOM:DXY", "Dollar index", group = gS)
+maxSl    = input.float(6.0, "Biggest stop allowed ($6 = 60 pips)", minval = 1, group = gS)
+tpStep   = input.float(5.0, "Target step ($5 = 50 pips)", minval = 1, group = gS)
+tpRun    = input.float(30.0, "Runner target ($30 = 300 pips, tested best)", minval = 1, group = gS)
+colourBars = input.bool(false, "His candle colours (blue up, black down)", group = "Look")
+
+YEL = color.rgb(245, 214, 10)
+ORG = color.rgb(255, 167, 71)
+BLU = color.rgb(96, 136, 255)
+PUR = color.rgb(126, 87, 194)
+
+barcolor(colourBars ? (close >= open ? color.rgb(45, 98, 230) : color.black) : na)
+
+// ───── Auto levels: 1H swing points clustered by price ─────
+f_auto() =>
+    var array<float> pv = array.new<float>()
+    var array<int>   pb = array.new<int>()
+    ph = ta.pivothigh(high, 3, 3)
+    pl = ta.pivotlow(low, 3, 3)
+    if not na(ph)
+        pv.push(ph)
+        pb.push(bar_index - 3)
+    if not na(pl)
+        pv.push(pl)
+        pb.push(bar_index - 3)
+    while pb.size() > 0 and pb.first() < bar_index - autoBars
+        pb.shift()
+        pv.shift()
+    var array<float> out = array.new<float>()
+    if (timeframe.change("D") or barstate.islast) and pv.size() > 0
+        out.clear()
+        s = pv.copy()
+        s.sort(order.ascending)
+        n = s.size()
+        cnt = array.new<int>(n, 0)
+        mid = array.new<float>(n, 0.0)
+        int lo = 0
+        int hi = 0
+        for i = 0 to n - 1
+            x = s.get(i)
+            while s.get(lo) < x - autoTol
+                lo += 1
+            while hi < n - 1 and s.get(math.min(hi + 1, n - 1)) <= x + autoTol
+                hi += 1
+            cnt.set(i, hi - lo + 1)
+            mid.set(i, s.get(int((lo + hi) / 2)))
+        ord = cnt.sort_indices(order.descending)
+        for j = 0 to n - 1
+            k = ord.get(j)
+            if cnt.get(k) < autoMin or out.size() >= 150
+                break
+            y = mid.get(k)
+            bool clear = true
+            if out.size() > 0
+                for m = 0 to out.size() - 1
+                    if math.abs(out.get(m) - y) < autoGap
+                        clear := false
+                        break
+            if clear
+                out.push(y)
+    out
+
+autoLv = request.security(syminfo.tickerid, "60", f_auto(), lookahead = barmerge.lookahead_off)
+
+// The levels in force on this candle. Auto levels only use swings that had already happened.
+var array<float> his = array.new<float>()
+if barstate.isfirst and useHis
+    for part in str.split(hisTxt, ",")
+        v = str.tonumber(str.replace_all(part, " ", ""))
+        if not na(v)
+            his.push(v)
+var array<float> act = array.new<float>()
+act.clear()
+pasted = useHis and not autoAll and his.size() > 0 and time >= pasteFrom
+if pasted
+    for v in his
+        act.push(v)
+if (useAuto or autoAll or not pasted) and not na(autoLv)
+    if autoLv.size() > 0
+        top = pasted ? his.max() + autoGap : 0.0
+        bot = pasted ? his.min() - autoGap : 0.0
+        for v in autoLv
+            if not pasted or v > top or v < bot
+                act.push(v)
+
+var array<line> lvLines = array.new<line>()
+var array<label> lvLabs = array.new<label>()
+f_level(float y) =>
+    lvLines.push(line.new(bar_index - 1, y, bar_index, y, extend = extend.both, color = color.new(YEL, 25), width = 1))
+    lvLabs.push(label.new(bar_index + 12, y, str.tostring(y, format.mintick), style = label.style_label_left, color = YEL, textcolor = color.black, size = size.tiny))
+
+if barstate.islast
+    while lvLines.size() > 0
+        line.delete(lvLines.pop())
+    while lvLabs.size() > 0
+        label.delete(lvLabs.pop())
+    if act.size() > 0
+        for v in act
+            if math.abs(v - close) < 200
+                f_level(v)
+
+// ───── Orange supply / demand ─────
+// Supply = the last up candle before a strong drop. Demand = the last down candle before a strong rally.
+f_sd() =>
+    atr = ta.atr(14)
+    bool sup = close[1] > open[1] and close < low[1] and high[1] - close > sdMove * atr[1]
+    bool dem = close[1] < open[1] and close > high[1] and close - low[1] > sdMove * atr[1]
+    bool s2 = not sup and close[2] > open[2] and close[1] <= open[1] and close < low[2] and high[2] - close > sdMove * atr[2]
+    bool d2 = not dem and close[2] < open[2] and close[1] >= open[1] and close > high[2] and close - low[2] > sdMove * atr[2]
+    float sT = sup ? high[1] : s2 ? high[2] : na
+    float sB = sup ? low[1] : s2 ? low[2] : na
+    float dT = dem ? high[1] : d2 ? high[2] : na
+    float dB = dem ? low[1] : d2 ? low[2] : na
+    float sStr = sup ? (high[1] - close) / atr[1] : s2 ? (high[2] - close) / atr[2] : na
+    float dStr = dem ? (close - low[1]) / atr[1] : d2 ? (close - low[2]) / atr[2] : na
+    [sT[1], sB[1], dT[1], dB[1], sStr[1], dStr[1], time[1]]
+[sT, sB, dT, dB, sdSs, sdDs, sdTime] = request.security(syminfo.tickerid, sdTf, f_sd(), lookahead = barmerge.lookahead_on)
+
+var array<box> supply = array.new<box>()
+var array<box> demand = array.new<box>()
+var array<bool> supBig = array.new<bool>()
+var array<bool> demBig = array.new<bool>()
+var array<bool> supHeld = array.new<bool>()
+var array<bool> demHeld = array.new<bool>()
+f_zone(array<box> arr, array<bool> big, array<bool> held, float top, float bot, color c, bool isBig) =>
+    arr.push(box.new(bar_index, top, bar_index + 1, bot, border_color = color.new(c, 70), bgcolor = color.new(c, 72), extend = extend.right))
+    big.push(isBig)
+    held.push(false)
+    if arr.size() > maxZones
+        box.delete(arr.shift())
+        big.shift()
+        held.shift()
+newSd = ta.change(sdTime) != 0
+if showSD and newSd and not na(sT)
+    f_zone(supply, supBig, supHeld, sT, sB, ORG, sdSs >= 3.0)
+if showSD and newSd and not na(dT)
+    f_zone(demand, demBig, demHeld, dT, dB, ORG, sdDs >= 3.0)
+
+f_clean(array<box> arr, array<bool> big, array<bool> held, bool isSupply) =>
+    if arr.size() > 0
+        for i = arr.size() - 1 to 0
+            b = arr.get(i)
+            broken = isSupply ? close > box.get_top(b) : close < box.get_bottom(b)
+            if broken and barstate.isconfirmed
+                box.delete(b)
+                arr.remove(i)
+                big.remove(i)
+                held.remove(i)
+f_clean(supply, supBig, supHeld, true)
+f_clean(demand, demBig, demHeld, false)
+
+// ───── Blue inefficiency ─────
+f_fvg() =>
+    float uT = low > high[2] ? low : na
+    float uB = low > high[2] ? high[2] : na
+    float dnT = high < low[2] ? low[2] : na
+    float dnB = high < low[2] ? high : na
+    atr = ta.atr(14)
+    float uS = (uT - uB) / atr[1]
+    float dS = (dnT - dnB) / atr[1]
+    [uT[1], uB[1], dnT[1], dnB[1], uS[1], dS[1], time[1]]
+[fuT, fuB, fdT, fdB, fuS, fdS, fTime] = request.security(syminfo.tickerid, fvgTf, f_fvg(), lookahead = barmerge.lookahead_on)
+
+var array<box> gapUp = array.new<box>()
+var array<box> gapDn = array.new<box>()
+var array<bool> upBig = array.new<bool>()
+var array<bool> dnBig = array.new<bool>()
+var array<bool> upHeld = array.new<bool>()
+var array<bool> dnHeld = array.new<bool>()
+newF = ta.change(fTime) != 0
+if showFvg and newF and not na(fuT) and fuT - fuB > 0.5
+    f_zone(gapUp, upBig, upHeld, fuT, fuB, BLU, fuS >= 1.0)
+if showFvg and newF and not na(fdT) and fdT - fdB > 0.5
+    f_zone(gapDn, dnBig, dnHeld, fdT, fdB, BLU, fdS >= 1.0)
+f_clean(gapUp, upBig, upHeld, false)
+f_clean(gapDn, dnBig, dnHeld, true)
+
+// ───── Fib: last range high to last range low ─────
+f_swing() =>
+    ph = ta.pivothigh(high, fibLen, fibLen)
+    pl = ta.pivotlow(low, fibLen, fibLen)
+    var float H = na
+    var float L = na
+    var int tH = na
+    var int tL = na
+    if not na(ph)
+        H := ph
+        tH := time[fibLen]
+    if not na(pl)
+        L := pl
+        tL := time[fibLen]
+    [H, L, tH, tL]
+[swH, swL, swHt, swLt] = request.security(syminfo.tickerid, "15", f_swing())
+
+var array<line> fibLines = array.new<line>()
+var array<label> fibLabs = array.new<label>()
+if barstate.islast and showFib and not na(swH) and not na(swL)
+    while fibLines.size() > 0
+        line.delete(fibLines.pop())
+    while fibLabs.size() > 0
+        label.delete(fibLabs.pop())
+    down = swHt < swLt
+    from_ = down ? swH : swL
+    to_ = down ? swL : swH
+    start = math.min(swHt, swLt)
+    ratios = array.from(0.0, 0.23, 0.382, 0.5, 0.618, 0.65, 0.71, 0.786, 0.882, 1.0)
+    for r in ratios
+        y = to_ + (from_ - to_) * r
+        c = r >= 0.6 and r != 0.786 and r < 0.9 ? BLU : color.gray
+        fibLines.push(line.new(start, y, time + 3600000, y, xloc = xloc.bar_time, color = color.new(c, 10)))
+        fibLabs.push(label.new(time + 3600000, y, str.tostring(r * 100, "0.00") + "%", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.white, 100), textcolor = c, size = size.tiny))
+
+// ───── Purple volume profile ─────
+var array<float> wp = array.new<float>()
+var array<float> wv = array.new<float>()
+var array<float> dp = array.new<float>()
+var array<float> dv = array.new<float>()
+f_profile(array<float> p, array<float> v) =>
+    float poc = na
+    float vah = na
+    float val = na
+    if p.size() > 10
+        lo = p.min()
+        step = math.max((p.max() - lo) / 80, syminfo.mintick)
+        bins = array.new<float>(81, 0.0)
+        for i = 0 to p.size() - 1
+            k = math.min(80, int((p.get(i) - lo) / step))
+            bins.set(k, bins.get(k) + v.get(i))
+        int top = bins.indexof(bins.max())
+        int a = top
+        int b = top
+        float got = bins.get(top)
+        target = bins.sum() * 0.7
+        while got < target and (a > 0 or b < 80)
+            up = b < 80 ? bins.get(math.min(b + 1, 80)) : -1.0
+            dn = a > 0 ? bins.get(math.max(a - 1, 0)) : -1.0
+            if up >= dn
+                b += 1
+                got += up
+            else
+                a -= 1
+                got += dn
+        poc := lo + (top + 0.5) * step
+        val := lo + a * step
+        vah := lo + (b + 1) * step
+    [poc, vah, val]
+
+var float wPoc = na
+var float wVah = na
+var float wVal = na
+var float dPoc = na
+if timeframe.change("W")
+    [a, b, c] = f_profile(wp, wv)
+    wPoc := a
+    wVah := b
+    wVal := c
+    wp.clear()
+    wv.clear()
+if timeframe.change("D")
+    [a, b, c] = f_profile(dp, dv)
+    dPoc := a
+    dp.clear()
+    dv.clear()
+wp.push(hlc3)
+wv.push(nz(volume, 1))
+dp.push(hlc3)
+dv.push(nz(volume, 1))
+
+var array<line> vpLines = array.new<line>()
+var array<label> vpLabs = array.new<label>()
+f_vp(float y, string txt, int w) =>
+    if not na(y)
+        vpLines.push(line.new(bar_index - 1, y, bar_index, y, extend = extend.both, color = color.new(PUR, 20), width = w))
+        vpLabs.push(label.new(bar_index + 4, y, txt, style = label.style_label_down, color = color.new(color.white, 100), textcolor = PUR, size = size.small))
+if barstate.islast
+    while vpLines.size() > 0
+        line.delete(vpLines.pop())
+    while vpLabs.size() > 0
+        label.delete(vpLabs.pop())
+    if showVP
+        f_vp(wPoc, "POC", 4)
+        f_vp(wVah, "VAH", 3)
+        f_vp(wVal, "VAL", 3)
+    if showDVP
+        f_vp(dPoc, "dPOC", 2)
+
+// ───── SDP entries: flip at a zone, sweep, structure close ─────
+silDir = request.security(silSym, timeframe.period, math.sign(close - open), ignore_invalid_symbol = true)
+dxyDir = request.security(dxySym, timeframe.period, math.sign(close - open), ignore_invalid_symbol = true)
+
+// A reaction: price comes from one side, reaches a level and closes back on the side it came from.
+f_react(float ext, bool fromBelow) =>
+    float hit = na
+    lv = act.copy()
+    if useVpLv
+        if not na(wPoc)
+            lv.push(wPoc)
+        if not na(wVah)
+            lv.push(wVah)
+        if not na(wVal)
+            lv.push(wVal)
+    if lv.size() > 0
+        for L in lv
+            ok = fromBelow ? ext >= L - lvTol and ext <= L + maxSl and close < L and close[3] < L : ext <= L + lvTol and ext >= L - maxSl and close > L and close[3] > L
+            if ok and (na(hit) or math.abs(L - ext) < math.abs(hit - ext))
+                hit := L
+    hit
+
+// Nearest near edge of a strong zone that price reached and closed back out of.
+f_zoneHit(array<box> arr, array<bool> big, array<bool> held, float ext, bool fromBelow) =>
+    float hit = na
+    if arr.size() > 0
+        for i = 0 to arr.size() - 1
+            top = box.get_top(arr.get(i))
+            bot = box.get_bottom(arr.get(i))
+            strong = zoneRule == "Big move away" ? big.get(i) : zoneRule == "Already reacted once" ? held.get(i) : big.get(i) or held.get(i)
+            ok = fromBelow ? ext >= bot - lvTol and ext <= top + lvTol and close < bot and close[3] < bot : ext <= top + lvTol and ext >= bot - lvTol and close > top and close[3] > top
+            edge = fromBelow ? bot : top
+            if strong and ok and (na(hit) or math.abs(edge - ext) < math.abs(hit - ext))
+                hit := edge
+    hit
+
+// Remember which zones have already turned price.
+f_mark(array<box> arr, array<bool> held, bool isSupply) =>
+    if arr.size() > 0 and barstate.isconfirmed
+        for i = 0 to arr.size() - 1
+            top = box.get_top(arr.get(i))
+            bot = box.get_bottom(arr.get(i))
+            if bar_index > box.get_left(arr.get(i)) + 1 and (isSupply ? high >= bot and close < bot : low <= top and close > top)
+                held.set(i, true)
+
+f_near(float a, float b, float ext) =>
+    na(a) ? b : na(b) ? a : math.abs(a - ext) <= math.abs(b - ext) ? a : b
+
+extHi = math.max(high, high[1])
+extLo = math.min(low, low[1])
+float lvS = f_react(extHi, true)
+float lvB = f_react(extLo, false)
+if useZn
+    lvS := f_near(lvS, f_near(f_zoneHit(supply, supBig, supHeld, extHi, true), f_zoneHit(gapDn, dnBig, dnHeld, extHi, true), extHi), extHi)
+    lvB := f_near(lvB, f_near(f_zoneHit(demand, demBig, demHeld, extLo, false), f_zoneHit(gapUp, upBig, upHeld, extLo, false), extLo), extLo)
+f_mark(supply, supHeld, true)
+f_mark(gapDn, dnHeld, true)
+f_mark(demand, demHeld, false)
+f_mark(gapUp, upHeld, false)
+
+var int flipS = na
+var float flipSHi = na
+var float flipSL = na
+var int flipB = na
+var float flipBLo = na
+var float flipBL = na
+var int sweptS = na
+var float sweptSHi = na
+var int sweptB = na
+var float sweptBLo = na
+
+bool sell = false
+bool buy = false
+float sl = na
+float atLv = na
+flipOnly = entryMode == "Flip only"
+if barstate.isconfirmed
+    // 1. flip: the candle colour turns as price rejects a level
+    bool fs = not na(lvS) and close < open and close[1] > open[1]
+    bool fb = not na(lvB) and close > open and close[1] < open[1]
+    if fs
+        flipS := bar_index
+        flipSHi := math.max(high, high[1])
+        flipSL := lvS
+    if fb
+        flipB := bar_index
+        flipBLo := math.min(low, low[1])
+        flipBL := lvB
+    if flipOnly
+        if fs and flipSHi + 0.5 - close <= maxSl and (not useSil or silDir < 0) and (not useDxy or dxyDir > 0)
+            sell := true
+            sl := flipSHi + 0.5
+            atLv := flipSL
+        if fb and close - (flipBLo - 0.5) <= maxSl and (not useSil or silDir > 0) and (not useDxy or dxyDir < 0)
+            buy := true
+            sl := flipBLo - 0.5
+            atLv := flipBL
+    else
+        // 2. sweep: a later candle takes out the flip high / low
+        if not na(flipS) and bar_index > flipS and bar_index - flipS <= 8 and high > flipSHi
+            sweptS := bar_index
+            sweptSHi := high
+            flipS := na
+        if not na(flipB) and bar_index > flipB and bar_index - flipB <= 8 and low < flipBLo
+            sweptB := bar_index
+            sweptBLo := low
+            flipB := na
+        // 3. structure: a candle closes back the other way, still on the right side of the level
+        if not na(sweptS)
+            sweptSHi := math.max(sweptSHi, high)
+            if bar_index - sweptS > 3
+                sweptS := na
+            else if close < open and close < close[1] and close < flipSL
+                stop = sweptSHi + 0.5
+                if stop - close <= maxSl and (not useSil or silDir < 0) and (not useDxy or dxyDir > 0)
+                    sell := true
+                    sl := stop
+                    atLv := flipSL
+                sweptS := na
+        if not na(sweptB)
+            sweptBLo := math.min(sweptBLo, low)
+            if bar_index - sweptB > 3
+                sweptB := na
+            else if close > open and close > close[1] and close > flipBL
+                stop = sweptBLo - 0.5
+                if close - stop <= maxSl and (not useSil or silDir > 0) and (not useDxy or dxyDir < 0)
+                    buy := true
+                    sl := stop
+                    atLv := flipBL
+                sweptB := na
+
+// Track each signal: did TP1 or the stop come first? Both in one candle counts as the stop.
+var int side = 0
+var int lastSigTime = na
+var float entry = na
+var float stopPx = na
+var int wins = 0
+var int losses = 0
+var array<line> tLines = array.new<line>()
+
+if side != 0 and barstate.isconfirmed
+    hitSl = side > 0 ? low <= stopPx : high >= stopPx
+    hitTp = side > 0 ? high >= entry + tpStep : low <= entry - tpStep
+    if hitSl
+        losses += 1
+        side := 0
+    else if hitTp
+        wins += 1
+        side := 0
+
+if showSig and side == 0 and (buy or sell)
+    side := buy ? 1 : -1
+    entry := close
+    lastSigTime := time
+    stopPx := sl
+    while tLines.size() > 0
+        line.delete(tLines.pop())
+    tLines.push(line.new(bar_index, entry, bar_index + 30, entry, color = color.gray, width = 1))
+    tLines.push(line.new(bar_index, stopPx, bar_index + 30, stopPx, color = color.red, width = 2))
+    for k = 1 to 3
+        tLines.push(line.new(bar_index, entry + side * tpStep * k, bar_index + 30, entry + side * tpStep * k, color = color.new(color.green, 10), style = line.style_dashed))
+    tLines.push(line.new(bar_index, entry + side * tpRun, bar_index + 30, entry + side * tpRun, color = color.rgb(45, 98, 230), width = 2))
+    label.new(bar_index, buy ? low : high, (buy ? "BUY " : "SELL ") + str.tostring(entry, format.mintick) + "\nOff " + str.tostring(atLv, format.mintick) + "\nSL " + str.tostring(stopPx, format.mintick) + "\nTP1 " + str.tostring(entry + side * tpStep, format.mintick) + "\nRunner " + str.tostring(entry + side * tpRun, format.mintick), style = buy ? label.style_label_up : label.style_label_down, color = buy ? color.rgb(0, 150, 90) : color.rgb(210, 45, 45), textcolor = color.white, size = size.small)
+    alert((buy ? "BUY " : "SELL ") + syminfo.ticker + " " + str.tostring(entry, format.mintick) + " SL " + str.tostring(stopPx, format.mintick) + " TP1 " + str.tostring(entry + side * tpStep, format.mintick), alert.freq_once_per_bar_close)
+
+var table t = table.new(position.bottom_right, 1, 3, bgcolor = color.new(color.white, 10), border_width = 1, border_color = color.gray, frame_width = 1, frame_color = color.gray)
+if barstate.islast and showSig
+    n = wins + losses
+    table.cell(t, 0, 0, "SDP signals on this chart: " + str.tostring(n), text_color = color.black, text_size = size.small)
+    table.cell(t, 0, 1, n > 0 ? "TP1 before stop: " + str.tostring(100.0 * wins / n, "0") + "%  (before spread)" : "No finished signals yet", text_color = color.black, text_size = size.small)
+    table.cell(t, 0, 2, na(lastSigTime) ? "Last signal: none" : "Last signal: " + str.format_time(lastSigTime, "dd MMM HH:mm", "Europe/London") + " UK", text_color = color.black, text_size = size.small)
