@@ -373,23 +373,23 @@ def take_orders(db, now, ctx, recheck=lambda idea: None):
     return out
 
 
-def order_result(db, r):
+def order_result(db, r, bridge):
     ok = r.get("ok") is True
     with db() as con:
-        con.execute("UPDATE scanner_ideas SET state=?,ticket=?,fill=?,reason=? WHERE id=? AND state IN ('SENT','CHECK')",
-                    ("FILLED" if ok else "REJECTED", str(r.get("ticket") or "")[:30], json.dumps({"price": r.get("price"), "lots": r.get("lots")}), str(r.get("msg") or "")[:160], str(r.get("id"))[:20]))
+        return con.execute("UPDATE scanner_ideas SET state=?,ticket=?,fill=?,reason=? WHERE id=? AND account=? AND state IN ('SENT','CHECK')",
+                    ("FILLED" if ok else "REJECTED", str(r.get("ticket") or "")[:30], json.dumps({"price": r.get("price"), "lots": r.get("lots")}), str(r.get("msg") or "")[:160], str(r.get("id"))[:20], account_of(bridge))).rowcount == 1
 
 
 def settle_filled(db, bridge, now):
     """A filled idea stays active while its position is open on the PC, then closes. An order whose reply was lost is settled
     from what the PC shows: found means filled; not there after ten minutes of good reports means it never opened."""
     live = {p.get("comment") for p in bridge.get("positions", [])}
-    for i in ideas(db, "state IN ('SENT','CHECK')"):
+    for i in ideas(db, "account=? AND state IN ('SENT','CHECK')", (account_of(bridge),)):
         if "HZS" + i["id"] in live: st, why = "FILLED", "confirmed from open trades"
         elif i["state"] == "CHECK" and now - (i["sent"] or 0) > 600: st, why = "UNCONFIRMED", "no reply and no open trade: treated as not placed"
         else: continue
         with db() as con: con.execute("UPDATE scanner_ideas SET state=?,reason=? WHERE id=? AND state IN ('SENT','CHECK')", (st, why, i["id"]))
-    for i in ideas(db, "state='FILLED' AND sent<?", (now - 20,)):
+    for i in ideas(db, "account=? AND state='FILLED' AND sent<?", (account_of(bridge), now - 20)):
         if "HZS" + i["id"] not in live:
             with db() as con: con.execute("UPDATE scanner_ideas SET state='CLOSED',reason='position closed in MT5' WHERE id=? AND state='FILLED'", (i["id"],))
 
