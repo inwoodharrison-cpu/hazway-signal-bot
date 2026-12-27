@@ -74,7 +74,28 @@ const speaking = { mode: "speak", stop() { stopped += 1; this.mode = "listen"; }
 if (speaking.mode === "speak") speaking.stop();
 assert.equal(stopped, 1);
 
-assert.equal(J.parse("Can you show me the gold chart on the five minute?").say.startsWith("Pulling up 5-minute Gold"), true);
+assert.equal(J.parse("Can you show me the gold chart on the five minute?").say.startsWith("Gold"), true);
+assert.equal(J.parse("take me to the strategy page").go, "lab");
+assert.equal(J.parse("strategies").go, "lab");
+assert.equal(J.parse("open strategy").go, "lab");
+assert.equal(J.parse("lab").go, "lab");
+assert.equal(J.parse("open gold").do, "chart");
+assert.equal(J.parse("open gold").sym, "XAUUSD");
+assert.equal(J.parse("open bitcoin").sym, "BTCUSD");
+assert.equal(J.parse("open euro").sym, "EURUSD");
+assert.equal(J.parse("open news").do, "news");
+assert.equal(J.parse("open trades").do, "trades");
+assert.equal(J.parse("open auto").go, "auto");
+assert.equal(J.parse("open markets").go, "markets");
+assert.equal(J.parse("open settings").go, "settings");
+assert.equal(J.parse("open brain").go, "live");
+assert.equal(J.parse("open bots").go, "bots");
+assert.equal(J.parse("open ideas").go, "auto");
+assert.equal(J.parse("open results").go, "results");
+assert.equal(J.parse("5 minute").do, "timeframe");
+assert.equal(J.parse("open EURUSD", ["EURUSD", "XAUUSD"]).sym, "EURUSD");
+assert.equal(J.parse("buy gold").do, "block");
+assert.equal(J.parse("open a gold trade").do, "block");
 
 const page = readFileSync(new URL("./scanner.html", import.meta.url), "utf8");
 const js = readFileSync(new URL("./static/jarvis.js", import.meta.url), "utf8");
@@ -86,5 +107,112 @@ assert.match(page, /id="tkVoice"/);
 assert.match(js, /interimResults = true/);
 assert.match(js, /\/api\/scanner\/jarvis\/tts/);
 assert.match(js, /audio\.pause/);
+assert.match(js, /currentUtterance/);
+assert.doesNotMatch(js, /\[\.\.\.e\.results\]\.map/);
+
+function playTurn(session, transcript, listening) {
+  const ev = session.push(transcript, true);
+  const heard = J.currentUtterance(ev.results, ev.resultIndex);
+  const accumulated = session.accumulated();
+  const ready = J.readyIntent(heard.text, listening);
+  session.reset();
+  return { heard: heard.text, accumulated, ready };
+}
+
+const session = J.createTurnSession();
+const turns = [];
+const live = {
+  openChart: (s, tf) => turns.push(["chart", s, tf]),
+  openNews: () => turns.push(["news"]),
+  openTrades: () => turns.push(["trades"]),
+  show: (t) => turns.push(["show", t]),
+};
+
+const t1 = playTurn(session, "Jarvis is there any news today", true);
+assert.equal(t1.heard, "Jarvis is there any news today");
+assert.equal(t1.ready.intent.do, "news");
+J.dispatch(t1.ready.intent, live);
+
+const t2 = playTurn(session, "show me the gold chart on the five minute", true);
+assert.equal(t2.heard, "show me the gold chart on the five minute");
+assert.equal(t2.accumulated, "show me the gold chart on the five minute");
+assert.equal(t2.heard.includes("news"), false);
+assert.equal(t2.ready.intent.do, "chart");
+assert.equal(t2.ready.intent.sym, "XAUUSD");
+assert.equal(t2.ready.intent.tf, 5);
+J.dispatch(t2.ready.intent, live);
+
+const t3 = playTurn(session, "has there been any trades today", true);
+assert.equal(t3.heard, "has there been any trades today");
+assert.equal(t3.accumulated.includes("news"), false);
+assert.equal(t3.accumulated.includes("gold"), false);
+assert.equal(t3.ready.intent.do, "trades");
+J.dispatch(t3.ready.intent, live);
+
+assert.deepEqual(turns, [["news"], ["chart", "XAUUSD", 5], ["trades"]]);
+
+// A browser that keeps old results must still expose only the current slice.
+const stale = J.createTurnSession();
+stale.push("Jarvis is there any news today", true);
+const mixed = stale.push("show me the gold chart on the five minute", true);
+assert.match(stale.accumulated(), /news today/);
+const onlyNow = J.currentUtterance(mixed.results, mixed.resultIndex);
+assert.equal(onlyNow.text, "show me the gold chart on the five minute");
+assert.equal(J.parse(onlyNow.text).do, "chart");
+assert.equal(J.parse(stale.accumulated()).do, "chart"); // accumulated text would be unsafe if news were checked first; slice is the contract
+
+// Stuck resultIndex must still expose only the latest result, never the joined history.
+const piled = [
+  Object.assign([{ transcript: "take me to the strategy page" }], { isFinal: true }),
+  Object.assign([{ transcript: "open gold chart" }], { isFinal: false }),
+];
+assert.equal(J.currentUtterance(piled, 0).text, "open gold chart");
+
+// Continuous interim stream: each new tail fires once, in order, with no bleed.
+const rapid = [];
+const rapidHost = {
+  openChart: (s, tf) => rapid.push(["chart", s, tf]),
+  show: (t) => rapid.push(["show", t]),
+};
+const cursor = J.createCursor();
+const stream = [
+  "take me to the strategy page",
+  "take me to the strategy page open gold chart",
+  "take me to the strategy page open gold chart open bitcoin chart",
+  "take me to the strategy page open gold chart open bitcoin chart open euro chart",
+  "take me to the strategy page open gold chart open bitcoin chart open euro chart 5 minute",
+];
+const fired = [];
+function take(got) {
+  for (const intent of got.commands) {
+    fired.push(intent.phrase);
+    J.dispatch(intent, rapidHost);
+    assert.equal(intent.phrase.includes("strategy") && intent.do === "chart", false);
+    assert.equal((intent.phrase.match(/\bopen\b/g) || []).length <= 1, true, intent.phrase);
+  }
+  return got;
+}
+for (const text of stream) {
+  const got = take(cursor.ingest(text, 0, false, null, false));
+  // Chart grace: if the next words have not arrived, flush so the chart opens immediately.
+  if (got.grace) take(cursor.ingest(text, 0, false, null, true));
+}
+take(cursor.ingest(stream[stream.length - 1], 0, true, null, true));
+assert.deepEqual(fired, [
+  "take me to the strategy page",
+  "open gold chart",
+  "open bitcoin chart",
+  "open euro chart",
+  "5 minute",
+]);
+assert.deepEqual(rapid, [
+  ["show", "lab"],
+  ["chart", "XAUUSD", 5],
+  ["chart", "BTCUSD", 60],
+  ["chart", "EURUSD", 60],
+  ["chart", null, 5],
+]);
+assert.equal(fired.some((p) => p.includes("strategy") && p.includes("gold")), false);
+assert.equal(fired.some((p) => p.includes("gold") && p.includes("bitcoin")), false);
 
 console.log("jarvis ok");

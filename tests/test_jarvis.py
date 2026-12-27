@@ -30,6 +30,17 @@ class Intent(unittest.TestCase):
         self.assertEqual(J.parse("Open Settings")["go"], "settings")
         self.assertEqual(J.parse("Show Brain")["go"], "live")
         self.assertEqual(J.parse("What's the status?")["do"], "status")
+        self.assertEqual(J.parse("take me to the strategy page")["go"], "lab")
+        self.assertEqual(J.parse("strategies")["go"], "lab")
+        self.assertEqual(J.parse("open strategy")["go"], "lab")
+        self.assertEqual(J.parse("open news")["do"], "news")
+        self.assertEqual(J.parse("open trades")["do"], "trades")
+        self.assertEqual(J.parse("open auto")["go"], "auto")
+        self.assertEqual(J.parse("open markets")["go"], "markets")
+        self.assertEqual(J.parse("open settings")["go"], "settings")
+        self.assertEqual(J.parse("open brain")["go"], "live")
+        self.assertEqual(J.parse("open bots")["go"], "bots")
+        self.assertEqual(J.parse("open ideas")["go"], "auto")
 
     def test_gold_chart_on_the_five_minute(self):
         g = J.parse("Can you show me the gold chart on the five minute?")
@@ -41,6 +52,10 @@ class Intent(unittest.TestCase):
         self.assertEqual(J.parse("Jarvis, show me the gold chart on the five minute")["tf"], 5)
         self.assertEqual(J.parse("nasdaq 4 hour chart")["sym"], "NAS100")
         self.assertEqual(J.parse("oil daily chart")["tf"], 1440)
+        self.assertEqual(J.parse("open gold")["sym"], "XAUUSD")
+        self.assertEqual(J.parse("open bitcoin")["sym"], "BTCUSD")
+        self.assertEqual(J.parse("open euro")["sym"], "EURUSD")
+        self.assertEqual(J.parse("5 minute")["do"], "timeframe")
         self.assertEqual(J.chart_tf("BTCUSD", 5)[0], 15)          # scanner charts start at 15 minutes
         self.assertEqual(J.chart_tf("XAUUSD", 5)[0], 5)
 
