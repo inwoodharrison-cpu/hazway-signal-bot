@@ -345,7 +345,7 @@ def paper_account(db, risk_pct):
 
 
 # ── gates ─────────────────────────────────────────────────────
-def risk_block(card, ctx):
+def risk_block(card, ctx, *, gold_observation=False):
     """Gate 3. ctx carries what every bot is doing right now."""
     R, b = ctx["rules"], ctx.get("bridge")
     active = ctx.get("active", [])
@@ -355,7 +355,8 @@ def risk_block(card, ctx):
     now = ctx.get("now")
     if now is not None:
         blocked = weekend_entry_block(now, card.get("always_open"), card.get("sym"))
-        if blocked: return blocked
+        if blocked and not (gold_observation and card["sym"] == "XAUUSD" and not R["live"]
+                            and london(now).weekday() == 6): return blocked
     if ctx.get("weekly_latched"): return "weekly stop reached"
     if b:
         base = b.get("day_start") or b.get("balance") or 0
