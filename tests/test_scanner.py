@@ -226,6 +226,16 @@ class Paper(Base):
             con.execute("UPDATE scanner_paper SET r=-.1 WHERE status='TIME'")
         self.assertFalse(B.proof(self.db, 30)["PULLBACK"]["proven"])
 
+    def test_restart_ignores_range_after_deadline(self):
+        end = int(NOW // 900 + 1) * 900
+        t = dict(self.T, close_by=end)
+        for side, stop, target, expected in [("BUY", 98, 106, 99.95), ("SELL", 102, 94, 100.05)]:
+            trade = dict(t, side=side, stop=stop, target=target)
+            result = B.paper_step(trade, [(end, 100, 110, 90, 101, 1)], None, end+900)
+            self.assertEqual(result[:2], ("TIME", expected))
+        self.assertEqual(B.paper_step(t, [], dict(self.Q, ts=end-1), end+1)[0], "OPEN")
+        self.assertEqual(B.paper_step(t, [], dict(self.Q, ts=end), end)[0], "TIME")
+
     def test_outcomes(self):
         t0 = int(NOW // 900 + 1) * 900; bar = lambda o, h, l, c: [(t0, o, h, l, c, 1)]
         s = lambda b, q=None: B.paper_step(self.T, b, q, NOW)
