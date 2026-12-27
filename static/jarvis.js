@@ -420,10 +420,13 @@
     const cursor = createCursor();
     const blobs = new Map();
     try { armed = localStorage.getItem(KEY) === "armed"; } catch (e) {}
-    try { loud = localStorage.getItem(MUTE) !== "off"; } catch (e) {}
-    try { voice = localStorage.getItem(VOICE) || voice; } catch (e) {}
+    try { loud = localStorage.getItem(MUTE) !== "off"; } catch (e) { loud = true; }
+    const SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+    let actx = null, player = null, source = null;
+    const buffers = new Map();
+    const raws = new Map();
 
-    const hud = $("hTalk"), panel = $("talk"), capQ = $("tkQ"), capA = $("tkA"), stateEl = $("tkS");
+    const hud = $("hTalk"), panel = $("talk"), capQ = $("tkQ"), capA = $("tkA"), stateEl = $("tkS"), muteBtn = $("tkMute");
     const label = () => mode === "standby" ? "Standby" : mode === "listen" ? 'Listening for "Jarvis"' : mode === "active" ? "Active" : mode === "speak" ? "Speaking" : "Standby";
 
     function paint() {
@@ -439,28 +442,60 @@
         panel.dataset.s = mode === "listen" || mode === "active" ? "listen" : mode === "speak" ? "speak" : "idle";
       }
       if (stateEl) stateEl.textContent = label();
+      if (muteBtn) {
+        muteBtn.textContent = loud ? "Sound on" : "Sound off";
+        muteBtn.setAttribute("aria-pressed", loud ? "true" : "false");
+        muteBtn.setAttribute("aria-label", loud ? "Sound on" : "Sound off");
+      }
       document.documentElement.classList.toggle("onCall", armed);
       document.documentElement.dataset.jarvis = mode;
     }
 
     function persist() { try { localStorage.setItem(KEY, armed ? "armed" : "off"); } catch (e) {} }
 
+    function unlockAudio() {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC && !actx) actx = new AC();
+        if (actx && actx.state === "suspended") actx.resume();
+      } catch (e) {}
+      if (!player) {
+        player = new Audio();
+        player.playsInline = true;
+        player.setAttribute("playsinline", "true");
+        player.preload = "auto";
+      }
+      try {
+        player.src = SILENT;
+        const started = player.play();
+        if (started && started.then) started.then(() => { try { player.pause(); } catch (e) {} }).catch(() => {});
+      } catch (e) {}
+    }
+
     function stopAudio() {
       clearTimeout(speakT);
-      if (audio) { try { audio.pause(); audio.src = ""; } catch (e) {} audio = null; }
+      if (source) { try { source.stop(); } catch (e) {} source = null; }
+      if (player) { try { player.pause(); } catch (e) {} }
       try { syn && syn.cancel(); } catch (e) {}
     }
 
     async function neural(text) {
       const key = voice + "|" + text;
-      if (blobs.has(key)) return blobs.get(key);
+      if (buffers.has(key) || raws.has(key)) {
+        if (!buffers.has(key) && actx && raws.has(key)) {
+          try { buffers.set(key, await actx.decodeAudioData(raws.get(key).slice(0))); } catch (e) {}
+        }
+        return { buffer: buffers.get(key) || null, raw: raws.get(key) || null };
+      }
       const r = await fetch("/api/scanner/jarvis/tts", { method: "POST", headers: { "Content-Type": "application/json", "X-Hazway-Request": "1" }, body: JSON.stringify({ text }) });
       if (!r.ok) throw new Error("tts");
-      const blob = await r.blob();
-      if (!blob || !blob.size) throw new Error("empty");
-      const url = URL.createObjectURL(blob);
-      blobs.set(key, url);
-      return url;
+      const raw = await r.arrayBuffer();
+      if (!raw || !raw.byteLength) throw new Error("empty");
+      raws.set(key, raw);
+      if (actx) {
+        try { buffers.set(key, await actx.decodeAudioData(raw.slice(0))); } catch (e) {}
+      }
+      return { buffer: buffers.get(key) || null, raw };
     }
 
     function speakBrowser(text, done) {
@@ -486,12 +521,37 @@
       if (!loud || !text) { mode = armed ? (Date.now() < activeUntil ? "active" : "listen") : "standby"; paint(); return setTimeout(finish, 40); }
       mode = "speak"; paint();
       stopAudio();
-      speakT = setTimeout(finish, 2800 + String(text).length * 55);
-      neural(text).then((url) => {
+      speakT = setTimeout(finish, 10000);
+      neural(text).then(async (got) => {
         if (id !== n) return;
-        audio = new Audio(url);
-        audio.onended = finish; audio.onerror = () => speakBrowser(text, finish);
-        audio.play().catch(() => speakBrowser(text, finish));
+        clearTimeout(speakT);
+        if (actx && actx.state === "suspended") { try { await actx.resume(); } catch (e) {} }
+        let buffer = got.buffer;
+        if (!buffer && actx && got.raw) {
+          try { buffer = await actx.decodeAudioData(got.raw.slice(0)); buffers.set(voice + "|" + text, buffer); } catch (e) { buffer = null; }
+        }
+        if (buffer && actx) {
+          source = actx.createBufferSource();
+          source.buffer = buffer;
+          source.connect(actx.destination);
+          source.onended = finish;
+          source.start(0);
+          speakT = setTimeout(finish, buffer.duration * 1000 + 800);
+          return;
+        }
+        if (!player) unlockAudio();
+        const url = URL.createObjectURL(new Blob([got.raw], { type: "audio/mpeg" }));
+        player.onended = finish;
+        player.onerror = finish;
+        player.src = url;
+        const started = player.play();
+        const armPlaybackTimer = () => {
+          const dur = Number.isFinite(player.duration) && player.duration > 0 ? player.duration : Math.max(2, String(text).length * 0.08);
+          clearTimeout(speakT);
+          speakT = setTimeout(finish, dur * 1000 + 800);
+        };
+        if (started && started.then) started.then(armPlaybackTimer).catch(finish);
+        else armPlaybackTimer();
       }).catch(() => speakBrowser(text, finish));
     }
 
@@ -681,7 +741,7 @@
     function arm(fromTap) {
       if (!host.ready || !host.ready()) { if (host.toast) host.toast("Jarvis is waiting for the first scan."); return; }
       armed = true; persist();
-      if (fromTap && syn && loud) { try { syn.speak(new SpeechSynthesisUtterance(" ")); } catch (e) {} }
+      if (fromTap) unlockAudio();
       mode = "listen"; paint();
       if (panel) panel.hidden = false;
       if (capA) capA.textContent = 'Say "Jarvis" or "Hazway", then your command.';
@@ -696,6 +756,7 @@
     }
 
     function tap() {
+      unlockAudio();
       if (!armed) return arm(true);
       if (mode === "speak") { stopAudio(); n++; }
       activeUntil = Date.now() + 12000; mode = "active"; paint();
@@ -704,10 +765,11 @@
     }
 
     if (hud) hud.onclick = tap;
-    const endBtn = $("tkEnd"), tapBtn = $("tkTap"), muteBtn = $("tkMute");
+    const endBtn = $("tkEnd"), tapBtn = $("tkTap");
     if (endBtn) endBtn.onclick = disarm;
     if (tapBtn) tapBtn.onclick = tap;
-    if (muteBtn) muteBtn.onclick = () => { loud = !loud; try { localStorage.setItem(MUTE, loud ? "on" : "off"); } catch (e) {} muteBtn.textContent = loud ? "Mute" : "Unmute"; if (!loud) stopAudio(); };
+    if (muteBtn) muteBtn.onclick = () => { unlockAudio(); loud = !loud; try { localStorage.setItem(MUTE, loud ? "on" : "off"); } catch (e) {} if (!loud) stopAudio(); paint(); };
+    document.addEventListener("click", () => { if (armed) unlockAudio(); }, true);
     document.addEventListener("keydown", (e) => {
       if (e.key !== "j" && e.key !== "J") return;
       if (/INPUT|TEXTAREA|SELECT/.test((document.activeElement && document.activeElement.tagName) || "")) return;
