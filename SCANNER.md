@@ -200,3 +200,10 @@ Same rules, unchanged, on `scanner/shares_world.json` (42, 56 and 67 big compani
 
 ## Account limit audit, 27 December 2026
 Previous configuration accepted 3% daily loss and six scanner trades. The bridge defaulted to 3%. Both ignored other positions in the count. Server and bridge 1.21 now limit new scanner entries to four account trades, 2% daily loss and 0.5% planned risk. Each external position uses one slot. A split scanner order uses one. Other EAs can still place their own orders. Installing a server release cannot update a running terminal. No strategy return was tested by this change.
+
+## Execution audit, 27 December 2026
+- Paper proof previously ignored floating losses. Open losses now veto clearance when they exhaust the last exam's lower-bound margin. Gains cannot qualify an idea. The account curve includes the latest open mark only. Earlier intratrade drawdowns cannot be reconstructed from these rows. Marks may be stale. Slippage, commission and swaps are still missing from this paper proof. Do not use it as evidence for real trading.
+- MT5 results and position reconciliation now require the approving account. A second account previously could close another account's idea by reporting no positions.
+- Final dispatch now rejects stale, invalid, crossed, delayed, wide or drifted provider quotes. The EA still checks its own broker quote.
+- A missed timed exit now takes the first available M15 open at or after the deadline before looking at that bar's extremes. Gap stops still apply. A candle straddling the deadline remains ambiguous. This is an approximation, not tick data.
+- These are regression checks. No unseen return or broker-cost claim. Existing key-level studies failed and were not rerun.
