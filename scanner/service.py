@@ -10,6 +10,7 @@ import math
 import os
 import re
 import secrets
+import threading
 import time
 from functools import lru_cache
 from zoneinfo import ZoneInfo
@@ -38,6 +39,7 @@ from .sources import Sources
 
 LONDON, NEW_YORK = ZoneInfo("Europe/London"), ZoneInfo("America/New_York")
 EVERY = 60
+MARK_EVERY = 5
 LIVE_AGE = 300
 NEWS_BEFORE, NEWS_AFTER, CALENDAR_MAX_AGE = 30 * 60, 15 * 60, 2 * 3600
 BOTS = {"gold": "Hazway Gold", "sar": "Stop & Reverse"}          # the two that read a command file
@@ -116,6 +118,7 @@ class Scanner:
         self.paused, self.auto = bool(r and r[0] == "1"), not a or a[0] == "1"       # automatic on demo from the start; a real account needs its own switches
         self.lab, self.lab_task = labrun.Lab(S.db), None
         self.tg_state, self.tg_held, self.tg_next, self.tg_name = {"ok": None}, [], 0, None
+        self.notify_pending, self.paper_lock, self.paper_marked_at = {}, threading.Lock(), None
         self.tg_env = str(S.TG_CHAT or ""); self.load_owner_chat()
         self.replays = replay.Desk(self); self.drivers = drivers.Drivers(S.db); self.shares = shares.Shares(S.db); self.abroad = {k: shares.Shares(S.db, k) for k in shares.WORLD}; self.shares_task = None
 
@@ -228,11 +231,8 @@ class Scanner:
                      held=held(gold) if q else "no gold price", verify=None, live=bool(q and q.get("bid") and q["tradeable"] and now - q["ts"] <= LIVE_AGE))
             cards.append(c)
 
-        closed = B.track_paper(S.db, ms, now)
-        events = []
-        for t in closed:
-            B.note(S.db, "paper", f"{t['sym']} {t['side']} paper trade {({'TARGET': 'hit its target', 'STOP': 'was stopped out', 'TIME': 'ran out of time'})[t['status']]}: {t['r']:+.2f}R", now)
-            events.append((f"Paper {t['status']} {t['sym']} {t['side']}", f"{t['r']:+.2f}R · {t.get('setup') or ''}"))
+        closed = self.mark_paper(now)
+        events = [(f"Paper {t['status']} {t['sym']} {t['side']}", f"{t['r']:+.2f}R · {t.get('setup') or ''}") for t in closed]
         B.expire(S.db, ms, now)
         ctx = self.ctx = self.context(now)
         paper_now = B.paper_account(S.db, ctx["rules"]["risk_pct"])
@@ -298,6 +298,12 @@ class Scanner:
             return False
         task.exception()  # consume without logging exception details
         state.scanner_task = asyncio.create_task(self.loop())
+        mark = getattr(state, "scanner_mark_task", None)
+        if not mark or mark.done():
+            if mark and not mark.cancelled():
+                try: mark.exception()
+                except Exception: pass
+            state.scanner_mark_task = asyncio.create_task(self.mark_loop())
         return True
 
     def crew(self):
@@ -319,6 +325,37 @@ class Scanner:
                     for k, v in roles.items()]
         except Exception:
             return None
+
+    def mark_paper(self, now):
+        """Advance open paper trades from the quotes already held. Safe to call between scans."""
+        with self.paper_lock:
+            closed = B.track_paper(self.S.db, self.src.markets, now)
+            for t in closed:
+                B.note(self.S.db, "paper", f"{t['sym']} {t['side']} paper trade {({'TARGET': 'hit its target', 'STOP': 'was stopped out', 'TIME': 'ran out of time'})[t['status']]}: {t['r']:+.2f}R", now)
+            self.paper_marked_at = now
+            return closed
+
+    async def mark_loop(self):
+        """Refresh quotes and mark paper every few seconds, independent of the 60 s scan."""
+        await asyncio.sleep(14)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=10)) as client:
+            while True:
+                t0 = time.time()
+                try:
+                    if self.src.markets:
+                        await self.src.refresh_quotes(client)
+                        closed = await asyncio.to_thread(self.mark_paper, time.time())
+                        if closed:
+                            import go_live
+                            for t in closed:
+                                go_live.note_trade(f"Paper {t['status']} {t['sym']} {t['side']}", f"{t['r']:+.2f}R · {t.get('setup') or ''}", "trade")
+                            await go_live.flush(self.S)
+                except asyncio.CancelledError: raise
+                except Exception as exc:
+                    print("HAZWAY_SCANNER_PAPER", type(exc).__name__, flush=True)
+                    try: B.note(self.S.db, "paper", f"Paper marks paused: {type(exc).__name__}")
+                    except Exception: pass
+                await asyncio.sleep(max(1, MARK_EVERY - (time.time() - t0)))
 
     async def loop(self):
         await asyncio.sleep(12); watch = alerts.Watch(self, time.time())
@@ -343,6 +380,7 @@ class Scanner:
                     if len(self.lab.seen) > 20000: self.lab.seen.clear()
                     for iid in fresh:
                         await self.notify(iid, taken=await asyncio.to_thread(self.run_auto, iid))
+                    await self.retry_notifies()
                 except asyncio.CancelledError: raise
                 except Exception as exc:
                     self.last_error = type(exc).__name__ + ": " + str(exc)[:120]
@@ -351,6 +389,7 @@ class Scanner:
                     if self.S.TG_TOKEN and self.S.TG_CHAT and os.getenv("SCANNER_ALERTS", "1") != "0":
                         for text in await asyncio.to_thread(watch.check, time.time(), self.last_error is None): await self.private(text)
                         await self.tg_check(time.time())
+                        await self.retry_notifies()
                 except asyncio.CancelledError: raise
                 except Exception as exc: print("HAZWAY_SCANNER_ALERT", type(exc).__name__, flush=True)
                 await asyncio.sleep(max(5, EVERY - (time.time() - t0)))
@@ -377,9 +416,28 @@ class Scanner:
         win = f"\nPaper win record {conf['pct']}% over {conf['n']} closed trades. Past results, not a forecast." if conf.get("ready") else f"\nNo win record yet ({conf.get('n') or 0} of 30 closed paper trades). The rank score is not a win chance."
         text = (f"{'🟢' if i['side'] == 'BUY' else '🔴'} <b>{i['sym']} {i['side']}</b> · {i['score']:.0f}/100\n{html.escape(p['tag'].title())}{win}{learned}\n\nEntry {p['entry']:.{d}f}\nStop {p['stop']:.{d}f}\nTarget {p['target']:.{d}f}  (1:{p['rr']:g})\n\n"
                 + ("Demo only, this setup hasn't proven itself on paper yet." if i["kind"] == "demo" else "Cleared for your live account.") + ("\n\nAuto is on, so it's gone to MT5." if taken else " Good for 30 minutes."))
+        markup = {"inline_keyboard": []} if taken else {"inline_keyboard": [[{"text": "✅ Yes, take it", "callback_data": f"sc:y:{iid}"}, {"text": "Skip", "callback_data": f"sc:n:{iid}"}]]}
         try:
-            await self.private(text, hold=False, reply_markup={"inline_keyboard": []} if taken else {"inline_keyboard": [[{"text": "✅ Yes, take it", "callback_data": f"sc:y:{iid}"}, {"text": "Skip", "callback_data": f"sc:n:{iid}"}]]})
-        except Exception as exc: print("HAZWAY_SCANNER_TELEGRAM", type(exc).__name__, flush=True)
+            ok = await self.private(text, hold=False, reply_markup=markup)
+        except Exception as exc:
+            ok = False
+            print("HAZWAY_SCANNER_TELEGRAM", type(exc).__name__, flush=True)
+        if ok:
+            self.notify_pending.pop(iid, None)
+            return True
+        first = iid not in self.notify_pending
+        self.notify_pending[iid] = {"taken": bool(taken), "at": time.time()}
+        if first: B.note(S.db, "risk", f"{i['sym']} {i['side']} idea Telegram did not send. It is still waiting on the desk.")
+        return False
+
+    async def retry_notifies(self):
+        """Resend idea alerts that failed, while the idea is still waiting. Buttons are rebuilt, never held stale."""
+        now = time.time()
+        for iid, pending in list(self.notify_pending.items()):
+            got = B.ideas(self.S.db, "id=?", (iid,))
+            if not got or got[0]["state"] != "WAITING" or (got[0].get("expires") or 0) < now:
+                self.notify_pending.pop(iid, None); continue
+            await self.notify(iid, taken=pending.get("taken"))
 
     async def on_callback(self, q):
         """Only a tap by the owner, in the owner's own private chat, counts as a yes."""
@@ -540,6 +598,7 @@ class Scanner:
             held, self.tg_held = [t for at, t in self.tg_held if now - at < 12 * 3600], []
             await self.private("✅ <b>Hazway can reach you now.</b> Alerts and the 9pm summary will arrive here." + (f" {len(held)} missed while it couldn't:" if held else ""), hold=False, now=now)
             for t in held: await self.private(t, now=now)
+            await self.retry_notifies()
 
     # ── what the page sees ────────────────────────────────────
     def digits(self, sym):
@@ -602,6 +661,8 @@ class Scanner:
         syms = [c["s"] for c in base["longs"] + base["shorts"]] + [t["s"] for t in base["paper_open"]]
         base["correlation"] = desk.correlation_view(syms, self.corr)
         base["anomalies"] = desk.anomalies(self.S.db, s, base["paper_open"], rl, now, EVERY)
+        if base["paper_open"] and self.paper_marked_at and now - self.paper_marked_at > max(20, MARK_EVERY * 4):
+            base["anomalies"].append({"kind": "paper", "why": f"Paper marks are {int(now - self.paper_marked_at)} seconds old."})
         base["sandbox"] = desk.sandbox(base["lab"], base["proof"], rl["proof_trades"], rl["live"])
         base["alerts"] = [{"s": c["sym"], "side": c["side"], "origin": c["origin"], "score": int(c["strength"]), "tag": c["plan"]["tag"], "confidence": c.get("confidence"),
                            "gate": c["verdict"]["gate"], "pass": c["verdict"]["pass"], "why": public(c["verdict"])["why"],
@@ -628,7 +689,7 @@ class Scanner:
             b = self.bridge
             base["mt5"] = None if not b else {**{k: b.get(k) for k in ("demo", "algo", "currency", "balance", "equity", "day_start", "server", "login_tail", "bots")}, "age": round(now - b["at"]), "live": now - b["at"] <= B.BRIDGE_FRESH,
                                               "positions": [{**p, "bot": B.MAGIC.get(p.get("magic"), "Manual / other")} for p in b.get("positions", [])]}
-            base["telegram"] = None if not (self.S.TG_TOKEN and self.S.TG_CHAT) else {**{k: self.tg_state.get(k) for k in ("ok", "why", "since")}, "bot": self.tg_name, "held": len(self.tg_held), "code": self.link_code(now) if self.tg_state.get("why") in ("start", "blocked") else None}
+            base["telegram"] = None if not (self.S.TG_TOKEN and self.S.TG_CHAT) else {**{k: self.tg_state.get(k) for k in ("ok", "why", "since")}, "bot": self.tg_name, "held": len(self.tg_held) + len(self.notify_pending), "code": self.link_code(now) if self.tg_state.get("why") in ("start", "blocked") else None}
             base["ask_ai"] = ask.ready()
             base["desk_health"] = self.desk_health()
             base["mt5_ready"] = len(os.getenv("HAZWAY_MT5_TOKEN", "")) >= 24
@@ -892,5 +953,7 @@ def install(S):
 
     @app.on_event("startup")
     async def scanner_start():
-        if os.getenv("SCANNER_ENABLED", "1") != "0": app.state.scanner_task = asyncio.create_task(sc.loop())
+        if os.getenv("SCANNER_ENABLED", "1") != "0":
+            app.state.scanner_task = asyncio.create_task(sc.loop())
+            app.state.scanner_mark_task = asyncio.create_task(sc.mark_loop())
     return sc

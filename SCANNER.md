@@ -81,7 +81,7 @@ On the server the Lab repeats the full study weekly with OANDA prices, adds and 
 - Bank holidays are caught by "price is not live", not a holiday calendar.
 - The first Lab run on the server takes a while (about 1,500 small downloads). The bundled results are used until it finishes.
 - Crypto strategies were tested on three coins and are applied to all of Kraken's.
-- Paper trades ignore the 15-minute candle they open in, apart from the once-a-minute live price.
+- Paper trades ignore the 15-minute candle they open in. Open paper trades are marked from live quotes every few seconds, not only on the 60-second scan. If those marks stall, Auto shows it under Anomalies.
 - `XAU_Straddle_EA`, `XAU_SAR_EA` and `Hazway_Gold_EA` are unchanged.
 
 ## Checks

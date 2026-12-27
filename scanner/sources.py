@@ -194,9 +194,14 @@ class Sources:
         await asyncio.gather(*jobs)
         if self._crypto_task is None or self._crypto_task.done():
             self._crypto_task = asyncio.create_task(self._crypto(client))
-        await asyncio.gather(self._oanda_quotes(client, cfg), self._kraken_quotes(client))
+        await self.refresh_quotes(client)
         if errors: self.status["candles"] = f"{len(errors)} of {len(jobs)} downloads failed ({errors[0]})"
         elif jobs: self.status["candles"] = "ok"
+
+    async def refresh_quotes(self, client):
+        """Live bid/ask only. Used between scans so open paper trades are not left on a once-a-minute mark."""
+        cfg = self.oanda_cfg() if self.mode == "oanda" else None
+        await asyncio.gather(self._oanda_quotes(client, cfg), self._kraken_quotes(client))
 
     async def _oanda_quotes(self, client, cfg):
         ms = [m for m in self.markets.values() if m.source == "oanda"]

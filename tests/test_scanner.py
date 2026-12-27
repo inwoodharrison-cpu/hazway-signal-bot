@@ -283,6 +283,17 @@ class Paper(Base):
         self.assertEqual(s([(t0 - 900, 100, 120, 80, 100, 1)])[0], "OPEN")
         self.assertEqual(s([], {**self.Q, "bid": 97.9})[0], "STOP"); self.assertEqual(s([], {**self.Q, "bid": 97.9, "tradeable": False})[0], "OPEN")
 
+    def test_mark_paper_uses_the_live_quote_without_waiting_for_the_scan(self):
+        B.open_paper(self.db, self.card(), NOW)
+        m = U.from_yahoo()[0]; m.sym, m.source, m.bars = "EURUSD", "oanda", {15: []}
+        m.quote = {**self.Q, "bid": 101.0, "ask": 101.1, "mid": 101.05, "ts": NOW + 5}
+        self.assertEqual(B.track_paper(self.db, {"EURUSD": m}, NOW + 5), [])
+        live = B.rows(self.db, "SELECT live_r FROM scanner_paper WHERE status='OPEN'")[0]["live_r"]
+        self.assertGreater(live, 0)
+        m.quote = {**self.Q, "bid": 97.9, "ask": 98.0, "mid": 97.95, "ts": NOW + 10}
+        closed = B.track_paper(self.db, {"EURUSD": m}, NOW + 10)
+        self.assertEqual(closed[0]["status"], "STOP")
+
     def test_one_open_trade_per_market_side_and_proof_bar(self):
         c = self.card(); self.assertTrue(B.open_paper(self.db, c, NOW)); self.assertFalse(B.open_paper(self.db, c, NOW + 60))
         def fill(rs, gap=86400):
@@ -379,6 +390,28 @@ class Service(Base):
         run(sc.private("daily loss", now=NOW)); run(sc.private("old", now=NOW - 13 * 3600)); self.assertEqual(T()["held"], 2)
         ok[0] = True; run(sc.tg_check(NOW + 10)); self.assertEqual(box, [])                                       # not asked again within the minute
         run(sc.tg_check(NOW + 60)); self.assertTrue(T()["ok"]); self.assertIn("can reach you", box[0]); self.assertEqual(box[1:], ["daily loss"]); run(sc.tg_check(NOW + 4000)); self.assertEqual(len(box), 2)
+
+    def test_idea_telegram_failure_is_logged_and_retried(self):
+        sc, box, ok = self.sc, [], [False]
+        async def tg(m, **b):
+            if m == "sendMessage" and ok[0]: box.append(b); return {"ok": True}
+            if m == "sendMessage": return {"ok": False, "error_code": 500, "description": "temporary"}
+            return {"ok": True}
+        sc.tg = tg
+        now = time.time()
+        sc.compute(NOW, self.news)
+        iid = B.queue(self.db, self.card(), B.run_gates(self.card(), self.ctx()), now)
+        self.assertFalse(asyncio.run(sc.notify(iid)))
+        self.assertIn(iid, sc.notify_pending)
+        notes = [r["text"] for r in B.rows(self.db, "SELECT text FROM scanner_log")]
+        self.assertTrue(any("Telegram did not send" in t for t in notes))
+        self.assertEqual(sc.view(True, now)["telegram"]["held"], 1)
+        self.assertFalse(asyncio.run(sc.notify(iid)))
+        self.assertEqual(sum("Telegram did not send" in t for t in [r["text"] for r in B.rows(self.db, "SELECT text FROM scanner_log")]), 1)
+        ok[0] = True
+        asyncio.run(sc.retry_notifies())
+        self.assertEqual(sc.notify_pending, {})
+        self.assertTrue(box and box[0]["reply_markup"]["inline_keyboard"])
     def test_start_button_links_the_owners_chat_once(self):
         sc, box = self.sc, []
         async def tg(m, **b):
@@ -520,7 +553,9 @@ class Service(Base):
             self.assertTrue(self.sc.recover_worker())
             self.assertFalse(self.sc.recover_worker())
             state.scanner_task.cancel()
-            await asyncio.gather(state.scanner_task, return_exceptions=True)
+            mark = getattr(state, "scanner_mark_task", None)
+            if mark: mark.cancel()
+            await asyncio.gather(state.scanner_task, *([mark] if mark else []), return_exceptions=True)
             self.assertFalse(self.sc.recover_worker())
         try: asyncio.run(check())
         finally: os.environ["SCANNER_ENABLED"] = "0"
