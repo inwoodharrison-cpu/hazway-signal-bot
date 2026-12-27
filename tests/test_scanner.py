@@ -422,6 +422,32 @@ class Service(Base):
         for chat, who in ((-100, 42), (42, 9), (9, 9)): asyncio.run(self.sc.on_callback(cb(chat, who, "y")))
         self.assertEqual(B.ideas(self.db)[0]["state"], "WAITING"); asyncio.run(self.sc.on_callback(cb(42, 42))); self.assertEqual(B.ideas(self.db)[0]["state"], "DECLINED")
         asyncio.run(self.sc.on_callback({"id": "q", "data": "sc:y:'; DROP"}))
+    def test_doctor_restarts_only_a_finished_worker(self):
+        async def check():
+            state = self.S.app.state
+            async def crashed(): raise RuntimeError("test")
+            state.scanner_task = asyncio.create_task(crashed())
+            await asyncio.sleep(0)
+            self.assertFalse(self.sc.recover_worker())
+            os.environ["SCANNER_ENABLED"] = "1"
+            self.assertTrue(self.sc.recover_worker())
+            self.assertFalse(self.sc.recover_worker())
+            state.scanner_task.cancel()
+            await asyncio.gather(state.scanner_task, return_exceptions=True)
+            self.assertFalse(self.sc.recover_worker())
+        try: asyncio.run(check())
+        finally: os.environ["SCANNER_ENABLED"] = "0"
+
+    def test_city_health_private_and_redacted(self):
+        self.sc.compute(NOW, self.news)
+        self.S.desk_roster = lambda: {"roles":{"news":dict(job="Calendar", worker_state="running", heartbeat="reported", reported_status="ok", evidence={"state":"stale"}, note="do not export")}}
+        self.assertNotIn("desk_health", self.sc.view(False))
+        rows = self.sc.view(True)["desk_health"]
+        self.assertEqual(rows[0]["evidence"], "stale")
+        self.assertNotIn("note", rows[0])
+        self.S.desk_roster = lambda: 1/0
+        self.assertIsNone(self.sc.view(True)["desk_health"])
+
     def test_dispatch_rechecks_quote_after_approval(self):
         m = next(iter(self.sc.src.markets.values()))
         self.sc.src.markets["EURUSD"] = m
