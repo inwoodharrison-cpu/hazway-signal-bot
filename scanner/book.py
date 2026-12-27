@@ -108,7 +108,7 @@ def paper_step(t, bars15, quote, now):
 
     Candles are mid prices, so half the entry spread is charged on the way out. If one candle touches both the stop and the
     target, the stop is counted. A gap through the stop is filled at the worse open. The candle a trade opened in is not used,
-    because part of it happened before the entry; the live price covers that stretch once a minute.
+    because part of it happened before the entry; the live price covers that stretch on the paper mark loop.
     """
     s = 1 if t["side"] == "BUY" else -1
     risk, half = abs(t["entry"] - t["stop"]), (t["spread"] or 0) / 2

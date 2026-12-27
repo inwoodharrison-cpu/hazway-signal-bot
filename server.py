@@ -1029,7 +1029,9 @@ async def check_trades(candles):
     log_spread()
     from signal_tracking import evaluate, VERSION
     spot=_spot_snapshot()
-    if not spot or spot.get("source")!="spot": return
+    if not spot or spot.get("source")!="spot":
+        _pause_gold_tracking(spot)
+        return
     minutes=spot["c1"]; stamp=_time.time()
     import gap_fill as GF
     with db() as con:
@@ -1105,6 +1107,17 @@ async def check_trades(candles):
                 mark("notifier","failed",f"group update failed: {type(e).__name__}")
         await push_task
 
+def _pause_gold_tracking(spot=None):
+    """Open gold calls must not stop updating in silence when the spot snapshot is gone."""
+    try:
+        with db() as con:
+            n = con.execute("SELECT COUNT(*) FROM signals WHERE status IN ('OPEN','TP1')").fetchone()[0]
+    except Exception:
+        n = 0
+    if not n: return
+    why = "no live spot snapshot" if not spot else f"snapshot source is {spot.get('source') or 'unknown'}"
+    mark("archive", "failed", f"Gold tracking paused: {why}. {n} open call{'s' if n != 1 else ''} not updating.")
+
 async def tracker_loop():
     while True:
         await asyncio.sleep(min(CHART_REFRESH,60))
@@ -1113,6 +1126,8 @@ async def tracker_loop():
             spot = _spot_snapshot()
             if spot:
                 await check_trades([x for x in spot["c"] if x["time"]+300 <= _time.time()])
+            else:
+                await check_trades([])
         except Exception as e:
             mark("archive", "failed", f"tracker: {e}")
 
@@ -1626,6 +1641,7 @@ async def _start():
     for name in ("run", "stream_scan_loop", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "technical_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
     TASKS["doctor_loop"] = asyncio.create_task(doctor_loop())
+    TASKS["tracker_loop"] = asyncio.create_task(tracker_loop())
     import training_center as TC
     app.state.training_task=asyncio.create_task(TC.loop(sys.modules[__name__]))
     # Isolated regression checks never send alerts or touch the production trade ledger.
