@@ -19,7 +19,7 @@
 //| the server address below, paste your key into InpKey.             |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.20"
+#property version   "1.21"
 #property description "Connects MT5 to the Hazway scanner. Demo only by default."
 
 #include <Trade/Trade.mqh>
@@ -32,9 +32,9 @@ input int    InpPollSeconds       = 3;        // Seconds between check-ins
 input group "Safety (these limits apply here whatever the server says)"
 input bool   InpAllowRealAccount  = false;    // false = demo accounts only
 input double InpMaxRiskPct        = 0.5;      // Most a scanner trade may risk, % of balance
-input double InpDailyStopPct      = 3.0;      // No new scanner trades once the whole account is down this % today
+input double InpDailyStopPct      = 2.0;      // No new scanner trades once the whole account is down this % today
 input bool   InpPauseBotsAtStop   = true;     // At that point also pause Hazway Gold and Stop & Reverse
-input int    InpMaxOpen           = 4;        // Most scanner trades open at once
+input int    InpMaxOpen           = 4;        // Most account trades open at once
 input double InpMaxSpreadOfStop   = 0.15;     // Skip if the spread is more than this share of the stop distance
 input double InpMaxPriceGap       = 0.5;      // Skip if the broker price is more than this share of the stop away from the plan
 input double InpMaxMarginUsePct   = 50.0;     // Skip if margin would use more than this % of free margin
@@ -181,9 +181,9 @@ bool StopLatched() { return DoneToday("HZB_STOP_" + LoginHash()); }
 bool DailyStop(const double start)
 {
    if(StopLatched()) return true;
-   if(start <= 0 || Eq() > start * (1.0 - InpDailyStopPct / 100.0)) return false;
+   if(start <= 0 || Eq() > start * (1.0 - MathMin(2.0, InpDailyStopPct) / 100.0)) return false;
    GlobalVariableSet("HZB_STOP_" + LoginHash(), Today()); GlobalVariablesFlush();
-   Print("Hazway bridge: account down ", DoubleToString(InpDailyStopPct, 1), "% today. No new scanner trades until tomorrow.");
+   Print("Hazway bridge: account down ", DoubleToString(MathMin(2.0, InpDailyStopPct), 1), "% today. No new scanner trades until tomorrow.");
    return true;
 }
 
@@ -378,13 +378,13 @@ void Result(const string id, const bool ok, const string msg, const ulong ticket
 }
 
 //+------------------------------------------------------------------+
-int OpenIdeas()                 // scanner trades open now: a two-part trade counts once, a trade with no known owner counts on its own
+int OpenIdeas()                 // account trades open now: a two-part trade counts once, a trade with no known owner counts on its own
 {
    string seen = ","; int n = 0;
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong t = PositionGetTicket(i);
-      if(t == 0 || PositionGetInteger(POSITION_MAGIC) != BRIDGE_MAGIC) continue;
+      if(t == 0 || PositionGetInteger(POSITION_MAGIC) != BRIDGE_MAGIC) { n++; continue; }
       string who = IdeaOf(t, PositionGetString(POSITION_COMMENT));
       if(who == "") { n++; continue; }
       if(StringFind(seen, "," + who + ",") < 0) { seen += who + ","; n++; }
@@ -447,7 +447,7 @@ void PlaceOrder(string &f[], const double dayStart)
    GlobalVariablesFlush();
    bool buy = (f[3] == "BUY");
    double entry = StringToDouble(f[4]), stop = StringToDouble(f[5]), target = StringToDouble(f[6]), tp1 = StringToDouble(f[7]);
-   double risk = MathMin(StringToDouble(f[8]), InpMaxRiskPct), dist = MathAbs(entry - stop);
+   double risk = MathMin(StringToDouble(f[8]), MathMin(0.5, InpMaxRiskPct)), dist = MathAbs(entry - stop);
    long closeBy = StringToInteger(f[11]);
    if(!buy && f[3] != "SELL") { Result(id, false, "unknown side"); return; }
    if(!IsDemo() && (f[9] != "0" || !InpAllowRealAccount)) { Result(id, false, "real account is blocked"); return; }
@@ -458,7 +458,7 @@ void PlaceOrder(string &f[], const double dayStart)
    if(tp1 > 0 && (buy ? !(tp1 > entry && tp1 < target) : !(tp1 < entry && tp1 > target))) tp1 = 0;
    if(DailyStop(dayStart)) { Result(id, false, "daily stop reached"); return; }
    if(dayStart <= 0) { Result(id, false, "today's results are not loaded, so the daily stop can't be checked"); return; }
-   if(OpenIdeas() >= InpMaxOpen) { Result(id, false, "too many open trades"); return; }
+   if(OpenIdeas() >= MathMin(4, InpMaxOpen)) { Result(id, false, "too many open trades"); return; }
    string s = Broker(f[2]);
    if(s == "") { Result(id, false, f[2] + " is not offered on this account"); return; }
    SymbolSelect(s, true);
@@ -574,7 +574,7 @@ void OnTimer()
       }
       if(Online()) Sync(start); else g_note = "MT5 is offline";
       Comment("Hazway bridge  |  ", IsDemo() ? "DEMO" : "REAL", Hedging() ? "" : " NETTING (orders refused)", "  |  ", g_note, "\nToday ", start > 0 ? DoubleToString(Eq() - start, 2) : "?", " ", AccountInfoString(ACCOUNT_CURRENCY),
-              StopLatched() ? "  |  DAILY STOP" : "", "  |  scanner trades open: ", OpenIdeas());
+              StopLatched() ? "  |  DAILY STOP" : "", "  |  account trades open: ", OpenIdeas());
    }
    g_busy = false;
 }
