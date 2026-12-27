@@ -95,6 +95,8 @@ class Sources(unittest.TestCase):
         self.assertFalse(src.oanda_streaming(NOW + 5 + SRC.STREAM_IDLE + 1))
         fresh = {"bid": 2600.0, "ask": 2600.4, "mid": 2600.2, "ts": NOW, "tradeable": True, "streaming": True, "received_at": NOW}
         self.assertTrue(SRC.quote_live(fresh, NOW + 10)); self.assertFalse(SRC.quote_live(fresh, NOW + 16))
+        self.assertTrue(SRC.quote_live({**fresh, "received_at": NOW + 0.2, "ts": NOW + 0.2}, NOW))          # tick landed just after the scan clock
+        self.assertFalse(SRC.quote_live({**fresh, "received_at": NOW + 4, "ts": NOW + 4}, NOW))             # more than 3 s ahead is still refused
         rest = {"bid": 99.95, "ask": 100.05, "mid": 100, "ts": NOW - 60, "tradeable": True}
         self.assertTrue(SRC.quote_live(rest, NOW)); self.assertTrue(SRC.quote_live({**fresh, "ts": NOW - 60}, NOW)); self.assertFalse(SRC.quote_live({**fresh, "ts": NOW - 301}, NOW))      # a quiet market stays live while its stream answers
         src.markets["XAUUSD"].quote = {**fresh, "ts": NOW - 90, "received_at": NOW - 40}; self.assertFalse(SRC.quote_live(src.markets["XAUUSD"].quote, NOW))
@@ -114,6 +116,15 @@ class Guards(unittest.TestCase):
     def test_sessions(self):
         self.assertEqual(V.session(NOW)["label"], "LONDON + NEW YORK")
         self.assertFalse(V.session(NOW + 3 * 86400)["open"]); self.assertFalse(V.session(NOW - 12 * 3600)["open"])
+        sun = NOW + 4 * 86400
+        self.assertEqual(V.dt.datetime.fromtimestamp(sun, V.dt.timezone.utc).weekday(), 6)
+        self.assertFalse(V.session(sun)["open"])
+        crypto = next(m for m in U.from_kraken() if m.sym == "UNIUSD")
+        gold = U.from_oanda([{"name": "XAU_USD", "type": "METAL", "displayPrecision": 3}])[0]
+        fx = U.from_oanda([{"name": "EUR_USD", "type": "CURRENCY", "displayPrecision": 5}])[0]
+        self.assertTrue(crypto.always_open); self.assertFalse(gold.always_open); self.assertFalse(fx.always_open)
+        self.assertTrue(V.session_allows(crypto, sun)); self.assertFalse(V.session_allows(gold, sun)); self.assertFalse(V.session_allows(fx, sun))
+        self.assertTrue(V.session_allows(fx, NOW)); self.assertTrue(V.session_allows(crypto, NOW))
 
     def test_news_guard_remembers_and_fails_closed(self):
         iso = lambda t: V.dt.datetime.fromtimestamp(t, V.dt.timezone.utc).isoformat(); g = V.NewsGuard()
@@ -542,6 +553,61 @@ class Service(Base):
         plan[:] = [use("place_order", market="XAUUSD"), use("market", market="NOPE"), use("trades"), say("Can't trade.")]; self.assertTrue(go().json()["ok"]); self.assertIn("no such tool", got[-1][1]["messages"][-5]["content"]); self.assertNotIn("tools", got[-1][1])
         self.assertEqual(B.ideas(self.db, "state='SENT'"), []); self.assertFalse(self.sc.asker.busy)
         print("ASK_TOKENS", round(len(json.dumps(got[0][1])) / 3.6))
+    def test_kraken_crypto_stays_open_when_oanda_is_shut(self):
+        sun = NOW + 4 * 86400
+        self.assertFalse(V.session(sun)["open"])
+        iso = V.dt.datetime.fromtimestamp(sun, V.dt.timezone.utc).isoformat()
+        news = {"calendar_valid": True, "calendar_at": iso}
+
+        seeds = {"UNIUSD": 21, "AAVEUSD": 23, "ETHUSD": 22, "EURUSD": 24, "XAUUSD": 25}
+        def live_stream(m, now, drift):
+            m.bars = {tf: walk(seeds[m.sym] + j, tf, drift=drift, end=now) for j, tf in enumerate(E.TFS)}
+            px = m.bars[15][-1][4]
+            m.quote = {"bid": px - .005, "ask": px + .005, "mid": px, "ts": now + 0.2, "tradeable": True, "streaming": True, "received_at": now + 0.2}
+            return m
+
+        crypto = [live_stream(m, sun, .08) for m in U.from_kraken() if m.sym in ("UNIUSD", "AAVEUSD")]
+        fx = U.from_oanda([{"name": "EUR_USD", "type": "CURRENCY", "displayPrecision": 5}])[0]
+        gold = U.from_oanda([{"name": "XAU_USD", "type": "METAL", "displayPrecision": 3}])[0]
+        live_stream(fx, sun, .05); live_stream(gold, sun, .04)
+        self.sc.src.markets = {m.sym: m for m in crypto + [fx, gold]}
+        self.sc.compute(sun, news)
+        cards = {(c["sym"], c["origin"]): c for c in self.sc.state["cards"] if c["origin"] == "scanner"}
+        view = self.sc.view(False, now=sun + 1)
+        feeds = {m["s"]: m["feed"] for m in view["markets"]}
+        for sym in ("UNIUSD", "AAVEUSD"):
+            self.assertEqual(feeds[sym], "stream", sym)
+            held = cards[(sym, "scanner")]["held"]
+            self.assertNotEqual(held, "market closed", (sym, held))
+            self.assertNotEqual(held, "outside London and New York hours", (sym, held))
+            self.assertTrue(cards[(sym, "scanner")]["live"], sym)
+        self.assertEqual(cards[("EURUSD", "scanner")]["held"], "outside London and New York hours")
+        self.assertEqual(cards[("XAUUSD", "scanner")]["held"], "outside London and New York hours")
+        self.assertIsNone(self.sc.recheck({"sym": "UNIUSD", "origin": "scanner", "side": "BUY", "plan": {}}, sun))
+        self.assertEqual(self.sc.recheck({"sym": "EURUSD", "origin": "scanner", "side": "BUY", "plan": {}}, sun), "outside London and New York hours")
+        self.assertEqual(self.sc.recheck({"sym": "XAUUSD", "origin": "scanner", "side": "BUY", "plan": {}}, sun), "outside London and New York hours")
+        gold.quote = {**gold.quote, "tradeable": False, "streaming": True, "received_at": sun, "ts": sun}
+        self.sc.compute(sun, news)
+        self.assertEqual(next(c["held"] for c in self.sc.state["cards"] if c["sym"] == "XAUUSD" and c["origin"] == "scanner"), "market closed")
+        live_stream(gold, sun, .04)
+
+        stale = self.sc.src.markets["UNIUSD"]
+        stale.quote = {**stale.quote, "ts": sun - 400, "received_at": sun - 40}
+        self.sc.compute(sun, news)
+        held = next(c["held"] for c in self.sc.state["cards"] if c["sym"] == "UNIUSD" and c["origin"] == "scanner")
+        self.assertEqual(held, "market closed")
+
+        night = NOW - 12 * 3600
+        self.assertFalse(V.session(night)["open"])
+        news_night = {"calendar_valid": True, "calendar_at": V.dt.datetime.fromtimestamp(night, V.dt.timezone.utc).isoformat()}
+        live_stream(self.sc.src.markets["UNIUSD"], night, .08)
+        live_stream(self.sc.src.markets["EURUSD"], night, .05)
+        self.sc.compute(night, news_night)
+        night_cards = {c["sym"]: c for c in self.sc.state["cards"] if c["origin"] == "scanner"}
+        self.assertNotEqual(night_cards["UNIUSD"]["held"], "outside London and New York hours")
+        self.assertNotEqual(night_cards["UNIUSD"]["held"], "market closed")
+        self.assertEqual(night_cards["EURUSD"]["held"], "outside London and New York hours")
+
     def test_scan_and_privacy(self):
         self.sc.compute(NOW, self.news); pub, prv = self.sc.view(False), self.sc.view(True)
         self.assertEqual(pub["count"]["scored"], 16); self.assertEqual(pub["count"]["bull"] + pub["count"]["bear"], 16); self.assertTrue(pub["longs"] and pub["shorts"])

@@ -57,6 +57,11 @@ def session(now):
     return {"open": ldn or ny, "label": "LONDON + NEW YORK" if ldn and ny else "LONDON" if ldn else "NEW YORK" if ny else "OUT OF HOURS"}
 
 
+def session_allows(m, now):
+    """OANDA FX, metals, indices, energy, bonds and gold keep London/New York hours. Kraken crypto trades all week."""
+    return bool(m is not None and (getattr(m, "always_open", False) or session(now)["open"]))
+
+
 def _ts(v):
     try:
         t = dt.datetime.fromisoformat(str(v).replace("Z", "+00:00"))
@@ -199,7 +204,7 @@ class Scanner:
             q = m.quote
             if m.source != "yahoo" and not quote_live(q, now, LIVE_AGE): return "market closed"
             if m.source == "yahoo": return "delayed price only"
-            if hours and not ses["open"]: return "outside London and New York hours"
+            if hours and not session_allows(m, now): return "outside London and New York hours"
             return self.news.block(m.currencies, now)
 
         cards = []
@@ -483,7 +488,7 @@ class Scanner:
             if against: return against
             flow = execution.flow(m.bars, q, idea["side"])
             if flow["against"]: return "order flow is against this side"
-        if idea["origin"] != "lab" and not session(now)["open"]: return "outside London and New York hours"
+        if idea["origin"] != "lab" and not session_allows(m, now): return "outside London and New York hours"
         return self.news.block(m.currencies, now)
 
     def decide(self, iid, yes, who):
