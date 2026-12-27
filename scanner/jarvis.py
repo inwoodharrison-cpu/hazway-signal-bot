@@ -170,12 +170,14 @@ def parse(text, symbols=None):
         note = ""
         if asked and use != asked:
             note = f" This chart's closest size is { _tf_name(use) }."
-        out.update(do="chart", sym=name, tf=use, asked_tf=asked, say=f"Opening the { _nice(name) } chart on the { _tf_name(use) }.{note}")
+        label = "Gold" if name == "XAUUSD" else _nice(name)
+        spoken = f"Pulling up {_tf_name(use).replace(' minute', '-minute')} {label}."
+        out.update(do="chart", sym=name, tf=use, asked_tf=asked, say=spoken + note)
         return out
 
     if re.search(r"\b(?:news|headlines|high impact|calendar)\b", q) and not re.search(r"\bwhy\b", q):
         high = bool(re.search(r"\bhigh impact\b", q))
-        out.update(do="news", go="markets", mk="news", high=high, say="Opening today's news.")
+        out.update(do="news", go="markets", mk="news", high=high, say="Showing today's news.")
         return out
     if re.search(r"\b(?:p and l|pnl|p l|profit and loss|whats my p)\b", q) or (
         re.search(r"\b(?:trade|trades|traded|trading)\b", q) and re.search(r"\b(?:today|so far|any|show|been)\b", q)
@@ -231,18 +233,14 @@ def snapshot(state, intent):
     if do == "news":
         news = d.get("news") or {}
         nxt = news.get("next") or {}
-        bits = []
         if nxt.get("title"):
             mins = nxt.get("in_min")
-            when = f" in {mins} minutes" if isinstance(mins, (int, float)) and mins < 90 else ""
-            bits.append(f"Next big event: {nxt['title']}{when}.")
-        elif news.get("ok"):
-            bits.append("Nothing big is coming up on the calendar.")
-        else:
-            bits.append("The news calendar is not confirmed, so new trades are held back.")
-        if intent.get("high") and nxt.get("title"):
-            bits.insert(0, "Here is the high-impact news.")
-        return " ".join(bits) or "Opening the news screen."
+            when = f" in {int(mins)} minutes" if isinstance(mins, (int, float)) and mins < 90 else ""
+            lead = "High-impact news: " if intent.get("high") else "Showing today's news. "
+            return f"{lead}{nxt['title']}{when}."
+        if news.get("ok"):
+            return "Showing today's news. Nothing big is coming up."
+        return "Showing today's news. The calendar is not confirmed."
     if do == "trades":
         mt5 = d.get("mt5")
         if mt5:
@@ -250,28 +248,158 @@ def snapshot(state, intent):
             pnl = float(mt5.get("equity") or 0) - float(mt5.get("day_start") or 0)
             cur = mt5.get("currency") or ""
             kind = "demo" if mt5.get("demo") else "real"
-            opened = ", ".join(f"{p.get('sym')} {str(p.get('side') or '').lower()}" for p in pos[:5]) or "none"
-            closed = mt5.get("closed") or []
-            extra = f" {len(closed)} scanner trade{'s' if len(closed) != 1 else ''} just closed on MT5." if closed else ""
-            bots = mt5.get("bots") or {}
-            bot_pnl = sum(float((b or {}).get("pnl_today") or 0) for b in bots.values())
-            bot = f" Bots today: {bot_pnl:+.2f} {cur}." if bots else ""
-            return (
-                f"MT5 {kind} account: {len(pos)} open trade{'s' if len(pos) != 1 else ''} ({opened}). "
-                f"Today's P and L is {pnl:+.2f} {cur}.{bot}{extra}"
-            ).strip()
-        opened = [t for t in (d.get("paper_open") or [])]
-        closed = d.get("paper_closed") or []
+            opened = ", ".join(f"{p.get('sym')} {str(p.get('side') or '').lower()}" for p in pos[:3]) or "none"
+            return f"Opening today's trades. MT5 {kind}: {len(pos)} open ({opened}). P and L {pnl:+.2f} {cur}."
+        opened = d.get("paper_open") or []
         r = d.get("today_r")
-        paper = f"{len(opened)} paper trade{'s' if len(opened) != 1 else ''} open"
-        done = f"{len(closed)} recently closed"
-        pnl = f" Paper today is {r:+.2f} R." if isinstance(r, (int, float)) else ""
-        return f"MT5 isn't connected, so this is the paper book: {paper}, {done}.{pnl}"
+        pnl = f" Paper today {r:+.2f} R." if isinstance(r, (int, float)) else ""
+        return f"Opening today's trades. MT5 isn't connected. {len(opened)} paper trade{'s' if len(opened) != 1 else ''} open.{pnl}"
     if do == "status":
         auto = "paused" if d.get("paused") else "on" if d.get("auto") else "off"
-        n = (d.get("count") or {}).get("scored")
-        live = (d.get("count") or {}).get("live")
         mt5 = d.get("mt5")
         link = "MT5 connected" if mt5 and mt5.get("live") else "MT5 not connected"
-        return f"Auto is {auto}. Last scan covered {n or 0} markets, {live or 0} with live prices. {link}."
+        return f"Auto is {auto}. {link}."
     return intent.get("say") or ""
+
+
+# ── neural TTS: ElevenLabs, else OpenAI, else Edge Ryan. Cached in memory. ──
+import asyncio
+import os
+import time
+from collections import OrderedDict
+
+DEFAULT_VOICE = "en-GB-RyanNeural"
+EDGE_VOICES = {
+    "en-GB-RyanNeural": "en-GB-RyanNeural",
+    "ryan": "en-GB-RyanNeural",
+    "en-GB-ThomasNeural": "en-GB-ThomasNeural",
+    "thomas": "en-GB-ThomasNeural",
+    "en-GB-SoniaNeural": "en-GB-SoniaNeural",
+    "sonia": "en-GB-SoniaNeural",
+}
+PREWARM = (
+    "Welcome, Haz. Listening.",
+    "Pulling up 5-minute Gold.",
+    "Showing today's news.",
+    "Opening today's trades.",
+    "Opening Auto.",
+    "Opening Settings.",
+    "Opening the live board.",
+    "Standing by.",
+)
+_CACHE = OrderedDict()
+_CACHE_MAX = 80
+_LOCKS = {}
+_RATE = {}
+
+
+def tts_provider():
+    if os.getenv("ELEVENLABS_API_KEY", "").strip(): return "elevenlabs"
+    if os.getenv("OPENAI_API_KEY", "").strip(): return "openai"
+    return "edge"
+
+
+def tts_voice(requested=None):
+    raw = str(requested or os.getenv("ELEVENLABS_VOICE_ID") or DEFAULT_VOICE).strip()
+    if tts_provider() == "elevenlabs":
+        return raw if raw and raw != DEFAULT_VOICE else os.getenv("ELEVENLABS_VOICE_ID", "onwK4e9ZLuTAKqWW03F9")
+    if tts_provider() == "openai":
+        return raw if raw in ("onyx", "fable", "echo", "alloy") else "onyx"
+    return EDGE_VOICES.get(raw, DEFAULT_VOICE)
+
+
+def cache_key(text, voice=None):
+    return (tts_provider(), tts_voice(voice), re.sub(r"\s+", " ", str(text or "")).strip()[:400])
+
+
+def cache_get(text, voice=None):
+    key = cache_key(text, voice)
+    hit = _CACHE.get(key)
+    if hit is None: return None
+    _CACHE.move_to_end(key)
+    return hit
+
+
+def cache_put(text, audio, voice=None):
+    if not audio: return
+    key = cache_key(text, voice)
+    _CACHE[key] = audio
+    _CACHE.move_to_end(key)
+    while len(_CACHE) > _CACHE_MAX: _CACHE.popitem(last=False)
+
+
+def cache_clear():
+    _CACHE.clear()
+
+
+def allow_tts(ip, now=None, limit=40, window=60):
+    now = now or time.time()
+    bucket = [t for t in _RATE.get(ip, []) if now - t < window]
+    if len(bucket) >= limit:
+        _RATE[ip] = bucket
+        return False
+    bucket.append(now)
+    _RATE[ip] = bucket
+    return True
+
+
+async def _edge(text, voice):
+    import edge_tts
+    communicate = edge_tts.Communicate(text, voice, rate="+6%")
+    audio = bytearray()
+    async for chunk in communicate.stream():
+        if chunk.get("type") == "audio": audio.extend(chunk.get("data") or b"")
+    return bytes(audio)
+
+
+async def _elevenlabs(text, voice):
+    import httpx
+    key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice}/stream"
+    headers = {"xi-api-key": key, "accept": "audio/mpeg", "content-type": "application/json"}
+    payload = {"text": text, "model_id": os.getenv("ELEVENLABS_MODEL", "eleven_turbo_v2_5"), "voice_settings": {"stability": 0.45, "similarity_boost": 0.8}}
+    async with httpx.AsyncClient(timeout=12) as client:
+        r = await client.post(url, headers=headers, json=payload)
+        r.raise_for_status()
+        return r.content
+
+
+async def _openai(text, voice):
+    import httpx
+    key = os.getenv("OPENAI_API_KEY", "").strip()
+    headers = {"authorization": f"Bearer {key}", "content-type": "application/json"}
+    payload = {"model": os.getenv("OPENAI_TTS_MODEL", "gpt-4o-mini-tts"), "voice": voice, "input": text, "format": "mp3"}
+    async with httpx.AsyncClient(timeout=12) as client:
+        r = await client.post("https://api.openai.com/v1/audio/speech", headers=headers, json=payload)
+        if r.status_code >= 400 and payload["model"] != "tts-1":
+            payload["model"] = "tts-1"
+            r = await client.post("https://api.openai.com/v1/audio/speech", headers=headers, json=payload)
+        r.raise_for_status()
+        return r.content
+
+
+async def speak_mp3(text, voice=None):
+    """Return MP3 bytes for one short Jarvis line. Uses the in-memory cache first."""
+    text = re.sub(r"\s+", " ", str(text or "")).strip()[:400]
+    if not text: return b""
+    hit = cache_get(text, voice)
+    if hit is not None: return hit
+    key = cache_key(text, voice)
+    lock = _LOCKS.setdefault(key, asyncio.Lock())
+    async with lock:
+        hit = cache_get(text, voice)
+        if hit is not None: return hit
+        provider, chosen = tts_provider(), tts_voice(voice)
+        if provider == "elevenlabs": audio = await _elevenlabs(text, chosen)
+        elif provider == "openai": audio = await _openai(text, chosen)
+        else: audio = await _edge(text, chosen)
+        if not audio: raise RuntimeError("empty tts")
+        cache_put(text, audio, voice)
+        return audio
+
+
+async def prewarm(lines=None):
+    for line in lines or PREWARM:
+        try: await speak_mp3(line)
+        except Exception: pass
+    return len(_CACHE)

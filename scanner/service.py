@@ -936,6 +936,39 @@ def install(S):
         ok, msg = desk.set_style(sc.S.db, str(j.get("key") or "")[:80], j.get("on") is True)
         return JSONResponse({"ok": ok, "message": msg}, headers=no_store)
 
+    def page_guard(req):
+        """Jarvis speech is for this page only. Sign-in is not required, so the neural voice works signed out."""
+        from broker_access import valid_origin
+        origin = req.headers.get("origin")
+        local = bool(origin and (origin.startswith("http://localhost") or origin.startswith("http://127.0.0.1")))
+        if (origin and origin != "null" and not valid_origin(origin) and not local) or req.headers.get("x-hazway-request") != "1" or req.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
+            raise HTTPException(403, "Open the scanner directly")
+
+    async def jarvis_tts_body(request: Request):
+        page_guard(request)
+        ip = (request.client.host if request.client else "") or "local"
+        if not jarvis.allow_tts(ip): raise HTTPException(429, "Too many voice requests")
+        text, voice = "", None
+        if request.method == "GET":
+            text, voice = request.query_params.get("text") or "", request.query_params.get("voice")
+        else:
+            try: j = await request.json()
+            except Exception: j = {}
+            text, voice = str((j or {}).get("text") or ""), (j or {}).get("voice")
+        text = str(text).strip()[:400]
+        if not text: raise HTTPException(400, "Nothing to say")
+        try: audio = await jarvis.speak_mp3(text, voice)
+        except Exception: raise HTTPException(503, "Voice is unavailable")
+        return Response(audio, media_type="audio/mpeg", headers={**no_store, "X-Jarvis-Voice": jarvis.tts_voice(voice), "X-Jarvis-Provider": jarvis.tts_provider()})
+
+    @app.get("/api/scanner/jarvis/tts")
+    async def scanner_jarvis_tts_get(request: Request):
+        return await jarvis_tts_body(request)
+
+    @app.post("/api/scanner/jarvis/tts")
+    async def scanner_jarvis_tts_post(request: Request):
+        return await jarvis_tts_body(request)
+
     @app.post("/api/scanner/jarvis")
     async def scanner_jarvis(request: Request):
         """Parse a Jarvis phrase and return a safe UI plan plus a live spoken summary. Read only."""
@@ -1018,4 +1051,5 @@ def install(S):
         if os.getenv("SCANNER_ENABLED", "1") != "0":
             app.state.scanner_task = asyncio.create_task(sc.loop())
             app.state.scanner_mark_task = asyncio.create_task(sc.mark_loop())
+        app.state.jarvis_tts_task = asyncio.create_task(jarvis.prewarm())
     return sc
