@@ -175,7 +175,15 @@ def judge(trades, need):
 def proof(db, need):
     by = {}
     for t in rows(db, "SELECT setup,closed,r FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL ORDER BY closed,id"): by.setdefault(t["setup"], []).append((t["closed"], t["r"]))
-    return {k: judge(v, need) for k, v in by.items()}
+    results = {k: judge(v, need) for k, v in by.items()}
+    # Open gains cannot earn clearance. Open losses can veto the last completed exam.
+    for row in rows(db, "SELECT setup, SUM(MIN(live_r,0)) AS losses, COUNT(*)-COUNT(live_r) AS missing FROM scanner_paper WHERE status='OPEN' GROUP BY setup"):
+        result = results.get(row["setup"])
+        if result and result["proven"]:
+            k = result["n"] // 30 * 30
+            if row["missing"] or result["low"] * k + row["losses"] <= 0:
+                result["proven"] = False
+    return results
 
 
 def signal_proof(S, need):
@@ -196,9 +204,12 @@ def paper_account(db, risk_pct):
     per = PAPER_BALANCE * risk_pct / 100
     cum, curve = 0.0, [0.0]
     for t in rs: cum += t["r"]; curve.append(round(cum, 2))
+    marks = rows(db, "SELECT live_r FROM scanner_paper WHERE status='OPEN'")
+    floating = sum(t["live_r"] or 0 for t in marks)
+    if marks: curve.append(round(cum + floating, 2))
     peak = dd = 0.0
     for x in curve: peak = max(peak, x); dd = max(dd, peak - x)
-    return {**stats([t["r"] for t in rs]), "start": PAPER_BALANCE, "balance": round(PAPER_BALANCE + cum * per, 2), "per_r": per, "max_dd_r": round(dd, 2), "curve": curve[-120:]}
+    return {**stats([t["r"] for t in rs]), "open_r": round(floating, 3), "equity": round(PAPER_BALANCE + (cum + floating) * per, 2), "start": PAPER_BALANCE, "balance": round(PAPER_BALANCE + cum * per, 2), "per_r": per, "max_dd_r": round(dd, 2), "curve": curve[-120:]}
 
 
 # ── gates ─────────────────────────────────────────────────────
