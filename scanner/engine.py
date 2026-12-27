@@ -129,8 +129,9 @@ def setup(h1, h4, live):
         if not (c[j] > level and c[j - 1] <= level): continue
         if j < n - 1 and c[j + 1:].min() < level - .5 * a: break      # the breakout failed
         base = level - l[j - 20:j].min()
-        retest = any(l[k] <= level + .25 * a and c[k] >= level for k in range(j + 1, n))
-        near = live - level <= 1.0 * a
+        # Only the latest completed hour may confirm a retest.
+        retest = j < n - 1 and l[-1] <= level + .25 * a and c[-1] > o[-1]
+        near = live - level <= .5 * a
         tight = base < 4 * a
         if retest and c[-1] > level and live > level:
             return {"tag": "BREAKOUT + RETEST", "ready": bool(near), "level": float(level), "held": True, "range": float(base),
@@ -141,7 +142,7 @@ def setup(h1, h4, live):
     up = checks(h4)["trend"] > .2
     touched = any(l[k] <= e[k] + .1 * a for k in (n - 3, n - 2, n - 1))
     if up and touched and c[-1] > e[-1] and c[-1] > o[-1] and live > e[-1]:
-        near = live - e[-1] <= 1.0 * a
+        near = live - e[-1] <= .5 * a
         return {"tag": "PULLBACK", "ready": bool(near), "level": float(e[-1]), "held": True, "range": 0.0,
                 "swing": float(l[-5:].min()), "wait": None if near else "ran away from the level, no chase"}
     return {"tag": "TREND", "ready": False, "level": float(e[-1]), "held": bool(c[-1] > e[-1]), "range": 0.0,
@@ -159,14 +160,17 @@ def plan(bars, side, bid, ask):
     s = 1 if long else -1
     entry = s * (ask if long else bid)
     a = atr(h1)
+    # A spread alone must not put the quote back above the level.
     st = setup(h1[-140:], h4, entry)
+    if st["ready"] and s * (bid if long else ask) <= st["level"]:
+        st.update(ready=False, wait="spread straddles the level")
     stop = min(st["swing"], st["level"]) - .25 * a
     dist = entry - stop
     problem = None
     if dist < MIN_STOP_ATR * a: dist = MIN_STOP_ATR * a; stop = entry - dist
     if dist > MAX_STOP_ATR * a: problem = "stop too wide"
     _, _, hh, ll, _, _ = arrays(h4[-120:])
-    tops = sorted(p for _, p in pivots(hh, ll)[0] if p > entry + dist)
+    tops = sorted(p for _, p in pivots(hh, ll)[0] if p > entry)
     if tops: target, why = tops[0], "next swing level"
     elif st["range"]: target, why = max(st["level"] + st["range"], entry + MIN_RR * dist), "measured move"
     else: target, why = entry + 3 * dist, "no level ahead: 3R"
