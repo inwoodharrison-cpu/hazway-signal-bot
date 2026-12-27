@@ -62,6 +62,9 @@ input group "Daily goal (the bot never takes extra risk to reach it)"
 input double InpDailyTarget              = 100.0;       // Daily profit goal in account currency (shown on the dashboard, 0 = off)
 input bool   InpStopAtTarget             = false;       // true = stop opening new trades for the day once the goal is reached; false = keep going
 
+input group "Real money lock"
+input bool   InpAllowRealAccount = false;   // false = demo accounts and the tester only
+
 input group "General"
 input double InpPipSize                  = 0.10;        // Gold pip in price units (0.10 = $0.10)
 input long   InpMagic                    = 20261221;    // Magic number
@@ -142,6 +145,8 @@ double AtrValue()
 //+------------------------------------------------------------------+
 int OnInit()
 {
+   if(!InpAllowRealAccount && !MQLInfoInteger(MQL_TESTER) && AccountInfoInteger(ACCOUNT_TRADE_MODE) != ACCOUNT_TRADE_MODE_DEMO)
+   { Print("Real account: this robot is locked to demo. It has not been shown to make money."); return INIT_FAILED; }
    string s = _Symbol;
    StringToUpper(s);
    if(StringFind(s, "XAUUSD") != 0)

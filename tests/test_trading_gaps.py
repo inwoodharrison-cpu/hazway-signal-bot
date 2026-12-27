@@ -174,9 +174,9 @@ class NewsLookback(unittest.TestCase):
 
 
 class BridgeEA(unittest.TestCase):
-    def test_ea_126_weekend_weekly_breakeven_trail_and_real_account_lock(self):
+    def test_ea_127_weekend_weekly_breakeven_trail_and_real_account_lock(self):
         src = EA.read_text()
-        self.assertRegex(src, r'#property version\s+"1.26"')
+        self.assertRegex(src, r'#property version\s+"1.27"')
         self.assertRegex(src, r"InpAllowRealAccount\s*=\s*false")
         self.assertRegex(src, r"InpDailyStopPct\s*=\s*2\.0")
         self.assertRegex(src, r"InpWeeklyStopPct\s*=\s*5\.0")

@@ -244,3 +244,16 @@ Previous configuration accepted 3% daily loss and six scanner trades. The bridge
 - Open trades' levels are hidden from anyone not signed in, as on the main page. City levels and badges started again.
 - The gold signal bot, its Telegram group and its own loss limits are unchanged, and its calls still pass Auto's gates.
 - **Ask by voice:** the phone's own speech recognition first; if that isn't available, a recording of up to 20 seconds goes to Groq's free Whisper (`POST /api/scanner/ask/voice`, owner only, not stored). Answers are read out by the device. It can still only read, never trade.
+
+## Tested gold rules (27 Dec 2026)
+
+`scanner/goldrules.py` and `scanner/gold_rules.json`. History: HistData 1-minute XAUUSD, 2009 to Jan 2026, 7,500 variants,
+rules picked on 2009-2021 and scored on 2022-2026, costs 0.35 a trade plus overnight financing.
+
+- **Core (3 rules):** H4 breakout, H4 pullback, Asia-hours H1 pullback. One gold trade at a time: about 85 a year, +130R over 17 years,
+  40% winners, worst drop 33R, losing years 2012, 2017, 2021, 2023 and others. Can trade real money at half size, only with every switch on.
+- **Daily set (31 rules):** adds activity (with the core, about one signal a day on roughly 6 days in 10). Thinner edge. Paper and demo only.
+- Nothing that traded every day, and no short scalp, held up after costs.
+- MT5 needs Hazway_Bridge_EA 1.27 (trailing stop, no break-even move on these trades). Re-test the core: `python tools/gold_rules_test.py xauusd_M1.parquet`.
+
+The data is not the broker's feed and past results are not a promise.

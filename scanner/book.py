@@ -128,6 +128,8 @@ def init(db):
             score REAL, entry REAL, stop REAL, target REAL, rr REAL, level REAL, spread REAL, source TEXT, origin TEXT, close_by REAL, status TEXT DEFAULT 'OPEN',
             closed REAL, exit REAL, r REAL, last_bar INTEGER, live_r REAL)""")
         if "lined" not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute("ALTER TABLE scanner_paper ADD COLUMN lined INTEGER")
+        for col in ("trail", "best"):                                    # trailing stop: distance, and the best price seen
+            if col not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute(f"ALTER TABLE scanner_paper ADD COLUMN {col} REAL")
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS scanner_paper_one ON scanner_paper(sym,side,setup) WHERE status='OPEN'")
         con.execute("""CREATE TABLE IF NOT EXISTS scanner_ideas(id TEXT PRIMARY KEY, created REAL, expires REAL, origin TEXT, sym TEXT, side TEXT,
             setup TEXT, score REAL, plan TEXT, kind TEXT, state TEXT, reason TEXT, decided REAL, decided_by TEXT, sent REAL, ticket TEXT, fill TEXT, ref TEXT, account TEXT)""")
@@ -186,7 +188,16 @@ def open_paper(db, card, now):
         close_by = cap_close_by(p.get("close_by") or (now + PAPER_MAX_AGE), now, card.get("always_open"), card["sym"])
         cur = con.execute("INSERT OR IGNORE INTO scanner_paper(opened,sym,side,setup,score,entry,stop,target,rr,level,spread,source,origin,close_by,last_bar,lined,live_r) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
                           (now, card["sym"], card["side"], p["tag"], card["strength"], p["entry"], p["stop"], p["target"], p["rr"], p["level"], card["spread"], card["source"], card["origin"], close_by, int(now), card.get("lined")))
+        if cur.rowcount == 1 and p.get("trail"): con.execute("UPDATE scanner_paper SET trail=?,best=? WHERE id=?", (p["trail"], p["entry"], cur.lastrowid))
         return cur.rowcount == 1
+
+
+def stop_now(t):
+    """Where a paper trade's stop sits now: the planned stop, or closer once a trailing stop has followed price."""
+    if not t.get("trail") or t.get("best") is None: return t["stop"]
+    s = 1 if t["side"] == "BUY" else -1
+    moved = t["best"] - s * t["trail"]
+    return max(t["stop"], moved) if s > 0 else min(t["stop"], moved)
 
 
 def paper_step(t, bars15, quote, now):
@@ -201,27 +212,36 @@ def paper_step(t, bars15, quote, now):
     r_at = lambda px: s * (px - t["entry"]) / risk
     deadline = t.get("close_by") or t["opened"] + PAPER_MAX_AGE
     last = t["last_bar"] or int(t["opened"])
+    stop = stop_now(t)
+
+    def follow(price):                                             # moves t["best"]; track_paper saves it
+        nonlocal stop
+        if not t.get("trail"): return
+        t["best"] = price if t.get("best") is None else (max(t["best"], price) if s > 0 else min(t["best"], price))
+        stop = stop_now(t)
+
     for b in bars15:
         if b[0] < last or b[0] < t["opened"]: continue
         o, worst, best = b[1] - s * half, (b[3] if s > 0 else b[2]) - s * half, (b[2] if s > 0 else b[3]) - s * half
         if b[0] >= deadline:
             # After a missed deadline only the first executable open is known.
-            if s * (o - t["stop"]) <= 0:
+            if s * (o - stop) <= 0:
                 return "STOP", o, r_at(o), b[0], r_at(o)
             if s * (o - t["target"]) >= 0:
                 return "TARGET", t["target"], r_at(t["target"]), b[0], r_at(t["target"])
             return "TIME", o, r_at(o), b[0], r_at(o)
-        if s * (worst - t["stop"]) <= 0:
-            px = o if s * (o - t["stop"]) < 0 else t["stop"]
+        if s * (worst - stop) <= 0:
+            px = o if s * (o - stop) < 0 else stop
             return "STOP", px, r_at(px), b[0] + 900, r_at(px)
         if s * (best - t["target"]) >= 0: return "TARGET", t["target"], r_at(t["target"]), b[0] + 900, r_at(t["target"])
-        last = b[0] + 900
+        follow(best); last = b[0] + 900
     live = t["live_r"]
     if quote_live(quote, now):
         px = quote["bid"] if s > 0 else quote["ask"]; live = r_at(px)
-        if s * (px - t["stop"]) <= 0: return "STOP", px, live, last, live
+        if s * (px - stop) <= 0: return "STOP", px, live, last, live
         if s * (px - t["target"]) >= 0: return "TARGET", t["target"], r_at(t["target"]), last, r_at(t["target"])
         if now >= deadline and quote["ts"] >= deadline: return "TIME", px, live, last, live
+        follow(px)
     return "OPEN", None, None, last, live
 
 
@@ -232,7 +252,7 @@ def track_paper(db, markets, now):
         if not m or m.source != t["source"]: continue          # never settle a trade on another provider's prices
         st, px, r, last, live = paper_step(t, m.bars.get(15) or [], m.quote, now)
         with db() as con:
-            if st == "OPEN": con.execute("UPDATE scanner_paper SET last_bar=?,live_r=? WHERE id=? AND status='OPEN'", (last, live, t["id"]))
+            if st == "OPEN": con.execute("UPDATE scanner_paper SET last_bar=?,live_r=?,best=? WHERE id=? AND status='OPEN'", (last, live, t.get("best"), t["id"]))
             else:
                 con.execute("UPDATE scanner_paper SET status=?,exit=?,r=?,closed=?,last_bar=?,live_r=? WHERE id=? AND status='OPEN'", (st, px, r, now, last, r, t["id"]))
                 closed.append({**t, "status": st, "r": r})
@@ -415,7 +435,9 @@ def run_gates(card, ctx):
     """Returns the first gate that stops the card (1-5) and why. Gate 5 with state WAIT means it is ready for the owner."""
     R, p = ctx["rules"], card["plan"]
     stop = lambda g, why: {"gate": g, "pass": False, "why": why}
-    if card["origin"] == "lab":
+    if card["origin"] == "gold":
+        pass                                                       # its test is the long history, not the scanner score
+    elif card["origin"] == "lab":
         if card.get("strategy_ok") is False: return stop(1, "strategy dropped by the Lab")
         if pair_dropped(p.get("tag"), card.get("sym"), ctx.get("pairs")): return stop(1, "strategy muted on this market")
     elif card["strength"] < R["min_score"]: return stop(1, "score too low")
@@ -434,23 +456,26 @@ def run_gates(card, ctx):
     if mine and mine["state"] == "WAITING": return {"gate": 5, "pass": True, "kind": mine.get("kind", "demo"), "why": "sending to MT5" if ctx.get("auto") else "waiting for your yes"}
     why = risk_block(card, ctx)
     if why: return stop(3, why)
+    if card["origin"] == "gold" and ctx.get("bridge") and not ctx["bridge"].get("trail"):
+        return stop(3, "update the MT5 connector to v1.27 first")
     if ctx.get("bridge") and not mt5_offers(ctx["bridge"], card["sym"]):
         return stop(3, "not on MT5 broker")
     proven = (ctx["signal_proof"] if card["origin"] == "signal-bot" else ctx["proof"]).get(p["tag"], {}).get("proven")
     ready = "sending to MT5" if ctx.get("auto") else "waiting for your yes"
-    live_bar = five_year_cleared(card, ctx) if R["live"] and card["origin"] in ("lab", "scanner") else None
+    live_bar = five_year_cleared(card, ctx) if R["live"] and card["origin"] in ("lab", "scanner", "gold") else None
     if proven:
         if live_bar: return stop(4, live_bar)
         return {"gate": 5, "pass": True, "kind": "live" if R["live"] else "demo", "why": ready}
     demo = not ctx.get("bridge") or ctx["bridge"].get("demo")
-    if card["origin"] == "lab" and card.get("passed"):               # it passed on years of history, so it may trade real money at half size while its live record builds
+    if card["origin"] in ("lab", "gold") and card.get("passed"):               # it passed on years of history, so it may trade real money at half size while its live record builds
         if R["live"]:
             if live_bar: return stop(4, live_bar)
             p["size"] = HALF
             return {"gate": 5, "pass": True, "kind": "live", "why": ready + ", half size until proven live"}
         if not demo: return stop(4, "real trading is switched off")
     edge = (ctx.get("edge") or {}).get(p.get("tag")) or card.get("edge") or {}
-    if card["origin"] == "lab" and demo:
+    if card["origin"] == "gold" and not demo: return stop(4, "daily set: paper and demo only" if R["live"] else "real trading is switched off")
+    if card["origin"] in ("lab", "gold") and demo:
         paused = lab_trial_paused(edge)
         if paused: return stop(4, paused)
         return {"gate": 5, "pass": True, "kind": "demo", "why": ready + ", demo until proven"}
@@ -552,6 +577,7 @@ def take_orders(db, now, ctx, recheck=lambda idea: None):
         others = [a for a in ctx["active"] if a["id"] != i["id"]]
         why = None
         if i["account"] != account_of(b): why = "MT5 account changed since approval"
+        elif i["plan"].get("exit") and not b.get("trail"): why = "update the MT5 connector to v1.27 first"
         elif not b.get("hedging", True): why = "this MT5 account nets trades together, a hedging account is needed"
         elif not b.get("demo") and (i["kind"] != "live" or not R["live"] or (i["decided_by"] == "auto" and not R["auto_live"])): why = "real account is not cleared for this"
         else: why = recheck(i) or risk_block({"sym": i["sym"], "side": i["side"], "origin": i["origin"],
@@ -567,7 +593,8 @@ def take_orders(db, now, ctx, recheck=lambda idea: None):
         p = i["plan"]
         close_by = cap_close_by(p.get("close_by") or ((i.get("created") or now) + PAPER_MAX_AGE), now, None, i.get("sym"))
         out.append("ORDER|" + "|".join([i["id"], i["sym"], i["side"]] + [f"{p[k]:.8g}" for k in ("entry", "stop", "target")]
-                                       + [f"{p.get('tp1') or 0:.8g}", f"{R['risk_pct'] * min(1, p.get('size') or 1):.3g}", "0" if i["kind"] == "live" and not b.get("demo") else "1", str(int(now + 45)), str(int(close_by))]))
+                                       + [f"{p.get('tp1') or 0:.8g}", f"{R['risk_pct'] * min(1, p.get('size') or 1):.3g}", "0" if i["kind"] == "live" and not b.get("demo") else "1", str(int(now + 45)), str(int(close_by))]
+                                       + ([f"{p['trail']:.8g}" if p.get("trail") else "-1"] if p.get("exit") else [])))
         ctx["active"] = [{**a, "state": "SENT"} if a["id"] == i["id"] else a for a in ctx["active"]]
     return out
 

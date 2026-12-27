@@ -20,7 +20,7 @@
 //| the server address below, paste your key into InpKey.             |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.26"
+#property version   "1.27"
 #property description "Connects MT5 to the Hazway scanner. Demo only by default."
 
 #include <Trade/Trade.mqh>
@@ -476,7 +476,7 @@ string Report(const double dayStart, const double weekStart)
    for(int i = 0; i < ArraySize(g_results); i++) res += (i > 0 ? "," : "") + g_results[i];
    string login = (string)AccountInfoInteger(ACCOUNT_LOGIN), acks = "";
    for(int i = 0; i < ArraySize(g_acks); i++) acks += (i > 0 ? "," : "") + "\"" + Esc(g_acks[i]) + "\"";
-   return "{\"v\":1," + JB("demo", IsDemo()) + "," + JB("hedging", Hedging()) + "," + JB("stop_latched", StopLatched()) + "," + JB("week_stop_latched", WeekLatched()) + "," + JS("login_hash", LoginHash()) + "," + JB("algo", AlgoOn()) + "," + JS("currency", AccountInfoString(ACCOUNT_CURRENCY)) + "," + JS("server", AccountInfoString(ACCOUNT_SERVER)) + "," +
+   return "{\"v\":1," + JB("demo", IsDemo()) + "," + JB("hedging", Hedging()) + "," + JB("trail", true) + "," + JB("stop_latched", StopLatched()) + "," + JB("week_stop_latched", WeekLatched()) + "," + JS("login_hash", LoginHash()) + "," + JB("algo", AlgoOn()) + "," + JS("currency", AccountInfoString(ACCOUNT_CURRENCY)) + "," + JS("server", AccountInfoString(ACCOUNT_SERVER)) + "," +
           JS("login_tail", StringSubstr(login, (int)MathMax(0, StringLen(login) - 4))) + "," + JN("balance", AccountInfoDouble(ACCOUNT_BALANCE)) + "," + JN("equity", Eq()) + "," +
           JN("day_start", MathMax(0, dayStart)) + "," + JN("week_start", MathMax(0, weekStart)) + ",\"positions\":[" + pos + "],\"symbols\":{" + sym + "},\"offered\":[" + offered + "],\"unmatched\":[" + unmatched + "],\"bots\":{\"gold\":" + BotJson("HZ_status.json") + ",\"sar\":" + BotJson("XAU_SAR_status.json") + "},\"acks\":[" + acks + "],\"results\":[" + res + "],\"clock\":" + (string)(long)(TimeTradeServer() - TimeGMT()) + ",\"deals\":[" + Deals() + "]}";
 }
@@ -570,7 +570,8 @@ double CommissionPerLot(const string s)
    return 2.0 * paid / lots;                                          // open and close
 }
 
-// ORDER|id|symbol|side|entry|stop|target|tp1|risk %|demo only|expires|close by (both unix GMT, close by 0 = no time limit)
+// ORDER|id|symbol|side|entry|stop|target|tp1|risk %|demo only|expires|close by (both unix GMT, close by 0 = no time limit)|exit
+// exit (only on the tested gold rules): a price distance = trail the stop that far behind the best price; -1 = leave the stop where it is.
 void PlaceOrder(string &f[], const double dayStart, const double weekStart)
 {
    if(ArraySize(f) < 12) return;
@@ -637,6 +638,7 @@ void PlaceOrder(string &f[], const double dayStart, const double weekStart)
    if(part > 0) GlobalVariableSet("HZP_" + id, part);                // at this price the stop goes to entry
    if(closeBy > 0) GlobalVariableSet("HZC_" + id, (double)closeBy);  // time limit
    GlobalVariableSet("HZR_" + id, dist);                             // original stop distance, for +1R breakeven and trailing
+   if(ArraySize(f) > 12) GlobalVariableSet("HZL_" + id, StringToDouble(f[12]));   // tested exit: no breakeven, trail if above 0
    GlobalVariablesFlush();                                           // both survive a crash straight after the order
    ulong t1 = 0, t2 = 0; double p1 = 0, p2 = 0, v1 = 0, v2 = 0; string note = "";
    int one = Send(buy, split ? half : lots, s, sl, split ? part : tp, id, 0, t1, p1, v1);
@@ -679,6 +681,32 @@ bool ProtectModify(const ulong ticket, const string s, const bool buy, const dou
    if(sl > 0 && (buy ? want <= sl + minChange : want >= sl - minChange)) return true;   // already protected; do not spam PositionModify
    int dg = (int)SymbolInfoInteger(s, SYMBOL_DIGITS);
    return trade.PositionModify(ticket, NormalizeDouble(want, dg), tp) && trade.ResultRetcode() == TRADE_RETCODE_DONE;
+}
+
+// Trail the stop a fixed distance behind the best price since the trade opened. One-minute bars cover time the PC was away.
+void Follow(const ulong t, const string s, const bool buy, const double open, const datetime opened, const double tp, const double d, const double minChange, ulong &quietUntil)
+{
+   double bid = SymbolInfoDouble(s, SYMBOL_BID), ask = SymbolInfoDouble(s, SYMBOL_ASK);
+   if(bid <= 0 || ask <= 0) return;
+   double best = buy ? MathMax(open, bid) : MathMin(open, ask);
+   int bars = iBarShift(s, PERIOD_M1, opened);
+   if(bars >= 1)
+   {
+      int k = buy ? iHighest(s, PERIOD_M1, MODE_HIGH, bars, 0) : iLowest(s, PERIOD_M1, MODE_LOW, bars, 0);
+      if(k >= 0) best = buy ? MathMax(best, iHigh(s, PERIOD_M1, k)) : MathMin(best, iLow(s, PERIOD_M1, k) + (ask - bid));
+   }
+   double want = buy ? best - d : best + d;
+   if(buy ? bid <= want : ask >= want)                               // already through where the stop belongs
+   {
+      if(!(trade.PositionClose(t) && trade.ResultRetcode() == TRADE_RETCODE_DONE)) { Print("Hazway bridge: could not close trailed trade ", t, ": ", trade.ResultRetcodeDescription()); quietUntil = GetTickCount64() + 2000; }
+      return;
+   }
+   double point = SymbolInfoDouble(s, SYMBOL_POINT);
+   if(!ProtectModify(t, s, buy, want, tp, MathMax(point, minChange)) && PositionSelectByTicket(t))
+   {
+      double room = (double)SymbolInfoInteger(s, SYMBOL_TRADE_STOPS_LEVEL) * point;
+      if(buy ? want < bid - room : want > ask + room) { Print("Hazway bridge: could not trail ", t, ": ", trade.ResultRetcodeDescription()); quietUntil = GetTickCount64() + 2000; }
+   }
 }
 
 // Two-target trades: once the first target trades, the stop on what is left goes to entry. Trades past their time limit are closed.
@@ -728,6 +756,12 @@ void ManageOpen()
             if(!ok) { Print("Hazway bridge: could not protect ", t, " at entry: ", trade.ResultRetcodeDescription()); quietUntil = GetTickCount64() + 2000; }
             continue;
          }
+      }
+      if(GlobalVariableCheck("HZL_" + id))                           // tested gold rules: exactly the exit that was tested
+      {
+         double d = GlobalVariableGet("HZL_" + id);
+         if(d > 0) Follow(t, s, buy, open, opened, tp, d, minChange, quietUntil);
+         continue;
       }
       if(risk <= 0) continue;
       bool single = !GlobalVariableCheck("HZP_" + id);

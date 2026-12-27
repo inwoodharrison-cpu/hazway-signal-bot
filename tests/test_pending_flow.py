@@ -23,8 +23,8 @@ class Flow(unittest.TestCase):
             con.execute("CREATE TABLE paper_pending(case_id TEXT PRIMARY KEY, created REAL, ca INTEGER, sig TEXT, state TEXT DEFAULT 'pending', reason TEXT)")
 
     def test_queue_fill_and_open(self):
-        sig = {"strat": "London ORB 15m (retest)", "setup": "ORB", "side": "BUY", "symbol": "XAUUSD", "tf": "15", "entry": 4000.0, "sl": 3995.0,
-               "tp1": 4010.0, "tp2": 4015.0, "time": TUE, "risk_pips": 50, "strategy_direct": {"verified": True, "risk_checks": {}}}
+        sig = {"strat": "London ORB 15m (retest)", "setup": "ORB", "side": "BUY", "symbol": "XAUUSD", "tf": "15", "entry": 4000.0, "sl": 3993.0,
+               "tp1": 4010.0, "tp2": 4015.0, "time": TUE, "risk_pips": 70, "strategy_direct": {"verified": True, "risk_checks": {}}}
         self.assertIsNone(V2.apply(sig))
         self.assertTrue(self.S.queue_pending(sig))
         self.assertTrue(self.S.queue_pending(sig))          # a repeat offer does not add a second order
@@ -37,19 +37,19 @@ class Flow(unittest.TestCase):
         sent = []
         async def notify(*a, **k): sent.append(a)
         with mock.patch.object(self.S, "daily_loss_block", lambda *a: None), mock.patch.object(self.S, "notify", notify), \
-             mock.patch("desk_accountability.calendar_block", lambda *a: None), mock.patch.object(self.S, "record_city_event", lambda *a, **k: None):
+             mock.patch("desk_accountability.calendar_block", lambda *a: None), mock.patch("scanner.gold_guard.signal_block", lambda *a: None), mock.patch.object(self.S, "record_city_event", lambda *a, **k: None):
             asyncio.run(self.S.resolve_pending(minutes, stamp))
         with self.db() as con:
             rows = [dict(r) for r in con.execute("SELECT * FROM signals")]
             self.assertEqual(tuple(con.execute("SELECT state,reason FROM paper_pending").fetchone()), ("filled", None))
-        self.assertEqual((len(rows), rows[0]["status"], rows[0]["entry"], rows[0]["sl"]), (1, "OPEN", lim, 3993.75))
+        self.assertEqual((len(rows), rows[0]["status"], rows[0]["entry"], rows[0]["sl"]), (1, "OPEN", lim, 3991.25))
         self.assertEqual(len(sent), 1)
         got = dt.datetime.fromisoformat(rows[0]["received"]).timestamp()
         self.assertEqual(got, ca + 180 + 59)
 
     def test_expired_order_is_cancelled(self):
         sig = {"strat": "Donchian breakout 15m (50) \u26a1", "setup": "D", "side": "SELL", "symbol": "XAUUSD", "tf": "15", "entry": 4000.0, "sl": 4005.0,
-               "tp1": 3990.0, "tp2": 3985.0, "time": TUE, "risk_pips": 50, "strategy_direct": {"verified": True}}
+               "tp1": 3990.0, "tp2": 3985.0, "time": TUE, "risk_pips": 70, "strategy_direct": {"verified": True}}
         V2.apply(sig); self.S.queue_pending(sig)
         with mock.patch.object(self.S.agents, "NEWS", {}):
             asyncio.run(self.S.resolve_pending([], TUE + 300 + 3600 + 400))
