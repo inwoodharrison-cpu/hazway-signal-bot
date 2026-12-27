@@ -3,8 +3,8 @@
 1 AI RANKS     strong enough score, not trailing its group
 2 CODE CHECKS  score recomputes, price is live, spread is known and small, retest held, stop and target make sense
 3 RISK CAPS    fixed risk per trade, daily stop, open-trade and duplicate-exposure limits, across all bots
-4 PAPER FIRST  that setup has to have earned it on paper, after spread, with enough trades (a strategy that passed the Lab may go first at half size). Live money also needs a net profit over the last five years; missing years are a no.
-5 YOUR YES     waits for the owner. Nothing here can approve itself.
+4 PAPER FIRST  real money needs paper proof, after spread, with enough trades (a strategy that passed the Lab may go first at half size). Live money also needs a net profit over the last five years; missing years are a no. Demo may trade a setup that already passed gates 1-3.
+5 YOUR YES     Auto sends a demo idea that cleared the checks. With Auto off it waits for the owner. A real account still needs its own switches.
 """
 import datetime as dt
 import json
@@ -36,7 +36,7 @@ def _num(name, default, lo, hi):
 
 def rules():
     """Hard limits. The ceilings are in code, so a mistyped setting can tighten risk but never loosen it past them."""
-    return {"risk_pct": _num("SCANNER_RISK_PCT", .5, .05, .5), "daily_stop_pct": _num("SCANNER_DAILY_STOP_PCT", 2, .5, 2),
+    return {"risk_pct": _num("SCANNER_RISK_PCT", 1, .05, 1), "daily_stop_pct": _num("SCANNER_DAILY_STOP_PCT", 2, .5, 2),
             "max_open": int(_num("SCANNER_MAX_OPEN", 4, 1, 4)), "min_score": _num("SCANNER_MIN_SCORE", 70, 60, 95),
             "proof_trades": int(_num("SCANNER_PROOF_TRADES", 30, 30, 500)),
             "live": os.getenv("SCANNER_LIVE", "0") == "1", "auto_live": os.getenv("SCANNER_AUTO_LIVE", "0") == "1", "demo_before_proof": os.getenv("SCANNER_DEMO_BEFORE_PROOF", "1") == "1"}
@@ -255,6 +255,21 @@ def risk_block(card, ctx):
     return None
 
 
+def mt5_offers(bridge, sym):
+    """When MT5 is connected, only markets the broker matched may take an order slot.
+
+    The bridge reports `offered` (our names that FindBroker resolved). Older EAs only send quoted `symbols`.
+    An empty offered list means the connector has not matched anything yet, so this scan does not guess a miss.
+    No bridge means MT5 is away: paper can still follow the setup.
+    """
+    if not bridge: return True
+    offered = bridge.get("offered")
+    if isinstance(offered, (list, tuple, set)):
+        return (not offered) or (sym in offered)
+    quoted = bridge.get("symbols") or {}
+    return (not quoted) or (sym in quoted)
+
+
 def five_year_cleared(card, ctx):
     """Live money needs a last-five-year profit on this strategy. Missing proof is a no, not a pass."""
     fy = card.get("five_year")
@@ -284,9 +299,11 @@ def run_gates(card, ctx):
     if p.get("problem"): return stop(2, p["problem"])
     card["checked"] = True                                         # good enough to be tested on paper
     mine = next((i for i in ctx.get("active", []) if i["sym"] == card["sym"] and i["side"] == card["side"]), None)
-    if mine and mine["state"] == "WAITING": return {"gate": 5, "pass": True, "kind": mine.get("kind", "demo"), "why": "waiting for your yes"}
+    if mine and mine["state"] == "WAITING": return {"gate": 5, "pass": True, "kind": mine.get("kind", "demo"), "why": "sending to MT5" if ctx.get("auto") else "waiting for your yes"}
     why = risk_block(card, ctx)
     if why: return stop(3, why)
+    if ctx.get("bridge") and not mt5_offers(ctx["bridge"], card["sym"]):
+        return stop(3, "not on MT5 broker")
     proven = (ctx["signal_proof"] if card["origin"] == "signal-bot" else ctx["proof"]).get(p["tag"], {}).get("proven")
     ready = "sending to MT5" if ctx.get("auto") else "waiting for your yes"
     live_bar = five_year_cleared(card, ctx) if R["live"] and card["origin"] in ("lab", "scanner") else None
@@ -301,9 +318,10 @@ def run_gates(card, ctx):
             return {"gate": 5, "pass": True, "kind": "live", "why": ready + ", half size until proven live"}
         if not demo: return stop(4, "real trading is switched off")
     if card["origin"] == "lab" and demo: return {"gate": 5, "pass": True, "kind": "demo", "why": ready + ", demo until proven"}
-    if ctx.get("auto") and card["origin"] == "scanner": return stop(4, "not proven on paper")        # auto only trades what has evidence behind it
-    if R["demo_before_proof"] and (not ctx.get("bridge") or ctx["bridge"].get("demo")):
-        return {"gate": 5, "pass": True, "kind": "demo", "why": "waiting for your yes, demo only: not proven on paper yet"}
+    # Demo is the proving ground: a setup that already passed score, price and risk may go to MT5 demo.
+    # Auto then sends it. Paper proof and the five-year bar stay required before any real-account order.
+    if R["demo_before_proof"] and demo:
+        return {"gate": 5, "pass": True, "kind": "demo", "why": ready + ", demo only: not proven on paper yet"}
     return stop(4, "not proven on paper")
 
 

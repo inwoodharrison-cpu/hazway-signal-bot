@@ -63,6 +63,12 @@ class PaperToLive(Base):
         src = EA.read_text()
         self.assertRegex(src, r"InpAllowRealAccount\s*=\s*false")
         self.assertIn('f[9] != "0" || !InpAllowRealAccount', src)
+        self.assertRegex(src, r"InpMaxRiskPct\s*=\s*1\.0")
+        self.assertIn("MathMin(1.0, InpMaxRiskPct)", src)
+        self.assertIn("offered", src)
+        self.assertIn('\\"offered\\":[', src)
+        self.assertRegex(src, r"InpDailyStopPct\s*=\s*2\.0")
+        self.assertIn("MathMin(4, InpMaxOpen)", src)
 
     def test_auto_live_end_to_end_on_a_real_account(self):
         from scanner.service import Scanner

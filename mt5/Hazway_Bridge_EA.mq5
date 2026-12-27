@@ -19,7 +19,7 @@
 //| the server address below, paste your key into InpKey.             |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.22"
+#property version   "1.24"
 #property description "Connects MT5 to the Hazway scanner. Demo only by default."
 
 #include <Trade/Trade.mqh>
@@ -31,7 +31,7 @@ input int    InpPollSeconds       = 3;        // Seconds between check-ins
 
 input group "Safety (these limits apply here whatever the server says)"
 input bool   InpAllowRealAccount  = false;    // false = demo accounts only
-input double InpMaxRiskPct        = 0.5;      // Most a scanner trade may risk, % of balance
+input double InpMaxRiskPct        = 1.0;      // Most a scanner trade may risk, % of balance
 input double InpDailyStopPct      = 2.0;      // No new scanner trades once the whole account is down this % today
 input bool   InpPauseBotsAtStop   = true;     // At that point also pause Hazway Gold and Stop & Reverse
 input int    InpMaxOpen           = 4;        // Most scanner trades open at once (your other bots do not count)
@@ -351,10 +351,13 @@ string Report(const double dayStart)
              JN("open", PositionGetDouble(POSITION_PRICE_OPEN), d) + "," + JN("sl", PositionGetDouble(POSITION_SL), d) + "," + JN("tp", PositionGetDouble(POSITION_TP), d) + "," +
              JN("profit", PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP)) + "}";
    }
-   int sent = 0;
-   for(int i = 0; i < ArraySize(g_sym) && sent < 130; i++)
+   int sent = 0, no = 0;
+   string offered = "";
+   for(int i = 0; i < ArraySize(g_sym); i++)
    {
-      if(g_broker[i] == "" || !g_quote[i]) continue;
+      if(g_broker[i] == "") continue;
+      if(no < 140) { if(offered != "") offered += ","; offered += "\"" + g_sym[i] + "\""; no++; }
+      if(!g_quote[i] || sent >= 130) continue;
       MqlTick tk;
       if(!SymbolInfoTick(g_broker[i], tk) || tk.bid <= 0 || tk.ask < tk.bid || TimeTradeServer() - tk.time > 300) continue;
       if(sym != "") sym += ",";
@@ -366,7 +369,7 @@ string Report(const double dayStart)
    for(int i = 0; i < ArraySize(g_acks); i++) acks += (i > 0 ? "," : "") + "\"" + Esc(g_acks[i]) + "\"";
    return "{\"v\":1," + JB("demo", IsDemo()) + "," + JB("hedging", Hedging()) + "," + JB("stop_latched", StopLatched()) + "," + JS("login_hash", LoginHash()) + "," + JB("algo", AlgoOn()) + "," + JS("currency", AccountInfoString(ACCOUNT_CURRENCY)) + "," + JS("server", AccountInfoString(ACCOUNT_SERVER)) + "," +
           JS("login_tail", StringSubstr(login, (int)MathMax(0, StringLen(login) - 4))) + "," + JN("balance", AccountInfoDouble(ACCOUNT_BALANCE)) + "," + JN("equity", Eq()) + "," +
-          JN("day_start", MathMax(0, dayStart)) + ",\"positions\":[" + pos + "],\"symbols\":{" + sym + "},\"bots\":{\"gold\":" + BotJson("HZ_status.json") + ",\"sar\":" + BotJson("XAU_SAR_status.json") + "},\"acks\":[" + acks + "],\"results\":[" + res + "],\"clock\":" + (string)(long)(TimeTradeServer() - TimeGMT()) + ",\"deals\":[" + Deals() + "]}";
+          JN("day_start", MathMax(0, dayStart)) + ",\"positions\":[" + pos + "],\"symbols\":{" + sym + "},\"offered\":[" + offered + "],\"bots\":{\"gold\":" + BotJson("HZ_status.json") + ",\"sar\":" + BotJson("XAU_SAR_status.json") + "},\"acks\":[" + acks + "],\"results\":[" + res + "],\"clock\":" + (string)(long)(TimeTradeServer() - TimeGMT()) + ",\"deals\":[" + Deals() + "]}";
 }
 
 void Result(const string id, const bool ok, const string msg, const ulong ticket = 0, const double price = 0, const double lots = 0)
@@ -447,7 +450,7 @@ void PlaceOrder(string &f[], const double dayStart)
    GlobalVariablesFlush();
    bool buy = (f[3] == "BUY");
    double entry = StringToDouble(f[4]), stop = StringToDouble(f[5]), target = StringToDouble(f[6]), tp1 = StringToDouble(f[7]);
-   double risk = MathMin(StringToDouble(f[8]), MathMin(0.5, InpMaxRiskPct)), dist = MathAbs(entry - stop);
+   double risk = MathMin(StringToDouble(f[8]), MathMin(1.0, InpMaxRiskPct)), dist = MathAbs(entry - stop);
    long closeBy = StringToInteger(f[11]);
    if(!buy && f[3] != "SELL") { Result(id, false, "unknown side"); return; }
    if(!IsDemo() && (f[9] != "0" || !InpAllowRealAccount)) { Result(id, false, "real account is blocked"); return; }

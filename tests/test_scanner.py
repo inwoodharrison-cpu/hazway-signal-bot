@@ -170,6 +170,13 @@ class Gates(Base):
         self.assertEqual(g(self.card(), bridge=self.bridge(positions=[pos(sym=f"S{i}", magic=20270202, comment=f"HZS{i}") for i in range(4)]))[2], "too many open trades")
         self.assertEqual(g(self.card(sym="XAUUSD"), gold_open=True)[2], "signal bot already in gold")
         self.assertEqual(g(self.card(), bridge=self.bridge(demo=False))[:2], (4, False))
+        self.assertEqual(g(self.card(), auto=True, bridge=self.bridge())[:2], (5, True))
+        self.assertEqual(B.run_gates(self.card(), self.ctx(auto=True, bridge=self.bridge()))["kind"], "demo")
+        self.assertEqual(g(self.card(), auto=True, bridge=self.bridge(demo=False))[:2], (4, False))
+        self.assertEqual(g(self.card(), auto=True, bridge=self.bridge(offered=["GBPUSD"]))[2], "not on MT5 broker")
+        self.assertTrue(g(self.card(), auto=True, bridge=self.bridge(offered=["EURUSD", "XAUUSD"]))[1])
+        self.assertTrue(B.mt5_offers(None, "BTCUSD")); self.assertFalse(B.mt5_offers({"offered": ["EURUSD"]}, "BTCUSD"))
+        self.assertTrue(B.mt5_offers({"symbols": {}}, "BTCUSD")); self.assertFalse(B.mt5_offers({"symbols": {"EURUSD": {"bid": 1, "ask": 1.1}}}, "BTCUSD"))
 
     FY = {"ok": True, "r": 12.0, "n": 200, "years": 5, "why": None}
 
@@ -186,7 +193,7 @@ class Gates(Base):
         x = c(passed=True); v = B.run_gates(x, self.ctx(bridge=real)); self.assertEqual((v["kind"], x["plan"]["size"]), ("live", .5))
         self.assertFalse(B.run_gates(c(passed=False), self.ctx(bridge=real))["pass"]); self.assertFalse(B.run_gates(c(passed=True, strategy_ok=False), self.ctx(bridge=real))["pass"]); self.assertFalse(B.run_gates(self.card(), self.ctx(bridge=real))["pass"])
         iid = B.queue(self.db, x, v, NOW); self.assertTrue(B.decide(self.db, iid, True, "web", self.ctx(bridge=real), self.Q, NOW)[0])
-        f = self.take(NOW, bridge=real)[0].split("|"); self.assertEqual((f[8], f[9]), ("0.25", "0"))
+        f = self.take(NOW, bridge=real)[0].split("|"); self.assertEqual((f[8], f[9]), ("0.5", "0"))
 
     def test_live_needs_five_years_of_profit(self):
         real = self.bridge(demo=False)
@@ -222,9 +229,12 @@ class Gates(Base):
             self.assertIsNotNone(B.risk_block(self.card(), self.ctx(bridge=new, active=[{**a[0], "state": "WAITING", "account": None}])))
 
     def test_limits_cannot_be_loosened_past_the_ceiling(self):
+        self.assertEqual(B.rules()["risk_pct"], 1)
+        os.environ["SCANNER_RISK_PCT"] = "0.5"; self.assertEqual(B.rules()["risk_pct"], .5)
         os.environ.update(SCANNER_RISK_PCT="25", SCANNER_DAILY_STOP_PCT="90", SCANNER_MAX_OPEN="99", SCANNER_PROOF_TRADES="1")
-        r = B.rules(); self.assertEqual((r["risk_pct"], r["daily_stop_pct"], r["max_open"], r["proof_trades"]), (.5, 2, 4, 30))
-        os.environ["SCANNER_RISK_PCT"] = "nan"; self.assertEqual(B.rules()["risk_pct"], .5)
+        r = B.rules(); self.assertEqual((r["risk_pct"], r["daily_stop_pct"], r["max_open"], r["proof_trades"]), (1, 2, 4, 30))
+        os.environ["SCANNER_RISK_PCT"] = "nan"; self.assertEqual(B.rules()["risk_pct"], 1)
+        os.environ["SCANNER_RISK_PCT"] = "1.0"; self.assertEqual(B.rules()["risk_pct"], 1)
 
     def test_waiting_idea_stays_waiting_next_scan(self):
         self.waiting(); v = B.run_gates(self.card(), self.ctx()); self.assertEqual((v["gate"], v["pass"]), (5, True)); self.assertIsNone(self.waiting())
@@ -454,6 +464,7 @@ class Service(Base):
         now = time.time()
         sc.compute(NOW, self.news)
         iid = B.queue(self.db, self.card(), B.run_gates(self.card(), self.ctx()), now)
+        sc.set_auto(False)
         self.assertFalse(asyncio.run(sc.notify(iid)))
         self.assertIn(iid, sc.notify_pending)
         notes = [r["text"] for r in B.rows(self.db, "SELECT text FROM scanner_log")]
@@ -676,7 +687,7 @@ class Service(Base):
     def test_mt5_sync_repeats_commands_until_confirmed(self):
         c = self.client(); c.cookies.set("ok", "1"); K = {"x-hazway-mt5": self.KEY}
         body = {"demo": True, "algo": True, "balance": 1000, "equity": 1001, "day_start": 1000, "currency": "GBP", "positions": [{"ticket": "1", "sym": "XAUUSD", "side": "BUY", "magic": 20270101, "lots": .01, "comment": "<b>HZ"}], "symbols": {"XAUUSD": {"bid": 10, "ask": 11}, "BAD": {"bid": 5, "ask": 1}}, "bots": {"gold": {"state": "IN TRADE", "heartbeat": time.time()}, "sar": None}}
-        self.assertTrue(c.post("/api/scanner/mt5/sync", json=body, headers=K).text.startswith("OK|1\nWATCH|XAUUSD|GOLD"))
+        self.assertTrue(c.post("/api/scanner/mt5/sync", json=body, headers=K).text.startswith("OK|1\nWATCH|XAUUSD|GOLD,XAU"))
         self.assertEqual(list(self.sc.bridge["symbols"]), ["XAUUSD"]); self.assertNotIn("<", self.sc.bridge["positions"][0]["comment"]); self.assertTrue(self.sc.bridge["bots"]["gold"]["fresh"])
         self.assertTrue(c.post("/api/scanner/control", json={"bot": "gold", "cmd": "pause"}, headers={"x-hazway-request": "1"}).json()["ok"])
         line = lambda **k: [x for x in c.post("/api/scanner/mt5/sync", json={**body, **k}, headers=K).text.split("\n") if x.startswith("CMD")]
@@ -748,6 +759,93 @@ class Service(Base):
             with self.db() as con: con.execute("UPDATE scanner_ideas SET kind='live'")
             self.assertFalse(self.sc.run_auto(i)); self.sc.set_paused(True); self.assertFalse(self.sc.run_auto(fresh()))
         os.environ.pop("SCANNER_AUTO_LIVE", None)
+
+    def test_unproven_scanner_auto_sends_on_demo_and_never_on_a_real_account(self):
+        from unittest import mock
+        m = next(iter(self.sc.src.markets.values())); self.sc.src.markets["EURUSD"] = m; m.quote = dict(self.Q)
+        clock = mock.Mock(time=lambda: NOW + 5)
+        iso = V.dt.datetime.fromtimestamp(NOW, V.dt.timezone.utc).isoformat(); self.sc.news.update({"calendar_valid": True, "calendar_at": iso}, NOW)
+        v = B.run_gates(self.card(), self.ctx(auto=True, bridge=self.bridge()))
+        self.assertEqual((v["gate"], v["pass"], v["kind"]), (5, True, "demo"))
+        self.assertFalse(B.run_gates(self.card(), self.ctx(auto=True, bridge=self.bridge(demo=False)))["pass"])
+        with mock.patch.object(V, "time", clock):
+            with self.db() as con: con.execute("DELETE FROM scanner_ideas")
+            self.sc.bridge = self.bridge(); self.sc.set_auto(True)
+            iid = B.queue(self.db, self.card(), v, NOW)
+            self.assertEqual(self.sc.take_waiting(NOW + 5), [iid])
+            self.assertEqual((B.ideas(self.db)[0]["state"], B.ideas(self.db)[0]["decided_by"], B.ideas(self.db)[0]["kind"]), ("APPROVED", "auto", "demo"))
+            line = B.take_orders(self.db, NOW + 6, self.ctx(bridge=self.bridge()))[0]
+            self.assertEqual(line.split("|")[8], "1")
+            self.assertEqual(line.split("|")[9], "1")
+            with self.db() as con: con.execute("DELETE FROM scanner_ideas")
+            self.sc.bridge = self.bridge(demo=False)
+            real = B.run_gates(self.card(), self.ctx(auto=True, bridge=self.bridge(demo=False)))
+            self.assertEqual((real["gate"], real["pass"]), (4, False))
+            iid = B.queue(self.db, self.card(), {"kind": "demo", "why": "demo only"}, NOW)
+            self.assertFalse(self.sc.run_auto(iid, NOW + 5))
+            self.assertEqual(B.ideas(self.db)[0]["state"], "WAITING")
+            self.assertEqual(os.getenv("SCANNER_LIVE", "0"), "0")
+            self.assertEqual(os.getenv("SCANNER_AUTO_LIVE", "0"), "0")
+
+    def test_auto_telegram_has_no_yes_skip_buttons(self):
+        box = []
+        async def tg(m, **b):
+            if m == "sendMessage": box.append(b); return {"ok": True}
+            return {"ok": True}
+        self.sc.tg = tg; self.sc.set_auto(True)
+        now = time.time()
+        iid = B.queue(self.db, self.card(), B.run_gates(self.card(), self.ctx(auto=True, bridge=self.bridge())), now)
+        self.assertTrue(asyncio.run(self.sc.notify(iid, taken=True)))
+        self.assertEqual(box[0]["reply_markup"]["inline_keyboard"], [])
+        self.assertIn("gone to MT5", box[0]["text"])
+        box.clear()
+        self.assertTrue(asyncio.run(self.sc.notify(iid, taken=False)))
+        self.assertEqual(box[0]["reply_markup"]["inline_keyboard"], [])
+
+    def test_mt5_unmatched_symbols_are_not_auto_executed(self):
+        from unittest import mock
+        m = next(iter(self.sc.src.markets.values())); self.sc.src.markets["EURUSD"] = m; m.quote = dict(self.Q)
+        clock = mock.Mock(time=lambda: NOW + 5)
+        iso = V.dt.datetime.fromtimestamp(NOW, V.dt.timezone.utc).isoformat(); self.sc.news.update({"calendar_valid": True, "calendar_at": iso}, NOW)
+        matched = self.bridge(offered=["EURUSD", "XAUUSD"], symbols={"EURUSD": {"bid": 99.95, "ask": 100.05}})
+        missed = self.bridge(offered=["XAUUSD"], symbols={"XAUUSD": {"bid": 10, "ask": 10.1}})
+        self.assertEqual(B.run_gates(self.card(), self.ctx(auto=True, bridge=missed))["why"], "not on MT5 broker")
+        self.assertTrue(B.run_gates(self.card(), self.ctx(auto=True, bridge=matched))["pass"])
+        with mock.patch.object(V, "time", clock):
+            with self.db() as con: con.execute("DELETE FROM scanner_ideas")
+            self.sc.bridge = missed; self.sc.set_auto(True)
+            iid = B.queue(self.db, self.card(), {"kind": "demo", "why": "demo"}, NOW)
+            self.assertEqual(self.sc.take_waiting(NOW + 5), [])
+            self.assertEqual(B.ideas(self.db)[0]["state"], "WAITING")
+            self.assertIn("not on MT5 broker", self.sc.decide(iid, True, "auto")[1])
+            with self.db() as con: con.execute("DELETE FROM scanner_ideas")
+            self.sc.bridge = matched
+            iid = B.queue(self.db, self.card(), B.run_gates(self.card(), self.ctx(auto=True, bridge=matched)), NOW)
+            self.assertEqual(self.sc.take_waiting(NOW + 5), [iid])
+            self.assertEqual(B.ideas(self.db)[0]["state"], "APPROVED")
+
+    def test_watch_aliases_cover_vantage_and_crypto_names(self):
+        self.assertIn("DJ30", V.ALIASES["US30"]); self.assertIn("SP500", V.ALIASES["SPX500"]); self.assertIn("USOUSD", V.ALIASES["USOIL"])
+        self.assertIn("UKOUSD", V.ALIASES["UKOIL"]); self.assertIn("GER40ft", V.ALIASES["GER40"]); self.assertIn("BITCOIN", V.ALIASES["BTCUSD"])
+        self.assertNotIn("BTC", V.ALIASES["BTCUSD"].split(","))
+        c = self.client(); K = {"x-hazway-mt5": self.KEY}
+        self.sc.src.markets["NAS100"] = U.Market("NAS100", "INDICES", "oanda", "NAS100_USD", "Nasdaq 100", ("USD",))
+        self.sc.src.markets["BTCUSD"] = next(x for x in U.from_kraken() if x.sym == "BTCUSD")
+        self.sc.state = {"cards": [{"sym": "NAS100"}, {"sym": "BTCUSD"}, {"sym": "US30"}, {"sym": "USOIL"}]}
+        text = c.post("/api/scanner/mt5/sync", json={"demo": True, "algo": True, "balance": 1000, "equity": 1000, "day_start": 1000, "offered": ["NAS100", "BTCUSD"], "symbols": {}}, headers=K).text
+        self.assertIn("WATCH|NAS100|USTEC,US100,NDX100,ND100,NAS100ft", text)
+        self.assertIn("WATCH|BTCUSD|BITCOIN,XBTUSD,BTCUSDT", text)
+        self.assertIn("WATCH|US30|DJ30,WS30,DJI30,DJ30ft", text)
+        self.assertIn("WATCH|USOIL|USOUSD,CL-OIL,XTIUSD,WTI,USOIL,USOUSDft", text)
+        self.assertEqual(self.sc.bridge["offered"], ["NAS100", "BTCUSD"])
+
+    def test_page_hides_approve_when_auto_is_on(self):
+        html = open(os.path.join(os.path.dirname(__file__), "..", "scanner.html"), encoding="utf-8").read()
+        self.assertIn("Taken and skipped", html)
+        self.assertIn("can&&!D.auto", html)
+        self.assertIn("D.private&&!RP&&!D.auto", html)
+        self.assertIn("Kill switch", html)
+
     def test_every_market_gets_a_verdict_and_strangers_learn_nothing(self):
         self.sc.src.markets["NEWONE"] = U.Market("NEWONE", "INDICES", "oanda", "X", "X", ("USD",))
         self.sc.bridge = self.bridge(stop_latched=True); self.sc.compute(NOW, self.news); v = self.sc.view(False)

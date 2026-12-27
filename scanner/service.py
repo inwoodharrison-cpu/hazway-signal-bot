@@ -43,11 +43,17 @@ MARK_EVERY = 5
 LIVE_AGE = 300
 NEWS_BEFORE, NEWS_AFTER, CALENDAR_MAX_AGE = 30 * 60, 15 * 60, 2 * 3600
 BOTS = {"gold": "Hazway Gold", "sar": "Stop & Reverse"}          # the two that read a command file
-# What brokers call each market. The connector tries these in order, with any suffix such as XAUUSD.r or XAUUSD+.
-ALIASES = {"XAUUSD": "GOLD", "XAGUSD": "SILVER", "NAS100": "USTEC,US100,NDX100", "SPX500": "SP500,US500", "US30": "DJ30,WS30,DJI30", "US2000": "US2000,RUSSELL2000",
-           "GER40": "DE40,DAX40", "UK100": "FTSE100", "FRA40": "FR40,CAC40", "EU50": "STOXX50,EUSTX50", "ESP35": "ES35,SPA35", "JPN225": "Nikkei225,JP225",
-           "AUS200": "SPI200,AU200", "HK50": "HK50,HSI", "CHINA50": "China50,CN50", "USOIL": "USOUSD,CL-OIL,XTIUSD,WTI", "UKOIL": "UKOUSD,XBRUSD,BRENT",
-           "NATGAS": "NG-C,XNGUSD,NGAS", "COPPER": "COPPER-C,XCUUSD"}
+# What brokers call each market. The connector tries these in order, with any suffix such as XAUUSD.r, XAUUSD+ or NAS100ft.
+# Vantage MT5 names are included: DJ30, SP500, GER40, UK100, USOUSD, UKOUSD, BTCUSD, XAUUSD.
+ALIASES = {"XAUUSD": "GOLD,XAU", "XAGUSD": "SILVER,XAG", "XPTUSD": "PLATINUM,XPT", "XPDUSD": "PALLADIUM,XPD",
+           "NAS100": "USTEC,US100,NDX100,ND100,NAS100ft", "SPX500": "SP500,US500,SPX,SPX500ft", "US30": "DJ30,WS30,DJI30,DJ30ft", "US2000": "RUSSELL2000,US2000ft",
+           "GER40": "DE40,DAX40,GER30,DE30,DAX,GER40ft", "UK100": "FTSE100,FTSE,UK100ft", "FRA40": "FR40,CAC40,FRA40ft", "EU50": "STOXX50,EUSTX50,EU50ft", "ESP35": "ES35,SPA35",
+           "JPN225": "Nikkei225,JP225,JPN225ft,NI225", "AUS200": "SPI200,AU200,AUS200ft", "HK50": "HSI,HSI50,HK50ft", "CHINA50": "China50,CN50",
+           "USOIL": "USOUSD,CL-OIL,XTIUSD,WTI,USOIL,USOUSDft", "UKOIL": "UKOUSD,XBRUSD,BRENT,UKOIL,UKOUSDft",
+           "NATGAS": "NG-C,XNGUSD,NGAS", "COPPER": "COPPER-C,XCUUSD",
+           "BTCUSD": "BITCOIN,XBTUSD,BTCUSDT", "ETHUSD": "ETHEREUM,ETHUSDT", "SOLUSD": "SOLANA", "XRPUSD": "RIPPLE", "ADAUSD": "CARDANO",
+           "DOGEUSD": "DOGE,XDGUSD,DOGEUSDT", "LTCUSD": "LITECOIN", "LINKUSD": "CHAINLINK", "BCHUSD": "BITCOINCASH,BCH", "XLMUSD": "STELLAR",
+           "DOTUSD": "POLKADOT", "AVAXUSD": "AVALANCHE", "UNIUSD": "UNISWAP", "ATOMUSD": "COSMOS"}
 
 
 def session(now):
@@ -146,6 +152,11 @@ class Scanner:
         ok, msg = self.decide(iid, True, "auto")
         B.note(self.S.db, "order", f"{got[0]['sym']} {got[0]['side']}: {msg}", now)
         return ok
+
+    def take_waiting(self, now=None):
+        """Send every idea still waiting, once Auto is on and MT5 is a live demo (or a cleared real account)."""
+        now = now or time.time()
+        return [i["id"] for i in B.ideas(self.S.db, "state='WAITING'") if self.run_auto(i["id"], now)]
 
     # ── one scan ──────────────────────────────────────────────
     def live_bridge(self, now): return self.bridge if self.bridge and now - self.bridge["at"] <= B.BRIDGE_FRESH else None
@@ -389,8 +400,12 @@ class Scanner:
                             book = next((b for b in (self.shares, *self.abroad.values()) if b.due(t0)), None)
                             if book: self.shares_task = asyncio.create_task(book.refresh(client, t0))
                         if len(self.lab.seen) > 20000: self.lab.seen.clear()
+                        taken = set(await asyncio.to_thread(self.take_waiting))
                         for iid in fresh:
-                            await self.notify(iid, taken=await asyncio.to_thread(self.run_auto, iid))
+                            await self.notify(iid, taken=iid in taken)
+                        for iid in taken:
+                            if iid not in fresh:
+                                await self.notify(iid, taken=True)
                         await self.retry_notifies()
                     except asyncio.CancelledError: raise
                     except Exception as exc:
@@ -426,9 +441,11 @@ class Scanner:
         if pref.get("skipped") or pref.get("acted"):
             learned = f"\nYou have answered this setup {pref.get('acted') or 0} times and skipped it {pref.get('skipped') or 0} times. This alert is still shown."
         win = f"\nPaper win record {conf['pct']}% over {conf['n']} closed trades. Past results, not a forecast." if conf.get("ready") else f"\nNo win record yet ({conf.get('n') or 0} of 30 closed paper trades). The rank score is not a win chance."
+        ask = (not taken) and (not self.auto)
+        tail = "\n\nAuto is on, so it's gone to MT5." if taken else ("\n\nAuto is on. It goes to MT5 as soon as the account and the checks allow it." if self.auto else " Good for 30 minutes.")
         text = (f"{'🟢' if i['side'] == 'BUY' else '🔴'} <b>{i['sym']} {i['side']}</b> · {i['score']:.0f}/100\n{html.escape(p['tag'].title())}{win}{learned}\n\nEntry {p['entry']:.{d}f}\nStop {p['stop']:.{d}f}\nTarget {p['target']:.{d}f}  (1:{p['rr']:g})\n\n"
-                + ("Demo only, this setup hasn't proven itself on paper yet." if i["kind"] == "demo" else "Cleared for your live account.") + ("\n\nAuto is on, so it's gone to MT5." if taken else " Good for 30 minutes."))
-        markup = {"inline_keyboard": []} if taken else {"inline_keyboard": [[{"text": "✅ Yes, take it", "callback_data": f"sc:y:{iid}"}, {"text": "Skip", "callback_data": f"sc:n:{iid}"}]]}
+                + ("Demo only, this setup hasn't proven itself on paper yet." if i["kind"] == "demo" else "Cleared for your live account.") + tail)
+        markup = {"inline_keyboard": [[{"text": "✅ Yes, take it", "callback_data": f"sc:y:{iid}"}, {"text": "Skip", "callback_data": f"sc:n:{iid}"}]]} if ask else {"inline_keyboard": []}
         try:
             ok = await self.private(text, hold=False, reply_markup=markup)
         except Exception as exc:
@@ -489,6 +506,8 @@ class Scanner:
             flow = execution.flow(m.bars, q, idea["side"])
             if flow["against"]: return "order flow is against this side"
         if idea["origin"] != "lab" and not session_allows(m, now): return "outside London and New York hours"
+        b = self.live_bridge(now)
+        if b and not B.mt5_offers(b, idea["sym"]): return "not on MT5 broker"
         return self.news.block(m.currencies, now)
 
     def decide(self, iid, yes, who):
@@ -729,8 +748,11 @@ class Scanner:
                 beat = num(x.get("heartbeat"))
                 bots[k] = {"name": BOTS[k], "state": txt(x.get("state"), 24), "why": txt(x.get("why"), 60), "trend": txt(x.get("trend"), 8), "paused": x.get("paused") is True, "fresh": abs(now - beat) < 120,
                            **{q: num(x.get(q)) for q in ("pnl_today", "pnl_week", "pnl_30d", "trades_30d", "wins_30d", "profit_factor", "open_positions")}}
+        offered = None
+        if isinstance(j.get("offered"), list):
+            offered = [txt(s, 20) for s in j.get("offered")[:140] if txt(s, 20)]
         self.bridge = {"at": now, "demo": j.get("demo") is True, "algo": j.get("algo") is True, "currency": txt(j.get("currency"), 5), "server": txt(j.get("server")), "login_tail": txt(j.get("login_tail"), 4), "login_hash": txt(j.get("login_hash"), 32), "hedging": j.get("hedging") is not False, "stop_latched": j.get("stop_latched") is True,
-                       "balance": num(j.get("balance")), "equity": num(j.get("equity")), "day_start": num(j.get("day_start")), "positions": pos, "symbols": syms, "bots": bots}
+                       "balance": num(j.get("balance")), "equity": num(j.get("equity")), "day_start": num(j.get("day_start")), "positions": pos, "symbols": syms, "offered": offered, "bots": bots}
         self.shares.quotes({k: v for k, v in syms.items() if k not in self.src.markets}, now)
         import go_live
         open_ids = {i["id"] for i in B.ideas(self.S.db, "account=? AND state='FILLED'", (B.account_of(self.bridge),))}
