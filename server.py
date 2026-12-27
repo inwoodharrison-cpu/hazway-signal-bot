@@ -798,8 +798,15 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     if calendar_reason:
         mark("risk","ok","NO TRADE · "+calendar_reason,feed=False)
         return reject(calendar_reason)
+    import go_live
+    if go_live.blocked(sys.modules[__name__]):
+        mark("risk","ok","NO TRADE · kill switch is on",feed=False)
+        return reject("kill switch is on")
     limit_reason=daily_loss_block(sig.get("side"))
     if limit_reason:
+        if go_live.is_daily_kill(limit_reason):
+            go_live.kill(sys.modules[__name__], limit_reason, "gold-daily")
+            await go_live.flush(sys.modules[__name__])
         mark("risk","ok","NO TRADE · "+limit_reason,feed=False)
         return reject(limit_reason)
     if agents.LAST.get("source")!="spot" or not agents.market_status()[0]:
@@ -1637,6 +1644,8 @@ async def _start():
     app.state.notification_test_task=asyncio.create_task(group_notification_test())
     import news_briefing as NB
     app.state.news_briefing_task=asyncio.create_task(NB.loop(sys.modules[__name__]))
+    import go_live
+    app.state.watch_task=asyncio.create_task(go_live.watch_loop(sys.modules[__name__]))
 
 def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")
@@ -3015,7 +3024,9 @@ async def publish_city_bmw(request: Request):
 
 @app.get("/health")
 def health():
-    return JSONResponse({"ok": True, "build": BUILD, "signal_mode": SIGNAL_MODE,"strategy_direct":SD.enabled(SIGNAL_MODE)})
+    import go_live
+    return JSONResponse({"ok": True, "build": BUILD, "signal_mode": SIGNAL_MODE,"strategy_direct":SD.enabled(SIGNAL_MODE),
+                         "go_live": go_live.public_status(sys.modules[__name__])})
 
 @app.get("/api/desk/feed")
 async def desk_feed():
@@ -3063,3 +3074,7 @@ official_calendar.install(sys.modules[__name__])
 # Market scanner: ranks many markets, paper-tests setups and queues ideas for the owner's yes.
 import scanner.service
 scanner.service.install(sys.modules[__name__])
+
+# Anywhere kill, daily-loss latch, independent watch. Does not set SCANNER_LIVE.
+import go_live
+go_live.install(sys.modules[__name__])

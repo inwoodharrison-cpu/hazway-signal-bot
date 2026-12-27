@@ -12,5 +12,5 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install -r requirements.txt
-      - run: python -m compileall -q agents.py server.py strategy_direct.py strategies.py
+      - run: python -m compileall -q agents.py server.py strategy_direct.py strategies.py go_live.py
       - run: python -m unittest discover -s tests -p 'test_*.py' -v

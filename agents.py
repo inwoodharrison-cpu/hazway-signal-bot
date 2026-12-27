@@ -1218,6 +1218,12 @@ async def telegram_loop(S):
                     else:
                         await S.tg_send(chat, f"So far: {rec['closed']} closed calls, {rec['win_rate'] * 100:.0f}% winners, {rec['total_R']:+.1f}R.\n"
                                         f"The £10,000 paper account is at £{pa['balance']:,.0f} ({pa['pct']:+.1f}%), {pa['week']:+,.0f} this week.", reply_to=mid)
+                elif cmd in ("/kill", "/halt", "/stopbot", "/resume", "/gostatus", "/status") and S.TG_CHAT and str(chat) == str(S.TG_CHAT):
+                    import go_live
+                    reply = go_live.telegram_cmd(S, cmd)
+                    await go_live.flush(S)
+                    if reply:
+                        await S.tg_send(chat, reply)
                 elif cmd == "/start" and m.get("chat", {}).get("type") == "private" and getattr(S, "SCANNER", None) and \
                         await S.SCANNER.link_chat((txt.split() + [""])[1], chat, (m.get("from") or {}).get("id")):
                     pass                                     # linked: the scanner has just said so in this chat

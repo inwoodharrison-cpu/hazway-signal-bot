@@ -15,7 +15,7 @@ gold signal bot's approved calls ----------------------------------------------^
 | Strategy Lab | Tests over a thousand strategies across every market group each week and trades the ones that pass. See below. | `lab.py`, `labrun.py` |
 | Gate 1 | Score 70+ for scanner setups; still in favour for Lab strategies | `book.run_gates` |
 | Gate 2 | Candles valid, trend and volatility recomputed in separate code, live price, known spread under 12% of hourly ATR, no high-impact news in its currency, clean entry, at least 1:2 on scanner setups | `engine.verify` |
-| Gate 3 | 0.5% a trade, 2% daily stop, 4 open, nothing any other bot already holds or that is the same bet. The ceilings are in code. | `book.risk_block` |
+| Gate 3 | 0.5% a trade, 2% daily stop (latches the kill switch), 4 open, nothing any other bot already holds or that is the same bet. The ceilings are in code. | `book.risk_block`, `go_live` |
 | Gate 4 | 30+ closed paper trades, still above zero with 2.5 standard errors taken off, measured across days and marked only at every 30th trade | `book.judge` |
 | Gate 5 | Auto sends it. With Auto off it waits for a tap on the page or in private Telegram. | `service.run_auto` |
 
@@ -66,7 +66,14 @@ On the server the Lab repeats the full study weekly with OANDA prices, adds and 
 3. MT5: Tools > Options > Expert Advisors > allow WebRequest for `https://hazway-signal-bot-production.up.railway.app`.
 4. Open a spare chart, drop the EA on it, and paste the same key into `InpKey`. The other bots stay on their own charts.
 
-`Hazway_Gold_EA` and `XAU_SAR_EA` show their status on the page and take pause, resume and close from it, through the files they already use. `XAU_Straddle_EA` has no such files, so its trades show and count towards the limits but it can't be paused remotely. If the account loses 2% in a day the bridge pauses the first two until you resume them (`InpPauseBotsAtStop`).
+`Hazway_Gold_EA` and `XAU_SAR_EA` show their status on the page and take pause, resume and close from it, through the files they already use. `XAU_Straddle_EA` has no such files, so its trades show and count towards the limits but it can't be paused remotely. If the account loses 2% in a day the kill switch latches: scanner paused, Auto off, gold and SAR told to close, until you `/resume` or POST `/api/resume`.
+
+## Go-live controls
+- **Anywhere kill:** set `HAZWAY_KILL_TOKEN` (24+ characters). Open `https://your-host/kill?token=...` on your phone and tap KILL. Same token on `POST /api/kill`. Telegram, from the owner chat only: `/kill` `/resume` `/gostatus`. GET never kills (so link previews are safe). Does not use the owner cookie.
+- **Daily loss kills the bot:** MT5 2% (`SCANNER_DAILY_STOP_PCT`), gold city day limit (`HAZWAY_CITY_DAY_LIMIT_R`, default 3R), or paper 2% when MT5 is away. This is a latch, not only “no new trades”.
+- **Independent watch:** `go_live.watch_loop` runs even if the scanner task dies. It re-enforces the latch, alerts on a dead scanner loop, a stale scan in session hours, and a silent MT5 report, and sends queued trade alerts.
+- **Trade alerts:** every paper open/close and every MT5 fill/close, private Telegram plus Web Push. `SCANNER_TRADE_ALERTS=0` turns those off. Kill and health alerts still send.
+- This module does **not** set `SCANNER_LIVE`.
 
 ## Known limits
 - OANDA is the only source with FX, index and metal spreads. If it is down at start-up, Yahoo's delayed prices rank markets but gate 2 stops every card.
@@ -78,7 +85,7 @@ On the server the Lab repeats the full study weekly with OANDA prices, adds and 
 - `XAU_Straddle_EA`, `XAU_SAR_EA` and `Hazway_Gold_EA` are unchanged.
 
 ## Checks
-`python -m unittest tests.test_scanner` · `python tools/lab_study.py DATA` · `python tools/scanner_study.py candles.pkl` · `python tools/trend_study.py daily.pkl` · `python tools/unseen_gold.py gold.json silver.json dxy.json`
+`python -m unittest tests.test_scanner tests.test_go_live` · `python tools/lab_study.py DATA` · `python tools/scanner_study.py candles.pkl` · `python tools/trend_study.py daily.pkl` · `python tools/unseen_gold.py gold.json silver.json dxy.json`
 
 ## Results and replays
 
@@ -97,6 +104,8 @@ On the server the Lab repeats the full study weekly with OANDA prices, adds and 
 
 ## Alerts
 Private Telegram messages (`scanner/alerts.py`): MT5 disconnected for 5 minutes, prices or the scanner stopped for 10, daily loss limit reached, an order MT5 never confirmed, and a summary at 9pm UK. Each problem is sent once, then once when it is fixed. If the whole server is down it can't send anything. `SCANNER_ALERTS=0` turns them off.
+
+Trade-by-trade alerts and the kill latch are in `go_live.py` (see Go-live controls). `python -m unittest tests.test_go_live` covers them.
 
 ## New look
 The "New look" button in the header switches the Live screen between the original (the default) and a more readable one: three numbers on top, a closer scanner on phones, and cards for the five strongest and weakest markets. The choice is remembered in that browser only. It changes nothing but the page.
