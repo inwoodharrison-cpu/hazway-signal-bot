@@ -757,7 +757,7 @@ function drawZones(){const r=zc.getBoundingClientRect(),dp=devicePixelRatio||1;i
     const lab=z.type==="key"?`KEY ZONE · ${z.count} levels`:`${z.type.toUpperCase()} ${z.tf>=60?z.tf/60+"H":z.tf+"M"}${z.fresh?" · fresh":` · tested ${z.tests}×`}`;
     x.font="700 8.5px JetBrains Mono, monospace";const tw=x.measureText(lab).width;x.fillStyle=`rgba(${c},.95)`;const ly=top+(h>12?11:-3);if(used.every(u=>Math.abs(u-ly)>11)){used.push(ly);x.fillText(lab,Math.max(x0+4,W-tw-6),ly)}}x.restore()}
 tch.timeScale().subscribeVisibleLogicalRangeChange(()=>{drawZones();maybeHistory()});new ResizeObserver(()=>drawZones()).observe(document.getElementById("tc"));setInterval(drawZones,700);
-/* ══════ SCROLL BACK: older real candles load in as you drag left (Dukascopy spot, about a year) ══════ */
+/* ══════ SCROLL BACK: older real candles load in as you drag left (OANDA spot, about a year) ══════ */
 const HIST={},histBusy={},histDone={};let tapeFit=true,lastLive=[];
 function merged(tf,live){const m=new Map();(HIST[tf]||[]).forEach(x=>m.set(x.time,x));live.forEach(x=>m.set(x.time,x));return [...m.values()].sort((a,b)=>a.time-b.time)}
 async function maybeHistory(){if(RP)return;const lr=tch.timeScale().getVisibleLogicalRange();if(!lr||lr.from>15)return;const tf=liveTF;if(histBusy[tf]||histDone[tf])return;

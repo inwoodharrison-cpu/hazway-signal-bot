@@ -30,23 +30,18 @@ class _Fake:
 
 
 def failover(now=1_800_000_000.0):
+    """One provider only: when OANDA is not usable there is no price at all, never a stand-in."""
     from market_feed import FeedManager
-    oanda, dukas = _Fake(now, 2600.0), _Fake(now, 2600.4)
-    fm = FeedManager(oanda, dukas)
+    oanda = _Fake(now, 2600.0)
+    fm = FeedManager(oanda)
     a = fm.select(now)
     assert a and a["provider"] == "oanda" and a["minutes"][-1]["close"] == 2600.0
     oanda._fresh = False
-    b = fm.select(now)
-    assert b and b["provider"] == "dukascopy" and b["minutes"][-1]["close"] == 2600.4   # no splicing
-    assert fm.failovers == 1 and fm.events[0]["to"] == "dukascopy"
-    dukas._fresh = False
-    assert fm.select(now) is None
-    fm.td_refused("You have run out of API credits for the day.", now)
-    assert not fm.td_allowed(now) and fm.td_allowed((int(now) // 86400 + 1) * 86400 + 61)
+    assert fm.select(now) is None and fm.active is None
+    assert fm.quote("dukascopy", now) is None and fm.order == ["oanda"]
     oanda._fresh = True
-    c = fm.select(now)
-    assert c["provider"] == "oanda" and fm.failovers == 2
-    return 6
+    assert fm.select(now)["provider"] == "oanda"
+    return 4
 
 
 def score_floor():
@@ -100,20 +95,6 @@ def timing():
     return 3
 
 
-def dukascopy_parse():
-    from dukascopy_feed import DukascopyFeed
-    d = DukascopyFeed()
-    assert d.ingest_tick(1000, 2600.0, 2600.4, 1001) and d.snapshot(1001)["quote"]["price"] == 2600.2
-    assert not d.ingest_tick(980, 2600.0, 2600.4, 1001)            # stale
-    assert not d.ingest_tick(1002, 2600.0, 2590.0, 1002)           # crossed
-    bids = [(600, 1, 2, .5, 1.5), (660, 1.5, 2, 1, 1.8)]
-    asks = [(600, 1.2, 2.2, .7, 1.7), (660, 1.7, 2.2, 1.2, 2.0)]
-    assert d.merge(1, bids, asks, 700)
-    h = d.history[1]
-    assert h[0]["complete"] and not h[1]["complete"] and abs(h[0]["close"] - 1.6) < 1e-9
-    return 4
-
-
 def run():
     return {"failover": failover(), "score_floor": score_floor(), "lifecycle": lifecycle(),
-            "timing": timing(), "dukascopy": dukascopy_parse()}
+            "timing": timing()}

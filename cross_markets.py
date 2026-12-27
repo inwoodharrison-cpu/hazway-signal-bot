@@ -2,7 +2,7 @@
 
 The Hazway SDP V4/V7 indicator scores each setup on three things the bot's price feed does not carry:
 the dollar index trend, the silver trend and whether volume is above average. This module fetches them
-from Dukascopy (free, keyless, the same source the backtests use, so live and tested numbers agree) and
+from OANDA (the same source as the live feed; the dollar index is computed from its six pairs) and
 attaches them to the candles the strategies read:
 
     xag  silver 5-minute close          dxy  dollar index 5-minute close        vol  gold 5-minute volume
@@ -19,7 +19,7 @@ import math
 import threading
 import time
 
-SYMBOLS = {"vol": "XAU-USD", "xag": "XAG-USD", "dxy": "DOLLAR.IDX-USD"}
+SYMBOLS = {"vol": "XAU_USD", "xag": "XAG_USD", "dxy": "six dollar pairs"}
 REFRESH_S = 240          # re-download at most every four minutes
 HISTORY_DAYS = 4         # enough 5-minute bars to warm up a 20-bar average with room to spare
 FILL_BARS = 3            # a gap of up to three bars (15 minutes) reuses the last known value
@@ -28,22 +28,21 @@ STATE = {"at": 0.0, "ok": False, "err": None, "bars": {}, "attempt": 0.0}
 _LOCK = threading.Lock()
 
 
-def _lib():
-    import dukascopy_python as D
-    logging.getLogger("dukascopy").setLevel(logging.ERROR)
-    return D
-
-
 def fetch(now=None, days=HISTORY_DAYS):
     """Download the three series. Returns {key: {bar_start: (close, volume)}} (blocking network call)."""
-    D = _lib()
+    import oanda_data as OD
+    from intermarket import DXY_PAIRS, dxy_value
     now = time.time() if now is None else now
-    end = dt.datetime.fromtimestamp(now, dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(hours=1)
-    start = end - dt.timedelta(days=days)
-    out = {}
-    for key, sym in SYMBOLS.items():
-        rows = D.fetch_candles(sym, 5, D.TimeUnit.MINUTE, D.OfferSide.BID, start, end)
-        out[key] = {int(b.timestamp.timestamp()): (float(b.close), float(b.volume)) for b in rows}
+    start = now - days * 86400
+    def series(pair):
+        return {c["time"]: (c["close"], c["volume"]) for c in OD.candles(pair, 5, start, now + 3600, price="B")}
+    out = {"vol": series("XAU_USD"), "xag": series("XAG_USD")}
+    legs = {p: series(p) for p in DXY_PAIRS}
+    dxy = {}
+    for t in sorted(set.intersection(*(set(v) for v in legs.values()))):
+        v = dxy_value({p: legs[p][t][0] for p in DXY_PAIRS})
+        if v is not None: dxy[t] = (v, 0.0)
+    out["dxy"] = dxy
     return out
 
 

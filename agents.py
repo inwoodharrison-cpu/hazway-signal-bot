@@ -25,20 +25,21 @@ DEFAULTS = {"piv": 5, "sweep_lookback": 30, "min_score": 8, "max_per_day": 10, "
 
 # ── market data ─────────────────────────────────────────────
 def _yf(period, interval, start=None, end=None):
-    import yfinance as yf
-    kw = {"start": start, "end": end} if start else {"period": period}
-    d = yf.download("GC=F", interval=interval, progress=False, auto_adjust=False, **kw)
-    d.columns = [c[0] if isinstance(c, tuple) else c for c in d.columns]
-    d = d[["Open", "High", "Low", "Close"]].dropna()
-    d.index = pd.to_datetime(d.index, utc=True)
-    return d
+    """Gold candles as a table. (The name is historic: the prices are OANDA's.)"""
+    import oanda_data as OD
+    minutes = {"1m": 1, "5m": 5, "15m": 15, "1h": 60, "1d": 1440}[interval]
+    if start:
+        return OD.frame("XAU_USD", minutes, start=dt.datetime.fromisoformat(start).replace(tzinfo=dt.timezone.utc),
+                        end=dt.datetime.fromisoformat(end).replace(tzinfo=dt.timezone.utc))
+    days = {"1d": 2, "2d": 3, "5d": 7, "1mo": 31, "60d": 60, "6mo": 183, "1y": 366, "2y": 731, "3y": 1096}[period]
+    return OD.frame("XAU_USD", minutes, days=days)
 
 def to_candles(d):
     return [{"time": int(t.timestamp()), "open": float(r.Open), "high": float(r.High),
              "low": float(r.Low), "close": float(r.Close)} for t, r in d.iterrows()]
 
 def yf_1m_month():
-    """~29 days of 1-minute gold (Yahoo serves 1m in 7-day pieces)."""
+    """~29 days of 1-minute gold (fetched in 7-day pieces)."""
     end = dt.datetime.now(dt.timezone.utc); parts = []
     for k in range(4):
         a = end - dt.timedelta(days=7 * (k + 1) - 0.01); b = end - dt.timedelta(days=7 * k)
@@ -109,43 +110,23 @@ async def live_candles(S):
                         daily=snap["daily"],c5_long=snap["fives_long"])
             remember_scanner(S)
             return snap["fives"]
-    if S.TD_KEY and (feed is None or feed.td_allowed()) and time.monotonic()-TD_SCAN_ATTEMPT>=110:
-        TD_SCAN_ATTEMPT=time.monotonic()
-        try:
-            from strong_policy import closed_minutes,complete_fives
-            c1=closed_minutes(await asyncio.wait_for(S.fetch_candles("1min",5000),timeout=12),time.time())
-            c=complete_fives(c1)
-            if not c or not c1 or not 0<=time.time()-(c1[-1]["time"]+60)<=75:
-                raise RuntimeError("confirmed spot history unavailable or stale")
-            LAST.update(at=time.time(),c=c,c1=c1,err=None,source="spot",provider="twelve_data",
-                        provider_label="Twelve Data spot",daily=None,c5_long=None)
-            if feed is not None: feed.note_twelve_data(True)
-            remember_scanner(S)
-            try: S.STREAM.compare_rest(c1)
-            except Exception: pass
-            return c
-        except Exception as exc:
-            if feed is not None: feed.td_refused(str(exc));feed.note_twelve_data(False,type(exc).__name__)
-    if feed is not None: feed.note_twelve_data(False,feed.td_block_reason or "waiting for verified spot")
-    LAST.update(err="waiting for verified spot data",source="unavailable",provider=None)
+    LAST.update(err="waiting for verified OANDA prices",source="unavailable",provider=None)
     return []
 
 async def wait_for_next_scan(S,cycle_start,provider,closed_minute):
     # Wake on a newly completed free-provider minute; otherwise retry at a
     # bounded cadence. Twelve Data REST remains rate-limited independently.
-    duration=110 if provider=="twelve_data" else 15
-    deadline=cycle_start+duration
+    deadline=cycle_start+15
     while time.monotonic()<deadline:
         if not market_status()[0]: return
-        for name,obj in (("oanda",getattr(S,"BROKER",None)),("dukascopy",getattr(S,"DUKAS",None))):
-            if name not in getattr(getattr(S,"FEED",None),"order",("oanda","dukascopy")): continue
-            if obj is None or (name=="oanda" and not getattr(obj,"environment",None)): continue
+        obj=getattr(S,"BROKER",None)
+        if obj is not None and getattr(obj,"environment",None):
             q=getattr(obj,"quote",None)
-            if not q or not -3<=time.time()-q.get("timestamp",0)<=15: continue
-            recent=(getattr(obj,"history",{}).get(1) or [])[-3:]
-            newest=next((x["time"]+60 for x in reversed(recent) if x.get("complete") is True),0)
-            if newest>closed_minute and 0<=time.time()-newest<=75:
-                return
+            if q and -3<=time.time()-q.get("timestamp",0)<=15:
+                recent=(getattr(obj,"history",{}).get(1) or [])[-3:]
+                newest=next((x["time"]+60 for x in reversed(recent) if x.get("complete") is True),0)
+                if newest>closed_minute and 0<=time.time()-newest<=75:
+                    return
         await asyncio.sleep(min(1,max(0,deadline-time.monotonic())))
 
 # ── settings (kept in the database so LEDGER / ALPHA changes survive restarts) ──
@@ -416,7 +397,7 @@ async def alpha_loop(S):
             await market_aware_sleep(300); continue
         try:
             if c is None or time.time() - data_at > 3600:
-                S.mark("researcher", "running", "refreshing 60 days of 5-minute spot gold (Dukascopy)")
+                S.mark("researcher", "running", "refreshing 60 days of 5-minute spot gold (OANDA)")
                 import feeds
                 c = await asyncio.to_thread(feeds.spot_candles, 5, 60)
                 if not c:
@@ -457,7 +438,7 @@ async def alpha_loop(S):
             else: name = names[i % len(names)]; i += 1
             S.mark("researcher", "running", f"backtesting {name} ({i % len(names) or len(names)}/{len(names)})", feed=False)
             row = await asyncio.to_thread(test_variant, name, c, cut, c1, cut1)
-            row["source"]="Dukascopy spot"
+            row["source"]="OANDA spot"
             row["validation_scope"]="exploratory selection; no independent holdout"
             curves = lab_read(S, "curves.json", {}) or {}; curves[name] = row.pop("rs", []); lab_write(S, "curves.json", curves)
             lab_bump(S, backtests=len(SG.ENTRIES), strategy_tests=1, last_test={"name": name, "at": row["tested"]})
@@ -502,15 +483,15 @@ def _vault():
     return {"strategies": {}}
 
 def validate_year(progress=None, only=None):
-    """Re-run every strategy over the last 12 months of real XAU/USD spot (Dukascopy, 5-min), quarter by quarter.
+    """Re-run every strategy over the last 12 months of real XAU/USD spot (OANDA, 5-min), quarter by quarter.
     Prices are rebased month by month to today's level so pip-based stops mean the same thing all year."""
     import feeds, strategies as SG
     src = "OANDA"
     try:
         import oanda_history; c = oanda_history.gold_5m(365)
     except Exception: c = []
-    if len(c) < 20000:      # OANDA not usable or too short: fall back to the old Dukascopy source, never mixed
-        src = "Dukascopy"; c = feeds.spot_candles(5, 400)
+    if len(c) < 20000:      # OANDA history too short for the Lab store: fetch it directly
+        src = "OANDA"; c = feeds.spot_candles(5, 400)
     if not c: raise RuntimeError("no gold history: " + feeds.STATUS.get("spot_5m", {}).get("note", ""))
     d = pd.DataFrame(c); d.index = pd.to_datetime(d.time, unit="s", utc=True)
     lvl = float(d.close.iloc[-1]); k = lvl / d.close.groupby(d.index.to_period("M")).transform("mean")
@@ -562,7 +543,7 @@ async def vault_loop(S):
     await asyncio.sleep(30)
     while True:
         built = (VAULT.get("meta") or {}).get("built") or "2000-01-01"
-        fresh = any(x in ((VAULT.get("meta") or {}).get("data") or "") for x in ("Dukascopy", "OANDA"))
+        fresh = any(x in ((VAULT.get("meta") or {}).get("data") or "") for x in ("OANDA",))
         try: age = (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(built)).days
         except Exception: age = 99
         missing = [n for n in SG.LINEUP if n not in (VAULT.get("strategies") or {})] if fresh and age < 7 else []
@@ -783,7 +764,7 @@ async def technical_loop(S):
                 c = LAST.get("c") or []
                 source = "spot" if LAST.get("source")=="spot" and not LAST.get("err") and fresh_five_snapshot(c,time.time()) else "unverified chart"
                 long5 = closed_five_snapshot(LAST.get("c5_long") or [], time.time())
-                if source=="spot" and LAST.get("provider") in ("oanda","dukascopy") and len(long5)>len(c) and long5 and c and long5[-1]["time"]>=c[-1]["time"]-300:
+                if source=="spot" and LAST.get("provider") in ("oanda",) and len(long5)>len(c) and long5 and c and long5[-1]["time"]>=c[-1]["time"]-300:
                     # Same provider's longer five-minute history; append its newest complete bars.
                     c = [x for x in long5 if x["time"] < c[0]["time"]] + c
                 if S.TD_KEY and len(c) < 2000 and LAST.get("provider") in (None,"twelve_data") and (getattr(S,"FEED",None) is None or S.FEED.td_allowed()):
@@ -813,7 +794,7 @@ async def technical_loop(S):
                 c = LAST.get("c") or []
                 source = "spot" if LAST.get("source")=="spot" and not LAST.get("err") and fresh_five_snapshot(c,time.time()) else "unverified chart"
                 dc = None
-                if LAST.get("provider") in ("oanda","dukascopy") and source=="spot":
+                if LAST.get("provider") in ("oanda",) and source=="spot":
                     dc = [x for x in (LAST.get("daily") or []) if x["time"]+86400 <= time.time()] or None
                 elif S.TD_KEY and (getattr(S,"FEED",None) is None or S.FEED.td_allowed()):
                     if time.time()-TD_DAILY["at"] > 3600 or not TD_DAILY["c"]:
@@ -1005,7 +986,7 @@ async def copy_loop(S):
             st = get_settings(S); calls = dict(st.get("copy_calls") or {})
             c = LAST.get("c1") or LAST.get("c") or []
             if not c:   # market closed / no live candles yet: fetch some real prices to verify past calls
-                try: c = await S.fetch_candles("1min", 5000) if S.TD_KEY else to_candles(await asyncio.to_thread(_yf, "5d", "1m"))
+                try: c = to_candles(await asyncio.to_thread(_yf, "5d", "1m"))
                 except Exception: c = []
             new = 0
             for ch in chans:

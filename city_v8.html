@@ -1028,7 +1028,7 @@ function drawMarketChart(c,data,signals,market,replay){
  x.fillStyle='#e4f2ff';x.font='700 43px system-ui';const futures=!replay&&/Yahoo/i.test(data?.feed||'');x.fillText(futures?'GC=F · GOLD FUTURES (FALLBACK)':'XAUUSD · GOLD / USD',34,49,1130);
  x.font='24px system-ui';x.fillStyle='#a7bfd5';const label=replay?'HISTORICAL REPLAY · 5m':(market?.open===false?'MARKET CLOSED · ':'')+'5m · '+(data?.feed||'FEED UNAVAILABLE');x.fillText(label,36,86,1050);
  const raw=(data?.candles||[]).filter(b=>[b.open,b.high,b.low,b.close,b.time].every(Number.isFinite)),bars=raw.slice(-65),latest=bars.at(-1);
- const publicDisplay=data?.display_only===true&&data?.feed_id==='dukascopy_display',brokerDisplay=!data?.scanner&&(/^oanda_/.test(data?.feed_id||'')||data?.feed_id==='dukascopy_display'),sameFeed=(cityQuote?.feed_id||'twelve_data')===(data?.feed_id||'twelve_data');
+ const publicDisplay=false,brokerDisplay=!data?.scanner&&/^oanda_/.test(data?.feed_id||''),sameFeed=(cityQuote?.feed_id||'twelve_data')===(data?.feed_id||'twelve_data');
  const sdp=!data?.scanner&&!replay&&!futures&&!brokerDisplay?(cityQuote?.sdp_v4||live?.sdp_v4)?.['5']:null;
  const freshSDP=sdp&&sdp.fresh&&Date.now()/1000-sdp.bar_close<=390?sdp:null;
  const tick=!replay&&!futures&&(data?.scanner||sameFeed)?(data?.scanner?data.quote:(cityQuote?.quote||(!brokerDisplay?live?.quote:null))):null;
@@ -1038,7 +1038,7 @@ function drawMarketChart(c,data,signals,market,replay){
   const b=streamBar?.time===bucket?streamBar:null;
   if(b&&bucket===latest.time){bars[bars.length-1]={...latest,close:tick.price,high:Math.max(latest.high,b.high,tick.price),low:Math.min(latest.low,b.low,tick.price)}}
   else if(b&&bucket===latest.time+300){bars.push({...b,close:tick.price,high:Math.max(b.high,tick.price),low:Math.min(b.low,tick.price)});if(bars.length>65)bars.shift()}
-  x.fillStyle='#61e8b1';x.font='600 22px system-ui';x.fillText((publicDisplay?'DUKASCOPY · DISPLAY ONLY':brokerDisplay?'OANDA DEMO · DISPLAY ONLY':'LIVE SPOT')+' · '+Math.max(0,Date.now()/1000-tick.timestamp).toFixed(1)+'s age',36,115,1100);
+  x.fillStyle='#61e8b1';x.font='600 22px system-ui';x.fillText((publicDisplay?'PRIVATE':brokerDisplay?'OANDA DEMO · DISPLAY ONLY':'LIVE SPOT')+' · '+Math.max(0,Date.now()/1000-tick.timestamp).toFixed(1)+'s age',36,115,1100);
  }
  if(!latest){x.fillStyle='#b7cfe0';x.font='32px system-ui';x.fillText(replay?'Waiting for first completed replay candle':data?.state||'Waiting for real market feed',45,H/2);return}
  const shown=bars.at(-1);x.font='700 45px system-ui';x.fillStyle=shown.close>=shown.open?'#8964ff':'#ffffff';x.textAlign='right';x.fillText((tick?.streaming&&Number.isFinite(tick.price)&&Math.abs(Date.now()/1000-tick.timestamp)<=15?tick.price:shown.close).toFixed(2),W-32,55);x.font='21px system-ui';x.fillStyle='#a7bfd5';x.fillText(new Date(shown.time*1000).toLocaleString('en-GB',{timeZone:'Europe/London',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})+' UK',W-32,86);x.textAlign='left';

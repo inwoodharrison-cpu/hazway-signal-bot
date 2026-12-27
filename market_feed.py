@@ -1,15 +1,8 @@
-"""One authoritative XAU/USD feed for the whole desk, with automatic failover.
+"""The one authoritative XAU/USD feed: OANDA's pricing stream and OANDA's own candles.
 
-Order (FEED_ORDER, default "oanda,dukascopy,twelve_data"):
-  1. OANDA v20 pricing stream + OANDA candles (once the token authenticates)
-  2. Dukascopy ticks + Dukascopy candles (free, keyless)
-  3. Twelve Data REST + WebSocket (daily credit budget, used last)
-
-Each cycle uses ONE provider for quote, minutes, five-minute and daily
-history. Providers are never spliced. A provider is only usable when its quote
-is fresh (<=15 s) and its closed one-minute history is complete for the last
-hour and no more than 75 s behind, the same test the paper observer already
-used. Twelve Data's REST path keeps its existing checks in agents.live_candles.
+A cycle is only usable when the quote is fresh (<=15 s) and the closed one-minute history is complete for
+the last hour and no more than 75 s behind. With nothing usable the desk makes no calls; it never borrows
+another provider's price.
 """
 import os
 import time
@@ -18,8 +11,7 @@ from collections import deque
 from agent_market_data import validated_snapshot, scheduled_closed
 from strong_policy import closed_minutes, complete_fives
 
-LABELS = {"oanda": "OANDA XAU_USD", "dukascopy": "Dukascopy spot XAU/USD",
-          "twelve_data": "Twelve Data spot"}
+LABELS = {"oanda": "OANDA XAU_USD"}
 
 
 def _closed(rows):
@@ -27,18 +19,14 @@ def _closed(rows):
 
 
 class FeedManager:
-    def __init__(self, broker=None, dukas=None):
+    def __init__(self, broker=None):
         self.broker = broker
-        self.dukas = dukas
-        self.order = [p.strip() for p in os.getenv("FEED_ORDER", "oanda,dukascopy,twelve_data").split(",")
-                      if p.strip() in LABELS] or ["oanda", "dukascopy", "twelve_data"]
+        self.order = ["oanda"]
         self.active = None
         self.active_since = None
         self.events = deque(maxlen=50)
         self.reasons = {}
         self.failovers = 0
-        self.td_blocked_until = 0
-        self.td_block_reason = None
 
     # ── provider adapters ──────────────────────────────────────
     def _provider(self, name, now):
@@ -53,16 +41,8 @@ class FeedManager:
                 return None, "quote not fresh (" + str(snap.get("state")) + ")"
             q = snap["quote"]; hist = b.history
             label = "OANDA " + b.environment + " XAU_USD"
-        elif name == "dukascopy":
-            d = self.dukas
-            if d is None:
-                return None, "not configured"
-            snap = d.snapshot(now)
-            if not snap["fresh"]:
-                return None, "quote not fresh (" + str(snap.get("state")) + ")"
-            q = snap["quote"]; hist = d.history; label = LABELS["dukascopy"]
         else:
-            return None, "handled by Twelve Data REST path"
+            return None, "unknown provider"
         quote = {"price": q["price"], "timestamp": q["timestamp"], "received_at": q["received_at"],
                  "seq": q.get("seq", 0), "status": "STREAMING", "streaming": True}
         got = validated_snapshot(label, quote, _closed(hist.get(1)), _closed(hist.get(1440)), now)
@@ -86,19 +66,16 @@ class FeedManager:
         return got, None
 
     def quote(self, name, now=None):
-        """Fresh quote from one named provider only (never another provider's)."""
+        """Fresh quote from the named provider only."""
         now = time.time() if now is None else now
-        src = self.broker if name == "oanda" else self.dukas if name == "dukascopy" else None
-        if src is None:
+        if name != "oanda" or self.broker is None:
             return None
-        snap = src.snapshot(now)
+        snap = self.broker.snapshot(now)
         return dict(snap["quote"]) if snap["fresh"] and snap.get("quote") else None
 
     def bars(self, name, now=None):
         if name == "oanda" and self.broker is not None:
             return self.broker.snapshot(now)["bars"]
-        if name == "dukascopy" and self.dukas is not None:
-            return self.dukas.forming_bars(now)
         return {}
 
     # ── selection ─────────────────────────────────────────────
@@ -106,8 +83,6 @@ class FeedManager:
         now = time.time() if now is None else now
         chosen = None
         for name in self.order:
-            if name == "twelve_data":
-                continue
             snap, why = self._provider(name, now)
             if snap and chosen is None:
                 chosen = snap
@@ -118,14 +93,9 @@ class FeedManager:
                 self.reasons[name] = why
         if chosen:
             self._switch(chosen["provider"], now, None)
-        elif "twelve_data" not in self.order:
+        else:
             self._switch(None, now, "configured provider unavailable")
         return chosen
-
-    def note_twelve_data(self, ok, why=None, now=None):
-        now = time.time() if now is None else now
-        self.reasons["twelve_data"] = "in use" if ok else (why or "unavailable")
-        self._switch("twelve_data" if ok else None, now, why)
 
     def _switch(self, name, now, why):
         if name == self.active:
@@ -139,22 +109,6 @@ class FeedManager:
                                 "reason": (detail.get(prev) if prev else None) or why or "start"})
         print("HAZWAY_FEED_FAILOVER", {"from": prev, "to": name}, flush=True)
 
-    # ── Twelve Data credit governor ────────────────────────────
-    def td_allowed(self, now=None):
-        now = time.time() if now is None else now
-        return "twelve_data" in self.order and now >= self.td_blocked_until
-
-    def td_refused(self, message, now=None):
-        """Stop hammering Twelve Data after it refuses; daily credits reset 00:00 UTC."""
-        now = time.time() if now is None else now
-        m = (message or "").lower()
-        if "run out of api credits for the day" in m or "daily" in m and "credit" in m:
-            self.td_blocked_until = (int(now) // 86400 + 1) * 86400 + 60
-            self.td_block_reason = "daily credits used up; resets 00:00 UTC"
-        elif "credit" in m or "too many" in m or "limit" in m:
-            self.td_blocked_until = now + 65
-            self.td_block_reason = "per-minute limit; retry in 65 s"
-
     def status(self, now=None):
         now = time.time() if now is None else now
         return {"order": list(self.order), "active": self.active,
@@ -162,15 +116,13 @@ class FeedManager:
                 else "OANDA " + str(getattr(self.broker, "environment", None) or "?") + " XAU_USD",
                 "active_for_s": round(now - self.active_since) if self.active_since else None,
                 "failovers": self.failovers, "providers": dict(self.reasons),
-                "twelve_data_blocked_for_s": max(0, round(self.td_blocked_until - now)),
-                "twelve_data_block_reason": self.td_block_reason if self.td_blocked_until > now else None,
                 "events": [dict(e) for e in list(self.events)[:15]]}
 
 
 FEED = None
 
 
-def init(broker, dukas):
+def init(broker):
     global FEED
-    FEED = FeedManager(broker, dukas)
+    FEED = FeedManager(broker)
     return FEED

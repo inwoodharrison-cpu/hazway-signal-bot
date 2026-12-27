@@ -1,7 +1,7 @@
 """Which strategies have actually made money? Tests every strategy in the line-up on a year of 5-minute gold.
 
 Usage:  python tools/proven_scan.py gold.json silver.json dxy.json [out.json]
-  each input is a list of [unix_time, open, high, low, close, volume] rows, 5-minute bars (Dukascopy).
+  each input is a list of [unix_time, open, high, low, close, volume] rows, 5-minute bars (OANDA).
 
 Every strategy is run on the whole year with the bot's own simulator (half off at TP1, stop to entry, rest to TP2,
 2.5 pips of spread taken off every trade). Gold, silver, the dollar index and volume are attached to the candles
@@ -98,7 +98,7 @@ if __name__ == "__main__":
                                       if v["trades"] >= MIN_SESSION_TRADES and v["R"] > 0) if ok else []
         out[n] = st
     meta = {"built": dt.datetime.utcnow().strftime("%Y-%m-%d"), "from": dt.datetime.utcfromtimestamp(t0).strftime("%Y-%m-%d"),
-            "to": dt.datetime.utcfromtimestamp(t1).strftime("%Y-%m-%d"), "data": "Dukascopy XAU/USD 5m bid, with XAG/USD and DOLLAR.IDX",
+            "to": dt.datetime.utcfromtimestamp(t1).strftime("%Y-%m-%d"), "data": "OANDA XAU/USD 5m bid, with XAG/USD and the dollar index",
             "costs": "2.5 pips spread per trade; half off at TP1 (2R), stop to entry, rest to TP2 (3R)",
             "rule": f">= {MIN_TRADES} trades, avg >= {MIN_AVG}R, positive first 8 months and last 4 months, >= 3 of 4 quarters up",
             "tested": len(out), "proven": sum(v["proven"] for v in out.values()), "errors": errors}

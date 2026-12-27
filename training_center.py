@@ -264,7 +264,7 @@ async def run_day(S,day):
         record={"day":day,"created_at":time.time(),"version":VERSION,"state":"complete" if not missing and result and intelligence and technical and technical.get("state")=="technical replay complete" else "partial",
                 "technical_replay":technical,"technical_error":technical_error,
                 "intelligence_benchmark":intelligence,"intelligence_error":intelligence_error,
-                "source":"Dukascopy XAU/USD historical candles","coverage":{"expected_minutes":len(expected),"received_minutes":len(actual),"missing_minutes":missing},
+                "source":"OANDA XAU/USD historical candles","coverage":{"expected_minutes":len(expected),"received_minutes":len(actual),"missing_minutes":missing},
                 "research":result,"cohort":cohort(S,day),
                 "limitations":["Chronological technical council plus sweep/radar research; unavailable historical live inputs and operational roles are not reconstructed.","Fixed illustrative execution cost; no broker fills.","Historical news, macro and point-in-time strategy selection not reconstructed.","Unresolved positions and missing data excluded from resolved outcomes."],
                 "debrief":["Compare early rejection vs displacement only on independent samples.","Investigate rejected candidates with actual fill evidence.","Do not promote strategy changes based on a single session."]}

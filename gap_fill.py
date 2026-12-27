@@ -1,4 +1,4 @@
-"""Fill holes in the live minute feed for the trade tracker, from Dukascopy spot history."""
+"""Fill holes in the live minute feed for the trade tracker, from OANDA spot history."""
 import asyncio, datetime as dt, time
 from strong_policy import closed_minutes
 
@@ -17,12 +17,9 @@ def settled():
     return frozenset(_settled)
 
 def _fetch(start, end):
-    import dukascopy_python as D
-    utc = dt.timezone.utc
-    bars = D.fetch_candles("XAU-USD", 1, D.TimeUnit.MINUTE, D.OfferSide.BID,
-                           dt.datetime.fromtimestamp(start, utc), dt.datetime.fromtimestamp(end, utc))
-    return [{"time": int(b.timestamp.timestamp()), "open": float(b.open), "high": float(b.high),
-             "low": float(b.low), "close": float(b.close)} for b in bars]
+    import oanda_data as OD
+    return [{k: c[k] for k in ("time", "open", "high", "low", "close")}
+            for c in OD.candles("XAU_USD", 1, start, end, price="B") if c["complete"]]
 
 async def fill(missing, now, fetch=None):
     """Try to cover everything from `missing` to now. True if a request succeeded."""

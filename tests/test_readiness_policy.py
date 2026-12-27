@@ -17,7 +17,7 @@ class ReadinessPolicy(unittest.TestCase):
         with patch.object(f,"_provider",return_value=(None,"unavailable")) as provider:
             self.assertIsNone(f.select(100))
             provider.assert_called_once_with("oanda",100)
-        self.assertFalse(f.td_allowed(100))
+        self.assertEqual(f.order,["oanda"])
         self.assertIsNone(f.active)
     def test_daily_cap_paper_only(self):
         tree=ast.parse((ROOT/"agents.py").read_text())

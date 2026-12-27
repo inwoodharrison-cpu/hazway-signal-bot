@@ -5,12 +5,12 @@ from fastapi.responses import JSONResponse
 
 def snapshot(cache,quote,forming,scan,now,private_ok=False,market_open=True):
     provider=cache.get("provider")
-    label=cache.get("provider_label") or {"oanda":"OANDA","dukascopy":"Dukascopy spot XAU/USD","twelve_data":"Twelve Data spot"}.get(provider,"Scanner unavailable")
+    label=cache.get("provider_label") or {"oanda":"OANDA"}.get(provider,"Scanner unavailable")
     result={"ok":False,"scanner":True,"provider":provider,"feed_id":provider,"feed":label,"tf":5,"candles":[],"quote":None,"bars":{},"server_at":now,"scan_at":scan.get("at"),"scan_ms":scan.get("strategy_ms"),"closed_at":None,"state":"WAITING FOR SCANNER"}
     if provider=="oanda" and not private_ok:
         result.update(state="PRIVATE SCANNER FEED — SIGN IN",scan_at=None,scan_ms=None)
         return result
-    if provider not in ("oanda","dukascopy","twelve_data") or cache.get("source")!="spot" or cache.get("err") or not cache.get("c"):
+    if provider!="oanda" or cache.get("source")!="spot" or cache.get("err") or not cache.get("c"):
         return result
     def valid(b):
         return isinstance(b,dict) and all(isinstance(b.get(k),(int,float)) and math.isfinite(b[k]) for k in ("time","open","high","low","close")) and 0<b["low"]<=min(b["open"],b["close"])<=max(b["open"],b["close"])<=b["high"]
@@ -32,20 +32,9 @@ def snapshot(cache,quote,forming,scan,now,private_ok=False,market_open=True):
     return result
 
 def public_snapshot(S, now, market_open):
-    """Public viewing only: independently sourced spot candles; no scanner evidence."""
-    from strong_policy import closed_minutes, complete_fives
-    label="Dukascopy spot XAU/USD (display)"
-    minutes=closed_minutes([b for b in (S.DUKAS.history.get(1) or []) if b.get("complete")],now)
-    cache={"provider":"dukascopy","provider_label":label,"source":"spot",
-           "c":complete_fives(minutes),"at":S.DUKAS.history_at.get(1,0)}
-    q=S.FEED.quote("dukascopy",now) if market_open else None
-    quote={**q,"provider":"dukascopy","source":label,"status":"STREAMING","streaming":True} if q else {}
-    data=snapshot(cache,quote,S.FEED.bars("dukascopy",now) if q else {},{},now,True,market_open)
-    data.update(scanner=False,display_only=True,feed_id="dukascopy_display",
-                state=("PUBLIC DISPLAY WAITING FOR DATA" if not data["ok"] else
-                       "MARKET CLOSED — PUBLIC DISPLAY" if not market_open else
-                       "LIVE PUBLIC DISPLAY" if data["quote"] else
-                       "STALE PUBLIC DISPLAY — LAST VERIFIED CANDLES"))
+    """Signed-out viewers: OANDA prices are licensed to the owner, so nothing is shown."""
+    data=snapshot({"provider":"oanda","source":"spot","c":[]},{},{},{},now,False,market_open)
+    data.update(scanner=False,feed_id="private",state="PRIVATE SCANNER FEED — SIGN IN")
     return data
 
 # Last verified chart history is display-only, never a trading input.
@@ -79,7 +68,7 @@ def install(S):
             return JSONResponse(data,headers={"Cache-Control":"private, no-store","Vary":"Cookie"})
         private_ok=provider!="oanda" or authorized
         quote=S.shared_quote() if private_ok else {}
-        forming=(S.STREAM.snapshot()["bars"] if provider=="twelve_data" else S.FEED.bars(provider)) if private_ok and quote.get("streaming") else {}
+        forming=(S.FEED.bars(provider)) if private_ok and quote.get("streaming") else {}
         data=snapshot(cache,quote,forming,S.agents.SCAN_TIMING.get("last") or {},time.time(),private_ok,S.agents.market_status()[0])
         # Retain actual last scanner candles during reconnect/redeploy, explicitly
         # marked historical. Do not substitute another provider's live price.
