@@ -70,6 +70,45 @@ class Sources(unittest.TestCase):
         self.assertEqual(SRC.resample([(0, 1, 3, 1, 2, 5), (3600, 2, 4, .5, 3, 5)], 240, 14400), [(0, 1, 4, .5, 3, 10)])
         self.assertEqual(SRC.resample([(0, 1, 3, 1, 2, 5)], 240, 14399), [])
 
+    def test_stream_quotes_cover_oanda_and_kraken_without_polling(self):
+        self.assertEqual(SRC.stream_root("https://api-fxpractice.oanda.com/v3"), "https://stream-fxpractice.oanda.com/v3")
+        self.assertEqual(U.kraken_ws("BTCUSD"), "BTC/USD"); self.assertEqual(U.kraken_ws("DOGEUSD"), "DOGE/USD")
+        kind, payload = SRC.parse_oanda_stream_event({"instrument": "EUR_USD", "time": "2026-12-23T15:00:00.123456789Z", "status": "tradeable", "bids": [{"price": "1.1", "liquidity": 1000}], "asks": [{"price": "1.1002", "liquidity": 800}]})
+        self.assertEqual(kind, "price"); self.assertEqual(payload[0], "EUR_USD"); self.assertTrue(payload[1]["tradeable"]); self.assertEqual(payload[1]["bid_size"], 1000)
+        self.assertEqual(SRC.parse_oanda_stream_event({"type": "HEARTBEAT", "time": "2026-12-23T15:00:05Z"}), ("heartbeat", None))
+        src = SRC.Sources(lambda: None)
+        gold = U.from_oanda([{"name": "XAU_USD", "type": "METAL", "displayPrecision": 3}, {"name": "EUR_USD", "type": "CURRENCY", "displayPrecision": 5}])
+        coin = next(m for m in U.from_kraken() if m.sym == "BTCUSD")
+        src.markets = {m.sym: m for m in gold + [coin]}; src.mode = "oanda"
+        t0 = NOW - 120
+        self.assertTrue(src.apply_oanda_event({"type": "PRICE", "instrument": "XAU_USD", "time": "2026-12-23T15:00:00Z", "status": "tradeable", "bids": [{"price": "2600"}], "asks": [{"price": "2600.4"}]}, t0 + 1))
+        self.assertTrue(src.apply_oanda_event({"instrument": "EUR_USD", "time": "2026-12-23T15:00:01Z", "status": "non-tradeable", "bids": [{"price": "1.1"}], "asks": [{"price": "1.1002"}]}, t0 + 1))
+        self.assertAlmostEqual(src.markets["XAUUSD"].quote["mid"], 2600.2); self.assertFalse(src.markets["EURUSD"].quote["tradeable"])
+        self.assertTrue(src.markets["XAUUSD"].quote["streaming"]); self.assertEqual(src.markets["XAUUSD"].quote["received_at"], t0 + 1)
+        self.assertFalse(src.apply_oanda_event({"type": "PRICE", "instrument": "XAU_USD", "time": "2026-12-23T15:00:00Z", "status": "tradeable", "bids": [{"price": "2601"}], "asks": [{"price": "2601.4"}]}, NOW))
+        self.assertAlmostEqual(src.markets["XAUUSD"].quote["mid"], 2600.2)                                         # stale tradeable tick refused, same 15 s gold rule
+        self.assertFalse(src.apply_oanda_event({"type": "PRICE", "instrument": "XAU_USD", "time": "2026-12-23T15:02:10Z", "status": "tradeable", "bids": [{"price": "2602"}], "asks": [{"price": "2602.4"}]}, NOW))
+        self.assertTrue(src.apply_oanda_event({"type": "HEARTBEAT"}, NOW + 5)); self.assertTrue(src.oanda_streaming(NOW + 5))
+        tick = {"channel": "ticker", "type": "snapshot", "data": [{"symbol": "BTC/USD", "bid": 90000.0, "bid_qty": 1.2, "ask": 90010.0, "ask_qty": 0.8, "timestamp": "2026-12-23T15:00:00.000000Z"}]}
+        self.assertEqual(src.apply_kraken_ticker(tick, t0 + 1), 1); self.assertEqual(src.markets["BTCUSD"].quote["ask_size"], 0.8); self.assertTrue(src.kraken_streaming(t0 + 1))
+        self.assertEqual(src.apply_kraken_ticker(tick, NOW), 0); self.assertEqual(src.markets["BTCUSD"].quote["bid"], 90000.0)     # same stale Kraken tick refused
+        self.assertFalse(src.oanda_streaming(NOW + 5 + SRC.STREAM_IDLE + 1))
+        fresh = {"bid": 2600.0, "ask": 2600.4, "mid": 2600.2, "ts": NOW, "tradeable": True, "streaming": True, "received_at": NOW}
+        self.assertTrue(SRC.quote_live(fresh, NOW + 10)); self.assertFalse(SRC.quote_live(fresh, NOW + 16))
+        rest = {"bid": 99.95, "ask": 100.05, "mid": 100, "ts": NOW - 60, "tradeable": True}
+        self.assertTrue(SRC.quote_live(rest, NOW)); self.assertTrue(SRC.quote_live({**fresh, "ts": NOW - 60}, NOW)); self.assertFalse(SRC.quote_live({**fresh, "ts": NOW - 301}, NOW))      # a quiet market stays live while its stream answers
+        src.markets["XAUUSD"].quote = {**fresh, "ts": NOW - 90, "received_at": NOW - 40}; self.assertFalse(SRC.quote_live(src.markets["XAUUSD"].quote, NOW))
+        src.apply_oanda_event({"type": "HEARTBEAT"}, NOW); self.assertTrue(SRC.quote_live(src.markets["XAUUSD"].quote, NOW)); self.assertFalse(SRC.quote_live(src.markets["XAUUSD"].quote, NOW + 16))
+        weekend = SRC.Sources(lambda: None); weekend.markets = {"XAUUSD": U.from_oanda([{"name": "XAU_USD", "type": "METAL", "displayPrecision": 3}])[0]}; weekend.mode = "oanda"
+        self.assertTrue(weekend.apply_oanda_event({"type": "PRICE", "instrument": "XAU_USD", "time": "2026-12-23T10:00:00Z", "status": "non-tradeable", "bids": [{"price": "2600"}], "asks": [{"price": "2600.4"}]}, NOW))
+        self.assertFalse(SRC.quote_live(weekend.markets["XAUUSD"].quote, NOW))                                     # first stale snapshot can rank, never live
+
+        class Boom:
+            async def get(self, *a, **k): raise AssertionError("REST quote poll while streaming")
+        src.oanda_stream_at = src.kraken_stream_at = NOW
+        asyncio.run(src._quotes(Boom(), ("https://api-fxpractice.oanda.com/v3", "tok", "acc"), NOW))
+        self.assertEqual(src.status["oanda"], "live, streaming 2 prices"); self.assertEqual(src.status["kraken"], "streaming")
+
 
 class Guards(unittest.TestCase):
     def test_sessions(self):
@@ -283,6 +322,17 @@ class Paper(Base):
         self.assertEqual(s([(t0 - 900, 100, 120, 80, 100, 1)])[0], "OPEN")
         self.assertEqual(s([], {**self.Q, "bid": 97.9})[0], "STOP"); self.assertEqual(s([], {**self.Q, "bid": 97.9, "tradeable": False})[0], "OPEN")
 
+    def test_mark_paper_uses_the_live_quote_without_waiting_for_the_scan(self):
+        B.open_paper(self.db, self.card(), NOW)
+        m = U.from_yahoo()[0]; m.sym, m.source, m.bars = "EURUSD", "oanda", {15: []}
+        m.quote = {**self.Q, "bid": 101.0, "ask": 101.1, "mid": 101.05, "ts": NOW + 5}
+        self.assertEqual(B.track_paper(self.db, {"EURUSD": m}, NOW + 5), [])
+        live = B.rows(self.db, "SELECT live_r FROM scanner_paper WHERE status='OPEN'")[0]["live_r"]
+        self.assertGreater(live, 0)
+        m.quote = {**self.Q, "bid": 97.9, "ask": 98.0, "mid": 97.95, "ts": NOW + 10}
+        closed = B.track_paper(self.db, {"EURUSD": m}, NOW + 10)
+        self.assertEqual(closed[0]["status"], "STOP")
+
     def test_one_open_trade_per_market_side_and_proof_bar(self):
         c = self.card(); self.assertTrue(B.open_paper(self.db, c, NOW)); self.assertFalse(B.open_paper(self.db, c, NOW + 60))
         def fill(rs, gap=86400):
@@ -379,6 +429,28 @@ class Service(Base):
         run(sc.private("daily loss", now=NOW)); run(sc.private("old", now=NOW - 13 * 3600)); self.assertEqual(T()["held"], 2)
         ok[0] = True; run(sc.tg_check(NOW + 10)); self.assertEqual(box, [])                                       # not asked again within the minute
         run(sc.tg_check(NOW + 60)); self.assertTrue(T()["ok"]); self.assertIn("can reach you", box[0]); self.assertEqual(box[1:], ["daily loss"]); run(sc.tg_check(NOW + 4000)); self.assertEqual(len(box), 2)
+
+    def test_idea_telegram_failure_is_logged_and_retried(self):
+        sc, box, ok = self.sc, [], [False]
+        async def tg(m, **b):
+            if m == "sendMessage" and ok[0]: box.append(b); return {"ok": True}
+            if m == "sendMessage": return {"ok": False, "error_code": 500, "description": "temporary"}
+            return {"ok": True}
+        sc.tg = tg
+        now = time.time()
+        sc.compute(NOW, self.news)
+        iid = B.queue(self.db, self.card(), B.run_gates(self.card(), self.ctx()), now)
+        self.assertFalse(asyncio.run(sc.notify(iid)))
+        self.assertIn(iid, sc.notify_pending)
+        notes = [r["text"] for r in B.rows(self.db, "SELECT text FROM scanner_log")]
+        self.assertTrue(any("Telegram did not send" in t for t in notes))
+        self.assertEqual(sc.view(True, now)["telegram"]["held"], 1)
+        self.assertFalse(asyncio.run(sc.notify(iid)))
+        self.assertEqual(sum("Telegram did not send" in t for t in [r["text"] for r in B.rows(self.db, "SELECT text FROM scanner_log")]), 1)
+        ok[0] = True
+        asyncio.run(sc.retry_notifies())
+        self.assertEqual(sc.notify_pending, {})
+        self.assertTrue(box and box[0]["reply_markup"]["inline_keyboard"])
     def test_start_button_links_the_owners_chat_once(self):
         sc, box = self.sc, []
         async def tg(m, **b):
@@ -474,6 +546,39 @@ class Service(Base):
         for k in ("ideas", "mt5", "recent", "audit", "memory", "alert_prefs"): self.assertNotIn(k, pub)
         self.assertIn("risk", pub); self.assertIn("alerts", pub); self.assertIn("confidence", pub["longs"][0] if pub["longs"] else {"confidence": 1})
         json.dumps(prv, allow_nan=False)
+    def test_feed_status_stream_versus_poll_from_mocked_quotes(self):
+        ms = list(self.sc.src.markets.values())
+        self.sc.src.mode = "oanda"
+        self.sc.src.status["yahoo"] = "standby"
+        ms[0].quote = {**ms[0].quote, "streaming": True, "received_at": NOW, "ts": NOW}
+        ms[1].quote = {**ms[1].quote, "ts": NOW - 400}
+        ms[2].source = "yahoo"
+        ms[2].quote = {"bid": None, "ask": None, "mid": ms[2].quote["mid"], "ts": NOW, "tradeable": False}
+        self.sc.compute(NOW, self.news)
+        f = self.sc.view(False, now=NOW)["feed"]
+        self.assertEqual(f["stream"], 1)
+        self.assertEqual(f["stale"], 1)
+        self.assertEqual(f["delayed"], 1)
+        self.assertEqual(f["poll"], len(ms) - 3)
+        self.assertFalse(f["yahoo"])
+        self.assertEqual(f["scan_age_s"], 0)
+        kinds = {m["s"]: m["feed"] for m in self.sc.view(False, now=NOW)["markets"]}
+        self.assertEqual(kinds[ms[0].sym], "stream")
+        self.assertEqual(kinds[ms[1].sym], "stale")
+        self.assertEqual(kinds[ms[2].sym], "delayed")
+        self.assertEqual(kinds[ms[3].sym], "poll")
+        with open(os.path.join(os.path.dirname(__file__), "..", "scanner.html"), encoding="utf-8") as fh:
+            html = fh.read()
+        self.assertIn("feedLine", html)
+        self.assertIn("phoneDesk", html)
+        self.assertIn("m.feed", html)
+        self.assertNotIn("SCANNER_LIVE=1", html)
+        for m in ms:
+            m.source, m.quote = "yahoo", {"bid": None, "ask": None, "mid": 1.0, "ts": NOW, "tradeable": False}
+        self.sc.src.mode = "yahoo"
+        self.sc.compute(NOW, self.news)
+        y = self.sc.view(False, now=NOW)["feed"]
+        self.assertTrue(y["yahoo"]); self.assertEqual(y["stream"], 0); self.assertEqual(y["delayed"], len(ms))
     def test_endpoints_are_locked(self):
         c = self.client(); H = {"x-hazway-request": "1"}
         self.assertEqual(c.post("/api/scanner/decide", json={"id": "a", "answer": "yes"}, headers=H).status_code, 401)
@@ -520,7 +625,9 @@ class Service(Base):
             self.assertTrue(self.sc.recover_worker())
             self.assertFalse(self.sc.recover_worker())
             state.scanner_task.cancel()
-            await asyncio.gather(state.scanner_task, return_exceptions=True)
+            mark = getattr(state, "scanner_mark_task", None)
+            if mark: mark.cancel()
+            await asyncio.gather(state.scanner_task, *([mark] if mark else []), return_exceptions=True)
             self.assertFalse(self.sc.recover_worker())
         try: asyncio.run(check())
         finally: os.environ["SCANNER_ENABLED"] = "0"

@@ -20,7 +20,7 @@ const stopAt = (v) => !v ? 3 : v.pass ? 5 : /trails|same bet/.test(v.why) ? 2 : 
 
 class Board {
   constructor(host, on) {
-    this.on = on; this.host = host; this.calm = matchMedia('(prefers-reduced-motion: reduce)'); this.t = 0; this.pop = []; this.logs = []; this.list = []; this.tx = {}; this.cnt = [0, 0, 0, 0, 0]; this.ag = {}; this.bad = []; this.off = null; this.nd = 50; this.seen = null; this.shown = false;
+    this.on = on; this.host = host; this.calm = matchMedia('(prefers-reduced-motion: reduce)'); this.t = 0; this.pop = []; this.logs = []; this.list = []; this.tx = {}; this.cnt = [0, 0, 0, 0, 0]; this.ag = {}; this.bad = []; this.off = null; this.nd = 50; this.seen = null; this.shown = false; this.pk = []; this.ck = 0;
     host.innerHTML = '<div class="bdIn"><div class="bdCards"></div><canvas role="img" aria-label="Hazway Auto working through the latest scan"></canvas><canvas aria-hidden="true"></canvas><div class="bdTx" aria-hidden="true"></div><div class="bdTap"></div><div class="bdAsk"></div></div>';
     const q = (s) => host.querySelector(s); this.root = q('.bdIn'); this.cards = q('.bdCards'); [this.ea, this.eb] = host.querySelectorAll('canvas'); this.ed = q('.bdTx'); this.ec = q('.bdTap'); this.ask = q('.bdAsk');
     const e = this.ec; let d = null, mv = 0; const at = (p) => { const r = e.getBoundingClientRect(); return [(p.clientX - r.left) / r.width * this.L.w, (p.clientY - r.top) / r.height * this.L.h]; };
@@ -48,7 +48,7 @@ class Board {
     if (this.e) { const i = this.MK.findIndex((m) => m.s === this.e.x.sym); if (i >= 0) this.begin(i, 9); }
     if (!this.L) this.fit(true); this.trades();
   }
-  count(k) { const m = this.MK[this.ORD[k]]; if (m.fl < 5) this.cnt[m.fl]++; if (m.c) this.list.unshift({ s: m.c, t: 9 }); this.done[this.ORD[k]] = m.c ? 2 : 1; }
+  count(k, live) { const m = this.MK[this.ORD[k]]; if (m.fl < 5) this.cnt[m.fl]++; if (m.c) this.list.unshift({ s: m.c, t: 9 }); this.done[this.ORD[k]] = m.c ? 2 : 1; if (live && this.w) this.w.count(this.ORD[k]); }
   // the account: MT5 when it is connected and you are signed in, otherwise the paper one
   money() {
     const D = this.D, m = D.private && D.mt5 && D.mt5.live ? D.mt5 : null, R = D.rules;
@@ -72,7 +72,7 @@ class Board {
   }
   event(k, x) { (this.q = this.q || []).push({ k, x, t: 0, done: 0 }); if (this.q.length > 4) this.q.splice(0, this.q.length - 4); }
   crew() {
-    const A = this.D.agents || {}; AG.forEach((k) => { const a = A[k] || { s: 'idle' }, o = this.ag[k]; if (!o) { this.ag[k] = { ...a, hit: -9 }; return; } if (a.at && a.at !== o.at) { o.hit = this.t; if (this.w) this.w.tap(AG.indexOf(k)); this.log(AN[k], a.s === 'failed' ? (a.why === 'telegram' ? 'Telegram connection dropped' : 'Found a problem') : a.why === 'shut' ? 'Checked in, market shut' : 'Checked in', a.s === 'failed' ? T.dn : T.brand); } Object.assign(o, a); });
+    const A = this.D.agents || {}; AG.forEach((k) => { const a = A[k] || { s: 'idle' }, o = this.ag[k]; if (!o) { this.ag[k] = { ...a, hit: -9 }; return; } if (a.at && a.at !== o.at) { o.hit = this.t; if (this.w) { this.w.tap(AG.indexOf(k)); this.w.work(AG.indexOf(k)); } this.flow('agents', 'stage', a.s === 'failed' ? T.dn : T.brand); this.log(AN[k], a.s === 'failed' ? (a.why === 'telegram' ? 'Telegram connection dropped' : 'Found a problem') : a.why === 'shut' ? 'Checked in, market shut' : 'Checked in', a.s === 'failed' ? T.dn : T.brand); } Object.assign(o, a); });
     this.bad = AG.filter((k) => this.ag[k].s === 'failed');
   }
   show(on) { this.shown = on; if (on) { this.fit(); if (this.D && !this.w) this.make(); } }
@@ -94,14 +94,15 @@ class Board {
     else if (hit('chart') || hit('checks')) { const c = this.MK[this.m].c; if (c) this.on.card(c.s); }
     else if (hit('limits')) this.on.go('auto'); else if (hit('why')) this.on.go('markets'); else if (hit('agents')) this.on.go('bots'); }
   peek(i) { this.look = { t: 0 }; this.begin(i, 2.6); }
-  begin(i, d) { this.m = i; this.ft = 0; this.beat = d; this.stamp = 0; const m = this.MK[i]; this.K = m.c ? 1.25 : clamp(this.ps / .7, .25, .62); this.bar[m.gi] = 1; }
+  begin(i, d) { this.m = i; this.ft = 0; this.beat = d; this.stamp = 0; this.ck = 0; const m = this.MK[i]; this.K = m.c ? 1.25 : clamp(this.ps / .7, .25, .62); this.bar[m.gi] = 1; this.flow('belt', 'stage', COL[m.gi]); }
   popup(x, y, s, c, big) { this.pop.push({ x, y, s, c, t: 0, big }); if (this.pop.length > 6) this.pop.shift(); }
   log(n, v, c) { this.logs.unshift({ n, v, c, t: 0 }); if (this.logs.length > 14) this.logs.pop(); }
   P(n) { const b = this.L.box[n], z = b[4] || 1, q = this.q_; this.cp = b; this.cn = n; this.g.setTransform(q * z, 0, 0, q * z, q * b[0], q * b[1]); return [0, 0, b[2] / z, b[3] / z]; }
   step(dt, quiet, still) {
     this.t += dt; const n = this.MK.length, w = this.w; if (this.q && this.q.length && !this.e) { this.e = this.q.shift(); const x = this.e.x, i = this.MK.findIndex((m) => m.s === x.sym); if (i >= 0) this.begin(i, 9); this.log(x.sym, this.e.k === 'open' ? 'Trade opened' : 'Trade closed, ' + (x.about ? 'about ' : '') + signed(x.cash, x.c), this.e.k === 'loss' ? T.dn : this.e.k === 'win' ? T.up : T.brand); if (w) w.mood('#5b7bff', 0); }
     const e = this.e; this.ft += dt; if (!still) this.clk += dt; if (this.look && (this.look.t += dt) > 2.6) this.look = null;
-    while (this.clk >= 0 && this.n < n - 1 && this.clk >= this.AT[this.n + 1]) { this.n++; this.count(this.n); if (this.list[0] && this.MK[this.ORD[this.n]].c) this.list[0].t = 0; if (!this.look && !e) this.begin(this.ORD[this.n], this.DUR[this.n]); else if (w) w.pulse(this.ORD[this.n]); }
+    while (this.clk >= 0 && this.n < n - 1 && this.clk >= this.AT[this.n + 1]) { this.n++; this.count(this.n, 1); if (this.list[0] && this.MK[this.ORD[this.n]].c) this.list[0].t = 0; if (!this.look && !e) this.begin(this.ORD[this.n], this.DUR[this.n]); else if (w) w.pulse(this.ORD[this.n]); }
+    if (!this.stamp && this.MK[this.m]) { const K = this.K || 1, tc = [.18, .27, .36, .45, .54].map((x) => x * K), rows = Math.min(5, this.MK[this.m].fl + 1), nck = tc.filter((q, i) => this.ft > q && i < rows).length; if (nck > this.ck) { this.ck = nck; this.flow('stage', 'checks', T.brand); } }
     if (e) { e.t += dt + Math.max(0, still ? 0 : this.lag || 0); if (!e.done && e.k !== 'open' && e.t > .7) { e.done = 1; if (w) w.mood(e.k === 'win' ? '#12C46B' : '#FF1F4F', 1); this.popup(this.L.cx, this.L.cy + (this.pc ? 140 : 100), (e.x.about ? '≈ ' : '') + signed(e.x.cash, e.x.c), e.k === 'win' ? T.up : T.dn, 1); } if (e.t > (e.k === 'open' ? 5 : 3.6)) { this.e = null; if (w) w.mood('#5b7bff', 0); } }
     const D = this.D, nx = D.news.next, soon = nx && nx.in_min <= 30; this.soon = soon;
     if (w) w.sys({ done: this.done, auto: D.auto && !D.paused ? 1 : 0, news: soon ? 1 : 0, level: e && e.k === 'open' ? clamp(e.x.r >= 0 ? e.x.r / e.x.rr : e.x.r, -1, 1) || .02 : null });
@@ -138,8 +139,34 @@ class Board {
     [x, y, W, H] = this.P('agents'); const nc = L.ac, cA = (W - 16) / nc, rA = (H - 32) / Math.ceil(25 / nc); let live = 0, shut = 0; AG.forEach((k, i) => { const a = this.ag[k] || { s: 'idle', hit: -9 }, X = 8 + (i % nc) * cA, Y = 26 + Math.floor(i / nc) * rA, on = a.s === 'ok' || a.s === 'running', f = a.s === 'failed', h = clamp(1 - (this.t - a.hit) / .9, 0, 1); live += on; shut += !on && !f && a.why === 'shut'; this.rr(X, Y + rA - 3, cA - 8, 1, 0, T.soft); g.fillStyle = f ? T.dn : on ? T.brand : h > 0 ? T.ink : T.idle; g.beginPath(); g.arc(X + 4, Y + rA / 2 - 2, f || on ? 2.6 : 1.8, 0, 7); g.fill(); this.txt(AN[k], X + 11, Y + rA / 2 + 2, 10.5, on || f ? 600 : 500, f ? T.dn : on || h > .3 ? T.ink : T.mute); if (this.w) this.w.agent(i, 0, 0, on || f || h > 0, on, f); }); const bad = this.bad.length, idle = 25 - live - bad - shut; this.txt('Agents', 10, 17, 12, 600, T.mute); this.txt([live + ' working', shut ? shut + ' waiting for the market' : '', idle && !shut ? idle + ' idle' : '', bad ? bad + ' alert' + (bad > 1 ? 's' : '') : ''].filter(Boolean).join(', '), W - 10, 17, 12, 600, bad ? T.dn : T.mute, 'right');
     [x, y, W, H] = this.P('list'); this.txt('Shortlist', 10, 20, 12, 600, T.mute); this.txt(this.list.length + ' of ' + this.SL, 10, 36, 13, 700, T.ink); g.save(); g.beginPath(); g.rect(68, 0, W - 72, H); g.clip(); this.sub = 68; let X = 72; this.list.slice(0, Math.ceil((W - 72) / 84)).forEach((q, i) => { q.t += dt; const p = eo(q.t / .25), wd = 84, b = q.s.side === 'BUY', a = q.s.name || q.s.s; if (i === 0) X -= (1 - p) * wd; g.strokeStyle = T.lip; g.lineWidth = 1; g.beginPath(); g.roundRect(X, 7, wd - 6, H - 14, 4); g.stroke(); this.rr(X, 13, 1.5, H - 26, 0, T.brand); this.txt(a.length > 9 ? q.s.s : a, X + 10, 21, 11, 600, T.ink); this.txt((b ? 'Buy ' : 'Sell ') + q.s.score, X + 10, 35, 12, 700, b ? T.up : T.dn); X += wd; }); this.sub = 0; g.restore();
     [x, y, W, H] = this.P('log'); g.save(); this.logs.slice(0, Math.floor((H - 6) / 17)).forEach((q, i) => { q.t += dt; const Y = 18 + i * 17 - (1 - eo(this.logs[0].t / .1)) * 17; g.globalAlpha = Math.max(.45, 1 - i * .09); g.fillStyle = q.c; g.beginPath(); g.arc(14, Y - 4, 2, 0, 7); g.fill(); this.txt(short(q.n, 13), 24, Y, 11.5, 600, T.ink); this.txt(short(q.v, this.pc ? 27 : 36), W - 12, Y, 11.5, 500, T.mute, 'right'); g.globalAlpha = 1; }); g.restore();
-    if (!this.stamp && t > tv && !e) { this.stamp = 1; this.log(nm, (s ? 'Shortlisted, ' + m.why.charAt(0).toLowerCase() + m.why.slice(1) : m.why), col); }
+    if (!this.stamp && t > tv && !e) { this.stamp = 1; this.log(nm, (s ? 'Shortlisted, ' + m.why.charAt(0).toLowerCase() + m.why.slice(1) : m.why), col); this.flow('checks', s ? 'list' : 'why', s ? T.up : col); }
     if (this.w && this.ft < 8) this.w.orb(this.m);
+    this.xfer(dt);
+  }
+  // a hand-off between two panels: the facing edges light up, sender first. Nothing is drawn over the text.
+  flow(a, b, c) {
+    if (this.calm.matches || !this.L || !this.L.box[a] || !this.L.box[b]) return;
+    const o = this.pk.find((x) => x.a === a && x.b === b); if (o) { o.c = c; o.t = Math.min(o.t, .4); return; }
+    this.pk.push({ a, b, c, t: 0 });
+  }
+  edge(A, B) {
+    const dx = Math.max(B[0] - A[0] - A[2], A[0] - B[0] - B[2]), dy = Math.max(B[1] - A[1] - A[3], A[1] - B[1] - B[3]), x = A[0], y = A[1], w = A[2], h = A[3];
+    if (dy >= dx) { const e = B[1] > y ? y + h : y; return [x + w / 2, e, w / 2 - 12, 0]; }
+    const e = B[0] > x ? x + w : x; return [e, y + h / 2, 0, h / 2 - 12];
+  }
+  xfer(dt) {
+    const g = this.g, q = this.q_, L = this.L; if (!L || !g || !this.pk.length) return;
+    g.setTransform(q, 0, 0, q, 0, 0); g.lineCap = 'round'; g.lineWidth = 1.5;
+    for (let i = this.pk.length - 1; i >= 0; i--) {
+      const o = this.pk[i]; o.t += dt / .7; if (o.t >= 1) { this.pk.splice(i, 1); continue; }
+      const A = L.box[o.a], B = L.box[o.b]; g.strokeStyle = o.c;
+      [[this.edge(A, B), o.t / .45, 1], [this.edge(B, A), (o.t - .3) / .7, 0]].forEach(([e, u, out]) => {
+        if (u <= 0 || u >= 1) return; const r = out ? 1 - eo(u) : eo(u);
+        g.globalAlpha = Math.sin(Math.min(1, u * 1.6 + .2) * Math.PI / 2) * (1 - u * u);
+        g.beginPath(); g.moveTo(e[0] - e[2] * r, e[1] - e[3] * r); g.lineTo(e[0] + e[2] * r, e[1] + e[3] * r); g.stroke();
+      });
+    }
+    g.globalAlpha = 1;
   }
   over(dt) {
     this.pop = this.pop.filter((p) => (p.t += dt) < (p.big ? 2.6 : .6)); const E = this.pe || (this.pe = []); this.pop.forEach((o, i) => { const e = E[i] || (E[i] = this.span(this.ed)), Lf = 2.6, kk = back(o.t / .12) * (this.L.p || 1), f = 1 - clamp((o.t - Lf + .25) / .25, 0, 1); e.className = 'bdPop'; e.textContent = o.s; e.style.cssText = `border-color:${o.c};color:${o.c};opacity:${f};transform:translate(${o.x}px,${o.y - eo(o.t / Lf) * 18}px) translate(-50%,-50%) scale(${kk})`; }); for (let i = this.pop.length; i < E.length; i++) E[i].style.cssText = 'display:none';

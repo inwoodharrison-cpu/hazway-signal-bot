@@ -10,7 +10,7 @@ gold signal bot's approved calls ----------------------------------------------^
 ## What it does
 | Stage | Rule | Code |
 |---|---|---|
-| Scan | Every 60 s, M15 / H1 / H4 / D1, 120 markets. OANDA's own list decides what exists; Kraken supplies crypto and fills any gaps. | `scanner/sources.py`, `universe.py` |
+| Scan | Every 60 s, M15 / H1 / H4 / D1, 120 markets. OANDA's own list decides what exists; Kraken supplies crypto and fills any gaps. Live bid/ask streams: OANDA pricing stream for the OANDA markets, Kraken WebSocket ticker for the coins. Streamed quotes use the gold feed's 15 s stale / 3 s future / out-of-order reject. REST candles stay for history. REST quote polls only if a stream drops. Yahoo stays delayed ranking if OANDA is down. | `scanner/sources.py`, `universe.py` |
 | Score and rank | Trend 35, momentum 30, structure 20, volume 15. Rules, not an AI model and not a win probability. | `engine.score`, `engine.rank` |
 | Strategy Lab | Tests over a thousand strategies across every market group each week and trades the ones that pass. See below. | `lab.py`, `labrun.py` |
 | Gate 1 | Score 70+ for scanner setups; still in favour for Lab strategies | `book.run_gates` |
@@ -82,7 +82,7 @@ On the server the Lab repeats the full study weekly with OANDA prices, adds and 
 - Bank holidays are caught by "price is not live", not a holiday calendar.
 - The first Lab run on the server takes a while (about 1,500 small downloads). Markets are fetched several at a time (`SCANNER_LAB_FETCH`, default 8) and scored on every core (`SCANNER_LAB_JOBS`). Strategies, costs, slippage and the five-year bar are unchanged. The bundled results are used until it finishes.
 - Crypto strategies were tested on three coins and are applied to all of Kraken's.
-- Paper trades ignore the 15-minute candle they open in, apart from the once-a-minute live price.
+- Paper trades ignore the 15-minute candle they open in. Open paper trades are marked from live quotes every few seconds, not only on the 60-second scan. If those marks stall, Auto shows it under Anomalies.
 - `XAU_Straddle_EA`, `XAU_SAR_EA` and `Hazway_Gold_EA` are unchanged.
 
 ## Checks

@@ -1,4 +1,4 @@
-import os, sqlite3, sys, tempfile, time, unittest
+import os, sqlite3, sys, tempfile, time, types, unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from scanner import book as B, desk
 
@@ -61,6 +61,34 @@ class Desk(unittest.TestCase):
         lab = {"strategies": [{"id": "a", "name": "A", "proven": False, "paper": {"n": 4}}]}
         got = desk.sandbox(lab, {}, 30, True)
         self.assertTrue(got["strategies"][0]["sandbox"]); self.assertFalse(got["strategies"][0]["real_money"])
+
+    def test_feed_status_counts_stream_poll_stale_and_yahoo(self):
+        now = 1_000_000.0
+        M = lambda s, source="oanda", **q: types.SimpleNamespace(sym=s, source=source, quote=q or None)
+        ms = {
+            "XAUUSD": M("XAUUSD", streaming=True, received_at=now - 1, ts=now - 2, tradeable=True, bid=1, ask=1.1, mid=1.05),
+            "EURUSD": M("EURUSD", streaming=False, ts=now - 1, tradeable=True, bid=1, ask=1.1, mid=1.05),
+            "GBPUSD": M("GBPUSD", ts=now - 1, tradeable=True, bid=1, ask=1.1, mid=1.05),
+            "USDJPY": M("USDJPY", ts=now - 400, tradeable=True, bid=1, ask=1.1, mid=1.05),
+            "AUDUSD": M("AUDUSD", "yahoo", ts=now, tradeable=False, bid=None, ask=None, mid=1),
+            "NZDUSD": M("NZDUSD"),
+            "USDCAD": M("USDCAD", ts=now - 90000, tradeable=False, bid=1, ask=1.1, mid=1.05),
+        }
+        got = desk.feed_status(ms, now, now - 12, "oanda")
+        self.assertEqual(got["stream"], 1)
+        self.assertEqual(got["poll"], 2)
+        self.assertEqual(got["stale"], 1)
+        self.assertEqual(got["delayed"], 1)
+        self.assertEqual(got["missing"], 1)
+        self.assertFalse(got["yahoo"])
+        self.assertEqual(got["scan_age_s"], 12)
+        self.assertEqual(got["shut"], 1)                          # shut for the weekend is not a stale feed
+        self.assertEqual(desk.feed_kind(ms["XAUUSD"], now), "stream")
+        self.assertEqual(desk.feed_kind(ms["EURUSD"], now), "poll")
+        takeover = desk.feed_status(ms, now, now - 400, "yahoo")
+        self.assertTrue(takeover["yahoo"])
+        stale_stream = M("XAUUSD", streaming=True, received_at=now - 40, ts=now - 40, tradeable=True, bid=1, ask=1.1, mid=1.05)
+        self.assertEqual(desk.feed_kind(stale_stream, now), "stale")
 
     def test_memory_keeps_last_turns_only(self):
         past = [{"role": "user", "text": "q" + str(i)} for i in range(12)]

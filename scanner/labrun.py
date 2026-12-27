@@ -8,6 +8,7 @@ import numpy as np
 
 from . import lab as L
 from . import writer as W
+from .sources import quote_live
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SEED = os.path.join(HERE, "lab_seed.json")
@@ -114,7 +115,7 @@ class Lab:
             for m in markets.values():
                 if m.group != s[0]: continue
                 rows = m.bars.get(s[3]) or []
-                if len(rows) < 260 or not m.quote or not m.quote.get("tradeable") or now - m.quote["ts"] > 300: continue
+                if len(rows) < 260 or not quote_live(m.quote, now): continue
                 key, late = f"lab:{m.sym}:{q['id']}:{rows[-1][0]}", now - (rows[-1][0] + s[3] * 60); seen = self.seen.get(key)
                 if seen is None:
                     m15 = m.bars.get(15) or []; opening = bool(m15) and now - (m15[-1][0] + 900) > 1800          # no recent 15-minute bar: the market has only just opened

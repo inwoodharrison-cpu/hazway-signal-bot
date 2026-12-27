@@ -14,6 +14,8 @@ import secrets
 import time
 from zoneinfo import ZoneInfo
 
+from .sources import quote_live
+
 UK = ZoneInfo("Europe/London")
 GATES = ["AI RANKS", "CODE CHECKS", "RISK CAPS", "PAPER FIRST", "YOUR YES"]
 IDEA_TTL = 30 * 60
@@ -108,7 +110,7 @@ def paper_step(t, bars15, quote, now):
 
     Candles are mid prices, so half the entry spread is charged on the way out. If one candle touches both the stop and the
     target, the stop is counted. A gap through the stop is filled at the worse open. The candle a trade opened in is not used,
-    because part of it happened before the entry; the live price covers that stretch once a minute.
+    because part of it happened before the entry; the live price covers that stretch on the paper mark loop.
     """
     s = 1 if t["side"] == "BUY" else -1
     risk, half = abs(t["entry"] - t["stop"]), (t["spread"] or 0) / 2
@@ -131,7 +133,7 @@ def paper_step(t, bars15, quote, now):
         if s * (best - t["target"]) >= 0: return "TARGET", t["target"], r_at(t["target"]), b[0] + 900, r_at(t["target"])
         last = b[0] + 900
     live = t["live_r"]
-    if quote and quote.get("tradeable") and quote.get("bid") and now - quote["ts"] < 300:
+    if quote_live(quote, now):
         px = quote["bid"] if s > 0 else quote["ask"]; live = r_at(px)
         if s * (px - t["stop"]) <= 0: return "STOP", px, live, last, live
         if s * (px - t["target"]) >= 0: return "TARGET", t["target"], r_at(t["target"]), last, r_at(t["target"])
@@ -357,7 +359,7 @@ def decide(db, iid, yes, who, ctx, quote, now):
     if not yes: return move("DECLINED", "you said no"), "Skipped."
     if now > i["expires"]:
         move("EXPIRED", "timed out"); return False, "Too late: that idea timed out."
-    if not quote or not quote.get("bid") or not quote.get("tradeable") or now - quote["ts"] > 300: return False, "No live price right now, so it can't be approved."
+    if not quote_live(quote, now): return False, "No live price right now, so it can't be approved."
     if abs(drift(i["plan"], i["side"], quote)) > MAX_DRIFT_R:
         move("EXPIRED", "price moved on"); return False, "Price has moved too far from the entry. No chasing."
     ctx = {**ctx, "active": [a for a in ctx.get("active", []) if a["id"] != iid]}

@@ -1029,7 +1029,9 @@ async def check_trades(candles):
     log_spread()
     from signal_tracking import evaluate, VERSION
     spot=_spot_snapshot()
-    if not spot or spot.get("source")!="spot": return
+    if not spot or spot.get("source")!="spot":
+        _pause_gold_tracking(spot)
+        return
     minutes=spot["c1"]; stamp=_time.time()
     import gap_fill as GF
     with db() as con:
@@ -1105,16 +1107,17 @@ async def check_trades(candles):
                 mark("notifier","failed",f"group update failed: {type(e).__name__}")
         await push_task
 
-async def tracker_loop():
-    while True:
-        await asyncio.sleep(min(CHART_REFRESH,60))
-        try:
-            # Never feed display candles (including forming bars or futures) to the trade tracker.
-            spot = _spot_snapshot()
-            if spot:
-                await check_trades([x for x in spot["c"] if x["time"]+300 <= _time.time()])
-        except Exception as e:
-            mark("archive", "failed", f"tracker: {e}")
+def _pause_gold_tracking(spot=None):
+    """Open gold calls must not stop updating in silence when the spot snapshot is gone."""
+    if not agents.market_status()[0]: return                 # shut at the weekend: nothing to update, nothing wrong
+    try:
+        with db() as con:
+            n = con.execute("SELECT COUNT(*) FROM signals WHERE status IN ('OPEN','TP1')").fetchone()[0]
+    except Exception:
+        n = 0
+    if not n: return
+    why = "no live spot snapshot" if not spot else f"snapshot source is {spot.get('source') or 'unknown'}"
+    mark("archive", "failed", f"Gold tracking paused: {why}. {n} open call{'s' if n != 1 else ''} not updating.")
 
 try:
     _tj = json.load(open(Path(__file__).with_name("training.json")))
