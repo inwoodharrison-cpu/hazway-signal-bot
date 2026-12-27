@@ -29,6 +29,7 @@ from . import desk
 from . import execution
 from . import sizing
 from . import chart
+from . import live as LV
 from . import drivers
 from . import shares
 from . import engine as E
@@ -77,10 +78,10 @@ def _ts(v):
     except (TypeError, ValueError): return None
 
 
-PAGE_FILES = {"brain.js": "text/javascript", "board.js": "text/javascript", "jarvis.js": "text/javascript", "geist.woff2": "font/woff2"}
+PAGE_FILES = {"brain.js": "text/javascript", "board.js": "text/javascript", "jarvis.js": "text/javascript", "live.js": "text/javascript", "geist.woff2": "font/woff2"}
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=10)
 def page_file(here, name):
     """One of the page's own files: its bytes, a short fingerprint for the address, and a zipped copy for browsers that take it."""
     data = (here / "static" / name).read_bytes()
@@ -136,6 +137,7 @@ class Scanner:
         self.replays = replay.Desk(self); self.drivers = drivers.Drivers(S.db); self.shares = shares.Shares(S.db); self.abroad = {k: shares.Shares(S.db, k) for k in shares.WORLD}; self.shares_task = None
         self.desk_watch = alerts.Watch(self, time.time())
         self.trade_events = []
+        self.pos_seen = {}
 
     def set_paused(self, on):
         self.paused = on
@@ -725,6 +727,7 @@ class Scanner:
         if base["paper_open"] and self.paper_marked_at and now - self.paper_marked_at > max(20, MARK_EVERY * 4):
             base["anomalies"].append({"kind": "paper", "why": f"Paper marks are {int(now - self.paper_marked_at)} seconds old."})
         base["sandbox"] = desk.sandbox(base["lab"], base["proof"], rl["proof_trades"], rl["live"])
+        base["live"] = LV.snapshot(self, private, now, role)
         base["alerts"] = [{"s": c["sym"], "side": c["side"], "origin": c["origin"], "score": int(c["strength"]), "tag": c["plan"]["tag"], "confidence": c.get("confidence"),
                            "gate": c["verdict"]["gate"], "pass": c["verdict"]["pass"], "why": public(c["verdict"])["why"],
                            "regime": desk.regime(sc.get(c["sym"]), s["paths"].get(c["sym"])),
@@ -779,7 +782,7 @@ class Scanner:
         num = lambda v: float(v) if isinstance(v, (int, float)) and abs(v) < 1e12 else 0.0
         txt = lambda v, n=40: re.sub(r"[^\w .&+#/-]", "", str(v or ""))[:n]
         pos = [{"ticket": txt(p.get("ticket"), 20), "sym": txt(p.get("sym"), 20), "side": "BUY" if p.get("side") == "BUY" else "SELL", "magic": int(num(p.get("magic"))), "comment": txt(p.get("comment"), 31),
-                **{k: num(p.get(k)) for k in ("lots", "open", "sl", "tp", "profit")}} for p in (j.get("positions") or [])[:100] if isinstance(p, dict)]
+                **{k: num(p.get(k)) for k in ("lots", "open", "sl", "tp", "profit", "opened")}} for p in (j.get("positions") or [])[:100] if isinstance(p, dict)]
         syms = {}
         for k, v in list((j.get("symbols") or {}).items())[:140]:
             if isinstance(v, dict) and 0 < num(v.get("bid")) <= num(v.get("ask")): syms[txt(k, 20)] = {"bid": num(v["bid"]), "ask": num(v["ask"])}
@@ -799,6 +802,7 @@ class Scanner:
         self.bridge = {"at": now, "demo": j.get("demo") is True, "algo": j.get("algo") is True, "currency": txt(j.get("currency"), 5), "server": txt(j.get("server")), "login_tail": txt(j.get("login_tail"), 4), "login_hash": txt(j.get("login_hash"), 32), "hedging": j.get("hedging") is not False, "stop_latched": j.get("stop_latched") is True,
                        "week_stop_latched": j.get("week_stop_latched") is True,
                        "balance": num(j.get("balance")), "equity": num(j.get("equity")), "day_start": num(j.get("day_start")), "week_start": num(j.get("week_start")), "positions": pos, "symbols": syms, "offered": offered, "unmatched": unmatched, "bots": bots}
+        LV.note_tickets(self, now)
         self.shares.quotes({k: v for k, v in syms.items() if k not in self.src.markets}, now)
         import go_live
         open_ids = {i["id"] for i in B.ideas(self.S.db, "account=? AND state='FILLED'", (B.account_of(self.bridge),))}
@@ -872,6 +876,11 @@ def install(S):
     def scanner_state(request: Request):
         role = scanner_role(request)
         return JSONResponse(sc.view(role == "owner", role=role), headers=no_store)
+
+    @app.get("/api/scanner/live")
+    def scanner_live(request: Request):
+        role = scanner_role(request)
+        return JSONResponse(LV.snapshot(sc, role == "owner", time.time(), role), headers=no_store)
 
     @app.get("/scanner/join", response_class=HTMLResponse)
     def scanner_join_page():

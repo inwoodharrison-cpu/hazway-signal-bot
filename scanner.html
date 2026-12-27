@@ -151,10 +151,60 @@ body{background:var(--bg);font-variant-numeric:tabular-nums}.brand{border:0;box-
 .hTalk{display:flex;align-items:center;gap:8px;height:36px;padding:0 12px 0 8px;border:1px solid var(--line);border-radius:99px;background:#141416;color:var(--ink);font:600 13px var(--sans);cursor:pointer;box-shadow:0 0 0 0 rgba(77,163,255,0)}.hTalk i{width:18px;height:18px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#d7ecff,#4da3ff 42%,#16324f);box-shadow:0 0 10px rgba(77,163,255,.45);flex:none}.hTalk[data-s=listen] i,.hTalk[data-s=active] i{animation:jv 1.2s ease-in-out infinite;box-shadow:0 0 16px rgba(39,229,141,.7);background:radial-gradient(circle at 35% 30%,#e9fff4,#27e58d 46%,#0d3b28)}.hTalk[data-s=speak] i{background:radial-gradient(circle at 35% 30%,#fff4d2,#f2c462 48%,#5a4310);box-shadow:0 0 16px rgba(242,196,98,.7)}.hTalk[aria-pressed=true]{border-color:var(--cy);color:var(--ink)}@keyframes jv{50%{transform:scale(1.12);opacity:.82}}@media(max-width:560px){.hTalk{padding:0 10px 0 8px}.hTalk span{font-size:12px}}
 #talk{position:fixed;z-index:30;left:50%;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);width:min(560px,calc(100vw - 20px));box-sizing:border-box;padding:12px 14px;border:1px solid #38383b;border-radius:14px;background:#101012;box-shadow:0 14px 40px rgba(0,0,0,.55)}#tkVoice{height:36px;border:1px solid var(--line);border-radius:8px;background:#171719;color:var(--ink);padding:0 8px}#talk{position:fixed;z-index:30;left:50%;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);width:min(560px,calc(100vw - 20px));box-sizing:border-box;padding:12px 14px;border:1px solid #38383b;border-radius:14px;background:#101012;box-shadow:0 14px 40px rgba(0,0,0,.55)}.tkT{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.tkT b{flex:1;font:600 14px var(--sans)}.tkT i{width:10px;height:10px;border-radius:50%;background:#6b6b70}#talk[data-s=listen] .tkT i{background:var(--up);animation:tk 1.1s ease-in-out infinite}#talk[data-s=think] .tkT i,#talk[data-s=active] .tkT i{background:var(--am)}#talk[data-s=speak] .tkT i{background:var(--bl)}@keyframes tk{50%{box-shadow:0 0 0 6px rgba(56,211,159,.18)}}#tkQ{margin:8px 0 0;color:var(--mute);font-size:13px}#tkQ:empty{display:none}#tkA{max-height:24vh;overflow:auto;font-size:14px;line-height:1.45}#tkA:not(:empty){margin-top:6px}#tkA p,#tkA ul{margin:6px 0 0}#tkA ul{padding-left:18px}html.onCall #askB{display:none!important}html.onCall main{padding-bottom:42vh}.tkHi{outline:2px solid var(--up);outline-offset:3px;border-radius:8px}
 @media(prefers-reduced-motion:reduce){.hTalk i,#talk[data-s=listen] .tkT i{animation:none}}
+/* live trade desk */
+.bal{transition:color .35s ease,text-shadow .35s ease,transform .28s ease}
+.bal.up b{color:var(--up);text-shadow:0 0 16px color-mix(in srgb,var(--up) 55%,transparent)}
+.bal.dn b{color:var(--dn);text-shadow:0 0 16px color-mix(in srgb,var(--dn) 55%,transparent)}
+.bal.flat b{color:var(--ink);text-shadow:none}
+.bal.tick-up b{animation:balUp .42s ease}
+.bal.tick-dn b{animation:balDn .42s ease}
+@keyframes balUp{0%{transform:translateY(0);filter:brightness(1)}35%{transform:translateY(-2px);filter:brightness(1.35)}100%{transform:none;filter:none}}
+@keyframes balDn{0%{transform:translateY(0);filter:brightness(1)}35%{transform:translateY(2px);filter:brightness(1.35)}100%{transform:none;filter:none}}
+#liveDesk,#liveDeskAuto{margin:12px 0 4px}
+#liveDesk[hidden],#liveDeskAuto[hidden]{display:none}
+.ltBar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px}
+.ltBar b{font-size:16px;letter-spacing:-.02em}.ltBar span{color:var(--mute);margin-left:8px;font-size:13px}
+.ltStack{display:grid;gap:12px}
+.ltC{--mc:var(--am);position:relative;overflow:hidden;border:1px solid color-mix(in srgb,var(--mc) 45%,var(--line));border-radius:12px;background:linear-gradient(180deg,color-mix(in srgb,var(--mc) 10%,#101012),#101012);padding:14px 16px 12px;box-shadow:0 0 28px color-mix(in srgb,var(--mc) 16%,transparent);cursor:pointer;transition:border-color .35s ease,box-shadow .35s ease,background .35s ease}
+.ltC.mood-up{--mc:var(--up)}.ltC.mood-dn{--mc:var(--dn)}.ltC.mood-flat{--mc:var(--am)}
+.ltH{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ltLive{display:inline-flex;align-items:center;gap:6px;font:700 11px var(--mono);letter-spacing:.14em;color:var(--mc)}
+.ltLive i{width:8px;height:8px;border-radius:50%;background:var(--mc);box-shadow:0 0 0 0 color-mix(in srgb,var(--mc) 70%,transparent);animation:ltPulse 1.4s ease-out infinite}
+@keyframes ltPulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--mc) 55%,transparent);transform:scale(1)}70%{box-shadow:0 0 0 8px transparent;transform:scale(1.08)}100%{box-shadow:0 0 0 0 transparent;transform:scale(1)}}
+.ltSym{font-size:22px;letter-spacing:-.03em}
+.ltSide,.ltSrc,.ltTf{font:700 11px var(--mono);border:1px solid var(--line);border-radius:99px;padding:3px 8px}
+.ltDur{margin-left:auto;font:600 13px var(--mono);color:var(--mute)}
+.ltMain{display:grid;grid-template-columns:minmax(0,1fr) 168px;gap:12px;align-items:end;margin:10px 0 12px}
+.ltPnl strong{display:block;font-size:clamp(28px,4vw,40px);letter-spacing:-.04em;line-height:1;transition:color .25s ease,text-shadow .25s ease}
+.ltPnl .ltR{display:inline-block;margin-top:4px;font:700 16px var(--mono)}
+.ltPnl small{display:block;color:var(--mute);margin-top:3px;font:500 13px var(--mono)}
+.ltCash.tick-up{animation:balUp .42s ease;text-shadow:0 0 18px color-mix(in srgb,var(--up) 70%,transparent)}
+.ltCash.tick-dn{animation:balDn .42s ease;text-shadow:0 0 18px color-mix(in srgb,var(--dn) 70%,transparent)}
+.ltSpark{width:100%;height:44px;display:block}
+.ltSpark polyline{stroke:var(--mc);stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+.ltSpark .ltEnt{stroke:#8d9ba4;stroke-dasharray:3 3;stroke-width:1}
+.ltSpark .ltDot{fill:#fff;animation:ltDot 1.2s ease-in-out infinite}
+@keyframes ltDot{50%{opacity:.45;transform:scale(1.25);transform-origin:center}}
+.ltTrack{position:relative;height:86px;margin:6px 10px 10px}
+.ltRail{position:absolute;left:0;right:0;top:36px;height:6px;border-radius:99px;background:#1b1b1e}
+.ltFill{position:absolute;top:36px;height:6px;border-radius:99px;background:var(--mc);box-shadow:0 0 12px color-mix(in srgb,var(--mc) 55%,transparent);transition:left .35s ease,width .35s ease,background .35s ease}
+.ltM{position:absolute;top:0;transform:translateX(-50%);text-align:center;font:600 10px var(--mono);color:var(--mute);transition:left .35s ease}
+.ltM u{display:block;width:2px;height:10px;margin:3px auto 0;background:currentColor;text-decoration:none}
+.ltM b{display:block}.ltM em{display:block;font-style:normal;color:var(--ink);font-size:10px}
+.ltM.sl{color:var(--dn)}.ltM.tp{color:var(--up)}.ltM.in{color:var(--bl)}.ltM.be{color:var(--am)}
+.ltM.now{top:34px;color:var(--ink);z-index:2}
+.ltM.now u{width:10px;height:10px;border-radius:50%;margin:0 auto 4px;background:var(--mc);box-shadow:0 0 12px var(--mc)}
+.ltM.now em{background:#0c0c0e;border:1px solid var(--mc);border-radius:99px;padding:1px 6px;margin-top:2px}
+.ltF{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;color:var(--mute);font-size:13px;margin-top:4px}
+.ltF .btn{margin-left:auto;min-height:40px}
+.ltSpark{overflow:hidden}
+@media(max-width:700px){.ltMain{grid-template-columns:1fr}.ltSpark{height:40px}.ltSym{font-size:20px}.ltDur{margin-left:0}.ltM em{font-size:9px}.ltTrack{height:92px;margin-inline:4px}.ltM.now{top:38px}}
+@media(prefers-reduced-motion:reduce){.ltLive i,.ltSpark .ltDot,.bal.tick-up b,.bal.tick-dn b,.ltCash.tick-up,.ltCash.tick-dn{animation:none}.ltFill,.ltM,.bal{transition:none}}
 </style>
 <script defer src="/scanner-file/board.js"></script>
 <script defer src="/scanner-file/brain.js"></script>
 <script src="/scanner-file/jarvis.js"></script>
+<script src="/scanner-file/live.js"></script>
 </head>
 <body>
 <header><a class="brand" href="#live" aria-label="Hazway auto trader"><svg viewBox="0 0 36 30" aria-hidden="true"><path fill="currentColor" d="M8 2h8l-3 10h8L24 2h8l-8 26h-8l3-10h-8L8 28H0z"/></svg><span>Hazway Auto</span></a>
@@ -168,6 +218,7 @@ body{background:var(--bg);font-variant-numeric:tabular-nums}.brand{border:0;box-
 <div class="tgw" id="tgW" role="status" hidden></div>
 <main id="app" hidden>
 <div id="deskStrip"><div><b id="deskClock"></b><span id="deskFeed"></span></div><div><span id="deskAuto"></span><button type="button" class="lnk" data-chart="XAUUSD">XAU Map</button></div></div>
+<div id="liveDesk" hidden aria-live="polite"></div>
 <section id="live" class="live" role="tabpanel" aria-label="Live">
  <button class="bdYes" id="bdYes" type="button" hidden></button>
  <div id="board"></div>
@@ -330,7 +381,8 @@ const setLook=k=>{look=k;try{localStorage.hazwayLook=k}catch{}document.documentE
 let BD=null,askHome=null;const boardOn=()=>look==='new'&&!RP&&!SNAP&&!!window.HazwayBoard;
 function viewV(){const on=boardOn(),h=document.documentElement,was=h.dataset.view;h.dataset.view=on?'board':'flow';if(!D?.ready)return;if(on&&!BD)BD=HazwayBoard.mount($('board'),{money:balV,card:s=>detail(s),go:t=>show(t),ask:e=>{askHome=e;askV_()}});if(BD)BD.show(on&&tab==='live');askV_();if(!on&&was==='board'&&tab==='live')size()}
 function askV_(){const b=$('askB'),to=askHome&&boardOn()&&tab==='live'?askHome:document.body;if(b.parentElement!==to)to===document.body?to.insertBefore(b,$('ask')):to.appendChild(b)}
-function balV(a){const e=$('hBal');e.hidden=false;const m0=v=>money(v,a.c).replace(/\.\d\d$/,'');e.children[0].textContent=m0(a.bal);e.children[1].innerHTML=`${E(a.tag)}, <span class="${Math.abs(a.day)<.005?'':sg(a.day)}">${Math.abs(a.day)<.005?m0(0):(a.day>0?'+':'')+money(a.day,a.c)}</span> today`}
+function balV(a){if(window.HazwayLive&&LIVE){LIVE.apply({account:{...a,tone:HazwayLive.balanceTone(a.day),bal:a.bal},trades:(LIVE.snapshot()||{}).trades||[]});return}const e=$('hBal');e.hidden=false;const m0=v=>money(v,a.c).replace(/\.\d\d$/,'');e.children[0].textContent=m0(a.bal);e.children[1].innerHTML=`${E(a.tag)}, <span class="${Math.abs(a.day)<.005?'':sg(a.day)}">${Math.abs(a.day)<.005?m0(0):(a.day>0?'+':'')+money(a.day,a.c)}</span> today`}
+let LIVE=null;
 function headAuto(){const K=D.kill||{},me=!!D.private&&!RP&&!SNAP,k=$('hKill'),b=$('ksOn');k.hidden=!me;k.setAttribute('aria-pressed',!!K.on);k.textContent=K.on?'Kill switch on':'Kill switch';
  const h=me&&K.on?`<div><b>Kill switch is on</b><span>No new trades${K.why&&!/red button/i.test(K.why)?'. '+E(cap1(K.why)):''}</span></div><button class="btn" data-kill>Turn it off</button>`:'';b.hidden=!h;if(b.dataset.h!==h){b.dataset.h=h;b.innerHTML=h}
  $('deskAuto').textContent=K.on?'':D.paused?'New trades paused':D.auto?'Auto on':'Auto off';$('deskAuto').className=D.auto&&!D.paused&&!K.on?'up':'mute';
@@ -375,7 +427,7 @@ function headV(){const S=SL[slide],h=$('head');h.className='head'+(S?' step':'')
 const TABS=[['live','Live','scan'],['auto','Auto trader','bolt'],['results','Results','cal'],['lab','Strategy lab','flask'],['bots','Bots','bot'],['markets','Markets','sort']];
 $('tabs').innerHTML=TABS.map(([i,n,k])=>`<button role="tab" data-tab="${i}" aria-selected="false" aria-controls="${i}" aria-label="${n}">${svg(k)}<span class="full">${n}</span><span class="short">${({auto:'Auto',lab:'Lab'})[i]||n}</span></button>`).join('');
 $('steps').innerHTML='<button class="ar" data-go="-1" aria-label="Previous step">←</button>'+Array.from({length:7},(_,i)=>`<button data-slide="${i}" aria-label="${i?'Step '+i:'Live overview'}"></button>`).join('')+'<button class="ar" data-go="1" aria-label="Next step">→</button>';
-function show(t,push=true){if(t!=='settings'&&!TABS.some(x=>x[0]===t))t='live';$('settings').hidden=t!=='settings';tab=t;TABS.forEach(([i])=>$(i).hidden=i!==t);document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===t));if(push){scrollTo(0,0);try{history.replaceState(null,'','#'+t)}catch{}}if(D?.ready)viewV();if(D?.ready&&t==='live')size();if(t==='results')openResults();else if(RP&&t!=='live')views()}
+function show(t,push=true){if(t!=='settings'&&!TABS.some(x=>x[0]===t))t='live';$('settings').hidden=t!=='settings';tab=t;TABS.forEach(([i])=>$(i).hidden=i!==t);document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===t));if(push){scrollTo(0,0);try{history.replaceState(null,'','#'+t)}catch{}}if(D?.ready)viewV();if(D?.ready&&t==='live')size();if(LIVE)LIVE.paint();if(t==='results')openResults();else if(RP&&t!=='live')views()}
 const autoBox=()=>{const m=D.mt5,on=D.auto&&!D.paused,sub=D.paused?'Everything is paused.':!D.auto?'Ideas wait for your yes.':m&&!m.live?'On, but MT5 has dropped out.':m?`Trading your ${m.demo?'demo':'real'} account by itself.`:D.private?'On. It starts trading once MT5 is connected.':'Trades by itself, inside the risk limits.';
  return `<div class="box auto" style="--c:${on?UP:'#5d6b75'}"><div class="sw"><div><strong>Auto is ${D.paused?'paused':D.auto?'<span class="up">on</span>':'off'}</strong><span class="mute">${sub}</span></div>${D.private?`<button class="btn" data-tab="settings">Change</button>`:''}</div></div>`};
 const KC={scan:CY,paper:PU,order:UP,close:BL,lab:AM,risk:DN};
@@ -392,7 +444,7 @@ function checksV(){const c=D.checks;if(!c||!c.n)return'';const C=['--cy','--bl',
 function mt5Lead(){const m=D.mt5;if(!m)return'';const d=m.equity-m.day_start,open=(m.positions||[]).reduce((a,p)=>a+(+p.profit||0),0);return `<div class="box wide" id="mt5Lead"><h2>MT5 ${m.demo?'demo':'real'} account</h2><div class="kpi"><div><small>Balance</small><span class="big">${money(m.balance,m.currency)}</span></div><div><small>Equity</small><span class="big">${money(m.equity,m.currency)}</span></div><div><small>Today's P&amp;L</small><span class="big ${sg(d)}">${money(d,m.currency)}</span></div><div><small>Open MT5 trades</small><span class="big">${(m.positions||[]).length}</span></div><div><small>Open MT5 P&amp;L</small><span class="big ${sg(open)}">${money(open,m.currency)}</span></div></div></div>`}
 function paperBox(){const P=D.paper;return `<div class="box wide"><h2>Paper account</h2><div class="kpi" style="margin-bottom:14px"><div><small>Equity including open trades</small><span class="big">${money(P.equity)}</span><small>Balance ${money(P.balance)}</small></div><div><small>Closed trades</small><span class="big">${P.n}</span></div><div><small>Winners</small><span class="big">${pct(P.win)}</span></div><div><small>Average</small><span class="big ${P.avg==null?'':sg(P.avg)}">${P.avg==null?'–':Rr(P.avg)}</span></div><div><small>Drop incl. latest mark</small><span class="big">${P.max_dd_r}R</span></div></div>${curve(P.curve)}</div>`}
 function autoV(){const r=D.rules,m=D.mt5,pos=m?m.positions:null;$('autoV').innerHTML=(m?mt5Lead():'')+autoBox()+`<div class="box"><h2>Doing now</h2><p class="empty" style="color:var(--ink)">${E(doing())}</p></div><div class="box"><h2>Today</h2>${today()}</div>`+ideas()+(D.ideas?.length?takenSkipped():'')+
- `<div class="box"><h2>Open trades</h2>${pos?(pos.length?`<div class="scroll"><table><tr><th>Market</th><th>Strategy</th><th>Bot</th><th>Lots</th><th>Profit</th></tr>${pos.map(p=>`<tr><td><b>${E(p.sym)}</b> <span class="${p.side==='BUY'?'up':'dn'}">${E(p.side)}</span></td><td>${E(cap1(p.setup||p.bot||''))}</td><td>${E(p.bot)}</td><td>${E(p.lots)}</td><td class="${sg(p.profit)}">${money(p.profit,m.currency)}</td></tr>`).join('')}</table></div>`:'<p class="empty">None open in MT5.</p>'):''}${D.paper_open.length?`<h2 style="margin-top:${pos?16:0}px;font-size:15px">On paper</h2><div class="scroll"><table>${D.paper_open.slice(0,12).map(t=>`<tr><td><b>${E(t.s)}</b> <span class="${t.side==='BUY'?'up':'dn'}">${E(t.side)}</span></td><td class="mute">${E(cap1(t.setup))}</td><td class="${sg(t.r)}">${Rr(t.r)}</td></tr>`).join('')}</table></div>`:pos?'':'<p class="empty">None open.</p>'}</div>
+ `<div class="box wide" id="liveDeskAuto"></div>
  <div class="box"><h2>Activity</h2>${feed(40)}</div><div class="box"><h2>Risk limits</h2><table><tr><td>Risk per trade</td><td>${r.risk_pct}%</td></tr><tr><td>No new trades after losing</td><td>${r.daily_stop_pct}% in a day</td></tr><tr><td>Open at once</td><td>${r.max_open} at most</td></tr><tr><td>Same bet twice</td><td>never</td></tr><tr><td>Real account</td><td>${r.live?`<span class="am">on for passed (half size) and proven setups${D.auto_live?', no tap needed':', after your yes'}</span>`:'locked, demo only'}</td></tr></table></div>
  ${checksV()}${deskV()}${paperBox()}`+(D.role==='collab'?collabBox():'')}
 function collabBox(){const C=D.collab||{};if(D.role==='collab')return `<div class="box wide"><h2>Watching live</h2><p class="empty">${E(C.note||'You can see live signals and the risk panel. Approve, reject and strategy switching stay with the owner.')}</p></div>`;if(!D.private||SNAP)return '';return `<div class="box wide"><h2>Watch with another trader</h2><p class="empty">${E(C.note||'They see live signals and the risk panel. They cannot approve trades or switch strategies.')}</p><div class="row"><input class="search" id="collabName" maxlength="40" placeholder="Their name" aria-label="Watcher name"><button class="btn" data-invite>Create invite</button></div>${(C.watching||[]).length?C.watching.map(w=>`<p class="empty">${E(w.label)} <button class="btn" data-revoke="${w.id}">Sign them out</button></p>`).join(''):'<p class="empty">Nobody is watching right now.</p>'}</div>`}
@@ -595,7 +647,8 @@ function open(s,tf){if(RP){toast('Charts show live prices, so they are off durin
 $('cht').addEventListener('close',()=>clearInterval(timer));$('chQ').onchange=e=>open(e.target.value);$('cht').addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;const d=t.dataset;if(d.chtf){cur.tf=+d.chtf;picked=1;seg();get()}if(d.chon){on[d.chon]=on[d.chon]?0:1;try{localStorage.hazwayChart=JSON.stringify(on)}catch{}if(d.chon==='map'){if(isMap()){if(cur.tf===1440)cur.tf=5}else if(cur.tf===5)cur.tf=15;seg();get()}else{seg();draw()}}if(d.chx!==undefined)$('cht').close();if(d.chask!==undefined){$('cht').close();AK.open(`What's stopping ${cur.s}?`)}});
 function snapshot(){return{open:!!$('cht').open,sym:cur.s,tf:cur.tf,bars:x?.bars||[],price:x?.price??x?.bars?.[x.bars.length-1]?.[4]}}
 function drawLevels(mode,levels){if(mode==='clear'){jMarks=[];paintJarvis();return{ok:true,marks:[]}}if(levels&&levels.length)jMarks=levels;else{const a=window.HazwayJarvis&&HazwayJarvis.analyzeBars(x?.bars,x?.price);jMarks=window.HazwayJarvis?HazwayJarvis.levelMarks(a,mode):[]}paintJarvis();return{ok:true,marks:jMarks,analysis:window.HazwayJarvis&&HazwayJarvis.analyzeBars(x?.bars,x?.price)}}
-return{open,snapshot,drawLevels,clearLevels:()=>drawLevels('clear')}})();
+function openTrade(s){on.trade=1;try{localStorage.hazwayChart=JSON.stringify(on)}catch{}open(s)}
+return{open,openTrade,snapshot,drawLevels,clearLevels:()=>drawLevels('clear')}})();
 /* ═══ gold and news, inside Markets ═══ */
 let MK='all',GD=null,GDt=0;
 let SHd=null,SHt=0;
@@ -628,7 +681,7 @@ function render(j){D=j;const watch=!!j.private||j.role==='collab';$('bSign').hid
  $('crewLink').hidden=!j.private||!!RP||!!SNAP;
  const nx=j.news.next;chip($('cNews'),j.news.ok?'ok':'bad',!j.news.ok?'News calendar pending':nx&&nx.in_min<600?`${nx.ccy} news in ${nx.in_min<90?nx.in_min+' min':Math.round(nx.in_min/60)+' h'}`:'No big news close');
  const fresh=j.ts!==lastTs,flip=render.auto!==j.auto;lastTs=j.ts;render.auto=j.auto;if(fresh||flip||!SL.length){const was=RP&&RP.shown&&!calm&&geo?geo:null,wk=render.tops;build();render.tops=tops();if(was&&was.n===geo.n){MO={a:was,b:geo,t:performance.now(),ms:Math.min(800,RP.gap/RP.rate/RP.spd*800),k:render.tops.map((s,i)=>s!==wk?.[i])};geo=was}else MO=null;if(RP)RP.shown=true;SL=slides();$('pipe').innerHTML=[['scan','Scan',j.count.scored+' markets','--cy'],['sort','Sort','strongest → weakest','--bl'],['target','Shortlist',`top ${Math.max(Math.min(18,j.longs.length),Math.min(18,j.shorts.length))} each side`,'--up'],j.auto?['bolt','Auto trade','no taps, same rules','--dn']:['lock','Your yes','paper first','--dn']].map(([i,a,b,c],k)=>`<button data-pipe="${k}" style="--c:var(${c})"><i>${svg(i)}</i><span><b>${a}</b><small>${E(b)}</small></span></button>`).join('');pipeOn=-1;if(first)go(0);else{headV();if(!slide&&fresh&&!RP)replay()}}
- viewV();headAuto();if(BD&&boardOn())BD.data(j);railV();views()}
+ viewV();headAuto();if(BD&&boardOn())BD.data(j);railV();views();if(LIVE)LIVE.apply(j.live||HazwayLive.fromState(j));else if(j.paper)balV({c:j.mt5&&j.private&&j.mt5.live?j.mt5.currency:'GBP',bal:j.mt5&&j.private&&j.mt5.live?j.mt5.equity:j.paper.equity,day:j.mt5&&j.private&&j.mt5.live?(j.mt5.equity-(j.mt5.day_start||j.mt5.balance)):((j.today_r||0)*(j.paper.per_r||0)),tag:j.mt5&&j.private&&j.mt5.live?(j.mt5.demo?'MT5 demo':'MT5 real'):'paper'})}
 function tgV(){const t=D.private&&!RP?D.telegram:null,e=$('tgW'),bad=t&&t.ok===false;e.hidden=!bad;if(!bad)return;const b=/^\w{4,40}$/.test(t.bot||'')?t.bot:'',W={start:['Telegram can\'t message you yet','Tap Open the bot, then tap Start in Telegram. That connects it. Until then you won\'t get stop warnings or the 9pm summary.'],blocked:['You\'ve blocked the Hazway bot','Unblock it in Telegram to get stop warnings and the 9pm summary again.'],off:['Telegram isn\'t set up properly','The bot\'s key on the server isn\'t being accepted, so no private alerts can be sent.'],other:['Telegram isn\'t answering','Private alerts aren\'t getting through. Hazway keeps trying.']}[t.why]||['Telegram isn\'t answering','Private alerts aren\'t getting through. Hazway keeps trying.'],h=`${svg('warn')}<div><b>${W[0]}</b><span>${W[1]}${t.held?` ${t.held} alert${t.held>1?'s are':' is'} waiting for you.`:''}</span></div>${b&&(t.why==='start'||t.why==='blocked')?`<a class="btn" href="https://t.me/${b}${/^[\w-]{10,64}$/.test(t.code||'')?'?start='+t.code:''}" target="_blank" rel="noopener">Open the bot</a>`:''}`;if(e.dataset.h!==h){e.dataset.h=h;e.innerHTML=h}}
 function views(){tgV();const on=t=>!RP||tab===t;if(on('markets')){rowsV();mkV()}if(on('auto'))autoV();if(on('lab'))labV();if(on('settings'))setV();if(on('bots'))botsV();phoneV();if(RP)document.querySelectorAll('#app [data-bot],#app [data-id],#app [data-alert],#app [data-style]').forEach(b=>b.disabled=true)}
 async function load(){if(RP)return;if(SNAP){render(SNAP.data);return}try{const r=await fetch('/api/scanner/state',{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json();if(!RP)render(j)}catch{if(!RP)chip($('cAuto'),'bad','Connection lost');if(!D)$('waitT').textContent='Could not reach the server. Trying again.'}}
@@ -782,7 +835,7 @@ const host={ready:()=>!!D?.ready,data:()=>D,snap:!!SNAP,show:t=>show(t),toast,ki
  view:()=>tab,
  openCity:()=>{location.href='/city'},
  openNews:()=>{show('markets');MK='news';mkV();setTimeout(()=>hi($('goldV')||$('markets')),280)},
- openTrades:()=>{show(D?.private?'auto':'live');setTimeout(()=>hi($('autoV')||$('auto')||$('rail')),280)},
+ openTrades:()=>{show('live');setTimeout(()=>hi($('liveDesk')||$('autoV')||$('rail')),280)},
  toggleMute:()=>{try{localStorage.hazwayVoice=localStorage.hazwayVoice==='off'?'on':'off'}catch{}},
  answer:(q)=>AK.answer(q),headlines};
 const J=window.HazwayJarvis?HazwayJarvis.mount(host):null;
@@ -807,7 +860,7 @@ let px=null,swiped=false;const mainE=$('main');mainE.addEventListener('pointerdo
 cv.addEventListener('click',e=>{if(!geo||swiped)return;const r=cv.getBoundingClientRect(),s=r.width/SW*cam.z,x=(e.clientX-r.left-r.width/2)/s+cam.x,y=(e.clientY-r.top-r.height/2)/s+cam.y;if(!SL[slide]?.g){const b=[[970,113,284,322,D.longs[0]],[970,447,284,89,D.longs[1]],[970,571,284,235,D.shorts[0]],[970,818,284,89,D.shorts[1]],...geo.cards.map(k=>[k.x,k.y,k.w,k.h,k.c])].find(b=>b[4]&&x>=b[0]&&x<=b[0]+b[2]&&y>=b[1]&&y<=b[1]+b[3]);if(b)return detail(b[4].s)}if(slide){stop=(stop+1)%4;stopAt=performance.now();say()}else replay()});
 addEventListener('keydown',e=>{if(RP&&tab==='live'&&e.key===' '&&!/INPUT|BUTTON/.test(document.activeElement?.tagName||'')){e.preventDefault();$('rpPlay').click()}if(tab!=='live'||$('dlg').open||/INPUT|TEXTAREA/.test(document.activeElement?.tagName||''))return;if(boardOn())return;if(e.key==='ArrowRight')go(slide+1);if(e.key==='ArrowLeft')go(slide-1)});
 $('dlg').addEventListener('click',e=>{if(e.target===$('dlg'))$('dlg').close()});$('q').oninput=rowsV;let rz;addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>geo&&size(),90)});addEventListener('hashchange',()=>show(location.hash.slice(1),false));
-document.fonts?.ready.then(()=>{still.key=''});document.addEventListener('DOMContentLoaded',()=>{if(!D?.ready)return;viewV();headAuto();if(BD&&boardOn()){BD.data(D);BD.show(tab==='live')}});show(location.hash.slice(1)||'live',false);load();if(SNAP?.autoplay&&SNAP.replays?.[SNAP.autoplay])rpStart(SNAP.replays[SNAP.autoplay]);if(!SNAP){setInterval(()=>{if(!document.hidden)load()},10000);setInterval(()=>{if(!document.hidden&&tab==='results'&&RS.src!=='backtest')getH(RS.src,true)},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()})}requestAnimationFrame(frame);
+document.fonts?.ready.then(()=>{still.key=''});document.addEventListener('DOMContentLoaded',()=>{if(!D?.ready)return;viewV();headAuto();if(BD&&boardOn()){BD.data(D);BD.show(tab==='live')}});if(window.HazwayLive)LIVE=HazwayLive.mount(document.getElementById('liveDesk'),{snap:!!SNAP,replay:()=>!!RP,openChart:s=>CH.openTrade?CH.openTrade(s):CH.open(s)});show(location.hash.slice(1)||'live',false);load();if(SNAP?.autoplay&&SNAP.replays?.[SNAP.autoplay])rpStart(SNAP.replays[SNAP.autoplay]);if(!SNAP){setInterval(()=>{if(!document.hidden)load()},10000);setInterval(()=>{if(!document.hidden&&tab==='results'&&RS.src!=='backtest')getH(RS.src,true)},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()})}requestAnimationFrame(frame);
 </script>
 </body>
 </html>
