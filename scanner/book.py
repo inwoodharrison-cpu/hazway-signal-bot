@@ -34,8 +34,8 @@ def _num(name, default, lo, hi):
 
 def rules():
     """Hard limits. The ceilings are in code, so a mistyped setting can tighten risk but never loosen it past them."""
-    return {"risk_pct": _num("SCANNER_RISK_PCT", .5, .05, .5), "daily_stop_pct": _num("SCANNER_DAILY_STOP_PCT", 2, .5, 3),
-            "max_open": int(_num("SCANNER_MAX_OPEN", 4, 1, 6)), "min_score": _num("SCANNER_MIN_SCORE", 70, 60, 95),
+    return {"risk_pct": _num("SCANNER_RISK_PCT", .5, .05, .5), "daily_stop_pct": _num("SCANNER_DAILY_STOP_PCT", 2, .5, 2),
+            "max_open": int(_num("SCANNER_MAX_OPEN", 4, 1, 4)), "min_score": _num("SCANNER_MIN_SCORE", 70, 60, 95),
             "proof_trades": int(_num("SCANNER_PROOF_TRADES", 30, 30, 500)),
             "live": os.getenv("SCANNER_LIVE", "0") == "1", "auto_live": os.getenv("SCANNER_AUTO_LIVE", "0") == "1", "demo_before_proof": os.getenv("SCANNER_DEMO_BEFORE_PROOF", "1") == "1"}
 
@@ -113,10 +113,18 @@ def paper_step(t, bars15, quote, now):
     s = 1 if t["side"] == "BUY" else -1
     risk, half = abs(t["entry"] - t["stop"]), (t["spread"] or 0) / 2
     r_at = lambda px: s * (px - t["entry"]) / risk
+    deadline = t.get("close_by") or t["opened"] + PAPER_MAX_AGE
     last = t["last_bar"] or int(t["opened"])
     for b in bars15:
         if b[0] < last or b[0] < t["opened"]: continue
         o, worst, best = b[1] - s * half, (b[3] if s > 0 else b[2]) - s * half, (b[2] if s > 0 else b[3]) - s * half
+        if b[0] >= deadline:
+            # After a missed deadline only the first executable open is known.
+            if s * (o - t["stop"]) <= 0:
+                return "STOP", o, r_at(o), b[0], r_at(o)
+            if s * (o - t["target"]) >= 0:
+                return "TARGET", t["target"], r_at(t["target"]), b[0], r_at(t["target"])
+            return "TIME", o, r_at(o), b[0], r_at(o)
         if s * (worst - t["stop"]) <= 0:
             px = o if s * (o - t["stop"]) < 0 else t["stop"]
             return "STOP", px, r_at(px), b[0] + 900, r_at(px)
@@ -127,7 +135,7 @@ def paper_step(t, bars15, quote, now):
         px = quote["bid"] if s > 0 else quote["ask"]; live = r_at(px)
         if s * (px - t["stop"]) <= 0: return "STOP", px, live, last, live
         if s * (px - t["target"]) >= 0: return "TARGET", t["target"], r_at(t["target"]), last, r_at(t["target"])
-        if now > (t.get("close_by") or t["opened"] + PAPER_MAX_AGE): return "TIME", px, live, last, live
+        if now >= deadline and quote["ts"] >= deadline: return "TIME", px, live, last, live
     return "OPEN", None, None, last, live
 
 
@@ -175,7 +183,15 @@ def judge(trades, need):
 def proof(db, need):
     by = {}
     for t in rows(db, "SELECT setup,closed,r FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL ORDER BY closed,id"): by.setdefault(t["setup"], []).append((t["closed"], t["r"]))
-    return {k: judge(v, need) for k, v in by.items()}
+    results = {k: judge(v, need) for k, v in by.items()}
+    # Open gains cannot earn clearance. Open losses can veto the last completed exam.
+    for row in rows(db, "SELECT setup, SUM(MIN(live_r,0)) AS losses, COUNT(*)-COUNT(live_r) AS missing FROM scanner_paper WHERE status='OPEN' GROUP BY setup"):
+        result = results.get(row["setup"])
+        if result and result["proven"]:
+            k = result["n"] // 30 * 30
+            if row["missing"] or result["low"] * k + row["losses"] <= 0:
+                result["proven"] = False
+    return results
 
 
 def signal_proof(S, need):
@@ -196,9 +212,12 @@ def paper_account(db, risk_pct):
     per = PAPER_BALANCE * risk_pct / 100
     cum, curve = 0.0, [0.0]
     for t in rs: cum += t["r"]; curve.append(round(cum, 2))
+    marks = rows(db, "SELECT live_r FROM scanner_paper WHERE status='OPEN'")
+    floating = sum(t["live_r"] or 0 for t in marks)
+    if marks: curve.append(round(cum + floating, 2))
     peak = dd = 0.0
     for x in curve: peak = max(peak, x); dd = max(dd, peak - x)
-    return {**stats([t["r"] for t in rs]), "start": PAPER_BALANCE, "balance": round(PAPER_BALANCE + cum * per, 2), "per_r": per, "max_dd_r": round(dd, 2), "curve": curve[-120:]}
+    return {**stats([t["r"] for t in rs]), "open_r": round(floating, 3), "equity": round(PAPER_BALANCE + (cum + floating) * per, 2), "start": PAPER_BALANCE, "balance": round(PAPER_BALANCE + cum * per, 2), "per_r": per, "max_dd_r": round(dd, 2), "curve": curve[-120:]}
 
 
 # ── gates ─────────────────────────────────────────────────────
@@ -212,7 +231,8 @@ def risk_block(card, ctx):
         mine = [p for p in b.get("positions", []) if p.get("magic") == 20270202]
         ids = {p["comment"] for p in mine if p.get("comment")}                  # a two-part trade counts once; a blank comment counts by itself
         flying = sum(i["state"] in ("APPROVED", "SENT", "CHECK") and "HZS" + i["id"] not in ids for i in ctx.get("active", []))
-        if len(ids) + sum(not p.get("comment") for p in mine) + flying >= R["max_open"]: return "too many open trades"
+        external = len(b.get("positions", [])) - len(mine)
+        if external + len(ids) + sum(not p.get("comment") for p in mine) + flying >= R["max_open"]: return "too many open trades"
         for p in b.get("positions", []):
             if p["sym"] == card["sym"]: return f"{MAGIC.get(p.get('magic'), 'another trade')} already holds {card['sym']}"
             r = ctx["corr"](p["sym"], card["sym"])
@@ -361,23 +381,23 @@ def take_orders(db, now, ctx, recheck=lambda idea: None):
     return out
 
 
-def order_result(db, r):
+def order_result(db, r, bridge):
     ok = r.get("ok") is True
     with db() as con:
-        con.execute("UPDATE scanner_ideas SET state=?,ticket=?,fill=?,reason=? WHERE id=? AND state IN ('SENT','CHECK')",
-                    ("FILLED" if ok else "REJECTED", str(r.get("ticket") or "")[:30], json.dumps({"price": r.get("price"), "lots": r.get("lots")}), str(r.get("msg") or "")[:160], str(r.get("id"))[:20]))
+        return con.execute("UPDATE scanner_ideas SET state=?,ticket=?,fill=?,reason=? WHERE id=? AND account=? AND state IN ('SENT','CHECK')",
+                    ("FILLED" if ok else "REJECTED", str(r.get("ticket") or "")[:30], json.dumps({"price": r.get("price"), "lots": r.get("lots")}), str(r.get("msg") or "")[:160], str(r.get("id"))[:20], account_of(bridge))).rowcount == 1
 
 
 def settle_filled(db, bridge, now):
     """A filled idea stays active while its position is open on the PC, then closes. An order whose reply was lost is settled
     from what the PC shows: found means filled; not there after ten minutes of good reports means it never opened."""
     live = {p.get("comment") for p in bridge.get("positions", [])}
-    for i in ideas(db, "state IN ('SENT','CHECK')"):
+    for i in ideas(db, "account=? AND state IN ('SENT','CHECK')", (account_of(bridge),)):
         if "HZS" + i["id"] in live: st, why = "FILLED", "confirmed from open trades"
         elif i["state"] == "CHECK" and now - (i["sent"] or 0) > 600: st, why = "UNCONFIRMED", "no reply and no open trade: treated as not placed"
         else: continue
         with db() as con: con.execute("UPDATE scanner_ideas SET state=?,reason=? WHERE id=? AND state IN ('SENT','CHECK')", (st, why, i["id"]))
-    for i in ideas(db, "state='FILLED' AND sent<?", (now - 20,)):
+    for i in ideas(db, "account=? AND state='FILLED' AND sent<?", (account_of(bridge), now - 20)):
         if "HZS" + i["id"] not in live:
             with db() as con: con.execute("UPDATE scanner_ideas SET state='CLOSED',reason='position closed in MT5' WHERE id=? AND state='FILLED'", (i["id"],))
 

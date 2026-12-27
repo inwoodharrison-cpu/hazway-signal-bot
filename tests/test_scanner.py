@@ -135,9 +135,19 @@ class Gates(Base):
         iid = B.queue(self.db, x, v, NOW); self.assertTrue(B.decide(self.db, iid, True, "web", self.ctx(bridge=real), self.Q, NOW)[0])
         f = self.take(NOW, bridge=real)[0].split("|"); self.assertEqual((f[8], f[9]), ("0.25", "0"))
 
+    def test_account_cap_includes_other_bots_and_reservations(self):
+        positions = [dict(sym=str(i), side="BUY", magic=0, comment="manual") for i in range(4)]
+        def check(pos, active=()):
+            return B.risk_block(self.card(), self.ctx(bridge=self.bridge(positions=pos), active=active))
+        self.assertEqual(check(positions), "too many open trades")
+        split = [dict(sym="GBPUSD", side="BUY", magic=20270202, comment="HZS0123456789")] * 2
+        self.assertIsNone(check(positions[:2] + split))
+        self.assertEqual(check(positions[:2] + split, [dict(id="other", state="SENT")]), "too many open trades")
+        self.assertEqual(B.risk_block(self.card(), self.ctx(bridge=self.bridge(equity=980))), "daily stop reached")
+
     def test_limits_cannot_be_loosened_past_the_ceiling(self):
         os.environ.update(SCANNER_RISK_PCT="25", SCANNER_DAILY_STOP_PCT="90", SCANNER_MAX_OPEN="99", SCANNER_PROOF_TRADES="1")
-        r = B.rules(); self.assertEqual((r["risk_pct"], r["daily_stop_pct"], r["max_open"], r["proof_trades"]), (.5, 3, 6, 30))
+        r = B.rules(); self.assertEqual((r["risk_pct"], r["daily_stop_pct"], r["max_open"], r["proof_trades"]), (.5, 2, 4, 30))
         os.environ["SCANNER_RISK_PCT"] = "nan"; self.assertEqual(B.rules()["risk_pct"], .5)
 
     def test_waiting_idea_stays_waiting_next_scan(self):
@@ -201,6 +211,31 @@ class Checks(Base):
 
 class Paper(Base):
     T = {"side": "BUY", "entry": 100.05, "stop": 98.0, "target": 106.0, "spread": .1, "opened": NOW, "last_bar": int(NOW), "live_r": 0}
+    def test_open_loss_can_veto_but_open_gain_cannot_prove(self):
+        with self.db() as con:
+            con.executemany("INSERT INTO scanner_paper(opened,sym,side,setup,status,closed,r) VALUES(1,?,'BUY','PULLBACK','TIME',?,.1)", [(str(i), i*86400) for i in range(30)])
+        self.assertTrue(B.proof(self.db, 30)["PULLBACK"]["proven"])
+        B.open_paper(self.db, self.card(), NOW)
+        with self.db() as con:
+            con.execute("UPDATE scanner_paper SET live_r=-4 WHERE status='OPEN'")
+        self.assertFalse(B.proof(self.db, 30)["PULLBACK"]["proven"])
+        a = B.paper_account(self.db, .5)
+        self.assertEqual((a["n"], a["balance"], a["equity"], a["max_dd_r"]), (30, 10150, 9950, 4))
+        with self.db() as con:
+            con.execute("UPDATE scanner_paper SET live_r=10 WHERE status='OPEN'")
+            con.execute("UPDATE scanner_paper SET r=-.1 WHERE status='TIME'")
+        self.assertFalse(B.proof(self.db, 30)["PULLBACK"]["proven"])
+
+    def test_restart_ignores_range_after_deadline(self):
+        end = int(NOW // 900 + 1) * 900
+        t = dict(self.T, close_by=end)
+        for side, stop, target, expected in [("BUY", 98, 106, 99.95), ("SELL", 102, 94, 100.05)]:
+            trade = dict(t, side=side, stop=stop, target=target)
+            result = B.paper_step(trade, [(end, 100, 110, 90, 101, 1)], None, end+900)
+            self.assertEqual(result[:2], ("TIME", expected))
+        self.assertEqual(B.paper_step(t, [], dict(self.Q, ts=end-1), end+1)[0], "OPEN")
+        self.assertEqual(B.paper_step(t, [], dict(self.Q, ts=end), end)[0], "TIME")
+
     def test_outcomes(self):
         t0 = int(NOW // 900 + 1) * 900; bar = lambda o, h, l, c: [(t0, o, h, l, c, 1)]
         s = lambda b, q=None: B.paper_step(self.T, b, q, NOW)
@@ -221,13 +256,25 @@ class Paper(Base):
 
 
 class Approvals(Base):
+    def test_wrong_account_cannot_confirm_reject_or_close(self):
+        i = self.waiting()
+        self.yes(i)
+        self.take(NOW + 1)
+        other = self.bridge(login_hash="different")
+        self.assertFalse(B.order_result(self.db, {"id": i, "ok": False}, other))
+        B.settle_filled(self.db, dict(other, positions=[{"comment":"HZS"+i}]), NOW + 30)
+        self.assertEqual(B.ideas(self.db)[0]["state"], "SENT")
+        self.assertTrue(B.order_result(self.db, {"id": i, "ok": True}, self.bridge()))
+        B.settle_filled(self.db, other, NOW + 60)
+        self.assertEqual(B.ideas(self.db)[0]["state"], "FILLED")
+
     def yes(self, iid, **k):
         a = {"bridge": self.bridge(), **k}; q = a.pop("q", self.Q); now = a.pop("now", NOW + 5); return B.decide(self.db, iid, True, "web", self.ctx(**a), q, now)
     def test_happy_path_sends_exactly_once(self):
         i = self.waiting(); self.assertTrue(self.yes(i)[0]); self.assertFalse(self.yes(i)[0])
         o = self.take(NOW + 8); self.assertEqual(len(o), 1); f = o[0].split("|"); self.assertEqual((f[1], f[2], f[3], f[9]), (i, "EURUSD", "BUY", "1")); self.assertEqual(len(f), 12)
         self.assertEqual(self.take(NOW + 9), [])
-        B.order_result(self.db, {"id": i, "ok": True, "ticket": "5", "price": 100, "lots": .1}); self.assertEqual(B.ideas(self.db)[0]["state"], "FILLED")
+        B.order_result(self.db, {"id": i, "ok": True, "ticket": "5", "price": 100, "lots": .1}, self.bridge()); self.assertEqual(B.ideas(self.db)[0]["state"], "FILLED")
         B.settle_filled(self.db, self.bridge(positions=[{"comment": "HZS" + i}]), NOW + 60); self.assertEqual(B.ideas(self.db)[0]["state"], "FILLED")
         B.settle_filled(self.db, self.bridge(), NOW + 60); self.assertEqual(B.ideas(self.db)[0]["state"], "CLOSED")
     def test_refusals(self):
@@ -375,6 +422,19 @@ class Service(Base):
         for chat, who in ((-100, 42), (42, 9), (9, 9)): asyncio.run(self.sc.on_callback(cb(chat, who, "y")))
         self.assertEqual(B.ideas(self.db)[0]["state"], "WAITING"); asyncio.run(self.sc.on_callback(cb(42, 42))); self.assertEqual(B.ideas(self.db)[0]["state"], "DECLINED")
         asyncio.run(self.sc.on_callback({"id": "q", "data": "sc:y:'; DROP"}))
+    def test_dispatch_rechecks_quote_after_approval(self):
+        m = next(iter(self.sc.src.markets.values()))
+        self.sc.src.markets["EURUSD"] = m
+        for changes, why in [({"ts": NOW-301}, "current"), ({"ask": 101, "bid":100.95}, "moved"), ({"bid":99.6}, "spread"), ({"ask":float("nan")}, "current")]:
+            with self.subTest(changes=changes):
+                with self.db() as con:
+                    con.execute("DELETE FROM scanner_ideas")
+                i = self.waiting()
+                self.assertTrue(B.decide(self.db, i, True, "web", self.ctx(bridge=self.bridge()), self.Q, NOW)[0])
+                m.quote = dict(self.Q, **changes)
+                self.assertEqual(B.take_orders(self.db, NOW+1, self.ctx(bridge=self.bridge()), lambda x: self.sc.recheck(x, NOW+1)), [])
+                self.assertIn(why, B.ideas(self.db)[0]["reason"])
+
     def test_auto_demo_first_and_keeps_the_caps(self):
         from unittest import mock
         m = next(iter(self.sc.src.markets.values())); self.sc.src.markets["EURUSD"] = m; m.quote = dict(self.Q)

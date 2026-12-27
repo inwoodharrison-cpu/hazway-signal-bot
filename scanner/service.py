@@ -5,6 +5,7 @@ import gzip
 import hmac
 import html
 import json
+import math
 import os
 import re
 import secrets
@@ -297,6 +298,17 @@ class Scanner:
         """Session and news, asked again at the moment of approval and again as the order leaves. Lab strategies were tested round the clock, so they keep their own hours."""
         now, m = now or time.time(), self.src.markets.get(idea["sym"])
         if not m: return "market is no longer scanned"
+        if idea.get("state") == "APPROVED":
+            q, plan = m.quote or {}, idea["plan"]
+            if m.source == "yahoo" or not q.get("tradeable") or not all(
+                isinstance(q.get(k), (int, float)) and math.isfinite(q[k]) for k in ("bid", "ask", "ts")
+            ) or not 0 < q["bid"] <= q["ask"] or not 0 <= now - q["ts"] <= LIVE_AGE:
+                return "no current two-sided price at dispatch"
+            distance = abs(plan["entry"] - plan["stop"])
+            if distance <= 0 or abs(B.drift(plan, idea["side"], q)) > B.MAX_DRIFT_R:
+                return "price moved on at dispatch"
+            if q["ask"] - q["bid"] > .12 * distance:
+                return "spread too wide at dispatch"
         if idea["origin"] != "lab" and not session(now)["open"]: return "outside London and New York hours"
         return self.news.block(m.currencies, now)
 
@@ -422,8 +434,8 @@ class Scanner:
                        "balance": num(j.get("balance")), "equity": num(j.get("equity")), "day_start": num(j.get("day_start")), "positions": pos, "symbols": syms, "bots": bots}
         self.shares.quotes({k: v for k, v in syms.items() if k not in self.src.markets}, now)
         for r in (j.get("results") or [])[:20]:
-            if isinstance(r, dict):
-                B.order_result(self.S.db, r); i = B.ideas(self.S.db, "id=?", (str(r.get("id"))[:20],))
+            if isinstance(r, dict) and B.order_result(self.S.db, r, self.bridge):
+                i = B.ideas(self.S.db, "id=?", (str(r.get("id"))[:20],))
                 if i: B.note(self.S.db, "order", f"{i[0]['sym']} {i[0]['side']} " + ("placed in MT5" if r.get("ok") is True else "refused by MT5: " + txt(r.get("msg"), 120)), now)
         history.store_deals(self.S.db, self.bridge, j.get("deals"), num(j.get("clock")), now)
         B.settle_filled(self.S.db, self.bridge, now)
