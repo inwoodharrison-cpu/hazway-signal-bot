@@ -404,6 +404,7 @@ if barstate.isconfirmed
 
 // Track each signal: did TP1 or the stop come first? Both in one candle counts as the stop.
 var int side = 0
+var int lastSigTime = na
 var float entry = na
 var float stopPx = na
 var int wins = 0
@@ -423,6 +424,7 @@ if side != 0 and barstate.isconfirmed
 if showSig and side == 0 and (buy or sell)
     side := buy ? 1 : -1
     entry := close
+    lastSigTime := time
     stopPx := sl
     while tLines.size() > 0
         line.delete(tLines.pop())
@@ -433,8 +435,9 @@ if showSig and side == 0 and (buy or sell)
     label.new(bar_index, buy ? low : high, (buy ? "BUY " : "SELL ") + str.tostring(entry, format.mintick) + "\nOff " + str.tostring(atLv, format.mintick) + "\nSL " + str.tostring(stopPx, format.mintick) + "\nTP1 " + str.tostring(entry + side * tpStep, format.mintick), style = buy ? label.style_label_up : label.style_label_down, color = buy ? color.rgb(0, 150, 90) : color.rgb(210, 45, 45), textcolor = color.white, size = size.small)
     alert((buy ? "BUY " : "SELL ") + syminfo.ticker + " " + str.tostring(entry, format.mintick) + " SL " + str.tostring(stopPx, format.mintick) + " TP1 " + str.tostring(entry + side * tpStep, format.mintick), alert.freq_once_per_bar_close)
 
-var table t = table.new(position.bottom_right, 1, 2, bgcolor = color.new(color.white, 10), border_width = 1, border_color = color.gray, frame_width = 1, frame_color = color.gray)
+var table t = table.new(position.bottom_right, 1, 3, bgcolor = color.new(color.white, 10), border_width = 1, border_color = color.gray, frame_width = 1, frame_color = color.gray)
 if barstate.islast and showSig
     n = wins + losses
     table.cell(t, 0, 0, "SDP signals on this chart: " + str.tostring(n), text_color = color.black, text_size = size.small)
     table.cell(t, 0, 1, n > 0 ? "TP1 before stop: " + str.tostring(100.0 * wins / n, "0") + "%  (before spread)" : "No finished signals yet", text_color = color.black, text_size = size.small)
+    table.cell(t, 0, 2, na(lastSigTime) ? "Last signal: none" : "Last signal: " + str.format_time(lastSigTime, "dd MMM HH:mm", "Europe/London") + " UK", text_color = color.black, text_size = size.small)
