@@ -209,6 +209,10 @@ class Brain(unittest.TestCase):
         self.assertNotIn("Tube strike", city["answer"])
         self.assertIn("city_desk.py", B.repo_index()["summary"])
         self.assertIn("city_desk.py", B.answer_local("what does city_desk.py do", ctx)["answer"])
+        vague = B.answer_local("tell me something interesting", ctx)["answer"]
+        self.assertNotIn("Auto is", vague)
+        self.assertIn("what would you like me to check", vague.lower())
+        self.assertIn("MT5 connected", B.answer_local("is MT5 connected", ctx)["answer"])
 
     def test_ask_endpoint_and_llm_mock(self):
         from fastapi import FastAPI
@@ -243,6 +247,23 @@ class Brain(unittest.TestCase):
             self.assertIn("yields", got["answer"])
         finally:
             B._llm = real
+
+    def test_llm_provider_prefers_free_groq_then_gemini(self):
+        from scanner import jarvis_brain as B
+        for k in ("GROQ_API_KEY", "GEMINI_API_KEY", "XAI_API_KEY", "GROK_API_KEY", "OPENAI_API_KEY", "JARVIS_LLM_MODEL"):
+            os.environ.pop(k, None)
+        self.assertIsNone(B.llm_provider())
+        os.environ["OPENAI_API_KEY"] = "sk-test"
+        self.assertEqual(B.llm_provider(), "openai")
+        os.environ["GEMINI_API_KEY"] = "gem-test"
+        self.assertEqual(B.llm_provider(), "gemini")
+        os.environ["GROQ_API_KEY"] = "gsk-test"
+        self.assertEqual(B.llm_provider(), "groq")
+        self.assertEqual(B._llm_model("groq"), "llama-3.3-70b-versatile")
+        os.environ["JARVIS_LLM_MODEL"] = "custom-model"
+        self.assertEqual(B._llm_model("groq"), "custom-model")
+        for k in ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "JARVIS_LLM_MODEL"):
+            os.environ.pop(k, None)
 
     def test_news_lookup_is_cached_and_safe(self):
         from scanner import jarvis_brain as B

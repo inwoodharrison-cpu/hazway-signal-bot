@@ -128,6 +128,10 @@ assert.match(js, /createBufferSource/);
 assert.doesNotMatch(js, /new Audio\(url\)/);
 assert.match(js, /10000/);
 assert.match(page, /Sound on/);
+assert.equal(J.echoHit("auto is off mt5 is not connected", "Auto is off, MT5 is not connected, risk 1% per trade"), true);
+assert.equal(J.echoHit("open gold chart", "Auto is off, MT5 is not connected"), false);
+assert.equal(J.scanCommands("why havent you taken a trade", null, { final: false }).wait, 1600);
+assert.equal(J.parse("open gold").do, "chart");
 assert.match(js, /currentUtterance/);
 assert.doesNotMatch(js, /\[\.\.\.e\.results\]\.map/);
 

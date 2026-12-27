@@ -235,9 +235,10 @@ def answer_local(question, ctx, headlines=None):
         more = f" Also: {headlines[1]}." if len(headlines) > 1 else ""
         return {"answer": f"{lead}.{more}", "action": None}
 
-    if ctx.get("ready"):
-        return {"answer": _status(ctx) + " Ask me about P and L, a chart, a strategy, or the news.", "action": None}
-    return {"answer": "Hazway is still loading the first scan. Ask again in a moment.", "action": None}
+    snippet = str(question or "").strip()[:80]
+    if snippet:
+        return {"answer": f"I caught '{snippet}'. What would you like me to check?", "action": None}
+    return {"answer": "I didn't catch that. What would you like me to check?", "action": None}
 
 
 async def ask(sc, role, question, past=None, active_view=None, active_symbol=None, active_timeframe=None):
@@ -285,14 +286,14 @@ async def lookup_news(query, timeout=3.0):
 
 
 def llm_provider():
+    if os.getenv("GROQ_API_KEY", "").strip():
+        return "groq"
+    if os.getenv("GEMINI_API_KEY", "").strip():
+        return "gemini"
     if os.getenv("XAI_API_KEY", "").strip() or os.getenv("GROK_API_KEY", "").strip():
         return "xai"
     if os.getenv("OPENAI_API_KEY", "").strip():
         return "openai"
-    if os.getenv("ANTHROPIC_API_KEY", "").strip():
-        return "anthropic"
-    if len(os.getenv("GROQ_API_KEY", "").strip()) >= 20:
-        return "groq"
     return None
 
 
@@ -633,15 +634,15 @@ async def _llm(question, ctx, past, headlines):
     slim = {k: ctx.get(k) for k in ("auto", "rules", "kill", "risk", "news", "mt5", "paper_open", "today_r", "checks", "strategies", "chart", "feed", "count", "city")}
     slim["repo"] = (ctx.get("repo") or {}).get("summary")
     system = (
-        "You are Jarvis for Hazway. Speak 1 to 3 short British sentences. "
-        "Use the dossier, live telemetry and headlines. Never invent a live figure. "
+        "You are Jarvis, Hazway's British trading teammate. Speak 1 to 3 plain sentences. "
+        "No markdown, no bullet lists. Use the dossier, live telemetry and headlines. Never invent a live figure. "
         "Never tell the user to buy, sell, or turn on real money. "
-        "If a screen would help, you may end with ACTION news, trades, lab, auto, or chart SYMBOL.\n\n"
+        "If a screen would help, you may end with ACTION news, trades, lab, auto, city, chart SYMBOL, or draw support|resistance|both|clear.\n\n"
         + DOSSIER + "\nLIVE:\n" + json.dumps(slim, default=str)[:6000]
         + ("\nHEADLINES:\n" + " | ".join(headlines) if headlines else "")
     )
     messages = [{"role": "system", "content": system}]
-    for turn in (past or [])[-6:]:
+    for turn in (past or [])[-8:]:
         if isinstance(turn, dict) and turn.get("role") in ("user", "assistant") and turn.get("text"):
             messages.append({"role": turn["role"], "content": str(turn["text"])[:400]})
     messages.append({"role": "user", "content": question})
@@ -660,28 +661,47 @@ async def _llm(question, ctx, past, headlines):
     return {"answer": text[:400], "action": action} if text else None
 
 
+def _llm_model(provider):
+    override = os.getenv("JARVIS_LLM_MODEL", "").strip()
+    if override:
+        return override
+    return {
+        "groq": "llama-3.3-70b-versatile",
+        "gemini": "gemini-2.5-flash",
+        "xai": "grok-3-mini",
+        "openai": "gpt-4o-mini",
+    }.get(provider, "llama-3.3-70b-versatile")
+
+
+def _post_json(url, headers, body, timeout=8):
+    import urllib.request
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode())
+
+
 async def _llm_call(provider, messages):
-    timeout = httpx.Timeout(8, connect=4)
-    if provider == "anthropic":
-        key = os.getenv("ANTHROPIC_API_KEY", "").strip()
-        sys = next((m["content"] for m in messages if m["role"] == "system"), "")
-        body = {"model": os.getenv("ANTHROPIC_MODEL", "claude-3-5-haiku-latest"), "max_tokens": 220, "system": sys,
-                "messages": [m for m in messages if m["role"] != "system"]}
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            r = await client.post("https://api.anthropic.com/v1/messages", headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}, json=body)
-            r.raise_for_status()
-            return "".join(p.get("text") or "" for p in r.json().get("content") or [])
+    import asyncio
+    model = _llm_model(provider)
+    if provider == "gemini":
+        key = os.getenv("GEMINI_API_KEY", "").strip()
+        system = next((m["content"] for m in messages if m["role"] == "system"), "")
+        contents = [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["content"]}]} for m in messages if m["role"] != "system"]
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+        data = await asyncio.to_thread(_post_json, url, {"content-type": "application/json"}, {"systemInstruction": {"parts": [{"text": system}]}, "contents": contents, "generationConfig": {"temperature": 0.2, "maxOutputTokens": 220}})
+        return "".join(p.get("text") or "" for p in (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []))
     if provider == "xai":
         key = (os.getenv("XAI_API_KEY") or os.getenv("GROK_API_KEY") or "").strip()
-        url, model = "https://api.x.ai/v1/chat/completions", os.getenv("XAI_MODEL", "grok-2-latest")
+        url = "https://api.x.ai/v1/chat/completions"
     elif provider == "openai":
         key = os.getenv("OPENAI_API_KEY", "").strip()
-        url, model = "https://api.openai.com/v1/chat/completions", os.getenv("OPENAI_ASK_MODEL", "gpt-4o-mini")
+        url = "https://api.openai.com/v1/chat/completions"
     else:
         key = os.getenv("GROQ_API_KEY", "").strip()
-        url, model = "https://api.groq.com/openai/v1/chat/completions", os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        r = await client.post(url, headers={"Authorization": "Bearer " + key, "content-type": "application/json"},
-                              json={"model": model, "messages": messages, "temperature": 0.2, "max_tokens": 220})
-        r.raise_for_status()
-        return r.json()["choices"][0]["message"]["content"]
+        url = "https://api.groq.com/openai/v1/chat/completions"
+    data = await asyncio.to_thread(
+        _post_json, url,
+        {"Authorization": "Bearer " + key, "content-type": "application/json"},
+        {"model": model, "messages": messages, "temperature": 0.2, "max_tokens": 220},
+    )
+    return data["choices"][0]["message"]["content"]
