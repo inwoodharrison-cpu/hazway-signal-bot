@@ -16,6 +16,15 @@ MAX_WRITTEN = 6
 EVERY = 7 * 86400
 START = 1420070400                    # 1 Jan 2015, as in the study
 LATE, RETRY, WAIT = 15 * 60, 3600, 3 * 86400     # fire in the first minutes of a bar; keep trying for an hour; wait out a closed market
+NEED_BARS = 15000                     # about two years of H1; five-year judging still fails closed if the last 60 months are thin
+
+
+def workers(env="SCANNER_LAB_JOBS", default=None, cap=16):
+    """How many markets to score at once. Fetch uses SCANNER_LAB_FETCH (default 8). Neither flag is live trading."""
+    n = default if default is not None else (os.cpu_count() or 2)
+    try: n = int(os.getenv(env, str(n)))
+    except (TypeError, ValueError): pass
+    return max(1, min(n, cap))
 
 
 def ba_rows(payload):
@@ -29,6 +38,38 @@ def ba_rows(payload):
             if c > 0 and all(map(math.isfinite, (o, h, l, c))): rows.append((int(_iso(x["time"])), o, max(h, o, c), min(l, o, c), c)); sp.append(max(0.0, a[0] - b[0]))
         except (KeyError, TypeError, ValueError): continue
     return rows, sp
+
+
+def score_market(rows, sp, group, now, batch):
+    """One market, the same strategies, costs and month table as the sequential Lab. Safe to run in a process pool."""
+    fr = L.frames(rows, sp, group)
+    return {s: L.months(r, now, START) for s, r in L.test_market(fr, group).items()}, W.test_market(fr, group, batch, START, now)
+
+
+def fold(book, notes, used, group, one, mine):
+    """Add one market's month tables. Sums commute, so finishing markets out of order does not change the picks."""
+    W.add(notes, mine)
+    for s, mm in one.items(): book[s] = book[s] + mm if s in book else mm
+    used[group] = used.get(group, 0) + 1
+
+
+async def candles(client, cfg, m, now):
+    """H1 bid/ask pages for one market from 2015. Returns (rows, spreads, missed). missed means OANDA has no history for it."""
+    import asyncio
+    rows, sp, t, tries = [], [], START, 0
+    while t < now - 7200:
+        r = await client.get(f"{cfg[0]}/instruments/{m.code}/candles", headers={"Authorization": "Bearer " + cfg[1]},
+                             params={"price": "BA", "granularity": "H1", "from": str(int(t)), "count": 5000})
+        if r.status_code in (429, 500, 502, 503, 504) and tries < 6:          # busy: wait and ask again, instead of losing the whole run
+            tries += 1; await asyncio.sleep(2 ** tries); continue
+        if 400 <= r.status_code < 500 and r.status_code not in (401, 403, 429): return [], [], True
+        try: r.raise_for_status()
+        except Exception as exc: exc.sym = m.sym; raise
+        tries = 0
+        a, b = ba_rows(r.json())
+        if not a or a[-1][0] + 3600 <= t: break
+        rows += a; sp += b; t = a[-1][0] + 3600; await asyncio.sleep(.15)
+    return rows, sp, False
 
 
 class Lab:
@@ -90,31 +131,31 @@ class Lab:
     def due(self, now): return not self.running and now - self.data.get("ran", 0) > EVERY
 
     async def run(self, client, cfg, markets, now):
-        """About fifteen small downloads per market, then the same code as the study. The old picks stay in charge until it finishes."""
+        """Downloads and scores every OANDA market in parallel, then the same choose() as the study. Old picks stay in charge until it finishes."""
         import asyncio
+        from concurrent.futures import ProcessPoolExecutor
+        import multiprocessing as mp
         self.running = True
         try:
             ms = [m for m in markets.values() if m.source == "oanda" and m.group in L.FLOOR]; book, used, missed = {}, {}, []; w = self.data["writer"]; batch, notes = W.ideas(1000 + w["round"], W.WEEKLY, {q["id"] for q in w["kept"]}), {}
-            for k, m in enumerate(ms):
-                self.progress = round(k / len(ms), 3)
-                rows, sp, t, tries = [], [], START, 0
-                while t < now - 7200:
-                    r = await client.get(f"{cfg[0]}/instruments/{m.code}/candles", headers={"Authorization": "Bearer " + cfg[1]},
-                                         params={"price": "BA", "granularity": "H1", "from": str(int(t)), "count": 5000})
-                    if r.status_code in (429, 500, 502, 503, 504) and tries < 6:          # busy: wait and ask again, instead of losing the whole run
-                        tries += 1; await asyncio.sleep(2 ** tries); continue
-                    if 400 <= r.status_code < 500 and r.status_code not in (401, 403, 429): rows = []; missed.append(m.sym); break      # this one market has no history to give
-                    r.raise_for_status(); tries = 0
-                    a, b = ba_rows(r.json())
-                    if not a or a[-1][0] + 3600 <= t: break
-                    rows += a; sp += b; t = a[-1][0] + 3600; await asyncio.sleep(.15)
-                if len(rows) < 15000: continue
-                def test():
-                    fr = L.frames(rows, sp, m.group)
-                    return {s: L.months(r, now, START) for s, r in L.test_market(fr, m.group).items()}, W.test_market(fr, m.group, batch, START, now)
-                one, mine = await asyncio.to_thread(test); W.add(notes, mine)
-                for s, mm in one.items(): book[s] = book[s] + mm if s in book else mm
-                used[m.group] = used.get(m.group, 0) + 1
+            ncpu, nfetch, n = workers(), workers("SCANNER_LAB_FETCH", 8, 16), max(1, len(ms))
+            sem, loop, done = asyncio.Semaphore(nfetch), asyncio.get_running_loop(), 0
+            ctx = mp.get_context("spawn")
+            with ProcessPoolExecutor(max_workers=ncpu, mp_context=ctx) as pool:
+                async def one(m):
+                    nonlocal done
+                    async with sem:
+                        rows, sp, miss = await candles(client, cfg, m, now)
+                    if miss: hit = ("miss", m.sym)
+                    elif len(rows) < NEED_BARS: hit = ("short", m.sym)
+                    else:
+                        scored, mine = await loop.run_in_executor(pool, score_market, rows, sp, m.group, now, batch)
+                        hit = ("ok", m.sym, m.group, scored, mine)
+                    done += 1; self.progress = round(done / n, 3)
+                    return hit
+                for hit in await asyncio.gather(*[one(m) for m in ms]):
+                    if hit[0] == "miss": missed.append(hit[1])
+                    elif hit[0] == "ok": fold(book, notes, used, hit[2], hit[3], hit[4])
             count = sum(used.values())
             if missed: self.say(f"No history for {len(missed)} markets: " + ", ".join(missed[:8]), now)
             if count < 20: raise RuntimeError(f"only {count} markets had enough history")
@@ -130,7 +171,8 @@ class Lab:
             self.say(f"Tested {len(book):,} strategies on {count} markets. {sum(bool(q.get('passed')) for q in new + keep)} passed, the rest are on trial.", now)
         except Exception as exc:
             self.data["ran"] = now - EVERY + 6 * 3600                                              # try again in six hours
-            self.say("Test run stopped: " + (f"OANDA answered {exc.response.status_code} for {m.sym}" if hasattr(exc, "response") else str(exc)[:80] if isinstance(exc, RuntimeError) else type(exc).__name__) + ". Trying again in six hours.", now)
+            who = getattr(exc, "sym", None)
+            self.say("Test run stopped: " + (f"OANDA answered {exc.response.status_code} for {who or '?'}" if hasattr(exc, "response") else str(exc)[:80] if isinstance(exc, RuntimeError) else type(exc).__name__) + ". Trying again in six hours.", now)
         finally:
             self.running, self.progress = False, 0; self.save()
 

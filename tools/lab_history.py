@@ -22,6 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), HERE]
 import numpy as np
 from scanner import engine as E, lab as L
+from scanner.labrun import workers
 
 START = 1420070400.0
 ts = lambda *a: dt.datetime(*a, tzinfo=dt.timezone.utc).timestamp()
@@ -65,7 +66,7 @@ def table(f):
 def pooled(files, skip=()):
     """{strategy: monthly results added up over every market in its group}, and the markets used."""
     book, used, M = {}, [], 0
-    with Pool(2) as p:
+    with Pool(workers()) as p:
         for x in p.imap_unordered(table, files, chunksize=1):
             if not x or x[1] in skip: continue
             used.append(x[0]); M = max(M, next(iter(x[2].values())).shape[1])
@@ -101,7 +102,7 @@ if __name__ == "__main__":
     while t < last: plan.append((t, L.choose({s: L.cut(m, t, START) for s, m in T.items()}, trial=True))); t += step
     del T
     want = sorted({s for _, c in plan for s, _ in c}); print(len(want), "strategies held at some point; per quarter", [len(c) for _, c in plan])
-    with Pool(2) as p: got = [g for g in p.map(details, [(f, want) for f in files], chunksize=1) if g]
+    with Pool(workers()) as p: got = [g for g in p.map(details, [(f, want) for f in files], chunksize=1) if g]
     closes = {s: c for s, _, c in got}; cands = []
     for t, chosen in plan:
         for s, g in chosen:

@@ -753,5 +753,43 @@ class LabTests(unittest.TestCase):
         future = good.copy(); future[200:, 2] = -9; s = ("FX MAJORS", "Breakout", 20, 60, "swing", "both")
         self.assertEqual(L.pick({s: good}, now, 0)[0][1], L.pick({s: future}, now, 0)[0][1])
 
+    def test_scoring_one_market_matches_the_old_body_and_fold_commutes(self):
+        from scanner import labrun, writer as W
+        os.environ["SCANNER_LAB_JOBS"] = "3"; self.assertEqual(labrun.workers(), 3)
+        os.environ["SCANNER_LAB_JOBS"] = "99"; self.assertEqual(labrun.workers(), 16)
+        os.environ.pop("SCANNER_LAB_JOBS", None); self.assertEqual(labrun.workers("SCANNER_LAB_FETCH", 8, 16), 8)
+        np, L = self.np, self.L; S, now = labrun.START, labrun.START + 11 * L.YEAR
+        def prices(seed, n=2500):
+            r = np.random.default_rng(seed); c = 100 * np.exp(np.cumsum(r.normal(0, .002, n))); o = np.r_[100, c[:-1]]
+            rows = list(map(tuple, np.c_[S + 3600 * np.arange(n), o, np.maximum(o, c) * 1.0005, np.minimum(o, c) * .9995, c]))
+            return rows, [0.02] * n
+        batch = W.ideas(9, 20)
+        a, b = labrun.score_market(*prices(1), "METALS", now, batch), labrun.score_market(*prices(2), "METALS", now, batch)
+        book1, notes1, used1 = {}, {}, {}; labrun.fold(book1, notes1, used1, "METALS", *a); labrun.fold(book1, notes1, used1, "METALS", *b)
+        book2, notes2, used2 = {}, {}, {}; labrun.fold(book2, notes2, used2, "METALS", *b); labrun.fold(book2, notes2, used2, "METALS", *a)
+        self.assertEqual(used1, used2)
+        for s in book1: self.assertTrue(np.allclose(book1[s], book2[s]))
+        rows, sp = prices(3); fr = L.frames(rows, sp, "METALS")
+        inline = {s: L.months(r, now, S) for s, r in L.test_market(fr, "METALS").items()}
+        scored, _ = labrun.score_market(rows, sp, "METALS", now, batch)
+        for s in inline: self.assertTrue(np.allclose(inline[s], scored[s]))
+        self.assertFalse(L.five_year(next(iter(scored.values())))["ok"])
+
+    def test_lab_fetches_several_markets_at_once(self):
+        from scanner import labrun, universe as U
+        class C:
+            def __init__(self): self.live = self.peak = 0
+            async def get(self, url, headers=None, params=None):
+                self.live += 1; self.peak = max(self.peak, self.live); await asyncio.sleep(.04); self.live -= 1
+                return types.SimpleNamespace(status_code=404)
+        c, ms = C(), [U.Market("M%d" % i, "FX MAJORS", "oanda", "X", "X", ("USD",)) for i in range(6)]
+        async def go():
+            sem = asyncio.Semaphore(4)
+            async def one(m):
+                async with sem: return await labrun.candles(c, ("http://x", "tok", "a"), m, labrun.START + 86400)
+            return await asyncio.gather(*[one(m) for m in ms])
+        got = asyncio.run(go())
+        self.assertTrue(all(x[2] for x in got)); self.assertGreaterEqual(c.peak, 4)
+
 
 if __name__ == "__main__": unittest.main()
