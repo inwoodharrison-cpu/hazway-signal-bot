@@ -2,9 +2,9 @@
 import datetime as dt
 
 from . import book as B
-from .sources import quote_live
+from .sources import quote_live, resample
 
-TFS = (15, 60, 240, 1440)
+TFS = (15, 30, 60, 240, 1440)
 SHOW = 300
 
 
@@ -39,9 +39,16 @@ def vwap(m15, now):
     return out
 
 
+def bars_for(m, tf, now):
+    """Native scanner candles, or 30-minute bars built from the 15-minute history."""
+    if tf == 30: return resample(m.bars.get(15) or [], 30, now)
+    return m.bars.get(tf) or []
+
+
 def build(sc, sym, tf, now):
     m = sc.src.markets.get(sym); tf = tf if tf in TFS else 60
-    if not m or not m.bars.get(tf): return None
+    rows = bars_for(m, tf, now) if m else []
+    if not m or not rows: return None
     dg = sc.digits(sym); r = lambda v: round(float(v), dg + 1); q = m.quote or {}
     trades = [{"kind": "paper", "side": x["side"], "setup": x["setup"], "entry": x["entry"], "stop": x["stop"], "target": x["target"], "opened": x["opened"], "r": round(x["live_r"] or 0, 2)} for x in B.rows(sc.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' AND sym=? ORDER BY id DESC LIMIT 3", (sym,))]
     b = sc.live_bridge(now)
@@ -50,7 +57,7 @@ def build(sc, sym, tf, now):
     plan = None
     for c in (sc.state or {}).get("cards", []):
         if c["sym"] == sym and c["origin"] == "scanner": p = c["plan"]; plan = {"side": c["side"], "ready": bool(p["ready"]), "why": c["verdict"]["why"], **{k: p[k] for k in ("entry", "stop", "target")}}
-    return {"sym": sym, "name": m.name, "group": m.group, "tf": tf, "digits": dg, "bars": [[int(x[0]), *(r(v) for v in x[1:5])] for x in m.bars[tf][-SHOW:]],
+    return {"sym": sym, "name": m.name, "group": m.group, "tf": tf, "digits": dg, "bars": [[int(x[0]), *(r(v) for v in x[1:5])] for x in rows[-SHOW:]],
             "price": r(q["mid"]) if q.get("mid") else None, "price_at": q.get("ts"), "live": quote_live(q, now), "zones": zones(m.bars.get(60) or []), "levels": levels(m.bars.get(1440) or [], now),
             "vwap": [[t, r(v)] for t, v in vwap(m.bars.get(15) or [], now)] if tf == 15 else [], "trades": trades[:4], "plan": plan}
 
