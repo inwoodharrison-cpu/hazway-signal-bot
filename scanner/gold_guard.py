@@ -186,6 +186,20 @@ def signal_block(scanner, sig, now):
         if sig["side"] not in ("BUY","SELL"): return "invalid gold side"
         s = 1 if sig["side"]=="BUY" else -1
         if not 6 <= s*(entry-stop) <= 10: return "gold SL outside 60-100 pips"
+        start = opening(now)
+        if not start or now < start+900: return "gold session unavailable"
+        label = str(sig.get("strat",""))+" "+str(sig.get("setup",""))
+        if any(word in label.upper() for word in ("LONDON","ORB")) and not 8 <= B.london(now).hour < 17:
+            return "London setup outside London"
+        # Strategy Direct has already recomputed stop geometry, structure,
+        # live execution, timing and calendar on its own native feed.
+        # Only accept that evidence outside the reopening window. Pending
+        # fills and as-tested strategies still need independent validation.
+        if (now >= start+3600 and (sig.get("structure_gate") or {}).get("state")=="passed"
+                and (sig.get("quality_policy") or {}).get("state")!="as tested"
+                and not (sig.get("paper_v2") or {}).get("pending")
+                and (((sig.get("strategy_direct") or {}).get("precision") or {}).get("execution") or {}).get("state")=="passed"):
+            return None
         if not scanner: return "waiting for scanner"
         m = scanner.src.markets.get(SYM)
         why = feed(m, now)
@@ -194,9 +208,6 @@ def signal_block(scanner, sig, now):
         if not opening(now) or info.get("session") != opening(now): return "gold session unavailable"
         if info.get("hold"): return info["hold"]
         if now-scanner.scan_finished > 150: return "gold scan stale"
-        label = str(sig.get("strat",""))+" "+str(sig.get("setup",""))
-        if any(word in label.upper() for word in ("LONDON","ORB")) and not 8 <= B.london(now).hour < 17:
-            return "London setup outside London"
         rows = m.bars[15]
         if not 900 <= now-rows[-1][0] <= 1920: return "stale M15"
         a = E.atr(rows)
