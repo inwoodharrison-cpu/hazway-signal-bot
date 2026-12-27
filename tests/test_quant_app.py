@@ -70,3 +70,39 @@ class ChartTradesTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual([t["id"] for t in r.json()["trades"]], [1])
         self.assertIs(trades.call_args.args[1], False)
+
+
+class FastCandles(unittest.TestCase):
+    def test_a_cold_chart_gets_recent_candles_first_and_the_rest_behind(self):
+        import time
+        asked = []
+
+        def fake(sym, res, start, end):
+            asked.append((end - start).days)
+            return {int(end.timestamp()) - 900: (1, 2, 0.5, 1.5, 1)}
+
+        with patch.object(quant_app, "_duka", fake):
+            quant_app.CACHE.clear()
+            self.assertTrue(quant_app.series("XAUUSD", 15)["part"])
+            quant_app.series("XAUUSD", 15)               # returns at once, fills the full range behind
+            for _ in range(200):
+                if not quant_app.CACHE[("XAUUSD", 15)]["part"]:
+                    break
+                time.sleep(0.01)
+        self.assertEqual(asked, [quant_app.QUICK[15], quant_app.DAYS[15]])
+
+    def test_stale_candles_are_served_without_waiting_for_the_provider(self):
+        import time
+
+        def slow(*a):
+            time.sleep(1)
+            raise RuntimeError("down")
+
+        now = time.time()
+        quant_app.CACHE[("XAUUSD", 5)] = {"rows": {1: (1, 1, 1, 1, 1)}, "source": "Dukascopy", "at": now - 60}
+        with patch.object(quant_app, "_duka", slow):
+            began = time.time()
+            self.assertEqual(list(quant_app.series("XAUUSD", 5)["rows"]), [1])
+            self.assertLess(time.time() - began, 0.5)
+            time.sleep(1.2)
+        quant_app.CACHE.clear()
