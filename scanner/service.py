@@ -145,11 +145,18 @@ class Scanner:
         with self.S.db() as con: con.execute("INSERT OR REPLACE INTO settings(k,v) VALUES('scanner_auto',?)", ("1" if on else "0",))
 
     def run_auto(self, iid, now=None):
-        """Answer yes by itself. Demo: any idea that reached gate 5. Real account: only a proven setup, and only with SCANNER_AUTO_LIVE=1
-        on top of SCANNER_LIVE=1 and the switch in the EA. Every risk cap in B.decide still applies."""
-        b, got = self.live_bridge(now or time.time()), B.ideas(self.S.db, "id=? AND state='WAITING'", (iid,))
+        """Answer yes by itself. Demo: Lab trial/proven strategies, proven setups, or a setup with positive rolling paper expectancy.
+        Real account: only a proven setup, and only with SCANNER_AUTO_LIVE=1 on top of SCANNER_LIVE=1 and the switch in the EA.
+        Every risk cap in B.decide still applies."""
+        now = now or time.time()
+        b, got = self.live_bridge(now), B.ideas(self.S.db, "id=? AND state='WAITING'", (iid,))
         if not self.auto or self.paused or not b or not got: return False
         if not b["demo"] and not (got[0]["kind"] == "live" and os.getenv("SCANNER_AUTO_LIVE", "0") == "1"): return False
+        idea = got[0]
+        if b["demo"] and idea.get("origin") != "lab":
+            proven = (B.signal_proof(self.S, B.rules()["proof_trades"]) if idea.get("origin") == "signal-bot" else B.proof(self.S.db, B.rules()["proof_trades"])).get(idea.get("setup"), {}).get("proven")
+            if not proven and not B.rolling_edge(self.S.db, idea.get("setup"), now).get("positive"):
+                return False
         ok, msg = self.decide(iid, True, "auto")
         B.note(self.S.db, "order", f"{got[0]['sym']} {got[0]['side']}: {msg}", now)
         return ok
@@ -181,6 +188,7 @@ class Scanner:
         return {"rules": R, "bridge": self.live_bridge(now), "active": active, "gold_open": gold_open, "gold_limit": limit, "corr": self.corr, "paused": self.paused, "auto": self.auto,
                 "killed": go_live.blocked(self.S),
                 "in_flight": sum(i["state"] in ("APPROVED", "SENT", "CHECK") for i in active), "proof": B.proof(self.S.db, R["proof_trades"]), "signal_proof": B.signal_proof(self.S, R["proof_trades"]),
+                "pairs": B.proof_pairs(self.S.db, R["proof_trades"]), "edge": B.rolling_edges(self.S.db, now),
                 "paper_open": B.rows(self.S.db, "SELECT sym,side FROM scanner_paper WHERE status='OPEN'")}
 
     def compute(self, now, news=None):
@@ -227,12 +235,14 @@ class Scanner:
                 m, q = ms[sym], ms[sym].quote
                 raw = sc[sym]["raw"]
                 bid, ask = (q["bid"], q["ask"]) if q.get("bid") else (q["mid"], q["mid"])
-                cards.append({"sym": sym, "side": side, "rank": k + 1, "strength": round(raw if side == "BUY" else 100 - raw, 1), "plan": E.plan(m.bars, side, bid, ask),
+                plan = E.plan(m.bars, side, bid, ask); plan["close_by"] = now + B.PAPER_MAX_AGE
+                cards.append({"sym": sym, "side": side, "rank": k + 1, "strength": round(raw if side == "BUY" else 100 - raw, 1), "plan": plan,
                               "origin": "scanner", "source": m.source, "spread": spreads[sym][0], "spread_atr": scored[sym]["spread_atr"], "held": held(m),
                               "verify": E.verify(m.bars, sc[sym]), "live": quote_live(q, now, LIVE_AGE)})
         proof = B.proof(S.db, B.rules()["proof_trades"])
+        pairs = B.proof_pairs(S.db, B.rules()["proof_trades"])
         self.drivers.update(ms, now)
-        for f in self.lab.fired(ms, now, proof):
+        for f in self.lab.fired(ms, now, proof, pairs):
             if not styles["lab"] or f["id"] in styles["off"]: continue
             m = ms[f["sym"]]; q = m.quote
             if not q or not q.get("bid"): continue
@@ -248,6 +258,7 @@ class Scanner:
             q = gold.quote if gold else None
             c.update(rank=0, source=gold.source if gold else None, spread=spreads.get("XAUUSD", (None,))[0], spread_atr=scored.get("XAUUSD", {}).get("spread_atr"),
                      held=held(gold) if q else "no gold price", verify=None, live=quote_live(q, now, LIVE_AGE))
+            if c.get("plan") and not c["plan"].get("close_by"): c["plan"]["close_by"] = now + B.PAPER_MAX_AGE
             cards.append(c)
 
         closed = self.mark_paper(now)
@@ -722,8 +733,21 @@ class Scanner:
             base["alert_prefs"] = desk.prefs(self.S.db)
             base["memory"] = desk.memory_get(self.S.db)
             b = self.bridge
+            setups = {}
+            if b:
+                for idea in B.ideas(self.S.db, "ticket IS NOT NULL AND ticket!=''", limit=200):
+                    setups[idea["id"]] = idea.get("setup")
+            matched = list(b.get("offered") or []) if b else []
+            known = list(self.src.markets)
+            unmatched = list(b.get("unmatched") or []) if b and b.get("unmatched") is not None else ([s for s in known if s not in set(matched)] if b and b.get("offered") is not None else [])
+            def pos_row(p):
+                comment = str(p.get("comment") or "")
+                who = comment[3:] if comment.startswith("HZS") else ""
+                setup = setups.get(who) or B.MAGIC.get(p.get("magic"), "Manual / other")
+                return {**p, "bot": B.MAGIC.get(p.get("magic"), "Manual / other"), "setup": setup}
             base["mt5"] = None if not b else {**{k: b.get(k) for k in ("demo", "algo", "currency", "balance", "equity", "day_start", "server", "login_tail", "bots")}, "age": round(now - b["at"]), "live": now - b["at"] <= B.BRIDGE_FRESH,
-                                              "positions": [{**p, "bot": B.MAGIC.get(p.get("magic"), "Manual / other")} for p in b.get("positions", [])], "closed": history.just_closed(self.S.db, b.get("login_hash"), now)}
+                                              "positions": [pos_row(p) for p in b.get("positions", [])], "closed": history.just_closed(self.S.db, b.get("login_hash"), now),
+                                              "offered": {"matched": matched, "unmatched": unmatched, "list": matched}}
             base["telegram"] = None if not (self.S.TG_TOKEN and self.S.TG_CHAT) else {**{k: self.tg_state.get(k) for k in ("ok", "why", "since")}, "bot": self.tg_name, "held": len(self.tg_held) + len(self.notify_pending), "code": self.link_code(now) if self.tg_state.get("why") in ("start", "blocked") else None}
             base["ask_ai"] = ask.ready()
             base["desk_health"] = self.desk_health()
@@ -752,8 +776,11 @@ class Scanner:
         offered = None
         if isinstance(j.get("offered"), list):
             offered = [txt(s, 20) for s in j.get("offered")[:140] if txt(s, 20)]
+        unmatched = None
+        if isinstance(j.get("unmatched"), list):
+            unmatched = [txt(s, 20) for s in j.get("unmatched")[:140] if txt(s, 20)]
         self.bridge = {"at": now, "demo": j.get("demo") is True, "algo": j.get("algo") is True, "currency": txt(j.get("currency"), 5), "server": txt(j.get("server")), "login_tail": txt(j.get("login_tail"), 4), "login_hash": txt(j.get("login_hash"), 32), "hedging": j.get("hedging") is not False, "stop_latched": j.get("stop_latched") is True,
-                       "balance": num(j.get("balance")), "equity": num(j.get("equity")), "day_start": num(j.get("day_start")), "positions": pos, "symbols": syms, "offered": offered, "bots": bots}
+                       "balance": num(j.get("balance")), "equity": num(j.get("equity")), "day_start": num(j.get("day_start")), "positions": pos, "symbols": syms, "offered": offered, "unmatched": unmatched, "bots": bots}
         self.shares.quotes({k: v for k, v in syms.items() if k not in self.src.markets}, now)
         import go_live
         open_ids = {i["id"] for i in B.ideas(self.S.db, "account=? AND state='FILLED'", (B.account_of(self.bridge),))}

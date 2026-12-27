@@ -18,8 +18,8 @@ class Execution(unittest.TestCase):
 
     def test_heat_caps_correlated_risk(self):
         card = {"sym": "GBPUSD", "side": "BUY", "size": {"size": 1}}
-        ctx = {"rules": {"risk_pct": 0.5}, "bridge": {"positions": [{"sym": "EURUSD", "side": "BUY"}]},
-               "active": [], "paper_open": [{"sym": "AUDUSD", "side": "BUY"}, {"sym": "NZDUSD", "side": "BUY"}],
+        ctx = {"rules": {"risk_pct": 0.5}, "bridge": {"positions": [{"sym": "EURUSD", "side": "BUY"}, {"sym": "AUDUSD", "side": "BUY"}, {"sym": "NZDUSD", "side": "BUY"}]},
+               "active": [], "paper_open": [],
                "corr": lambda a, b: 0.9}
         why = execution.heat(card, ctx)
         self.assertIn("portfolio heat", why)

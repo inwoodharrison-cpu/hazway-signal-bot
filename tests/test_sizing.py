@@ -8,9 +8,9 @@ class Sizing(unittest.TestCase):
         rules = {"risk_pct": 0.5, "daily_stop_pct": 2}
         blank = sizing.size_factor({"ready": False, "pct": None}, 0, 0, rules)
         self.assertEqual(blank["size"], 0.5)
-        strong = sizing.size_factor({"ready": True, "pct": 72}, 0, 0, rules)
+        strong = sizing.size_factor({"ready": True, "pct": 72, "avg": 0.22}, 0, 0, rules)
         self.assertEqual(strong["size"], 1)
-        drawn = sizing.size_factor({"ready": True, "pct": 72}, -3.2, 0, rules)
+        drawn = sizing.size_factor({"ready": True, "pct": 72, "avg": 0.22}, -3.2, 0, rules)
         self.assertLess(drawn["size"], strong["size"])
         self.assertGreaterEqual(drawn["size"], 0.15)
 

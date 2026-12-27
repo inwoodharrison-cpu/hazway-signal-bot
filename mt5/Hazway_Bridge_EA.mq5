@@ -19,7 +19,7 @@
 //| the server address below, paste your key into InpKey.             |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.24"
+#property version   "1.25"
 #property description "Connects MT5 to the Hazway scanner. Demo only by default."
 
 #include <Trade/Trade.mqh>
@@ -351,11 +351,15 @@ string Report(const double dayStart)
              JN("open", PositionGetDouble(POSITION_PRICE_OPEN), d) + "," + JN("sl", PositionGetDouble(POSITION_SL), d) + "," + JN("tp", PositionGetDouble(POSITION_TP), d) + "," +
              JN("profit", PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP)) + "}";
    }
-   int sent = 0, no = 0;
-   string offered = "";
+   int sent = 0, no = 0, nu = 0;
+   string offered = "", unmatched = "";
    for(int i = 0; i < ArraySize(g_sym); i++)
    {
-      if(g_broker[i] == "") continue;
+      if(g_broker[i] == "")
+      {
+         if(nu < 140) { if(unmatched != "") unmatched += ","; unmatched += "\"" + g_sym[i] + "\""; nu++; }
+         continue;
+      }
       if(no < 140) { if(offered != "") offered += ","; offered += "\"" + g_sym[i] + "\""; no++; }
       if(!g_quote[i] || sent >= 130) continue;
       MqlTick tk;
@@ -369,7 +373,7 @@ string Report(const double dayStart)
    for(int i = 0; i < ArraySize(g_acks); i++) acks += (i > 0 ? "," : "") + "\"" + Esc(g_acks[i]) + "\"";
    return "{\"v\":1," + JB("demo", IsDemo()) + "," + JB("hedging", Hedging()) + "," + JB("stop_latched", StopLatched()) + "," + JS("login_hash", LoginHash()) + "," + JB("algo", AlgoOn()) + "," + JS("currency", AccountInfoString(ACCOUNT_CURRENCY)) + "," + JS("server", AccountInfoString(ACCOUNT_SERVER)) + "," +
           JS("login_tail", StringSubstr(login, (int)MathMax(0, StringLen(login) - 4))) + "," + JN("balance", AccountInfoDouble(ACCOUNT_BALANCE)) + "," + JN("equity", Eq()) + "," +
-          JN("day_start", MathMax(0, dayStart)) + ",\"positions\":[" + pos + "],\"symbols\":{" + sym + "},\"offered\":[" + offered + "],\"bots\":{\"gold\":" + BotJson("HZ_status.json") + ",\"sar\":" + BotJson("XAU_SAR_status.json") + "},\"acks\":[" + acks + "],\"results\":[" + res + "],\"clock\":" + (string)(long)(TimeTradeServer() - TimeGMT()) + ",\"deals\":[" + Deals() + "]}";
+          JN("day_start", MathMax(0, dayStart)) + ",\"positions\":[" + pos + "],\"symbols\":{" + sym + "},\"offered\":[" + offered + "],\"unmatched\":[" + unmatched + "],\"bots\":{\"gold\":" + BotJson("HZ_status.json") + ",\"sar\":" + BotJson("XAU_SAR_status.json") + "},\"acks\":[" + acks + "],\"results\":[" + res + "],\"clock\":" + (string)(long)(TimeTradeServer() - TimeGMT()) + ",\"deals\":[" + Deals() + "]}";
 }
 
 void Result(const string id, const bool ok, const string msg, const ulong ticket = 0, const double price = 0, const double lots = 0)
@@ -440,6 +444,27 @@ int Send(const bool buy, const double lots, const string s, const double sl, con
    return -1;
 }
 
+// Average round-trip commission per lot from this account's recent deals on the symbol. 0 when none is known.
+double CommissionPerLot(const string s)
+{
+   if(!HistorySelect(TimeTradeServer() - 30 * 86400, TimeTradeServer() + 60)) return 0;
+   double paid = 0, lots = 0;
+   for(int i = HistoryDealsTotal() - 1; i >= 0 && lots < 50; i--)
+   {
+      ulong d = HistoryDealGetTicket(i);
+      if(d == 0) continue;
+      if(HistoryDealGetString(d, DEAL_SYMBOL) != s) continue;
+      long type = HistoryDealGetInteger(d, DEAL_TYPE);
+      if(type != DEAL_TYPE_BUY && type != DEAL_TYPE_SELL) continue;
+      double v = HistoryDealGetDouble(d, DEAL_VOLUME);
+      if(v <= 0) continue;
+      paid += MathAbs(HistoryDealGetDouble(d, DEAL_COMMISSION) + HistoryDealGetDouble(d, DEAL_FEE));
+      lots += v;
+   }
+   if(lots <= 0) return 0;
+   return 2.0 * paid / lots;                                          // open and close
+}
+
 // ORDER|id|symbol|side|entry|stop|target|tp1|risk %|demo only|expires|close by (both unix GMT, close by 0 = no time limit)
 void PlaceOrder(string &f[], const double dayStart)
 {
@@ -485,7 +510,9 @@ void PlaceOrder(string &f[], const double dayStart)
    double step = SymbolInfoDouble(s, SYMBOL_VOLUME_STEP), vmin = SymbolInfoDouble(s, SYMBOL_VOLUME_MIN), vmax = SymbolInfoDouble(s, SYMBOL_VOLUME_MAX);
    if(step <= 0) { Result(id, false, "could not read the lot step"); return; }
    double money = MathMin(AccountInfoDouble(ACCOUNT_BALANCE), Eq()) * risk / 100.0;
-   double lots = NormalizeDouble(MathMin(vmax, MathFloor(money / -loss / step + 1e-9) * step), 8);          // always rounded down
+   double comm = CommissionPerLot(s);                                 // round-trip commission per lot, when recent deals show it
+   double perLot = -loss + MathMax(0, comm);
+   double lots = NormalizeDouble(MathMin(vmax, MathFloor(money / perLot / step + 1e-9) * step), 8);          // always rounded down, commission included
    if(lots < vmin) { Result(id, false, "even the smallest size risks more than " + DoubleToString(risk, 2) + "%"); return; }
    double need = 0;
    if(!OrderCalcMargin(type, s, lots, px, need) || need > AccountInfoDouble(ACCOUNT_MARGIN_FREE) * InpMaxMarginUsePct / 100.0) { Result(id, false, "not enough free margin"); return; }

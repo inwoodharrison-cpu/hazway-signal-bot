@@ -44,13 +44,18 @@ def ba_rows(payload):
 def score_market(rows, sp, group, now, batch):
     """One market, the same strategies, costs and month table as the sequential Lab. Safe to run in a process pool."""
     fr = L.frames(rows, sp, group)
-    return {s: L.months(r, now, START) for s, r in L.test_market(fr, group).items()}, W.test_market(fr, group, batch, START, now)
+    tests = L.test_market(fr, group)
+    months = {s: L.months(r, now, START) for s, r in tests.items()}
+    regimes = {s: L.regime_split(r, fr[s[3]]) for s, r in tests.items()}
+    return months, W.test_market(fr, group, batch, START, now), regimes
 
 
-def fold(book, notes, used, group, one, mine):
+def fold(book, notes, used, group, one, mine, regimes=None, book_reg=None):
     """Add one market's month tables. Sums commute, so finishing markets out of order does not change the picks."""
     W.add(notes, mine)
     for s, mm in one.items(): book[s] = book[s] + mm if s in book else mm
+    if regimes is not None and book_reg is not None:
+        for s, rg in regimes.items(): book_reg[s] = L.merge_regime(book_reg.get(s), rg)
     used[group] = used.get(group, 0) + 1
 
 
@@ -101,15 +106,23 @@ class Lab:
         return self.data["picks"] + [{**q, "passed": False} for q in self.data.get("writer", {}).get("kept", [])]
 
     # ── live signals ──────────────────────────────────────────
-    def dropped(self, tag, proof):
-        """Out once 30 or more paper trades are clearly losing (average still below zero with 2.5 errors added back)."""
-        p = proof.get(tag)
-        return bool(p and p["n"] >= 30 and p["low"] is not None and 2 * p["avg"] - p["low"] < 0)
+    def dropped(self, tag, proof, market=None, pairs=None):
+        """Out once 30 or more paper trades are clearly losing (average still below zero with 2.5 errors added back).
 
-    def fired(self, markets, now, proof):
+        A (strategy, market) pair can be muted on its own once that pair has enough samples, without dropping the strategy everywhere.
+        """
+        p = proof.get(tag)
+        if p and p["n"] >= 30 and p["low"] is not None and 2 * p["avg"] - p["low"] < 0: return True
+        if market and pairs:
+            from . import book as B
+            return B.pair_dropped(tag, market, pairs)
+        return False
+
+    def fired(self, markets, now, proof, pairs=None):
         """Strategies whose rule triggered on the newest closed bar, on every market in their group. Taken at the start of the next bar, or
         when the market next opens (many indices are shut when the daily bar ends). If the spread or news blocks it, it is offered again for an hour."""
         out, cache = [], {}
+        picks = {q["id"]: q for q in self.trading()}
         for q in self.trading():
             s = self.spec(q["id"]); tag = L.name(s)
             for m in markets.values():
@@ -125,7 +138,11 @@ class Lab:
                     x = np.asarray(rows, float); b = dict(zip("tohlc", (x[:, 0].astype(np.int64), *(x[:, k].copy() for k in range(1, 5))))); b["atr"] = L.atr(b["h"], b["l"], b["c"]); cache[(m.sym, s[3])] = b
                 v = L.live_signal(cache[(m.sym, s[3])], s)
                 self.seen[key] = (seen or now) if v else -1
-                if v: out.append({"sym": m.sym, "id": q["id"], "tag": tag, "key": key, "ok": not self.dropped(tag, proof), "t": q.get("t", 0), "passed": bool(q.get("passed")), "five_year": q.get("five_year"), **v})
+                if v:
+                    muted = self.dropped(tag, proof, m.sym, pairs)
+                    label = L.regime_now(cache[(m.sym, s[3])])
+                    if L.regime_blocked((picks.get(q["id"]) or {}).get("regimes") or q.get("regimes"), label): muted = True
+                    out.append({"sym": m.sym, "id": q["id"], "tag": tag, "key": key, "ok": not muted, "t": q.get("t", 0), "passed": bool(q.get("passed")), "five_year": q.get("five_year"), "regime": label, **v})
         return out
 
     # ── weekly re-pick ────────────────────────────────────────
@@ -138,7 +155,7 @@ class Lab:
         import multiprocessing as mp
         self.running = True
         try:
-            ms = [m for m in markets.values() if m.source == "oanda" and m.group in L.FLOOR]; book, used, missed = {}, {}, []; w = self.data["writer"]; batch, notes = W.ideas(1000 + w["round"], W.WEEKLY, {q["id"] for q in w["kept"]}), {}
+            ms = [m for m in markets.values() if m.source == "oanda" and m.group in L.FLOOR]; book, used, missed, book_reg = {}, {}, [], {}; w = self.data["writer"]; batch, notes = W.ideas(1000 + w["round"], W.WEEKLY, {q["id"] for q in w["kept"]}), {}
             ncpu, nfetch, n = workers(), workers("SCANNER_LAB_FETCH", 8, 16), max(1, len(ms))
             sem, loop, done = asyncio.Semaphore(nfetch), asyncio.get_running_loop(), 0
             ctx = mp.get_context("spawn")
@@ -150,13 +167,13 @@ class Lab:
                     if miss: hit = ("miss", m.sym)
                     elif len(rows) < NEED_BARS: hit = ("short", m.sym)
                     else:
-                        scored, mine = await loop.run_in_executor(pool, score_market, rows, sp, m.group, now, batch)
-                        hit = ("ok", m.sym, m.group, scored, mine)
+                        scored, mine, regimes = await loop.run_in_executor(pool, score_market, rows, sp, m.group, now, batch)
+                        hit = ("ok", m.sym, m.group, scored, mine, regimes)
                     done += 1; self.progress = round(done / n, 3)
                     return hit
                 for hit in await asyncio.gather(*[one(m) for m in ms]):
                     if hit[0] == "miss": missed.append(hit[1])
-                    elif hit[0] == "ok": fold(book, notes, used, hit[2], hit[3], hit[4])
+                    elif hit[0] == "ok": fold(book, notes, used, hit[2], hit[3], hit[4], hit[5], book_reg)
             count = sum(used.values())
             if missed: self.say(f"No history for {len(missed)} markets: " + ", ".join(missed[:8]), now)
             if count < 20: raise RuntimeError(f"only {count} markets had enough history")
@@ -164,7 +181,7 @@ class Lab:
             got = L.choose(book, trial=True); bar = L.luck_bar(len(book))
             for _, g in got: g["passed"] = g["passed"] and g["t"] > bar                             # testing thousands makes the best one look good by luck: it has to beat that too
             keep = [q for q in self.data["picks"] if self.spec(q["id"])[0] not in used]            # groups OANDA has no history for keep their last picks
-            old, new = {q["id"] for q in self.data["picks"]}, [{"id": L.sid(s), "n": g["n"], "avg": round(g["avg"], 3), "t": round(g["t"], 2), "passed": g["passed"], "five_year": g.get("five_year")} for s, g in got]
+            old, new = {q["id"] for q in self.data["picks"]}, [{"id": L.sid(s), "n": g["n"], "avg": round(g["avg"], 3), "t": round(g["t"], 2), "passed": g["passed"], "five_year": g.get("five_year"), "regimes": book_reg.get(s)} for s, g in got]
             self.data.update(picks=new + keep, trials=len(book), markets=count, updated=now, ran=now)
             ids = {q["id"] for q in new + keep}
             for i in ids - old: self.say("Added: " + L.name(self.spec(i)) + " on " + i.split("|")[0].title(), now)
@@ -199,6 +216,6 @@ class Lab:
         for q in d["picks"]:
             s = self.spec(q["id"]); tag = L.name(s); p = proof.get(tag) or {}
             out.append({"id": q["id"], "name": f"{s[1]} {s[2]:g}" + (" (longs)" if s[5] == "long" else ""), "group": s[0], "tf": L.TFS[s[3]], "exit": s[4], "status": "dropped" if self.dropped(tag, proof) else "active" if q.get("passed") or p.get("proven") else "testing",
-                        "source": L.SOURCE.get(s[1], ""), "about": L.ABOUT.get(s[1], ""), "held": L.HELD.get(s[:2]), "side": s[5], "passed": bool(q.get("passed")), "proven": bool(p.get("proven")), "beats": (q.get("t") or 0) > bar, "years": q.get("years"), "win": q.get("win"), "train": {"n": q["n"], "avg": q["avg"], "t": q.get("t")}, "unseen": q.get("unseen"), "paper": {"n": p.get("n", 0), "avg": p.get("avg"), "need": need}})
+                        "source": L.SOURCE.get(s[1], ""), "about": L.ABOUT.get(s[1], ""), "held": L.HELD.get(s[:2]), "side": s[5], "passed": bool(q.get("passed")), "proven": bool(p.get("proven")), "beats": (q.get("t") or 0) > bar, "years": q.get("years"), "win": q.get("win"), "train": {"n": q["n"], "avg": q["avg"], "t": q.get("t")}, "unseen": q.get("unseen"), "paper": {"n": p.get("n", 0), "avg": p.get("avg"), "need": need}, "regimes": q.get("regimes")})
         return {"ready": bool(d.get("trials")), "running": self.running, "progress": self.progress, "updated": d.get("updated") or d.get("through"), "trials": d.get("trials"), "bar": bar, "markets": d.get("markets"),
                 "years": d.get("years") or [], "proc": d.get("proc"), "families": len(L.FAMILIES), "simulated": d.get("simulated"), "strategies": out, "log": d["log"][:20]}

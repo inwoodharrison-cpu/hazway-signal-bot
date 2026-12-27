@@ -51,6 +51,9 @@ def init(db):
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS scanner_paper_one ON scanner_paper(sym,side,setup) WHERE status='OPEN'")
         con.execute("""CREATE TABLE IF NOT EXISTS scanner_ideas(id TEXT PRIMARY KEY, created REAL, expires REAL, origin TEXT, sym TEXT, side TEXT,
             setup TEXT, score REAL, plan TEXT, kind TEXT, state TEXT, reason TEXT, decided REAL, decided_by TEXT, sent REAL, ticket TEXT, fill TEXT, ref TEXT, account TEXT)""")
+        idea_cols = [r[1] for r in con.execute("PRAGMA table_info(scanner_ideas)")]
+        if "send_bid" not in idea_cols: con.execute("ALTER TABLE scanner_ideas ADD COLUMN send_bid REAL")
+        if "send_ask" not in idea_cols: con.execute("ALTER TABLE scanner_ideas ADD COLUMN send_ask REAL")
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS scanner_ideas_ref ON scanner_ideas(ref)")
         con.execute("CREATE TABLE IF NOT EXISTS scanner_log(id INTEGER PRIMARY KEY AUTOINCREMENT, t REAL, kind TEXT, text TEXT)")
         con.execute("""CREATE TABLE IF NOT EXISTS scanner_deals(account TEXT, ticket TEXT, pos TEXT, entry INTEGER, t REAL, sym TEXT, side TEXT, lots REAL, price REAL,
@@ -196,6 +199,43 @@ def proof(db, need):
     return results
 
 
+def proof_pairs(db, need):
+    """Paper proof for each (strategy, market) pair. Keys are 'setup|SYM'."""
+    by = {}
+    for t in rows(db, "SELECT setup,sym,closed,r FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL ORDER BY closed,id"):
+        by.setdefault(f"{t['setup']}|{t['sym']}", []).append((t["closed"], t["r"]))
+    return {k: judge(v, need) for k, v in by.items()}
+
+
+EDGE_NEED = 10
+EDGE_WINDOW = 30
+
+
+def rolling_edge(db, setup, now=None, window=EDGE_WINDOW):
+    """Average R of the last `window` closed paper trades for this setup. None until EDGE_NEED trades."""
+    if not setup: return {"n": 0, "avg": None, "ready": False, "positive": False}
+    args, sql = [setup], "SELECT r FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL AND setup=?"
+    if now is not None:
+        sql += " AND closed<=?"; args.append(now)
+    sql += " ORDER BY closed"
+    rs = [t["r"] for t in rows(db, sql, args)][-window:]
+    n = len(rs)
+    avg = round(sum(rs) / n, 3) if n else None
+    ready = n >= EDGE_NEED
+    return {"n": n, "avg": avg, "ready": ready, "positive": bool(ready and avg is not None and avg > 0)}
+
+
+def rolling_edges(db, now=None):
+    setups = {t["setup"] for t in rows(db, "SELECT DISTINCT setup FROM scanner_paper WHERE status!='OPEN' AND setup IS NOT NULL")}
+    return {s: rolling_edge(db, s, now) for s in setups}
+
+
+def pair_dropped(tag, sym, pairs, need=20):
+    """Mute a (strategy, market) pair once it has enough samples and is clearly losing."""
+    p = (pairs or {}).get(f"{tag}|{sym}")
+    return bool(p and p["n"] >= need and p.get("avg") is not None and p["avg"] < 0 and (p.get("low") is None or 2 * p["avg"] - p["low"] < 0))
+
+
 def signal_proof(S, need):
     """The signal bot's own strategies are judged on its own ledger, by the same bar, with 2.5 pips of spread taken off each trade."""
     import paper_lineup as PL
@@ -219,7 +259,8 @@ def paper_account(db, risk_pct):
     if marks: curve.append(round(cum + floating, 2))
     peak = dd = 0.0
     for x in curve: peak = max(peak, x); dd = max(dd, peak - x)
-    return {**stats([t["r"] for t in rs]), "open_r": round(floating, 3), "equity": round(PAPER_BALANCE + (cum + floating) * per, 2), "start": PAPER_BALANCE, "balance": round(PAPER_BALANCE + cum * per, 2), "per_r": per, "max_dd_r": round(dd, 2), "curve": curve[-120:]}
+    current = peak - (curve[-1] if curve else 0.0)
+    return {**stats([t["r"] for t in rs]), "open_r": round(floating, 3), "equity": round(PAPER_BALANCE + (cum + floating) * per, 2), "start": PAPER_BALANCE, "balance": round(PAPER_BALANCE + cum * per, 2), "per_r": per, "max_dd_r": round(dd, 2), "current_dd_r": round(current, 2), "curve": curve[-120:]}
 
 
 # ── gates ─────────────────────────────────────────────────────
@@ -286,6 +327,7 @@ def run_gates(card, ctx):
     stop = lambda g, why: {"gate": g, "pass": False, "why": why}
     if card["origin"] == "lab":
         if card.get("strategy_ok") is False: return stop(1, "strategy dropped by the Lab")
+        if pair_dropped(p.get("tag"), card.get("sym"), ctx.get("pairs")): return stop(1, "strategy muted on this market")
     elif card["strength"] < R["min_score"]: return stop(1, "score too low")
     if card.get("held"): return stop(2, card["held"])
     if card.get("verify"): return stop(2, card["verify"])
@@ -318,10 +360,15 @@ def run_gates(card, ctx):
             return {"gate": 5, "pass": True, "kind": "live", "why": ready + ", half size until proven live"}
         if not demo: return stop(4, "real trading is switched off")
     if card["origin"] == "lab" and demo: return {"gate": 5, "pass": True, "kind": "demo", "why": ready + ", demo until proven"}
-    # Demo is the proving ground: a setup that already passed score, price and risk may go to MT5 demo.
-    # Auto then sends it. Paper proof and the five-year bar stay required before any real-account order.
+    # Demo Auto only takes Lab trial/proven strategies, proven setups, or a setup whose own rolling paper expectancy is positive.
+    # Unproven scanner setups stay on paper (or wait for a tap when Auto is off). Real-money locks stay in place.
+    edge = (ctx.get("edge") or {}).get(p.get("tag")) or card.get("edge") or {}
+    if ctx.get("auto") and demo:
+        if edge.get("positive"):
+            return {"gate": 5, "pass": True, "kind": "demo", "why": ready + ", demo: rolling paper expectancy is positive"}
+        return stop(4, "demo Auto needs a Lab strategy or positive paper expectancy")
     if R["demo_before_proof"] and demo:
-        return {"gate": 5, "pass": True, "kind": "demo", "why": ready + ", demo only: not proven on paper yet"}
+        return {"gate": 5, "pass": True, "kind": "demo", "why": "waiting for your yes, demo only: not proven on paper yet"}
     return stop(4, "not proven on paper")
 
 
@@ -329,9 +376,11 @@ def run_gates(card, ctx):
 def queue(db, card, verdict, now):
     ref = card.get("ref") or f"{card['sym']}:{card['side']}:{card['plan']['tag']}:{int(now // (4 * 3600))}"
     iid = secrets.token_hex(5)
+    plan = dict(card["plan"])
+    if not plan.get("close_by"): plan["close_by"] = now + PAPER_MAX_AGE
     with db() as con:
         cur = con.execute("INSERT OR IGNORE INTO scanner_ideas(id,created,expires,origin,sym,side,setup,score,plan,kind,state,reason,ref) VALUES(?,?,?,?,?,?,?,?,?,?,'WAITING',?,?)",
-                          (iid, now, now + IDEA_TTL, card["origin"], card["sym"], card["side"], card["plan"]["tag"], card["strength"], json.dumps(card["plan"]), verdict["kind"], verdict["why"], ref))
+                          (iid, now, now + IDEA_TTL, card["origin"], card["sym"], card["side"], plan["tag"], card["strength"], json.dumps(plan), verdict["kind"], verdict["why"], ref))
         return iid if cur.rowcount == 1 else None
 
 
@@ -416,11 +465,15 @@ def take_orders(db, now, ctx, recheck=lambda idea: None):
         if why:
             with db() as con: con.execute("UPDATE scanner_ideas SET state='EXPIRED',reason=? WHERE id=? AND state='APPROVED'", (why, i["id"]))
             continue
+        bq = (b.get("symbols") or {}).get(i["sym"]) or {}
+        send_bid = bq.get("bid") if isinstance(bq.get("bid"), (int, float)) else None
+        send_ask = bq.get("ask") if isinstance(bq.get("ask"), (int, float)) else None
         with db() as con:
-            if con.execute("UPDATE scanner_ideas SET state='SENT',sent=? WHERE id=? AND state='APPROVED'", (now, i["id"])).rowcount != 1: continue
+            if con.execute("UPDATE scanner_ideas SET state='SENT',sent=?,send_bid=?,send_ask=? WHERE id=? AND state='APPROVED'", (now, send_bid, send_ask, i["id"])).rowcount != 1: continue
         p = i["plan"]
+        close_by = p.get("close_by") or ((i.get("created") or now) + PAPER_MAX_AGE)
         out.append("ORDER|" + "|".join([i["id"], i["sym"], i["side"]] + [f"{p[k]:.8g}" for k in ("entry", "stop", "target")]
-                                       + [f"{p.get('tp1') or 0:.8g}", f"{R['risk_pct'] * min(1, p.get('size') or 1):.3g}", "0" if i["kind"] == "live" and not b.get("demo") else "1", str(int(now + 45)), str(int(p.get("close_by") or 0))]))
+                                       + [f"{p.get('tp1') or 0:.8g}", f"{R['risk_pct'] * min(1, p.get('size') or 1):.3g}", "0" if i["kind"] == "live" and not b.get("demo") else "1", str(int(now + 45)), str(int(close_by))]))
         ctx["active"] = [{**a, "state": "SENT"} if a["id"] == i["id"] else a for a in ctx["active"]]
     return out
 

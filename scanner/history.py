@@ -153,7 +153,9 @@ def check(db, picks):
     for iid, i in sorted(ideas.items(), key=lambda x: x[1]["created"]):
         p, s = i["plan"], 1 if i["side"] == "BUY" else -1; risk = abs(p["entry"] - p["stop"]); px = (json.loads(i["fill"] or "{}") or {}).get("price")
         if not risk: continue
-        slip = s * (px - p["entry"]) / risk if px else None                                                     # above zero: a worse price than planned
+        ref = i.get("send_ask") if i["side"] == "BUY" else i.get("send_bid")
+        if not isinstance(ref, (int, float)) or not ref: ref = p["entry"]                                     # MT5 quote at send, else the planned entry
+        slip = s * (px - ref) / risk if px else None                                                           # above zero: a worse price than the send quote
         r = made(i, deals.get(iid, []))
         if slip is not None: slips.append(slip)
         if r is not None and i["origin"] == "lab": real.append(r)
