@@ -37,7 +37,9 @@ class Host:
 
 class GoLive(unittest.TestCase):
     def setUp(self):
-        self.env = mock.patch.dict(os.environ, {"HAZWAY_KILL_TOKEN": TOKEN, "SCANNER_LIVE": "0", "SCANNER_TRADE_ALERTS": "1"})
+        self.env = mock.patch.dict(os.environ, {
+            "HAZWAY_KILL_TOKEN": TOKEN, "SCANNER_LIVE": "0", "SCANNER_TRADE_ALERTS": "1", "SCANNER_ENABLED": "1",
+        })
         self.env.start()
         go_live.PENDING.clear()
         self.H = Host()
@@ -176,6 +178,18 @@ class GoLive(unittest.TestCase):
         self.H.SCANNER.bridge = {"at": NOW - 400, "equity": 1000, "day_start": 1000}
         faults = dict(go_live.health_faults(self.H, NOW))
         self.assertIn("mt5_stale", faults)
+
+    def test_disabled_scanner_does_not_fault_on_its_own_loop(self):
+        done = mock.Mock()
+        done.done.return_value = True
+        done.cancelled.return_value = False
+        self.H.app.state.scanner_task = done
+        with self.H.db() as con:
+            con.execute("INSERT INTO scanner_scans VALUES(?,?,?,?,?,?)", (int(NOW - 12 * 60), 1, 1, 2, 10, "[]"))
+        with mock.patch.dict(os.environ, {"SCANNER_ENABLED": "0"}):
+            faults = dict(go_live.health_faults(self.H, NOW))
+        self.assertNotIn("scanner_task", faults)
+        self.assertNotIn("scan_stale", faults)
 
     def test_daily_kill_matches_gold_block_not_weekly(self):
         self.assertTrue(go_live.is_daily_kill("daily loss limit: -3.2R today (limit -3R), no new calls until midnight UK"))
