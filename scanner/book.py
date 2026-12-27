@@ -246,6 +246,9 @@ def risk_block(card, ctx):
             if r is not None and r * (1 if i["side"] == card["side"] else -1) >= .85: return f"same bet as {i['sym']}, already sent"
     if card["sym"] == "XAUUSD" and card["origin"] == "scanner" and ctx.get("gold_open"): return "signal bot already in gold"
     if card["sym"] == "XAUUSD" and ctx.get("gold_limit"): return ctx["gold_limit"]
+    from . import execution
+    why = execution.heat(card, ctx)
+    if why: return why
     return None
 
 
@@ -261,6 +264,9 @@ def run_gates(card, ctx):
     if not card.get("live"): return stop(2, "price is not live")
     if card.get("spread_atr") is None: return stop(2, "spread unknown")
     if card["spread_atr"] > .12: return stop(2, "spread too wide")
+    if card.get("thin"): return stop(2, card["thin"])
+    if card.get("adverse"): return stop(2, card["adverse"])
+    if card.get("flow_block"): return stop(2, card["flow_block"])
     if not p.get("ready"): return stop(2, p.get("wait") or "no entry yet")
     if p.get("problem"): return stop(2, p["problem"])
     card["checked"] = True                                         # good enough to be tested on paper
@@ -340,7 +346,8 @@ def decide(db, iid, yes, who, ctx, quote, now):
     if abs(drift(i["plan"], i["side"], quote)) > MAX_DRIFT_R:
         move("EXPIRED", "price moved on"); return False, "Price has moved too far from the entry. No chasing."
     ctx = {**ctx, "active": [a for a in ctx.get("active", []) if a["id"] != iid]}
-    why = risk_block({"sym": i["sym"], "side": i["side"], "origin": i["origin"]} if i["origin"] == "scanner" else {"sym": i["sym"], "side": i["side"], "origin": "signal-bot"}, ctx)
+    why = risk_block({"sym": i["sym"], "side": i["side"], "origin": i["origin"],
+                      "size": {"size": (i.get("plan") or {}).get("size") or 1}}, ctx)
     if why: return False, "Blocked by a risk cap: " + why + "."
     b = ctx.get("bridge")
     if not b:
@@ -369,7 +376,8 @@ def take_orders(db, now, ctx, recheck=lambda idea: None):
         if i["account"] != account_of(b): why = "MT5 account changed since approval"
         elif not b.get("hedging", True): why = "this MT5 account nets trades together, a hedging account is needed"
         elif not b.get("demo") and (i["kind"] != "live" or not R["live"] or (i["decided_by"] == "auto" and not R["auto_live"])): why = "real account is not cleared for this"
-        else: why = recheck(i) or risk_block({"sym": i["sym"], "side": i["side"], "origin": i["origin"]}, {**ctx, "active": others})
+        else: why = recheck(i) or risk_block({"sym": i["sym"], "side": i["side"], "origin": i["origin"],
+                                               "size": {"size": (i.get("plan") or {}).get("size") or 1}}, {**ctx, "active": others})
         if why:
             with db() as con: con.execute("UPDATE scanner_ideas SET state='EXPIRED',reason=? WHERE id=? AND state='APPROVED'", (why, i["id"]))
             continue
