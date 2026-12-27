@@ -1,7 +1,7 @@
 """
 FEEDS: the outside data the agents use, each one fetched from its official source.
 
-  spot candles   Dukascopy (free, real XAU/USD spot, the instrument members trade)  → Backtester, Validator
+  spot candles   OANDA (real XAU/USD spot)  → Backtester, Validator
   real yields    FRED DFII10 (10y TIPS), T10YIE (breakeven), DGS10 (nominal)         → Inverse Watch
   gold vol       FRED GVZCLS (CBOE gold volatility index)                            → Regime, Risk Guard
   GLD tonnes     SPDR Gold Trust official daily archive                              → ETF Flows
@@ -113,38 +113,33 @@ def crowd():
     except Exception as e:
         _bad("crowd", e); return None
 
-# ── Dukascopy spot candles ───────────────────────────────────
+# ── OANDA spot candles (bid side, so a spread can be added honestly) ──
 def spot_candles(minutes=5, days=60):
-    """Real XAU/USD spot bars from Dukascopy (bid side), oldest first, as {time, open, high, low, close}."""
+    """Real XAU/USD spot bars, oldest first, as {time, open, high, low, close}."""
     try:
-        import dukascopy_python as D
-        end = dt.datetime.now(dt.timezone.utc).replace(second=0, microsecond=0); start = end - dt.timedelta(days=days)
-        bars = D.fetch_candles("XAU-USD", minutes, D.TimeUnit.MINUTE, D.OfferSide.BID, start, end)
-        out = [{"time": int(b.timestamp.timestamp()), "open": float(b.open), "high": float(b.high), "low": float(b.low), "close": float(b.close)}
-               for b in bars]
-        out = [c for c in out if c["high"] >= c["low"] > 0]
+        out = _bars(minutes, dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days), dt.datetime.now(dt.timezone.utc))
         if len(out) < 100: raise RuntimeError(f"only {len(out)} bars came back")
-        _ok(f"spot_{minutes}m", f"{len(out):,} Dukascopy {minutes}m bars, {days} days, last close {out[-1]['close']:.2f}")
+        _ok(f"spot_{minutes}m", f"{len(out):,} OANDA {minutes}m bars, {days} days, last close {out[-1]['close']:.2f}")
         return out
     except Exception as e:
         _bad(f"spot_{minutes}m", e); return None
 
-# ── Dukascopy history by month (cached on the server's disk) ─
+def _bars(minutes, start, end):
+    import oanda_data as OD
+    return [{k: c[k] for k in ("time", "open", "high", "low", "close")}
+            for c in OD.candles("XAU_USD", minutes, start, end, price="B") if c["complete"]]
+
+# ── history by month (cached on the server's disk) ─
 def spot_month(year, month, minutes=5, cache_dir=None):
     """One calendar month of real XAU/USD spot bars. Past months are cached forever; the current month for an hour."""
-    import dukascopy_python as D
-    p = os.path.join(cache_dir, f"xau_{minutes}m_{year:04d}-{month:02d}.json") if cache_dir else None
+    p = os.path.join(cache_dir, f"oanda_xau_{minutes}m_{year:04d}-{month:02d}.json") if cache_dir else None
     now = dt.datetime.now(dt.timezone.utc); current = (year, month) == (now.year, now.month)
     if p and os.path.exists(p) and (not current or time.time() - os.path.getmtime(p) < 3600):
         try: return json.load(open(p))
         except Exception: pass
     start = dt.datetime(year, month, 1, tzinfo=dt.timezone.utc)
     end = dt.datetime(year + (month == 12), month % 12 + 1, 1, tzinfo=dt.timezone.utc)
-    end = min(end, now.replace(second=0, microsecond=0))
-    bars = D.fetch_candles("XAU-USD", minutes, D.TimeUnit.MINUTE, D.OfferSide.BID, start, end)
-    out = [{"time": int(b.timestamp.timestamp()), "open": float(b.open), "high": float(b.high), "low": float(b.low), "close": float(b.close)}
-           for b in bars]
-    out = [c for c in out if c["high"] >= c["low"] > 0]
+    out = _bars(minutes, start, min(end, now.replace(second=0, microsecond=0)))
     if p and out:
         os.makedirs(cache_dir, exist_ok=True)
         with open(p + ".tmp", "w") as f: json.dump(out, f, separators=(",", ":"))

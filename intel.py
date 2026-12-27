@@ -1,3 +1,4 @@
+import pandas as pd
 """
 Free market-intelligence agents:
 
@@ -13,6 +14,16 @@ import httpx, numpy as np, pandas as pd
 
 
 def _yf(ticker, period, interval):
+    """Candles for one market. Prices come from OANDA; only the US 10-year yield, which OANDA does not quote,
+    still comes from Yahoo. (The name is historic.)"""
+    pairs = {"GC=F": "XAU_USD", "SI=F": "XAG_USD", "USDJPY=X": "USD_JPY", "USDCHF=X": "USD_CHF"}
+    minutes = {"15m": 15, "1h": 60, "1d": 1440}[interval]
+    days = {"5d": 7, "1mo": 31, "3mo": 93, "2y": 731}[period]
+    if ticker in pairs:
+        import oanda_data as OD
+        return OD.frame(pairs[ticker], minutes, days=days)
+    if ticker == "DX-Y.NYB":
+        return _dollar_index(minutes, days)
     import yfinance as yf
     d = yf.download(ticker, period=period, interval=interval, progress=False, auto_adjust=False)
     d.columns = [c[0] if isinstance(c, tuple) else c for c in d.columns]
@@ -25,6 +36,21 @@ def _yf(ticker, period, interval):
 # markets that usually move opposite to gold
 INVERSE = [("dxy", "DX-Y.NYB", "Dollar index"), ("us10y", "^TNX", "US 10-yr yield"),
            ("usdjpy", "USDJPY=X", "USD/JPY"), ("usdchf", "USDCHF=X", "USD/CHF")]
+
+
+def _dollar_index(minutes, days):
+    """The ICE dollar basket from OANDA's six pairs. High and low are not invented: they are the open/close span."""
+    import oanda_data as OD
+    from intermarket import DXY_PAIRS, dxy_value
+    legs = {p: OD.frame(p, minutes, days=days) for p in DXY_PAIRS}
+    index = None
+    for d in legs.values():
+        index = d.index if index is None else index.intersection(d.index)
+    rows = []
+    for t in index:
+        o = dxy_value({p: legs[p].Open[t] for p in DXY_PAIRS}); c = dxy_value({p: legs[p].Close[t] for p in DXY_PAIRS})
+        rows.append((o, max(o, c), min(o, c), c, 0.0))
+    return pd.DataFrame(rows, columns=["Open", "High", "Low", "Close", "Volume"], index=index)
 
 def _key_levels(daily, price):
     """Levels traders watch on that market: previous day/week high-low, 20-day high-low, round numbers."""
@@ -43,7 +69,7 @@ def macro_scan():
     # Existing intermarket correlation is a futures proxy, not the authoritative spot feed.
     try: gold_h = _yf("GC=F", "1mo", "1h").Close.pct_change()
     except Exception: gold_h = pd.Series(dtype=float)
-    out["correlation_reference"]="GC=F gold futures proxy; advisory context only, not spot XAUUSD"
+    out["correlation_reference"]="OANDA spot gold; advisory context only"
     score, notes = 0, []
     for key, tick, name in INVERSE:
         try:
@@ -92,7 +118,7 @@ def macro_scan():
             t=(d.index[-1]+pd.Timedelta(minutes=15)).timestamp()
             if 0<=dt.datetime.now(dt.timezone.utc).timestamp()-t<=45*60:
                 change=(float(d.iloc[-1])/float(d.iloc[-17])-1)*100
-                out["markets"].append({"key":"silver","name":"Silver futures proxy","source":"Yahoo Finance SI=F; closed 15m futures context, not spot", "closed_at":t,
+                out["markets"].append({"key":"silver","name":"Silver","source":"OANDA XAG_USD; closed 15m context", "closed_at":t,
                     "last":round(float(d.iloc[-1]),3),"chg_4h_pct":round(change,3),"corr_gold":None,"inverse_now":False,"level_state":"context only","level":"","for_gold":"BULLISH" if change>.15 else "BEARISH" if change<-.15 else "NEUTRAL"})
     except Exception: pass
     out["score"] = score

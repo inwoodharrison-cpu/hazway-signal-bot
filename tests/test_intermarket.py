@@ -106,12 +106,12 @@ def test_live_price_moves_the_read_ahead_of_the_bar():
     assert IM.direction(s, now, IM.LIVE["silver"])["dir"] == 1
     IM.LIVE.clear()
 
-def test_poll_ticks_keeps_going_when_one_market_fails():
+def test_poll_ticks_keeps_the_others_when_one_market_has_no_price():
     IM.LIVE.clear(); now = 1_800_000_000
-    def getter(sym, n):
-        if sym == "XAG-USD": raise RuntimeError("down")
-        return _T(now - 3, 10.0, 10.01)
-    assert IM.poll_ticks(now, getter) == len(IM.MARKETS) - 1 and "silver" not in IM.LIVE and "dxy" in IM.LIVE
+    prices = [{"instrument": p, "status": "tradeable", "time": _iso(now - 2), "bids": [{"price": str(v)}], "asks": [{"price": str(v * 1.00005)}]}
+              for p, v in PAIR0.items() if p != "XAG_USD"]
+    assert IM.poll_ticks(now, lambda path, params: {"prices": prices}) == len(IM.MARKETS) - 1
+    assert "silver" not in IM.LIVE and "dxy" in IM.LIVE
     IM.LIVE.clear()
 
 def test_refresh_tops_up_instead_of_redownloading():
@@ -165,25 +165,17 @@ def test_oanda_fetch_builds_all_five_markets_including_the_dollar():
 def test_refresh_prefers_oanda_and_labels_the_source():
     IM.STATE.update(at=0, attempt=0, ok=False, maps={}, series={}, src={}, oanda_bad_until=0)
     g, _ = fake_oanda()
-    IM.refresh(now=T0 + 80 * 300, force=True, fetcher=lambda n, hours=None: IM.fetch(n, hours=hours, oanda_getter=g, duka=lambda *a, **k: (_ for _ in ()).throw(AssertionError("Dukascopy used"))))
+    IM.refresh(now=T0 + 80 * 300, force=True, fetcher=lambda n, hours=None: IM.fetch(n, hours=hours, oanda_getter=g))
     assert IM.STATE["ok"] and set(IM.STATE["src"].values()) == {"OANDA"} and set(IM.STATE["series"]) == set(IM.MARKETS)
 
-def test_a_market_oanda_lacks_falls_back_to_dukascopy_alone():
-    IM.STATE.update(at=0, attempt=0, ok=False, maps={}, series={}, src={}, oanda_bad_until=0)
-    g, _ = fake_oanda(drop=("XPT_USD",))
-    duka = lambda keys, now, days=None, hours=None: {k: {T0 + 300 * i: 1300.0 + i for i in range(80)} for k in keys}
-    IM.refresh(now=T0 + 80 * 300, force=True, fetcher=lambda n, hours=None: IM.fetch(n, hours=hours, oanda_getter=g, duka=duka))
-    assert IM.STATE["src"]["platinum"] == "Dukascopy" and IM.STATE["src"]["silver"] == "OANDA"
+def test_a_market_oanda_lacks_is_left_out_not_borrowed():
+    out = IM.fetch(T0, oanda_getter=lambda path, params: (_ for _ in ()).throw(RuntimeError()) if "XPT" in path else
+                   {"candles": [{"complete": True, "time": "2026-12-18T10:00:00Z", "mid": {"o": "1", "h": "1", "l": "1", "c": "1"}}]})
+    assert "platinum" not in out and IM.STATE["src_new"]["silver"] == "OANDA" and "platinum" not in IM.STATE["src_new"]
 
-def test_oanda_failure_backs_off_and_dukascopy_covers():
-    IM.STATE.update(at=0, attempt=0, ok=False, maps={}, series={}, src={}, oanda_bad_until=0, oanda_err=None)
-    def bad(path, params): raise RuntimeError("401")
-    duka = lambda keys, now, days=None, hours=None: {k: {T0 + 300 * i: 50.0 + i for i in range(80)} for k in keys}
-    IM.refresh(now=T0 + 80 * 300, force=True, fetcher=lambda n, hours=None: IM.fetch(n, hours=hours, oanda_getter=bad, duka=duka))
-    assert set(IM.STATE["src"].values()) == {"Dukascopy"} and IM.STATE["oanda_err"] == "RuntimeError" and IM.STATE["oanda_bad_until"] > T0
 
 def test_a_source_switch_rebuilds_that_markets_history_never_splices():
-    IM.STATE.update(at=0, attempt=0, ok=True, maps={"silver": {T0 + 300 * i: 40.0 for i in range(100)}}, series={}, src={"silver": "Dukascopy"})
+    IM.STATE.update(at=0, attempt=0, ok=True, maps={"silver": {T0 + 300 * i: 40.0 for i in range(100)}}, series={}, src={"silver": "other"})
     seen = {}
     def f(n, hours=None):
         IM.STATE["src_new"] = {"silver": "OANDA"}; return {"silver": {T0 + 300 * 200: 42.0}}
@@ -200,15 +192,6 @@ def test_oanda_quotes_one_call_and_dollar_from_six_pairs():
     prices[3]["status"] = "non-tradeable"                                          # USD_JPY halted: the dollar can't be built, yen is dropped
     q = IM.oanda_quotes(now, g, ("root", "tok", "ACC"))
     assert "usdjpy" not in q and "dxy" not in q and "silver" in q
-
-def test_poll_ticks_uses_oanda_for_oanda_markets_and_dukascopy_for_the_rest():
-    IM.LIVE.clear(); now = 1_800_000_000
-    IM.STATE["src"] = {"silver": "OANDA", "dxy": "OANDA", "eurusd": "OANDA", "usdjpy": "OANDA", "platinum": "Dukascopy"}
-    prices = [{"instrument": p, "status": "tradeable", "time": _iso(now - 2), "bids": [{"price": str(v)}], "asks": [{"price": str(v * 1.00005)}]} for p, v in PAIR0.items()]
-    n = IM.poll_ticks(now, lambda sym, t: _T(now - 3, 1300.0, 1300.5), oanda_getter=lambda path, params: {"prices": prices})
-    assert n == 5 and IM.LIVE["silver"]["src"] == "OANDA" and IM.LIVE["platinum"]["src"] == "Dukascopy"
-    IM.LIVE.clear(); IM.STATE["src"] = {}
-
 
 def test_one_missing_oanda_instrument_does_not_lose_the_rest_but_total_failure_raises():
     def g(path, params):

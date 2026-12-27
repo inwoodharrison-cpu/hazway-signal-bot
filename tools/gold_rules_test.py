@@ -85,7 +85,7 @@ def report(name, rows):
     print(f"{name:20} n {len(r)}  total {r.sum():+.0f}R  win {np.mean(r > 0):.0%}  worst drop {(np.maximum.accumulate(eq) - eq).max():.0f}R  {part}  2021-25 {r[(y >= 2021) & (y <= 2025)].sum():+.0f}R")
 
 
-for k, rule in R.RULES.items() if rule["core"]:
+for k in [k for k, rule in R.RULES.items() if rule["core"]]:
     report(k, each[k])
 report("one at a time", one)
 for year in range(2009, 2027):

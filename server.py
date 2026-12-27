@@ -15,9 +15,8 @@ import agents
 import strategy_direct as SD
 from spot_stream import STREAM
 from broker_feed import BROKER
-from dukascopy_feed import DUKAS
 import market_feed
-FEED = market_feed.init(BROKER, DUKAS)
+FEED = market_feed.init(BROKER)
 BUILD = os.getenv("RAILWAY_GIT_COMMIT_SHA", "")[:7] or "dev"
 # Paper until the owner approves: set HAZWAY_SIGNAL_MODE=live in Railway to post calls to the group.
 SIGNAL_MODE = "live" if os.getenv("HAZWAY_SIGNAL_MODE", "paper").strip().lower() == "live" else "paper"
@@ -33,7 +32,7 @@ _db_parent      = os.path.dirname(os.path.abspath(DB_PATH))
 if _db_parent:
     os.makedirs(_db_parent, exist_ok=True)
 HERE            = Path(__file__).parent
-TD_KEY          = os.getenv("TWELVEDATA_API_KEY", "").strip().strip("\"'").replace("apikey=", "").strip()      # free key: twelvedata.com
+TD_KEY          = ""   # Twelve Data is switched off: every price comes from OANDA
 CHART_SYMBOL    = os.getenv("CHART_SYMBOL", "XAU/USD")
 CHART_REFRESH   = int(os.getenv("CHART_REFRESH", "300"))   # seconds; 120 keeps the free plan under its daily limit
 
@@ -411,14 +410,12 @@ def fmt(x):
 FX = {"at": 0, "v": 1.27}
 
 def gbpusd():
-    """GBP/USD, refreshed hourly from Yahoo; falls back to the last known rate."""
+    """GBP/USD, refreshed hourly from OANDA; falls back to the last known rate."""
     if _time.time() - FX["at"] > 3600:
         FX["at"] = _time.time()
         try:
-            import yfinance as yf
-            x = yf.download("GBPUSD=X", period="5d", interval="1d", progress=False, auto_adjust=False)
-            x.columns = [c[0] if isinstance(c, tuple) else c for c in x.columns]
-            FX["v"] = float(x.Close.dropna().iloc[-1])
+            import oanda_data as OD
+            FX["v"] = OD.candles("GBP_USD", 1440, _time.time() - 7 * 86400, _time.time())[-1]["close"]
         except Exception:
             pass
     return FX["v"]
@@ -632,7 +629,7 @@ async def _telegram_notify(sig: dict, ai: dict, sid: int):
         return
     if TG_GROUP and not spot_ok and not sig.get("tv"):
         # Yahoo gives gold FUTURES prices, ~10 min late: levels can sit $10-30 away from members' XAUUSD charts
-        mark("notifier", "failed", f"held back {sig['side']} @ {sig['entry']}: not on real-time spot prices yet (fix the Twelve Data key)")
+        mark("notifier", "failed", f"held back {sig['side']} @ {sig['entry']}: not on real-time spot prices yet (check the OANDA connection)")
         return
     if TG_GROUP:
         if (ai.get("verdict") or "").upper() in GROUP_SKIP:
@@ -1154,9 +1151,6 @@ def _start_feeds():
         FEED_FACTORIES["oanda_history"] = lambda: BROKER.history_loop(tok, mopen)
     else:
         BROKER.state = "not configured"
-    if os.getenv("DUKASCOPY_FEED", "1") != "0":
-        FEED_FACTORIES["dukascopy_ticks"] = lambda: DUKAS.tick_loop(mopen)
-        FEED_FACTORIES["dukascopy_candles"] = lambda: DUKAS.candle_loop(mopen)
     for name in FEED_FACTORIES:
         _spawn_feed(name)
     return bool(tok and acct)
@@ -1268,7 +1262,6 @@ async def doctor_loop():
             if open_:
                 stalls = DOCTOR.setdefault("feed_stall", {})
                 checks = []
-                if "dukascopy_ticks" in FEED_TASKS: checks.append(("dukascopy", DUKAS.snapshot()["fresh"], ("dukascopy_ticks","dukascopy_candles")))
                 if "oanda_stream" in FEED_TASKS and BROKER.environment: checks.append(("oanda", BROKER.snapshot()["fresh"], ("oanda_stream","oanda_history")))
                 for prov, fresh, tasks in checks:
                     if fresh:
@@ -1277,7 +1270,6 @@ async def doctor_loop():
                     if _t.time() - since > 180:
                         stalls[prov] = _t.time()
                         for tname in tasks: _spawn_feed(tname)
-                        if prov == "dukascopy": DUKAS.restarts += 1
                         fixed(f"{prov} prices stalled for 3+ min, reconnected it")
                 if FEED.active is None and not (agents.LAST.get("source") == "spot"):
                     DOCTOR["no_feed_since"] = DOCTOR.get("no_feed_since") or _t.time()
@@ -1630,8 +1622,6 @@ async def _start():
         print("HAZWAY_LEDGER_RESET_FAILED", type(exc).__name__, str(exc)[:200], flush=True)
     asyncio.create_task(clear_retired_telegram_calls())
     asyncio.create_task(clear_hazway_group_history_once())
-    if TD_KEY:
-        app.state.spot_stream_task=asyncio.create_task(STREAM.run(TD_KEY, CHART_SYMBOL, lambda: agents.market_status()[0]))
     if _start_feeds():
         app.state.broker_health_task=asyncio.create_task(broker_health_loop())
         from agent_market_data import loop as shared_market_loop
@@ -1863,7 +1853,7 @@ async def broker_access_login(request: Request):
     if not hmac.compare_digest(expected.encode(),supplied.encode()):
         await asyncio.sleep(1)
         raise HTTPException(403,"Incorrect chart password")
-    response=RedirectResponse("/scanner" if request.query_params.get("next")=="scanner" else "/notifications/" if request.url.path=="/notifications/sign-in" or parse_qs(body.decode("utf-8","replace")).get("next",[""])[0]=="notifications" or request.query_params.get("next")=="notifications" else "/city",status_code=303,headers={"Cache-Control":"no-store"})
+    response=RedirectResponse("/quant" if request.query_params.get("next")=="quant" else "/scanner" if request.query_params.get("next")=="scanner" else "/notifications/" if request.url.path=="/notifications/sign-in" or parse_qs(body.decode("utf-8","replace")).get("next",[""])[0]=="notifications" or request.query_params.get("next")=="notifications" else "/city",status_code=303,headers={"Cache-Control":"no-store"})
     response.set_cookie("hazway_broker_session",issue_session(expected,_time.time()),
         max_age=TTL,secure=True,httponly=True,samesite="strict")
     response.delete_cookie("hazway_login_form",secure=True,httponly=True,samesite="strict")
@@ -1913,17 +1903,10 @@ async def live_quote(request: Request, display: bool = False, tf: int = 5):
     prov=q.get("provider") or "twelve_data"
     bars=(STREAM.snapshot()["bars"] if prov=="twelve_data" else FEED.bars(prov)) if q.get("streaming") else {}
     feed_id=("oanda_"+(BROKER.environment or "practice")) if prov=="oanda" else prov
-    if prov=="oanda" and not (broker_display_enabled() and broker_authorized(request)):
-        # Licensed broker prices stay private; public viewers get Dukascopy display prices.
-        dq=FEED.quote("dukascopy")
-        if dq:
-            q={"price":dq["price"],"status":"STREAMING","source":"Dukascopy spot XAU/USD (display)","streaming":True,
-               "timestamp":dq["timestamp"],"received_at":dq["received_at"],"seq":dq.get("seq",0),
-               "age_s":max(0,round(_time.time()-dq["timestamp"],2)),"display_only":True}
-            bars=FEED.bars("dukascopy"); feed_id="dukascopy_display"
-        else:
-            q={"price":None,"status":"PRIVATE FEED","source":"OANDA","streaming":False}
-            bars={}; feed_id="private"
+    if not (broker_display_enabled() and broker_authorized(request)):
+        # Licensed broker prices stay private: a signed-out viewer gets no price at all.
+        q={"price":None,"status":"PRIVATE FEED","source":"OANDA","streaming":False}
+        bars={}; feed_id="private"
     if display and broker_display_enabled() and broker_authorized(request) and agents.market_status()[0]:
         b=BROKER.snapshot()
         if b["fresh"] and BROKER.chart_snapshot(tf):
@@ -1933,8 +1916,8 @@ async def live_quote(request: Request, display: bool = False, tf: int = 5):
             bars=b["bars"]
             feed_id="oanda_"+(BROKER.environment or "practice")
     return JSONResponse({"quote":q,"bars":bars,"feed_id":feed_id,
-                         "display_only":feed_id.startswith("oanda_") or feed_id=="dukascopy_display",
-                         "sdp_v4":sdp_snapshots() if feed_id=="twelve_data" else {}},
+                         "display_only":feed_id.startswith("oanda_"),
+                         "sdp_v4":{}},
                          headers={"Cache-Control":"no-store"})
 
 def stream_quote(owner, sym="XAUUSD"):
@@ -1952,10 +1935,6 @@ def stream_quote(owner, sym="XAUUSD"):
         if (m and q.get("streaming") and q.get("tradeable", True) and now - q.get("received_at", 0) <= 20
                 and (m.source != "oanda" or broker_display_enabled())):
             return {"sym": sym, "price": q["mid"], "timestamp": q["ts"], "source": m.source}
-    if sym == "XAUUSD":
-        q = FEED.quote("dukascopy")
-        if q and q.get("price") and now - q["received_at"] <= 30:
-            return {"sym": sym, "price": q["price"], "timestamp": q["timestamp"], "source": "Dukascopy"}
     return None
 
 @app.get("/api/live-stream")
@@ -2073,22 +2052,8 @@ ONE_MIN = {"at": 0, "c": None}
 FOUR_H = {"at": 0, "c": None, "source": None}
 
 async def fetch_candles(interval="5min", size=500):
-    if not FEED.td_allowed():
-        raise RuntimeError("Twelve Data paused: " + (FEED.td_block_reason or "credit limit"))
-    async with httpx.AsyncClient(timeout=20) as c:
-        r = await c.get("https://api.twelvedata.com/time_series",
-                        params={"symbol": CHART_SYMBOL, "interval": interval, "outputsize": size,
-                                "timezone": "UTC", "apikey": TD_KEY})
-        j = r.json()
-    if j.get("status") != "ok":
-        FEED.td_refused(j.get("message", ""))
-        raise RuntimeError(j.get("message", "data error"))
-    out = []
-    for v in reversed(j["values"]):
-        t = dt.datetime.strptime(v["datetime"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc)
-        out.append({"time": int(t.timestamp()), "open": float(v["open"]), "high": float(v["high"]),
-                    "low": float(v["low"]), "close": float(v["close"])})
-    return [x for x in out if agents.trading_bar(x["time"])]     # drop weekend / daily-break ticks: not real trading
+    """Twelve Data is switched off. Kept so an old caller fails closed instead of crashing on a missing name."""
+    raise RuntimeError("Twelve Data is switched off: prices come from OANDA")
 
 def _settings_get(k):
     try:
@@ -2136,7 +2101,7 @@ def shared_quote(*, include_spread=False):
     prov=cache.get("provider")
     if getattr(FEED,"order",[])==["oanda"] and (prov!="oanda" or cache.get("source")!="spot"):
         return {"price":None,"status":"UNAVAILABLE" if open_ else "MARKET CLOSED","source":"OANDA XAU_USD","streaming":False,"provider":"oanda"}
-    if prov in ("oanda","dukascopy") and cache.get("source")=="spot":
+    if prov=="oanda" and cache.get("source")=="spot":
         label=cache.get("provider_label") or prov
         q=FEED.quote(prov,stamp) if open_ else None
         if q:
@@ -2169,40 +2134,15 @@ def shared_quote(*, include_spread=False):
             "bar_time":row["time"],"age_s":age,"bar_lag_s":lag,
             "confirmed_5m_close":spot["c"][-1]["close"]}
 
-def _public_display_candles():
-    """Dukascopy display candles for public viewers while OANDA (licensed) drives analysis."""
-    from strong_policy import closed_minutes, complete_fives
-    stamp=_time.time()
-    if not DUKAS.snapshot(stamp)["fresh"]:
-        return None
-    c1=closed_minutes([x for x in (DUKAS.history.get(1) or []) if x.get("complete")],stamp)
-    c=complete_fives(c1)
-    if len(c)<60: return None
-    return c,"Dukascopy spot XAU/USD (display)",DUKAS.history_at.get(1,stamp),c1
-
-async def _base_candles(private_ok=True):
-    # Prefer the scanner snapshot immediately, rather than a second 5-minute cache.
+async def _base_candles():
+    """Gold 5-minute candles for the desk chart: the scanner's own, else fetched from OANDA."""
     spot = _spot_snapshot()
-    if spot and spot.get("provider")=="oanda" and not private_ok:
-        alt=_public_display_candles()
-        if alt: return alt
-        spot=None
     if spot:
-        return spot["c"], spot.get("provider_label") or "Twelve Data spot", spot["at"], spot["c1"]
-    if BASE_CACHE["c"] and _time.time() - BASE_CACHE["at"] < 60:
-        return BASE_CACHE["c"], BASE_CACHE["source"], BASE_CACHE["at"], None
-    c = None
-    source = "Yahoo gold futures (delayed)"
-    if TD_KEY and FEED.td_allowed():
-        try:
-            c = await fetch_candles()
-            if c: source = "Twelve Data spot"
-        except Exception:
-            pass
-    if not c:
+        return spot["c"], spot.get("provider_label") or "OANDA XAU_USD", spot["at"], spot["c1"]
+    if not (BASE_CACHE["c"] and _time.time() - BASE_CACHE["at"] < 60):
         c = agents.to_candles(await asyncio.to_thread(agents._yf, "1mo", "5m"))
-    BASE_CACHE.update(at=_time.time(), c=c, source=source)
-    return c, source, BASE_CACHE["at"], None
+        BASE_CACHE.update(at=_time.time(), c=c, source="OANDA XAU_USD")
+    return BASE_CACHE["c"], BASE_CACHE["source"], BASE_CACHE["at"], None
 
 def _chart_price_meta(source, fetched_at, last_bar, interval):
     # Bar time is not a tick timestamp; report both distinctly.
@@ -2210,24 +2150,25 @@ def _chart_price_meta(source, fetched_at, last_bar, interval):
     age = max(0, round(now_s-fetched_at))
     lag = max(0, round(now_s-(last_bar+interval*60)))
     market_open = agents.market_status()[0]
-    status = "MARKET CLOSED" if not market_open else "DELAYED FUTURES" if source.startswith("Yahoo") else "STALE" if age>180 or lag>180 else "POLLED SPOT"
+    status = "MARKET CLOSED" if not market_open else "STALE" if age>180 or lag>180 else "POLLED SPOT"
     return {"feed":source,"feed_status":status,"price_fetched_at":dt.datetime.fromtimestamp(fetched_at,dt.timezone.utc).isoformat(),
             "price_bar_time":last_bar,"price_bar_interval":interval,"fetch_age_s":age,"bar_lag_s":lag,"streaming":False}
 
 @app.get("/api/chart")
 async def chart(request: Request, tf: int = 5, display: bool = False):
     tf = tf if tf in (1, 5, 15, 60, 240) else 5
+    if not (broker_display_enabled() and broker_authorized(request)):
+        return JSONResponse({"ok":False,"error":"Sign in to see OANDA prices","sign_in":"/broker-access"},headers={"Cache-Control":"no-store","Vary":"Cookie"})
     if display and broker_display_enabled() and broker_authorized(request) and agents.market_status()[0] and BROKER.snapshot()["fresh"]:
         broker_chart=BROKER.chart_snapshot(tf)
         if broker_chart:
             return JSONResponse(broker_chart,headers={"Cache-Control":"private, no-store","Vary":"Cookie"})
-    hit = CHART_CACHE.get((tf, agents.LAST.get("provider")=="oanda" and broker_display_enabled() and broker_authorized(request)))
+    hit = CHART_CACHE.get(tf)
     if hit and _time.time() - hit["at"] < 10 and hit.get("scanner_at")==agents.LAST.get("at") and hit.get("scanner_error")==agents.LAST.get("err"):
         return hit["data"]
     try:
         import strategies as SG
-        private_ok = broker_display_enabled() and broker_authorized(request)
-        base, source, fetched_at, minutes = await _base_candles(private_ok)
+        base, source, fetched_at, minutes = await _base_candles()
         display_base = base
         if minutes:
             # Forming display bar is separate from the strategy history.
@@ -2236,23 +2177,15 @@ async def chart(request: Request, tf: int = 5, display: bool = False):
         lb = _leaderboard() or {}
         calling = [n for n in (lb.get("by_session") or {}).get(lb.get("session"), []) if n in SG.LINEUP] or \
                   [n for n in (lb.get("calling") or []) if n in SG.LINEUP]
-        long5 = agents.LAST.get("c5_long") if agents.LAST.get("provider") in ("oanda","dukascopy") and not source.endswith("(display)") else None
+        long5 = agents.LAST.get("c5_long") if agents.LAST.get("provider")=="oanda" else None
         if tf == 240 and long5 and minutes:
             # Same-provider 4H bars: long five-minute history plus newer closed minutes.
             recent5 = [x for x in _bars_from_minutes(minutes, 5) if x["time"] > long5[-1]["time"]]
             bars = _bars(list(long5) + recent5, 240)
         elif tf == 240:   # 4-hour view: its own longer history (one request, cached 5 min)
             if not FOUR_H["c"] or _time.time() - FOUR_H["at"] > 300:
-                c4 = None
-                source4 = "Yahoo gold futures (delayed)"
-                if TD_KEY and FEED.td_allowed():
-                    try:
-                        c4 = await fetch_candles("4h", 300)
-                        if c4: source4 = "Twelve Data spot"
-                    except Exception: c4 = None
-                if c4 is None:
-                    c4 = _bars(agents.to_candles(await asyncio.to_thread(agents._yf, "6mo", "1h")), 240)
-                FOUR_H.update(at=_time.time(), c=c4, source=source4)
+                c4 = _bars(agents.to_candles(await asyncio.to_thread(agents._yf, "6mo", "1h")), 240)
+                FOUR_H.update(at=_time.time(), c=c4, source="OANDA XAU_USD")
             bars = FOUR_H["c"]
             if source==FOUR_H["source"] and minutes:
                 # Replace only the current 4H bar with newer same-source minutes.
@@ -2265,14 +2198,7 @@ async def chart(request: Request, tf: int = 5, display: bool = False):
             bars = minutes
             if not bars:
                 if not ONE_MIN["c"] or _time.time()-ONE_MIN["at"]>60:
-                    c1, src = None, "Yahoo gold futures (delayed)"
-                    if TD_KEY and FEED.td_allowed():
-                        try:
-                            c1=await fetch_candles("1min", 5000)
-                            if c1: src="Twelve Data spot"
-                        except Exception: pass
-                    if not c1: c1=agents.to_candles(await asyncio.to_thread(agents._yf,"2d","1m"))
-                    ONE_MIN.update(c=c1,at=_time.time(),source=src)
+                    ONE_MIN.update(c=agents.to_candles(await asyncio.to_thread(agents._yf,"2d","1m")),at=_time.time(),source="OANDA XAU_USD")
                 bars,source,fetched_at=ONE_MIN["c"],ONE_MIN["source"],ONE_MIN["at"]
                 price_bar,price_interval=bars[-1]["time"],1
         else:
@@ -2323,15 +2249,12 @@ async def chart(request: Request, tf: int = 5, display: bool = False):
         except Exception:
             res["zones"] = []
         prov = agents.LAST.get("provider")
-        feed_id = ("dukascopy_display" if source.endswith("(display)") else
-                   ("oanda_"+(BROKER.environment or "practice")) if prov=="oanda" and source==agents.LAST.get("provider_label") else
-                   prov if prov and source==agents.LAST.get("provider_label") else
-                   "twelve_data" if source.startswith("Twelve") else "yahoo")
+        feed_id = "oanda_"+(BROKER.environment or "practice")
         data = {"ok": True, "symbol": "XAUUSD", "tf": tf, "candles": bars, "feed_id": feed_id, **res,
                 "strategy": ", ".join(calling) if calling else "nothing calling this session",
                 "called": called, "last_call": live, "updated": now(),
                 **_chart_price_meta(source, fetched_at, price_bar, price_interval)}
-        CHART_CACHE[(tf, agents.LAST.get("provider")=="oanda" and private_ok)] = {"at": _time.time(), "data": data, "scanner_at":agents.LAST.get("at"),"scanner_error":agents.LAST.get("err")}
+        CHART_CACHE[tf] = {"at": _time.time(), "data": data, "scanner_at":agents.LAST.get("at"),"scanner_error":agents.LAST.get("err")}
         return data
     except Exception as e:
         if hit:
@@ -2363,14 +2286,14 @@ async def markets_api():
 
 REPLAY_CACHE = {}
 
-HISTORY_DAYS = 800   # how far back Replay and chart scroll-back can go (Dukascopy real spot, cached by month)
+HISTORY_DAYS = 800   # how far back Replay and chart scroll-back can go (OANDA spot, cached by month)
 
-def _duka_dir():
+def _history_dir():
     return os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "history")
 
 async def _history(start, end, minutes=5):
     import feeds
-    c = await asyncio.to_thread(feeds.spot_range, start, end, minutes, _duka_dir())
+    c = await asyncio.to_thread(feeds.spot_range, start, end, minutes, _history_dir())
     return [x for x in c if agents.trading_bar(x["time"])]
 
 
@@ -2439,7 +2362,7 @@ async def external_research_api(req: Request):
             source="User-supplied one-minute BID candles (unverified)"
         else:
             candles=[]
-            source="Dukascopy one-minute BID history + fixed illustrative spread"
+            source="OANDA one-minute BID history + fixed illustrative spread"
     except (ValueError,TypeError,KeyError,OverflowError,csv.Error) as e:
         raise HTTPException(400,str(e)[:180])
     if EXTERNAL_RESEARCH_LOCK.locked():
@@ -2467,9 +2390,14 @@ async def external_research_api(req: Request):
 import group_board
 group_board.install(sys.modules[__name__])
 
+def _owner_prices(request):
+    if not (broker_display_enabled() and broker_authorized(request)):
+        raise HTTPException(401, "Sign in to see OANDA prices: /broker-access")
+
 @app.get("/api/replay/days")
-async def replay_days():
+async def replay_days(request: Request):
     """Every trading day of roughly the last year can be replayed (real spot history), most recent first."""
+    _owner_prices(request)
     import replay as RP
     from zoneinfo import ZoneInfo
     today = dt.datetime.now(ZoneInfo("Europe/London")).date()
@@ -2477,17 +2405,12 @@ async def replay_days():
     days = [d.isoformat() for d in days if d.weekday() < 5]
     try: recent = RP.available_days(await _replay_candles())
     except Exception: recent = []
-    return {"days": sorted(set(days) | set(recent))[::-1], "oldest": days[-1] if days else None, "source": "Dukascopy real XAU/USD spot"}
+    return {"days": sorted(set(days) | set(recent))[::-1], "oldest": days[-1] if days else None, "source": "OANDA XAU/USD spot"}
 
 async def _replay_candles():
     if REPLAY_CACHE.get("c") and _time.time() - REPLAY_CACHE["at"] < 1800:
         return REPLAY_CACHE["c"]
-    c = None
-    if TD_KEY and FEED.td_allowed():
-        try: c = await fetch_candles("5min", 5000)          # ~17 days of real spot 5-min candles
-        except Exception: c = None
-    if c is None:
-        c = agents.to_candles(await asyncio.to_thread(agents._yf, "60d", "5m"))
+    c = agents.to_candles(await asyncio.to_thread(agents._yf, "60d", "5m"))
     REPLAY_CACHE.update(at=_time.time(), c=c)
     return c
 
@@ -2517,14 +2440,16 @@ async def _replay_one(day, zones=True):
     return res
 
 @app.get("/api/replay")
-async def replay_api(day: str):
+async def replay_api(request: Request, day: str):
+    _owner_prices(request)
     try: dt.date.fromisoformat(day)
     except ValueError: raise HTTPException(400, "day must be YYYY-MM-DD")
     return await _replay_one(day)
 
 @app.get("/api/replay/range")
-async def replay_range(start: str, end: str):
+async def replay_range(request: Request, start: str, end: str):
     """Replay every trading day between two dates (max 31) and add the results up: calls, wins, R and paper £."""
+    _owner_prices(request)
     try: a, b = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
     except ValueError: raise HTTPException(400, "dates must be YYYY-MM-DD")
     if b < a: a, b = b, a
@@ -2548,8 +2473,9 @@ async def replay_range(start: str, end: str):
             "note": "Uses today's armed strategies, so older days can look better than they would have live. News and macro count as neutral."}
 
 @app.get("/api/history")
-async def history(tf: int = 5, before: int = 0, days: int = 10):
-    """Older real spot candles for scrolling the chart back (Dukascopy). tf in minutes: 1, 5, 15, 60, 240."""
+async def history(request: Request, tf: int = 5, before: int = 0, days: int = 10):
+    """Older real spot candles for scrolling the chart back (OANDA). tf in minutes: 1, 5, 15, 60, 240."""
+    _owner_prices(request)
     if tf not in (1, 5, 15, 60, 240): raise HTTPException(400, "tf must be 1, 5, 15, 60 or 240")
     end = dt.datetime.fromtimestamp(before or _time.time(), dt.timezone.utc)
     span = {1: 2, 5: 10, 15: 20, 60: 60, 240: 200}[tf]
@@ -2584,7 +2510,7 @@ async def _walkforward(weeks_n):
     try:
         today = dt.date.today(); last_mon = today - dt.timedelta(days=today.weekday() + 7)
         weeks = [last_mon - dt.timedelta(days=7 * i) for i in range(weeks_n)][::-1]
-        WF["progress"] = "loading real spot gold history (Dukascopy)…"
+        WF["progress"] = "loading real spot gold history (OANDA)…"
         c = await _history(dt.datetime.combine(weeks[0] - dt.timedelta(days=75), dt.time(), dt.timezone.utc),
                            dt.datetime.combine(weeks[-1] + dt.timedelta(days=8), dt.time(), dt.timezone.utc))
         st = agents.get_settings(sys.modules[__name__])
@@ -2603,7 +2529,7 @@ async def _walkforward(weeks_n):
                     pass
         res["hindsight"] = {"R": round(cmpR, 1), "calls": cmpCalls}
         res["meta"] = {"built": now(), "weeks": weeks_n, "from": weeks[0].isoformat(), "to": (weeks[-1] + dt.timedelta(days=4)).isoformat(),
-                       "data": "Dukascopy real XAU/USD spot, 5-min", "rule": "each week traded only with strategies picked from the 60 days before it"}
+                       "data": "OANDA XAU/USD spot, 5-min", "rule": "each week traded only with strategies picked from the 60 days before it"}
         json.dump(res, open(_wf_path(), "w"))
         t = res["total"]
         mark("vault", "ok", f"walk-forward done: {t['weeks']} weeks, {t['calls']} calls, {t['R']:+.1f}R honest vs {cmpR:+.1f}R with hindsight")
@@ -2639,7 +2565,7 @@ async def _wf_compare(weeks_n, variants):
     try:
         today = dt.date.today(); last_mon = today - dt.timedelta(days=today.weekday() + 7)
         weeks = [last_mon - dt.timedelta(days=7 * i) for i in range(weeks_n)][::-1]
-        WF["progress"] = "loading real spot gold history (Dukascopy)…"
+        WF["progress"] = "loading real spot gold history (OANDA)…"
         back = max(W.VARIANTS[v].get("train", 60) for v in variants) + 45
         c = await _history(dt.datetime.combine(weeks[0] - dt.timedelta(days=back), dt.time(), dt.timezone.utc),
                            dt.datetime.combine(weeks[-1] + dt.timedelta(days=8), dt.time(), dt.timezone.utc))
@@ -3109,7 +3035,6 @@ def health():
 async def desk_feed():
     """Failover status. No prices, credentials or account identifiers."""
     stamp=_time.time()
-    d=DUKAS.snapshot(stamp)
     return JSONResponse({"server_time":now(),"build":BUILD,"signal_mode":SIGNAL_MODE,
         "feed":FEED.status(stamp),
         "scanner":{"provider":agents.LAST.get("provider"),"source":agents.LAST.get("source"),
@@ -3117,7 +3042,6 @@ async def desk_feed():
                    "last_cycle":agents.SCAN_TIMING.get("last")},
         "quote_status":shared_quote().get("status"),
         "oanda":broker_public_status(),
-        "dukascopy":{k:v for k,v in d.items() if k!="quote"},
         "twelve_data_stream":STREAM.snapshot(stamp)["status"],
         "tasks":{k:("running" if not t.done() else "stopped") for k,t in FEED_TASKS.items()}},
         headers={"Cache-Control":"no-store"})
@@ -3158,4 +3082,4 @@ go_live.install(sys.modules[__name__])
 
 # Hazway Quant: the chart app at /quant.
 import quant_app
-quant_app.install(app)
+quant_app.install(app, lambda request: broker_display_enabled() and broker_authorized(request))

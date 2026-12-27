@@ -1,6 +1,6 @@
 """The fair exam for the gold strategies: run them, unchanged, on years nobody used to choose them.
 
-    python tools/unseen_gold.py gold.json silver.json dxy.json     (5-minute Dukascopy rows, any dates before 19 Dec 2023)
+    python tools/unseen_gold.py gold.json silver.json dxy.json     (5-minute OANDA rows, any dates before 19 Dec 2023)
 
 proven.json was built by trying 73 strategies on Dec 2023 to Dec 2026 and keeping what made money there. Trying 73 things
 always turns up some winners by luck, so those years can't prove anything. This uses the same signals, simulator and spread

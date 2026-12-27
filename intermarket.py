@@ -16,7 +16,7 @@ points agree and no more than 1 disagrees. It is DIVERGENT when 4 or more disagr
 Same rules as confluence.py: it can only ADD support (one extra council vote and +1 on the score, paper mode only).
 It never vetoes, never lowers a score and never lowers the 8/10 minimum. A divergent read is recorded and shown, nothing more.
 
-Data source: OANDA first (the same token and account as the gold feed, read-only pricing and candles), Dukascopy only for a
+Data source: OANDA only (the same token and account as the gold feed, read-only pricing and candles). A
 market OANDA cannot supply. OANDA has no dollar index, so the dollar is built from OANDA's own EUR, JPY, GBP, CAD, SEK and CHF
 quotes with the official ICE DXY formula (it tracks the real index within about 0.3%, and only its moves are used). A market never
 mixes sources: if its source changes, its history is rebuilt from the new source, and every market reports which source it uses.
@@ -42,7 +42,7 @@ MARKETS = {
 OANDA_MAP = {"silver": "XAG_USD", "platinum": "XPT_USD", "eurusd": "EUR_USD", "usdjpy": "USD_JPY"}
 DXY_PAIRS = {"EUR_USD": -0.576, "USD_JPY": 0.136, "GBP_USD": -0.119, "USD_CAD": 0.091, "USD_SEK": 0.042, "USD_CHF": 0.036}
 DXY_CONST = 50.14348112
-OANDA_BACKOFF = 300       # after an OANDA failure, wait 5 minutes before trying it again (Dukascopy covers meanwhile)
+OANDA_BACKOFF = 300       # after an OANDA failure, wait 5 minutes before trying it again before trying again
 BAR = 300
 FRESH_BARS = 3            # newest closed bar may be at most 3 bars (15 min) old
 MIN_Z = 0.5               # last hour must move at least half a typical hour
@@ -164,12 +164,6 @@ def evaluate(side, reads, gold=None):
 
 
 # ── live data ─────────────────────────────────────────────────
-def _lib():
-    import dukascopy_python as D
-    logging.getLogger("dukascopy").setLevel(logging.ERROR)
-    return D
-
-
 def dxy_value(px):
     """Official ICE DXY basket formula from the six pair prices (dict by OANDA name), or None if one is missing."""
     try:
@@ -275,27 +269,10 @@ def oanda_quotes(now, getter=None, cfg=None):
     return out
 
 
-def _duka_fetch(keys, now, days=None, hours=None):
-    import datetime as dt
-    D = _lib()
-    end = dt.datetime.fromtimestamp(now, dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(hours=1)
-    start = end - (dt.timedelta(hours=hours) if hours else dt.timedelta(days=days or HISTORY_DAYS))
-    out = {}
-    for k in keys:
-        try:
-            rows = D.fetch_candles(MARKETS[k]["sym"], 5, D.TimeUnit.MINUTE, D.OfferSide.BID, start, end)
-            out[k] = {int(b.timestamp.timestamp()): float(b.close) for b in rows}
-        except Exception:
-            out[k] = {}
-    return out
-
-
-def fetch(now=None, days=HISTORY_DAYS, hours=None, oanda_getter=None, duka=None):
-    """Closed 5m bars for the five markets: OANDA first, Dukascopy for any market OANDA cannot supply.
-    A market whose source changed (or that has no history yet) gets a full download from its source; the rest only the last
-    few hours. Records which source each market used in STATE["src_new"]."""
+def fetch(now=None, days=HISTORY_DAYS, hours=None, oanda_getter=None):
+    """Closed 5m bars for the five markets from OANDA. A market OANDA cannot supply is left out and shown as missing.
+    A market with no history yet gets a full download; the rest only the last few hours."""
     now = time.time() if now is None else now
-    duka = duka or _duka_fetch
     full_n = min(5000, int(days * 288) + 12)
     top_n = int(TOP_UP_HOURS * 12) + 4
     out, src = {}, {}
@@ -311,14 +288,6 @@ def fetch(now=None, days=HISTORY_DAYS, hours=None, oanda_getter=None, duka=None)
         except Exception as exc:
             STATE["oanda_bad_until"] = now + OANDA_BACKOFF
             STATE["oanda_err"] = type(exc).__name__
-    rest = [k for k in MARKETS if k not in out]
-    if rest:
-        full = [k for k in rest if not hours or not STATE["maps"].get(k) or STATE["src"].get(k) != "Dukascopy"]
-        part = [k for k in rest if k not in full]
-        if full: out.update(duka(full, now, days=days))
-        if part: out.update(duka(part, now, hours=hours))
-        for k in rest:
-            if out.get(k): src[k] = "Dukascopy"
     STATE["src_new"] = src
     return out
 
@@ -343,7 +312,7 @@ def refresh(now=None, force=False, fetcher=fetch):
         for k, v in (raw or {}).items():
             if not v:
                 continue
-            sk = srcs.get(k, "Dukascopy")
+            sk = srcs.get(k, "OANDA")
             if newsrc.get(k) not in (None, sk):
                 maps[k] = {}                       # different source: start that market's history again
             maps[k].update(v); newsrc[k] = sk
@@ -372,42 +341,24 @@ def ingest_tick(key, ts, bid, ask, now=None, src=None):
         old = LIVE.get(key)
         if old and ts < old["ts"]:
             return False
-        LIVE[key] = {"bid": bid, "ask": ask, "mid": (bid + ask) / 2, "ts": ts, "got": now, "src": src or STATE["src"].get(key) or "Dukascopy"}
+        LIVE[key] = {"bid": bid, "ask": ask, "mid": (bid + ask) / 2, "ts": ts, "got": now, "src": src or STATE["src"].get(key) or "OANDA"}
         return True
     except (TypeError, ValueError):
         return False
 
 
-def _last_tick(sym, now):
-    import datetime as dt
-    D = _lib()
-    end = dt.datetime.fromtimestamp(now, dt.timezone.utc)
-    ticks = list(D.fetch_ticks(sym, end - dt.timedelta(minutes=2), end))
-    return ticks[-1] if ticks else None
-
-
-def poll_ticks(now=None, getter=_last_tick, oanda_getter=None):
-    """One live-quote pass. Markets sourced from OANDA are read with one OANDA pricing call, the rest from Dukascopy ticks (blocking).
-    A failed market keeps its last quote, which then ages out honestly (LIVE -> RECENT -> STALE)."""
+def poll_ticks(now=None, oanda_getter=None):
+    """One live-quote pass: a single OANDA pricing call. A failed market keeps its last quote, which then ages out
+    honestly (LIVE -> RECENT -> STALE)."""
     now = time.time() if now is None else now
     n = 0
-    on = [k for k in MARKETS if STATE["src"].get(k) == "OANDA"]
-    if on and (oanda_getter or oanda_cfg()):
+    if oanda_getter or oanda_cfg():
         try:
             for k, (ts, bid, ask) in oanda_quotes(now, oanda_getter).items():
-                if k in on and ingest_tick(k, ts, bid, ask, now, "OANDA"):
+                if ingest_tick(k, ts, bid, ask, now, "OANDA"):
                     n += 1
         except Exception as exc:
             TICKS["err"] = "oanda " + type(exc).__name__
-    for k, m in MARKETS.items():
-        if k in on:
-            continue
-        try:
-            t = getter(m["sym"], now)
-            if t is not None and ingest_tick(k, t.timestamp.timestamp(), t.bid, t.ask, now, "Dukascopy"):
-                n += 1
-        except Exception as exc:
-            TICKS["err"] = type(exc).__name__
     TICKS["at"] = now; TICKS["polls"] += 1
     return n
 

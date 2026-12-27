@@ -6,10 +6,10 @@ class CityChartTests(unittest.TestCase):
     def setUp(self):
         self.now=10005
         self.candle={"time":9600,"open":2600,"high":2602,"low":2599,"close":2601}
-        self.cache={"provider":"dukascopy","source":"spot","c":[self.candle],"at":10000}
-        self.quote={"provider":"dukascopy","status":"STREAMING","streaming":True,"price":2603,"timestamp":10003}
+        self.cache={"provider":"oanda","source":"spot","c":[self.candle],"at":10000}
+        self.quote={"provider":"oanda","status":"STREAMING","streaming":True,"price":2603,"timestamp":10003}
         self.form={"5":{"time":9900,"open":2601,"high":2604,"low":2600,"close":2603}}
-    def chart(self,cache=None,quote=None,forming=None,private=False):
+    def chart(self,cache=None,quote=None,forming=None,private=True):
         return snapshot(cache or self.cache,quote or self.quote,forming or self.form,{"at":10000,"strategy_ms":100},self.now,private)
     def test_real_scanner_data(self):
         d=self.chart()
@@ -25,7 +25,7 @@ class CityChartTests(unittest.TestCase):
         self.assertFalse(self.chart(cache={**self.cache,"source":"futures_fallback"})["ok"])
         self.assertEqual(self.chart(forming={"5":{**self.form["5"],"time":10200}})["bars"],{})
     def test_private_feed(self):
-        d=self.chart(cache={**self.cache,"provider":"oanda"},quote={**self.quote,"provider":"oanda"})
+        d=self.chart(private=False)
         self.assertFalse(d["ok"]);self.assertEqual(d["candles"],[]);self.assertIsNone(d["quote"])
         d=self.chart(cache={**self.cache,"provider":"oanda"},quote={**self.quote,"provider":"oanda"},private=True)
         self.assertTrue(d["ok"])
@@ -45,7 +45,7 @@ class CityChartTests(unittest.TestCase):
 
     def test_retained_chart_never_claims_live(self):
         from city_scanner_chart import snapshot
-        d=snapshot(self.cache,{}, {},{},self.now+600,False,True)
+        d=snapshot(self.cache,{}, {},{},self.now+600,True,True)
         self.assertEqual(d["state"],"STALE SCANNER HISTORY")
         self.assertIsNone(d["quote"])
         self.assertTrue(d["ok"])

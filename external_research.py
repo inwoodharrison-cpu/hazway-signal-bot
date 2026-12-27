@@ -5,7 +5,7 @@ Optional: source_url,reported_r,entry_high.
 Only evidence=original_verified is accepted (original message and timestamp checked).
 Market orders are replayed at the next full minute's opening quote, not advertised entry.
 Limit/stop orders use a single entry price. Range orders require separate modelling.
-Dukascopy BID candles + fixed illustrative spread, not historical ask ticks.
+OANDA BID candles + fixed illustrative spread, not historical ask ticks.
 """
 import argparse, csv, datetime as dt, json, math
 from collections import Counter, defaultdict

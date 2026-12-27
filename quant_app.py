@@ -1,8 +1,7 @@
-"""Hazway Quant: the owner's chart app, served at /quant, with live prices.
+"""HazView's server side. Every price comes from OANDA (see oanda_data.py).
 
-Prices come from Dukascopy's public history (spot gold, with volume). If that
-returns nothing for a market, Yahoo is used for the whole series; the two are
-never mixed inside one series. Read only: nothing here can place an order.
+OANDA prices are licensed to the account holder, so the page and every price route are for the signed-in
+owner only. The dollar index is not an OANDA instrument: it is calculated from its six OANDA pairs.
 """
 import datetime as dt
 import gzip
@@ -14,23 +13,16 @@ import threading
 import time
 from pathlib import Path
 
-from fastapi import HTTPException
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from fastapi import HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, RedirectResponse
+
+import oanda_data as OD
 
 HERE = Path(__file__).parent / "quant"
-# app symbol -> (Dukascopy instrument, Yahoo ticker)
-SYMS = {
-    "XAUUSD": ("XAU-USD", "GC=F"), "XAGUSD": ("XAG-USD", "SI=F"),
-    "NAS100": ("USATECH.IDX-USD", "NQ=F"), "SPX500": ("USA500.IDX-USD", "ES=F"),
-    "US30": ("USA30.IDX-USD", "YM=F"), "US2000": ("USSC2000.IDX-USD", "RTY=F"),
-    "GER40": ("DEU.IDX-EUR", "^GDAXI"), "UK100": ("GBR.IDX-GBP", "^FTSE"),
-    "USOIL": ("LIGHT.CMD-USD", "CL=F"), "DXY": ("DOLLAR.IDX-USD", "DX-Y.NYB"),
-    "EURUSD": ("EUR-USD", "EURUSD=X"), "GBPUSD": ("GBP-USD", "GBPUSD=X"),
-    "USDJPY": ("USD-JPY", "JPY=X"), "BTCUSD": ("BTC-USD", "BTC-USD"), "ETHUSD": ("ETH-USD", "ETH-USD"),
-}
+# app symbol -> OANDA instrument ("DXY" is calculated)
+SYMS = {**OD.INSTRUMENTS, "DXY": "DXY"}
 DAYS = {1: 6, 5: 60, 15: 370, 60: 730, 1440: 2900}
 STALE = {1: 8, 5: 20, 15: 30, 60: 120, 1440: 900}
-YAHOO = {1: ("7d", "1m"), 5: ("60d", "5m"), 15: ("60d", "15m"), 60: ("730d", "1h"), 1440: ("10y", "1d")}
 NAME = re.compile(r"^(?:xau(1|5|15)|([A-Z0-9]{3,6})_(1|5|15|60|1440))$")
 
 CACHE, LOCKS, GUARD = {}, {}, threading.Lock()
@@ -41,28 +33,20 @@ def _lock(key):
         return LOCKS.setdefault(key, threading.Lock())
 
 
-def _duka(sym, res, start, end):
-    import dukascopy_python as D
-    logging.getLogger("dukascopy").setLevel(logging.WARNING)
-    unit, n = ((D.TimeUnit.DAY, 1) if res == 1440 else (D.TimeUnit.HOUR, 1) if res == 60
-               else (D.TimeUnit.MINUTE, res))
+def _load(sym, res, start, end):
+    """{time: (o,h,l,c,v)} from OANDA mid candles."""
+    if sym != "DXY":
+        return {c["time"]: (c["open"], c["high"], c["low"], c["close"], c["volume"])
+                for c in OD.candles(OD.INSTRUMENTS[sym], res, start, end)}
+    from intermarket import DXY_PAIRS, dxy_value
+    legs = {p: {c["time"]: c for c in OD.candles(p, res, start, end)} for p in DXY_PAIRS}
     out = {}
-    for b in D.fetch_candles(SYMS[sym][0], n, unit, D.OfferSide.BID, start, end):
-        if min(b.open, b.high, b.low, b.close) > 0:
-            out[int(b.timestamp.timestamp())] = (b.open, b.high, b.low, b.close, float(b.volume or 0))
+    for t in sorted(set.intersection(*(set(v) for v in legs.values()))):
+        o = dxy_value({p: legs[p][t]["open"] for p in DXY_PAIRS})
+        c = dxy_value({p: legs[p][t]["close"] for p in DXY_PAIRS})
+        if o and c:            # the six pairs do not peak together, so no high or low is invented
+            out[t] = (o, max(o, c), min(o, c), c, 0.0)
     return out
-
-
-def _yahoo(sym, res):
-    import yfinance as yf
-    period, interval = YAHOO[res]
-    d = yf.download(SYMS[sym][1], period=period, interval=interval, progress=False, auto_adjust=False)
-    if d is None or not len(d):
-        return {}
-    d.columns = [c[0] if isinstance(c, tuple) else c for c in d.columns]
-    d = d.dropna(subset=["Open", "High", "Low", "Close"])
-    return {int(t.timestamp()): (float(r.Open), float(r.High), float(r.Low), float(r.Close), float(r.Volume or 0))
-            for t, r in d.iterrows()}
 
 
 QUICK = {1: 2, 5: 10, 15: 45, 60: 180, 1440: 2900}   # days fetched first, so a cold chart is not left blank
@@ -111,28 +95,22 @@ def _fetch(key, now):
         end = dt.datetime.fromtimestamp(now, dt.timezone.utc)
         part = False
         try:
-            if have and have["source"] == "Dukascopy" and not have.get("part"):
+            if have and not have.get("part"):
                 start = dt.datetime.fromtimestamp(max(have["rows"]) - res * 120, dt.timezone.utc)
-                rows, source = {**have["rows"], **_duka(sym, res, start, end)}, "Dukascopy"
+                rows = {**have["rows"], **_load(sym, res, start, end)}
             else:
                 part = not have and QUICK[res] < DAYS[res]
                 days = QUICK[res] if part else DAYS[res]
-                rows, source = _duka(sym, res, end - dt.timedelta(days=days), end), "Dukascopy"
+                rows = _load(sym, res, end - dt.timedelta(days=days), end)
             if not rows:
                 raise ValueError("no rows")
         except Exception as e:
             logging.warning("quant prices %s %s: %s", sym, res, type(e).__name__)
-            part = False
             if have:
                 have["at"] = now - STALE[res] / 2
                 return have
-            try:
-                rows, source = _yahoo(sym, res), "Yahoo (delayed)"
-            except Exception as e2:
-                logging.warning("quant backup prices %s %s: %s", sym, res, type(e2).__name__)
-                rows = {}
-            if not rows:
-                raise HTTPException(503, "Prices are not available right now")
+            raise HTTPException(503, "OANDA prices are not available right now")
+        source = "OANDA"
         cut = now - DAYS[res] * 86400
         rows = {t: r for t, r in rows.items() if t >= cut}
         CACHE[key] = {"rows": rows, "source": source, "at": now, "part": part}
@@ -154,23 +132,20 @@ TICKS = {}
 
 
 def ticks(sym, now=None):
-    """Recent real ticks [time, bid, ask], for second and tick charts. Cached for 3 seconds."""
+    """Recent prices [time, bid, ask] for second charts, from OANDA's five-second candles. Cached for 3 seconds."""
     now = time.time() if now is None else now
     with _lock(("ticks", sym)):
         have = TICKS.get(sym)
         if have and now - have["at"] < 3:
             return have["rows"]
-        import dukascopy_python as D
-        logging.getLogger("dukascopy").setLevel(logging.WARNING)
-        end = dt.datetime.fromtimestamp(now, dt.timezone.utc)
-        start = dt.datetime.fromtimestamp(have["rows"][-1][0] if have and have["rows"] else now - 3600, dt.timezone.utc)
         rows = list(have["rows"]) if have else []
         try:
-            last = rows[-1][0] if rows else 0
-            for t in D.fetch_ticks(SYMS[sym][0], start, end):
-                at = round(t.timestamp.timestamp(), 3)
-                if at > last:
-                    rows.append([at, t.bid, t.ask])
+            if sym != "DXY":
+                last = rows[-1][0] if rows else now - 3600
+                for x in OD.raw(OD.INSTRUMENTS[sym], "S5", int(last) - 5, now, price="BA"):
+                    at = float(x["time"])
+                    if at > last:
+                        rows.append([at, float(x["bid"]["c"]), float(x["ask"]["c"])])
         except Exception as e:
             logging.warning("quant ticks %s: %s", sym, type(e).__name__)
         TICKS[sym] = {"rows": rows[-30000:], "at": now}
@@ -249,7 +224,7 @@ def history_bytes(sym, res, chunk, now=None):
         if hot and now - hot[0] < 300:
             return hot[1], False
         try:
-            rows = _duka(sym, res, start, end)
+            rows = _load(sym, res, start, end)
         except Exception as e:
             logging.warning("quant history %s %s %s: %s", sym, res, chunk, type(e).__name__)
             raise HTTPException(503, "That stretch of history did not load. Try again.")
@@ -303,32 +278,43 @@ def asset(path):
     return f if f.is_file() else None
 
 
-def install(app):
+def install(app, allowed=None):
+    """allowed(request) -> may this viewer see prices? (None: yes, for local tests.)"""
     if os.getenv("RAILWAY_ENVIRONMENT"):
         threading.Thread(target=warm, daemon=True).start()
+
+    def gate(request):
+        if allowed is not None and not allowed(request):
+            raise HTTPException(401, "Sign in to see OANDA prices")
+
     @app.get("/quant/history-index")
-    def history_index(sym: str, res: int):
+    def history_index(request: Request, sym: str, res: int):
+        gate(request)
         if sym not in SYMS or res not in DAYS:
             raise HTTPException(404, "Unknown market or timeframe")
         return {"chunks": chunk_ids(sym, res)}
 
     @app.get("/quant/history")
-    def history(sym: str, res: int, chunk: str):
+    def history(request: Request, sym: str, res: int, chunk: str):
+        gate(request)
         if sym not in SYMS or res not in DAYS or chunk not in chunk_ids(sym, res):
             raise HTTPException(404, "Unknown block of history")
         body, done = history_bytes(sym, res, chunk)
         return Response(body, media_type="text/csv", headers={"Content-Encoding": "gzip",
-                        "Cache-Control": "public, max-age=604800" if done else "no-store"})
+                        "Cache-Control": "private, max-age=604800" if done else "no-store"})
 
     fresh = {"Cache-Control": "no-store"}
 
     @app.get("/quant")
     @app.get("/quant/")
-    def quant_page():
+    def quant_page(request: Request):
+        if allowed is not None and not allowed(request):
+            return RedirectResponse("/broker-access?next=quant", status_code=303)
         return FileResponse(HERE / "index.html", headers=fresh, media_type="text/html")
 
     @app.get("/quant/data/{name}.csv")
-    def quant_prices(name: str):
+    def quant_prices(request: Request, name: str):
+        gate(request)
         got = parse_name(name)
         if not got:
             raise HTTPException(404, "Not found")
@@ -336,7 +322,8 @@ def install(app):
         return PlainTextResponse(csv_text(s["rows"]), headers={**fresh, "X-Price-Source": s["source"]})
 
     @app.get("/quant/live")
-    def quant_live(sym: str, res: int, since: int = 0):
+    def quant_live(request: Request, sym: str, res: int, since: int = 0):
+        gate(request)
         if sym not in SYMS or res not in DAYS:
             raise HTTPException(404, "Not found")
         s = series(sym, res)
@@ -344,13 +331,15 @@ def install(app):
         return JSONResponse({"source": s["source"], "rows": rows}, headers=fresh)
 
     @app.get("/quant/ticks")
-    def quant_ticks(sym: str, since: float = 0):
+    def quant_ticks(request: Request, sym: str, since: float = 0):
+        gate(request)
         if sym not in SYMS:
             raise HTTPException(404, "Not found")
         return JSONResponse({"rows": [r for r in ticks(sym) if r[0] > since]}, headers=fresh)
 
     @app.get("/quant/quotes")
-    def quant_quotes():
+    def quant_quotes(request: Request):
+        gate(request)
         return JSONResponse(quotes(), headers=fresh)
 
     @app.get("/quant/{path:path}")

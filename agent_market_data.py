@@ -33,8 +33,12 @@ def validated_snapshot(source,quote,minutes,daily,now):
     recent=[b["time"] for b in c1[-60:]]
     # Only scheduled closure minutes may be absent; all trading minutes must exist.
     observed=set(recent)
+    # A gap of six hours or more is a holiday closure (Christmas Eve closes early): check from the reopen.
+    start=recent[0]
+    for a,b in zip(recent,recent[1:]):
+        if b-a>=6*3600: start=b
     if end-recent[0]>4*86400 or any(t not in observed and not scheduled_closed(t,source)
-            for t in range(recent[0],end+60,60)):
+            for t in range(start,end+60,60)):
         return None
     c5=complete_fives(c1)
     if len(c5)<200:

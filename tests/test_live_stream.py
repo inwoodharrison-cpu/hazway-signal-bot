@@ -37,17 +37,14 @@ class LiveStream(unittest.TestCase):
         return {"price": price, "timestamp": time.time() - age, "received_at": time.time() - age}
 
     def test_owner_gets_the_broker_price(self):
-        self.assertEqual(self.quote(True, self.row(3600.5), duka=self.row(3599.0))["source"], "OANDA")
+        self.assertEqual(self.quote(True, self.row(3600.5))["source"], "OANDA")
 
     def test_public_never_gets_the_licensed_price(self):
-        got = self.quote(False, self.row(3600.5), duka=self.row(3599.0))
-        self.assertEqual((got["source"], got["price"]), ("Dukascopy", 3599.0))
         self.assertIsNone(self.quote(False, self.row(3600.5)))
 
     def test_stale_or_disconnected_prices_are_not_sent(self):
         self.assertIsNone(self.quote(True, self.row(3600.5, age=60)))
         self.assertIsNone(self.quote(True, self.row(3600.5), state="connecting"))
-        self.assertIsNone(self.quote(False, duka=self.row(3599.0, age=120)))
 
 
 if __name__ == "__main__":

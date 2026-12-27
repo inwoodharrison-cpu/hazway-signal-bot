@@ -26,12 +26,21 @@ class QuantAppTest(unittest.TestCase):
         for name in ("..%2Fserver.py", "%2E%2E/server.py", "lib/..%2F..%2Fserver.py", "quant_app.py"):
             self.assertNotEqual(self.client.get("/quant/" + name).status_code, 200, name)
 
+    def test_signed_out_viewers_get_no_prices(self):
+        app = FastAPI()
+        quant_app.install(app, lambda request: False)
+        client = TestClient(app)
+        for url in ("/quant/data/XAUUSD_15.csv", "/quant/live?sym=XAUUSD&res=5", "/quant/ticks?sym=XAUUSD",
+                    "/quant/quotes", "/quant/history-index?sym=XAUUSD&res=1", "/quant/history?sym=XAUUSD&res=15&chunk=2012"):
+            self.assertEqual(client.get(url).status_code, 401, url)
+        page = client.get("/quant", follow_redirects=False)
+        self.assertEqual((page.status_code, page.headers["location"]), (303, "/broker-access?next=quant"))
+
     def test_unknown_market_is_refused_without_inventing_prices(self):
         self.assertEqual(self.client.get("/quant/data/NOPE_15.csv").status_code, 404)
 
     def test_failed_feed_gives_an_error_not_made_up_candles(self):
-        with patch.object(quant_app, "_duka", side_effect=RuntimeError("down")), \
-             patch.object(quant_app, "_yahoo", side_effect=RuntimeError("down")):
+        with patch.object(quant_app, "_load", side_effect=RuntimeError("down")):
             quant_app.CACHE.clear()
             reply = self.client.get("/quant/data/XAUUSD_15.csv")
         self.assertGreaterEqual(reply.status_code, 400)
@@ -49,7 +58,7 @@ class QuantAppTest(unittest.TestCase):
         outside = int(dt.datetime(2014, 3, 1, tzinfo=dt.timezone.utc).timestamp())
         rows = {inside: (1.0, 2.0, 0.5, 1.5, 1.0), outside: (1.0, 2.0, 0.5, 1.5, 1.0)}
         with tempfile.TemporaryDirectory() as tmp, patch.object(quant_app, "HIST", Path(tmp)), \
-             patch.object(quant_app, "_duka", return_value=rows):
+             patch.object(quant_app, "_load", return_value=rows):
             reply = self.client.get("/quant/history?sym=XAUUSD&res=15&chunk=2012")
         self.assertEqual(reply.status_code, 200)
         self.assertEqual(len(reply.text.strip().splitlines()), 2)
@@ -81,7 +90,7 @@ class FastCandles(unittest.TestCase):
             asked.append((end - start).days)
             return {int(end.timestamp()) - 900: (1, 2, 0.5, 1.5, 1)}
 
-        with patch.object(quant_app, "_duka", fake):
+        with patch.object(quant_app, "_load", fake):
             quant_app.CACHE.clear()
             self.assertTrue(quant_app.series("XAUUSD", 15)["part"])
             quant_app.series("XAUUSD", 15)               # returns at once, fills the full range behind
@@ -99,8 +108,8 @@ class FastCandles(unittest.TestCase):
             raise RuntimeError("down")
 
         now = time.time()
-        quant_app.CACHE[("XAUUSD", 5)] = {"rows": {1: (1, 1, 1, 1, 1)}, "source": "Dukascopy", "at": now - 60}
-        with patch.object(quant_app, "_duka", slow):
+        quant_app.CACHE[("XAUUSD", 5)] = {"rows": {1: (1, 1, 1, 1, 1)}, "source": "OANDA", "at": now - 60}
+        with patch.object(quant_app, "_load", slow):
             began = time.time()
             self.assertEqual(list(quant_app.series("XAUUSD", 5)["rows"]), [1])
             self.assertLess(time.time() - began, 0.5)

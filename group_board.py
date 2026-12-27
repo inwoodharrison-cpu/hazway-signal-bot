@@ -5,7 +5,7 @@ Never posts, never trades, never feeds the agents. What "verified" means here:
     already there when we started watching a channel are never scored.
   * The text is frozen at first sight. Later edits and deletions are flagged; the original
     call is still scored.
-  * The trade has to fill. Entry, spread, stop and TP1 are replayed on Dukascopy 1-minute bids.
+  * The trade has to fill. Entry, spread, stop and TP1 are replayed on OANDA 1-minute bids.
   * If stop and target share a minute (or order is unknowable), it counts as a loss.
   * Still running after 24h: closed at market and scored, so floating losers can't hide.
 """
