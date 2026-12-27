@@ -5,6 +5,7 @@ import gzip
 import hmac
 import html
 import json
+import math
 import os
 import re
 import secrets
@@ -297,6 +298,17 @@ class Scanner:
         """Session and news, asked again at the moment of approval and again as the order leaves. Lab strategies were tested round the clock, so they keep their own hours."""
         now, m = now or time.time(), self.src.markets.get(idea["sym"])
         if not m: return "market is no longer scanned"
+        if idea.get("state") == "APPROVED":
+            q, plan = m.quote or {}, idea["plan"]
+            if m.source == "yahoo" or not q.get("tradeable") or not all(
+                isinstance(q.get(k), (int, float)) and math.isfinite(q[k]) for k in ("bid", "ask", "ts")
+            ) or not 0 < q["bid"] <= q["ask"] or not 0 <= now - q["ts"] <= LIVE_AGE:
+                return "no current two-sided price at dispatch"
+            distance = abs(plan["entry"] - plan["stop"])
+            if distance <= 0 or abs(B.drift(plan, idea["side"], q)) > B.MAX_DRIFT_R:
+                return "price moved on at dispatch"
+            if q["ask"] - q["bid"] > .12 * distance:
+                return "spread too wide at dispatch"
         if idea["origin"] != "lab" and not session(now)["open"]: return "outside London and New York hours"
         return self.news.block(m.currencies, now)
 
