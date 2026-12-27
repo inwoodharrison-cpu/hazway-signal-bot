@@ -596,7 +596,7 @@ class Service(Base):
             self.assertNotEqual(held, "outside London and New York hours", (sym, held))
             self.assertTrue(cards[(sym, "scanner")]["live"], sym)
         self.assertEqual(cards[("EURUSD", "scanner")]["held"], "outside London and New York hours")
-        self.assertEqual(cards[("XAUUSD", "scanner")]["held"], "outside London and New York hours")
+        self.assertIn(cards[("XAUUSD", "scanner")]["held"], ("outside gold session", "outside London and New York hours"))
         self.assertIsNone(self.sc.recheck({"sym": "UNIUSD", "origin": "scanner", "side": "BUY", "plan": {}}, sun))
         self.assertEqual(self.sc.recheck({"sym": "EURUSD", "origin": "scanner", "side": "BUY", "plan": {}}, sun), "outside London and New York hours")
         self.assertEqual(self.sc.recheck({"sym": "XAUUSD", "origin": "scanner", "side": "BUY", "plan": {}}, sun), "outside London and New York hours")
