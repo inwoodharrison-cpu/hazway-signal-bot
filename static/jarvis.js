@@ -264,7 +264,7 @@
     if (intent.wake_only) return { ok: true, wait: 300, intent };
     const actionable = intent.do && !["unknown", "ask"].includes(intent.do);
     if ((intent.wake || listening) && actionable) return { ok: true, wait: 350, intent };
-    if ((intent.wake || listening) && intent.do === "ask" && String(intent.q || "").split(" ").filter(Boolean).length >= 3) return { ok: true, wait: 450, intent };
+    if ((intent.wake || listening) && intent.do === "ask" && String(intent.q || "").split(" ").filter(Boolean).length >= 3) return { ok: true, wait: 1600, intent };
     return { ok: false, wait: 0, intent };
   }
 
@@ -313,7 +313,7 @@
       const intent = parse(phrase, symbols);
       const last = i === chunks.length - 1;
       if (intent.do === "ask") {
-        if (last && !final) return { commands, consumed: consumed.join(" "), pending: phrase, wait: 650 };
+        if (last && !final) return { commands, consumed: consumed.join(" "), pending: phrase, wait: 1600 };
         commands.push(Object.assign({ phrase }, intent));
         consumed.push(phrase);
         continue;
@@ -387,6 +387,13 @@
       seen(text) { return clean(text) === last; },
       reset() { last = ""; at = 0; },
     };
+  }
+
+  function echoHit(heard, spoken) {
+    const a = clean(heard).split(" ").filter(Boolean);
+    const b = new Set(clean(spoken).split(" ").filter(Boolean));
+    if (!a.length || !b.size) return false;
+    return a.filter((w) => b.has(w)).length / a.length >= 0.5;
   }
 
   function rankVoice(voices) {
@@ -511,15 +518,17 @@
       const finish = () => {
         if (id !== n) return;
         clearTimeout(speakT);
+        echoUntil = Date.now() + 1200;
         mode = armed ? (Date.now() < activeUntil ? "active" : "listen") : "standby";
         paint();
-        if (armed) listen();
+        if (armed) setTimeout(() => { if (armed && mode !== "speak") listen(); }, 350);
         if (done) done();
       };
       lastSpeak = clean(text);
-      echoUntil = Date.now() + 1500;
+      echoUntil = Date.now() + 1200;
       if (!loud || !text) { mode = armed ? (Date.now() < activeUntil ? "active" : "listen") : "standby"; paint(); return setTimeout(finish, 40); }
       mode = "speak"; paint();
+      stopRec();
       stopAudio();
       speakT = setTimeout(finish, 10000);
       neural(text).then(async (got) => {
@@ -613,7 +622,7 @@
           if (local && /\b(?:bullish|bearish|trend|support|resistance|overbought|oversold|looking|key levels)\b/.test(clean(intent.q || lastHeard))) {
             say = chartSay(local, nice(chart.sym || "Chart"), tfName(chart.tf || 60));
           }
-          const r = await fetch("/api/scanner/jarvis/ask", { method: "POST", headers: { "Content-Type": "application/json", "X-Hazway-Request": "1" }, body: JSON.stringify({ question: intent.q || lastHeard, active_view: host.view && host.view(), active_symbol: (chart && chart.sym) || chartSym, active_timeframe: chart && chart.tf, past: past.slice(-6) }) });
+          const r = await fetch("/api/scanner/jarvis/ask", { method: "POST", headers: { "Content-Type": "application/json", "X-Hazway-Request": "1" }, body: JSON.stringify({ question: intent.q || lastHeard, active_view: host.view && host.view(), active_symbol: (chart && chart.sym) || chartSym, active_timeframe: chart && chart.tf, past: past.slice(-8) }) });
           if (id !== n) return;
           if (r.ok) {
             const a = await r.json();
@@ -623,10 +632,11 @@
             const a = await host.answer(intent.q || lastHeard);
             if (a && a.h) { const box = document.createElement("div"); box.innerHTML = a.h; say = String(box.textContent || "").split(/(?<=\.)\s/)[0] || box.textContent; }
           }
-        } catch (e) { say = say || "I couldn't work that out."; }
+        } catch (e) { say = say || ""; }
+        if (!say) say = "I caught '" + String(intent.q || lastHeard).slice(0, 80) + "'. What would you like me to check?";
         past.push({ role: "user", text: intent.q || lastHeard });
         if (say) past.push({ role: "assistant", text: say });
-        while (past.length > 6) past.shift();
+        while (past.length > 8) past.shift();
       }
       if (id !== n) return;
       if (capA) capA.textContent = say || "";
@@ -652,7 +662,8 @@
 
     function consider(phrase, isFinal, resultIndex) {
       const q = clean(phrase);
-      if (Date.now() < echoUntil && (q === lastSpeak || q === "welcome haz listening")) return;
+      if (mode === "speak") return;
+      if (Date.now() < echoUntil && (echoHit(q, lastSpeak) || q === "welcome haz listening")) return;
       const scanned = cursor.ingest(phrase, resultIndex == null ? 0 : resultIndex, isFinal, symbols());
       pending = scanned.tail || q;
       if (scanned.commands.length) {
@@ -694,14 +705,16 @@
       if (!scanned.commands.length && scanned.pending && isFinal) {
         if (parse(scanned.pending, symbols()).do === "ask") {
           if (gate.shouldFire(scanned.pending)) run(scanned.pending, false);
-        } else if (capA) capA.textContent = "I didn't catch a command.";
+        } else if (gate.shouldFire(scanned.pending)) {
+          run(scanned.pending, false);
+        }
         cursor.reset();
       } else if (!scanned.commands.length && scanned.pending && !isFinal) {
         silenceT = setTimeout(() => {
           if (clean(pending) !== clean(scanned.pending)) return;
-          if (parse(scanned.pending, symbols()).do === "ask" && gate.shouldFire(scanned.pending)) run(scanned.pending, false);
+          if (gate.shouldFire(scanned.pending)) run(scanned.pending, false);
           cursor.reset();
-        }, 650);
+        }, 1600);
       }
       if (isFinal) cursor.reset();
     }
@@ -787,5 +800,5 @@
     };
   }
 
-  return { clean, wake, parse, market, timeframe, chartTf, snapshot, dispatch, readyIntent, createGate, currentUtterance, createTurnSession, commandChunks, scanCommands, createCursor, rankVoice, analyzeBars, levelMarks, chartSay, isQuestion, drawIntent, mount, NAMES, PREWARM };
+  return { clean, wake, parse, market, timeframe, chartTf, snapshot, dispatch, readyIntent, createGate, currentUtterance, createTurnSession, commandChunks, scanCommands, createCursor, rankVoice, echoHit, analyzeBars, levelMarks, chartSay, isQuestion, drawIntent, mount, NAMES, PREWARM };
 });
