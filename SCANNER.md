@@ -146,6 +146,7 @@ The scanner asks Telegram every hour (every minute while failing) whether it can
 
 ## Charts, gold panel and headlines
 - **Chart** (`scanner/chart.py`, `CH` in `scanner.html`): `GET /api/scanner/chart?sym=&tf=15|60|240|1440`, owner only. It uses candles the scanner already holds, so it costs no extra calls. It draws the gold desk's supply and demand zones (1h and 4h, prices scaled first because that finder rounds to two decimals), last closed day's and last week's high and low, 50 and 200 averages, today's VWAP (15 min only), Fib, and any open paper or MT5 trade. Refreshes every 20 seconds.
+- **Live trades** (`scanner/live.py`, `static/live.js`): `GET /api/scanner/live` returns the account equity and every open paper or MT5 trade with live price, R, stop, target and a short price path. The page polls it every second, colours the top-bar equity green or red from session P&L, and draws a live trade card with a stop-to-target track. Opening a card opens that market's chart with Entry, Stop and Target. Read only. Real-account locks stay in place.
 - **Gold and News** (Markets screen): `GET /api/scanner/gold`, owner only, read from feeds the gold desk already collects. Information only; nothing in the auto trader reads it.
 - **More from Hazway** (Bots screen) links the older pages.
 
