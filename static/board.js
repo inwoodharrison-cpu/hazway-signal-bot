@@ -33,8 +33,13 @@ class Board {
     if (window.ResizeObserver) new ResizeObserver(() => this.fit()).observe(host); addEventListener('resize', () => this.fit());
     if (window.IntersectionObserver) new IntersectionObserver((r) => { this.hid = !r[r.length - 1].isIntersecting; }).observe(host);
     setInterval(() => { if (this.shown && !document.hidden && !this.hid) this.fit(); }, 1200);
-    let last = performance.now(); const loop = (n) => { requestAnimationFrame(loop); const dt = clamp((n - last) / 1000, 0, .05), real = clamp((n - last) / 1000, 0, 90); last = n; if (!this.shown || document.hidden || this.hid || !this.D || !this.L) return; this.clk += real > 1.5 ? real : real - dt; this.lag = Math.min(.5, real) - dt;
-      if (this.calm.matches) { this.ct = (this.ct ?? 9) + real; if (this.ct > 1) { const g = this.ct; this.ct = 0; for (let i = 0; i < 20; i++) this.step(.05, i < 19, 1); } return; } this.step(dt); };
+    let last = performance.now(); const loop = (n) => { requestAnimationFrame(loop); const dt = clamp((n - last) / 1000, 0, .05), real = clamp((n - last) / 1000, 0, 90); last = n; if (!this.shown || document.hidden || this.hid || !this.D || !this.L) return; this.clk += this.calm.matches ? real : real - dt; this.lag = Math.min(.5, real) - dt;
+      if (this.calm.matches) { this.ct = (this.ct ?? 0) + real;
+        if (this.ct >= 1) { this.ct %= 1; for (let i = 0; i < 20; i++) this.step(.05, i < 19, 1); }
+        return;
+      }
+      this.ct = 0;
+      this.step(dt); };
     requestAnimationFrame(loop);
   }
   // ── a new scan arrived ──
@@ -102,14 +107,25 @@ class Board {
   }
   show(on) { this.shown = on; if (on) { this.fit(); if (this.D && !this.w) this.make(); } }
   fit(force) {
-    const w = this.host.clientWidth; if (!w || !this.D) return; const pc = innerWidth >= 1000, L = pc ? LAY.pc : LAY.ph, k = pc ? Math.min(w / L.w, Math.max(.74, (innerHeight - (this.host.getBoundingClientRect().top + scrollY) - 12) / L.h)) : Math.min(w >= 700 ? 1.7 : 2, w / L.w), dpr = window.devicePixelRatio || 1, r = this.host.getBoundingClientRect().width / w || 1, q = clamp(dpr * k * r, 1, 3), ch = force || pc !== this.pc;
+    const w = this.host.clientWidth; if (!w || !this.D) return; const pc = innerWidth >= 1000, L = pc ? LAY.pc : LAY.ph, k = pc ? Math.min(w / L.w, Math.max(.74, (innerHeight - (this.host.getBoundingClientRect().top + scrollY) - 12) / L.h)) : Math.min(w >= 700 ? 1.7 : 2, w / L.w), dpr = window.devicePixelRatio || 1, r = this.host.getBoundingClientRect().width / w || 1, q = clamp(dpr * k * r, 1, pc ? 1.65 : 3), ch = force || pc !== this.pc;
     if (!ch && Math.abs(k - this.k) < .002 && Math.abs(q - this.q_) < .02) return; this.pc = pc; this.k = k; this.L = L; this.q_ = q;
     this.root.style.cssText = `width:${L.w}px;height:${L.h}px;transform:scale(${k});left:${(w - L.w * k) / 2}px`; this.host.style.height = L.h * k + 'px'; this.ea.width = Math.round(L.w * q); this.ea.height = Math.round(L.h * q); this.g = this.ea.getContext('2d');
     if (ch) { this.ed.textContent = ''; this.tx = {}; this.pe = []; this.cards.innerHTML = Object.keys(L.box).filter((n) => n !== 'stage').map((n) => { const b = L.box[n], z = b[4] || 1; return `<div style="left:${b[0]}px;top:${b[1]}px;width:${b[2]}px;height:${b[3]}px;padding:${8 * z}px ${10 * z}px;font-size:${13 * z}px">${n === 'limits' && b[3] < 70 ? '' : TITLE[n] || ''}</div>`; }).join('');
       const a = L.ask; this.ask.style.cssText = a ? `left:${a[0]}px;top:${a[1]}px;width:${a[2]}px;height:${a[3]}px` : 'display:none'; this.on.ask(a ? this.ask : null); this.make(); } else if (this.w) this.w.ratio(q);
   }
   make() {
-    if (!this.L || !this.MK || !window.HazwayBrain) return; if (this.w) { try { this.w.dispose(); } catch {} this.w = null; const c = this.eb.cloneNode(); this.eb.replaceWith(c); this.eb = c; } const b = this.L.box.stage;
+    if (!this.L || !this.MK || !window.HazwayBrain) return; if (this.w) { try { this.w.dispose(); } catch {} this.w = null; const c = this.eb.cloneNode(); delete c.dataset.recovery; this.eb.replaceWith(c); this.eb = c; } const b = this.L.box.stage;
+    const canvas = this.eb;
+    if (this.pc && !canvas.dataset.recovery) {
+      canvas.dataset.recovery = '1';
+      canvas.addEventListener('webglcontextlost', event => {
+        event.preventDefault();
+        if (this.eb === canvas) canvas.classList.add('bdNo');
+      });
+      canvas.addEventListener('webglcontextrestored', () => {
+        if (this.eb === canvas) this.make();
+      });
+    }
     try { this.w = window.HazwayBrain.wall(this.eb, this.MK, COL, { x: b[0], y: b[1], w: b[2], h: b[3], dark: true, dpr: this.q_ }); this.eb.classList.remove('bdNo'); } catch { this.w = null; Object.assign(this.eb.style, { left: b[0] + 'px', top: b[1] + 'px', width: b[2] + 'px', height: b[3] + 'px' }); this.eb.classList.add('bdNo'); }
   }
   tap(x, y) { const B = this.L.box, hit = (n) => x > B[n][0] && x < B[n][0] + B[n][2] && y > B[n][1] && y < B[n][1] + B[n][3];
