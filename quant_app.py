@@ -65,26 +65,64 @@ def _yahoo(sym, res):
             for t, r in d.iterrows()}
 
 
+QUICK = {1: 2, 5: 10, 15: 45, 60: 180, 1440: 2900}   # days fetched first, so a cold chart is not left blank
+REFRESHING = set()
+
+
 def series(sym, res, now=None):
-    """{"rows": {time: (o,h,l,c,v)}, "source": str, "at": fetch time}. Cached; refreshes only the tail."""
+    """{"rows": {time: (o,h,l,c,v)}, "source": str, "at": fetch time}. Cached. Candles already held are returned at
+    once and topped up behind, so nobody waits on the price provider twice."""
     key = (sym, res)
+    now = time.time() if now is None else now
+    have = CACHE.get(key)
+    if have:
+        age = now - have["at"]
+        if age < STALE[res] and not have.get("part"):
+            return have
+        if age < max(900, STALE[res] * 4):
+            _behind(key, now)
+            return have
+    return _fetch(key, now)
+
+
+def _behind(key, now):
+    with GUARD:
+        if key in REFRESHING:
+            return
+        REFRESHING.add(key)
+
+    def run():
+        try:
+            _fetch(key, now)
+        except Exception as e:
+            logging.warning("quant refresh %s %s: %s", key[0], key[1], type(e).__name__)
+        finally:
+            REFRESHING.discard(key)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _fetch(key, now):
+    sym, res = key
     with _lock(key):
-        now = time.time() if now is None else now
         have = CACHE.get(key)
-        if have and now - have["at"] < STALE[res]:
+        if have and now - have["at"] < STALE[res] and not have.get("part"):
             return have
         end = dt.datetime.fromtimestamp(now, dt.timezone.utc)
+        part = False
         try:
-            if have and have["source"] == "Dukascopy":
+            if have and have["source"] == "Dukascopy" and not have.get("part"):
                 start = dt.datetime.fromtimestamp(max(have["rows"]) - res * 120, dt.timezone.utc)
-                rows = {**have["rows"], **_duka(sym, res, start, end)}
-                source = "Dukascopy"
+                rows, source = {**have["rows"], **_duka(sym, res, start, end)}, "Dukascopy"
             else:
-                rows, source = _duka(sym, res, end - dt.timedelta(days=DAYS[res]), end), "Dukascopy"
+                part = not have and QUICK[res] < DAYS[res]
+                days = QUICK[res] if part else DAYS[res]
+                rows, source = _duka(sym, res, end - dt.timedelta(days=days), end), "Dukascopy"
             if not rows:
                 raise ValueError("no rows")
         except Exception as e:
             logging.warning("quant prices %s %s: %s", sym, res, type(e).__name__)
+            part = False
             if have:
                 have["at"] = now - STALE[res] / 2
                 return have
@@ -97,8 +135,19 @@ def series(sym, res, now=None):
                 raise HTTPException(503, "Prices are not available right now")
         cut = now - DAYS[res] * 86400
         rows = {t: r for t, r in rows.items() if t >= cut}
-        CACHE[key] = {"rows": rows, "source": source, "at": now}
+        CACHE[key] = {"rows": rows, "source": source, "at": now, "part": part}
         return CACHE[key]
+
+
+def warm(syms=("XAUUSD",), sizes=(15, 5, 1, 60, 1440)):
+    """Fetch gold's candles as the server starts, before anyone opens the chart."""
+    for sym in syms:
+        for res in sizes:
+            try:
+                series(sym, res)
+                series(sym, res)        # the second call fills in the full range behind a quick first one
+            except Exception as e:
+                logging.warning("quant warm %s %s: %s", sym, res, type(e).__name__)
 
 
 TICKS = {}
@@ -255,6 +304,8 @@ def asset(path):
 
 
 def install(app):
+    if os.getenv("RAILWAY_ENVIRONMENT"):
+        threading.Thread(target=warm, daemon=True).start()
     @app.get("/quant/history-index")
     def history_index(sym: str, res: int):
         if sym not in SYMS or res not in DAYS:
