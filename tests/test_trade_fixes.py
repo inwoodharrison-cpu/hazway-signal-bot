@@ -135,5 +135,21 @@ class Server(unittest.TestCase):
                     self.assertEqual(con.execute("SELECT status FROM signals").fetchone()[0], "TP2")
                 self.assertIs(bool(sent), alerts)
 
+    def test_missing_spot_pauses_open_gold_tracking_on_the_desk(self):
+        with self.db() as con:
+            con.execute("CREATE TABLE signals(id INTEGER PRIMARY KEY, status TEXT, upd_bar INTEGER, tracking_version TEXT, tracking_state TEXT, be80_bar INTEGER, r_out REAL, side TEXT, entry REAL, tp1 REAL, tp2 REAL, risk_pips REAL)")
+            con.execute("INSERT INTO signals VALUES(1,'OPEN',NULL,NULL,NULL,NULL,NULL,'BUY',4000,4018,4027,90)")
+        marks = []
+        with mock.patch.object(self.S, "_spot_snapshot", lambda: None), \
+             mock.patch.object(self.S, "mark", lambda agent, status, note, **k: marks.append((agent, status, note))):
+            asyncio.run(self.S.check_trades([]))
+        with self.db() as con:
+            self.assertEqual(con.execute("SELECT status FROM signals").fetchone()[0], "OPEN")
+        self.assertTrue(marks)
+        self.assertEqual(marks[0][0], "archive")
+        self.assertEqual(marks[0][1], "failed")
+        self.assertIn("Gold tracking paused", marks[0][2])
+        self.assertIn("not updating", marks[0][2])
+
 
 if __name__ == "__main__": unittest.main()

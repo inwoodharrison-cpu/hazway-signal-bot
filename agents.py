@@ -1600,6 +1600,7 @@ async def run(S):
                 WAITING.clear()
                 S.mark("listener","failed","Spot candles unavailable · no new calls")
                 S.mark("head","idle","NO TRADE · waiting for authoritative spot candles",feed=False)
+                await S.check_trades(c)
                 await asyncio.sleep(3)   # quick recovery; REST is independently rate limited
                 continue
             if daily_task is not None and daily_task.done():
