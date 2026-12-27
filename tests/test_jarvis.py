@@ -17,19 +17,20 @@ class Wake(unittest.TestCase):
 
 class Intent(unittest.TestCase):
     def test_news_trades_and_navigation(self):
-        self.assertEqual(J.parse("Is there any news today?")["do"], "news")
+        self.assertEqual(J.parse("Is there any news today?")["do"], "ask")
         self.assertEqual(J.parse("Show me the news")["do"], "news")
-        self.assertEqual(J.parse("Any high-impact news?")["do"], "news")
-        self.assertTrue(J.parse("Any high-impact news?")["high"])
+        self.assertEqual(J.parse("Any high-impact news?")["do"], "ask")
         t = J.parse("Has there been any trades today?")
-        self.assertEqual((t["do"], t["go"]), ("trades", "auto"))
+        self.assertEqual(t["do"], "ask")
         self.assertEqual(J.parse("Show me today's trades")["do"], "trades")
-        self.assertEqual(J.parse("What's my P&L?")["do"], "trades")
+        self.assertEqual(J.parse("What's my P&L?")["do"], "ask")
+        self.assertEqual(J.parse("draw the support levels")["mode"], "support")
+        self.assertEqual(J.parse("clear drawings")["mode"], "clear")
         self.assertEqual(J.parse("Show me Auto")["go"], "auto")
         self.assertEqual(J.parse("Go to Markets")["go"], "markets")
         self.assertEqual(J.parse("Open Settings")["go"], "settings")
         self.assertEqual(J.parse("Show Brain")["go"], "live")
-        self.assertEqual(J.parse("What's the status?")["do"], "status")
+        self.assertEqual(J.parse("What's the status?")["do"], "ask")
         self.assertEqual(J.parse("take me to the strategy page")["go"], "lab")
         self.assertEqual(J.parse("strategies")["go"], "lab")
         self.assertEqual(J.parse("open strategy")["go"], "lab")
@@ -41,6 +42,9 @@ class Intent(unittest.TestCase):
         self.assertEqual(J.parse("open brain")["go"], "live")
         self.assertEqual(J.parse("open bots")["go"], "bots")
         self.assertEqual(J.parse("open ideas")["go"], "auto")
+        self.assertEqual(J.parse("open the city")["do"], "city")
+        self.assertEqual(J.parse("take me to Hazway City")["do"], "city")
+        self.assertEqual(J.parse("what's going on in the city")["do"], "ask")
 
     def test_gold_chart_on_the_five_minute(self):
         g = J.parse("Can you show me the gold chart on the five minute?")
@@ -90,9 +94,11 @@ class Speech(unittest.TestCase):
     def test_provider_selection_prefers_optional_keys_then_edge(self):
         self.assertEqual(J.tts_provider(), "edge")
         self.assertEqual(J.tts_voice(), "en-GB-RyanNeural")
+        self.assertEqual(J.tts_voice("en-GB-SoniaNeural"), "en-GB-RyanNeural")
         os.environ["OPENAI_API_KEY"] = "sk-test"
         self.assertEqual(J.tts_provider(), "openai")
         self.assertEqual(J.tts_voice(), "onyx")
+        self.assertEqual(J.tts_voice("fable"), "onyx")
         os.environ["ELEVENLABS_API_KEY"] = "el-test"
         self.assertEqual(J.tts_provider(), "elevenlabs")
         self.assertEqual(J.tts_voice(), "onwK4e9ZLuTAKqWW03F9")
@@ -143,6 +149,101 @@ class Speech(unittest.TestCase):
             self.assertEqual(c.post("/api/scanner/jarvis/tts", json={"text": "hi"}).status_code, 403)
         finally:
             J.speak_mp3 = real
+
+
+def _bars(closes):
+    return [[i * 60, c, c + 1.2, c - 1.2, c] for i, c in enumerate(closes)]
+
+
+class Brain(unittest.TestCase):
+    def test_chart_bias_and_levels(self):
+        from scanner import jarvis_brain as B
+        import math
+        up = _bars([2600 + i * 1.1 + math.sin(i / 3) * 8 for i in range(72)])
+        down = _bars([2720 - i * 1.1 + math.sin(i / 3) * 8 for i in range(72)])
+        bull, bear = B.analyze_bars(up), B.analyze_bars(down)
+        self.assertEqual(bull["bias"], "bullish")
+        self.assertEqual(bear["bias"], "bearish")
+        self.assertTrue(bull["support"])
+        marks = B.level_marks(bull, "both")
+        self.assertTrue(any(m["title"].startswith("S") for m in marks))
+        self.assertEqual(B.level_marks(bull, "clear"), [])
+        self.assertIn("bullish", B.chart_say(bull, "Gold", "5 minute"))
+
+    def test_zero_key_answers_live_questions(self):
+        from scanner import jarvis_brain as B
+        ctx = {
+            "ready": True, "auto": "on", "rules": {"risk_pct": 1.0}, "kill": {"on": False},
+            "mt5": {"live": True, "demo": True, "currency": "GBP", "balance": 10000, "equity": 10120, "day_start": 10000,
+                    "positions": [{"sym": "XAUUSD", "side": "BUY", "profit": 40}]},
+            "paper_open": [], "today_r": 1.2, "news": {"ok": True, "next": {"title": "CPI", "in_min": 25}},
+            "checks": {"why": [[2, "spread too wide", 4]], "close": [{"s": "EURUSD", "side": "BUY", "why": "spread too wide"}]},
+            "verdicts": [{"s": "EURUSD", "side": "BUY", "pass": False, "why": "spread too wide"}],
+            "strategies": [{"name": "Breakout retest 50", "status": "trial", "train_avg": 0.16}],
+            "quotes": [{"s": "BTCUSD", "mid": 64000.5, "spread": 12.0, "feed": "kraken"}],
+            "feed": {"mode": "oanda"},
+            "chart": {"sym": "XAUUSD", "tf": 5, "analysis": B.analyze_bars(_bars([2600 + i * 1.1 + __import__("math").sin(i / 3) * 8 for i in range(72)]))},
+        }
+        self.assertIn("10120", B.answer_local("what's my P&L today", ctx)["answer"])
+        self.assertIn("spread too wide", B.answer_local("why haven't you taken a trade", ctx)["answer"])
+        self.assertIn("Breakout retest 50", B.answer_local("what strategies are running", ctx)["answer"])
+        self.assertIn("64000", B.answer_local("what's bitcoin at right now", ctx)["answer"])
+        self.assertIn("CPI", B.answer_local("is there any news today", ctx)["answer"])
+        self.assertIn("MT5 connected", B.answer_local("is MT5 connected", ctx)["answer"])
+        self.assertIn("five gates", B.answer_local("how does the auto bot work", ctx)["answer"])
+        self.assertIn("bullish", B.answer_local("is it bullish or bearish", ctx)["answer"])
+        self.assertIn("Gate 2", B.DOSSIER)
+        self.assertIn("1.25", B.DOSSIER)
+        world = B.answer_local("what's happening in London", ctx, ["Tube strike hits central London"])
+        self.assertIn("London", world["answer"])
+        ctx["city"] = {"desk_health": [{"role": "head", "worker": "running", "heartbeat": "ok", "status": "ok"}], "agents": {"head": {"s": "ok"}}, "events": [{"kind": "trade_called", "strategy": "London breakout", "side": "BUY"}], "risk": {"state": "calm", "today_r": 1.4}, "trades": []}
+        city = B.answer_local("what's going on in the city", ctx, ["Tube strike hits central London"])
+        self.assertIn("Hazway City", city["answer"])
+        self.assertNotIn("Tube strike", city["answer"])
+        self.assertIn("city_desk.py", B.repo_index()["summary"])
+        self.assertIn("city_desk.py", B.answer_local("what does city_desk.py do", ctx)["answer"])
+
+    def test_ask_endpoint_and_llm_mock(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from scanner import service as V
+        from scanner import jarvis_brain as B
+        import types, pathlib, tempfile, sqlite3
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False).name
+        def db():
+            c = sqlite3.connect(f); c.row_factory = sqlite3.Row; return c
+        with db() as con:
+            con.execute("CREATE TABLE settings(k TEXT PRIMARY KEY,v TEXT)")
+        S = types.SimpleNamespace(app=FastAPI(), db=db, agents=types.SimpleNamespace(NEWS={}), TG_TOKEN="", TG_CHAT="", TG_API="http://x",
+                                  tg_send=lambda *a, **k: 1, HERE=pathlib.Path(__file__).resolve().parent.parent,
+                                  broker_authorized=lambda r: False, hazway_brand=types.SimpleNamespace(page=lambda h, a: h))
+        os.environ["SCANNER_ENABLED"] = "0"
+        V.install(S)
+        c = TestClient(S.app)
+        h = {"x-hazway-request": "1"}
+        r = c.post("/api/scanner/jarvis/ask", json={"question": "how does the auto bot work", "active_view": "live"}, headers=h)
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()["answer"])
+        self.assertEqual(c.post("/api/scanner/jarvis/ask", json={"question": "hi"}).status_code, 403)
+
+        async def fake_llm(question, ctx, past, headlines):
+            self.assertEqual(past[-1]["text"], "gold")
+            return {"answer": "Gold is bid because yields slipped.", "action": {"type": "chart", "sym": "XAUUSD"}}
+        real = B._llm
+        B._llm = fake_llm
+        try:
+            got = __import__("asyncio").run(B.ask(S.SCANNER, "public", "what's moving gold", past=[{"role": "user", "text": "gold"}]))
+            self.assertIn("yields", got["answer"])
+        finally:
+            B._llm = real
+
+    def test_news_lookup_is_cached_and_safe(self):
+        from scanner import jarvis_brain as B
+        B._NEWS.clear()
+        B._NEWS["London news"] = (__import__("time").time(), ["Cached London headline"])
+        got = __import__("asyncio").run(B.lookup_news("London news"))
+        self.assertEqual(got, ["Cached London headline"])
+        self.assertEqual(B._rss_titles("<rss><channel><item><title>Hello - BBC</title></item></channel></rss>"), ["Hello"])
 
 
 if __name__ == "__main__":

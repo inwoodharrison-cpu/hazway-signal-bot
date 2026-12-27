@@ -22,6 +22,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 from . import alerts
 from . import ask
 from . import jarvis
+from . import jarvis_brain
 from . import book as B
 from . import collab
 from . import desk
@@ -995,6 +996,22 @@ def install(S):
     @app.post("/api/scanner/jarvis/tts")
     async def scanner_jarvis_tts_post(request: Request):
         return await jarvis_tts_body(request)
+
+    @app.post("/api/scanner/jarvis/ask")
+    async def scanner_jarvis_ask(request: Request):
+        """Answer a spoken Jarvis question from live Hazway state. Read only."""
+        page_guard(request)
+        try: j = await request.json()
+        except Exception: j = {}
+        role = scanner_role(request)
+        got = await jarvis_brain.ask(
+            sc, role, (j or {}).get("question") or (j or {}).get("q"),
+            past=(j or {}).get("past"),
+            active_view=(j or {}).get("active_view"),
+            active_symbol=(j or {}).get("active_symbol"),
+            active_timeframe=(j or {}).get("active_timeframe"),
+        )
+        return JSONResponse({"ok": True, "answer": got.get("answer") or "", "action": got.get("action")}, headers=no_store)
 
     @app.post("/api/scanner/jarvis")
     async def scanner_jarvis(request: Request):

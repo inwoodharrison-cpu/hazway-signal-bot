@@ -162,6 +162,13 @@ def parse(text, symbols=None):
     if re.search(r"\b(?:resume trading|unpause|resume the (?:bot|scanner))\b", q):
         out.update(do="resume", go="settings", say="Opening Settings so you can resume new trades.")
         return out
+    draw = draw_intent(q)
+    if draw:
+        out.update(draw)
+        return out
+    if is_question(q) and not re.search(r"\b(?:show|open|go to|take me to)\b.{0,18}\b(?:chart|gold|bitcoin|news|trades|auto|markets|settings|strategy|lab|bots|brain)\b", q):
+        out.update(do="ask", say="")
+        return out
 
     tf = timeframe(q)
     sym = market(q, symbols)
@@ -205,6 +212,9 @@ def parse(text, symbols=None):
     if re.search(r"\b(?:strategy page|strategies|strategy lab|open strategy|open lab|take me to the strategy|take me to strategy)\b", q) or re.search(r"\b(?:show|open|go to|take me to)\b.{0,18}\b(?:lab|strategy|strategies)\b", q) or q in ("lab", "strategy", "strategies"):
         out.update(do="nav", go="lab", say="Strategy.")
         return out
+    if re.search(r"\b(?:show|open|go to|take me to)\b.{0,22}\b(?:hazway city|the city|city)\b", q) or q in ("city", "hazway city", "open city"):
+        out.update(do="city", go="/city", say="City.")
+        return out
     if re.search(r"\b(?:show|open|go to|take me to)\b.{0,18}\bbots\b", q) or q == "bots":
         out.update(do="nav", go="bots", say="Bots.")
         return out
@@ -222,6 +232,27 @@ def parse(text, symbols=None):
         return out
     out.update(do="ask", say="")
     return out
+
+
+def is_question(q):
+    q = clean(q)
+    return bool(re.search(r"^(?:what|whats|why|how|when|where|who|is|are|am|does|did|do|has|have|any|can you tell)\b", q) or re.search(r"\b(?:bullish|bearish|overbought|oversold|the trend|key levels)\b", q))
+
+
+def draw_intent(q):
+    q = clean(q)
+    if re.search(r"\b(?:clear|remove)\b.{0,18}\b(?:levels|drawings|lines|marks)\b", q) or q in ("clear levels", "clear drawings", "remove lines", "clear lines", "remove drawings"):
+        return {"do": "draw", "mode": "clear", "say": "Cleared the levels."}
+    if not re.search(r"\b(?:draw|mark|plot)\b", q):
+        return None
+    support, resist = bool(re.search(r"\bsupport\b", q)), bool(re.search(r"\bresistance\b", q))
+    if support and not resist:
+        return {"do": "draw", "mode": "support", "say": "Drawing support."}
+    if resist and not support:
+        return {"do": "draw", "mode": "resistance", "say": "Drawing resistance."}
+    if support or resist or re.search(r"\b(?:key levels|highs and lows|support and resistance|the levels|levels)\b", q):
+        return {"do": "draw", "mode": "both", "say": "Marking key levels."}
+    return None
 
 
 def _tf_name(tf):
@@ -308,12 +339,12 @@ def tts_provider():
 
 
 def tts_voice(requested=None):
-    raw = str(requested or os.getenv("ELEVENLABS_VOICE_ID") or DEFAULT_VOICE).strip()
+    """One locked voice for the active provider. The page cannot switch it."""
     if tts_provider() == "elevenlabs":
-        return raw if raw and raw != DEFAULT_VOICE else os.getenv("ELEVENLABS_VOICE_ID", "onwK4e9ZLuTAKqWW03F9")
+        return os.getenv("ELEVENLABS_VOICE_ID", "onwK4e9ZLuTAKqWW03F9").strip() or "onwK4e9ZLuTAKqWW03F9"
     if tts_provider() == "openai":
-        return raw if raw in ("onyx", "fable", "echo", "alloy") else "onyx"
-    return EDGE_VOICES.get(raw, DEFAULT_VOICE)
+        return "onyx"
+    return DEFAULT_VOICE
 
 
 def cache_key(text, voice=None):
