@@ -74,6 +74,9 @@ input int    InpCooldownMinutes          = 30;          // ...for this long
 input double InpDailyTarget              = 100.0;       // Daily profit goal, shown on the dashboard (0 = off)
 input bool   InpStopAtTarget             = false;       // Stop new trades for the day once the goal is reached
 
+input group "Real money lock"
+input bool   InpAllowRealAccount = false;   // false = demo accounts and the tester only
+
 input group "General"
 input double InpPipSize                  = 0.10;        // Gold pip in price units
 input long   InpMagic                    = 20270101;    // Magic number
@@ -169,6 +172,8 @@ double LotsFor(const double slDist)
 //+------------------------------------------------------------------+
 int OnInit()
 {
+   if(!InpAllowRealAccount && !MQLInfoInteger(MQL_TESTER) && AccountInfoInteger(ACCOUNT_TRADE_MODE) != ACCOUNT_TRADE_MODE_DEMO)
+   { Print("Real account: this robot is locked to demo. It has not been shown to make money."); return INIT_FAILED; }
    string s = _Symbol; StringToUpper(s);
    if(StringFind(s, "XAUUSD") != 0) { Print("Hazway_Gold_EA works on XAUUSD only. Attached to: ", _Symbol); return INIT_FAILED; }
    trade.SetExpertMagicNumber(InpMagic);

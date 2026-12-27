@@ -129,11 +129,22 @@ class Board {
     try { this.w = window.HazwayBrain.wall(this.eb, this.MK, COL, { x: b[0], y: b[1], w: b[2], h: b[3], dark: true, dpr: this.q_ }); this.eb.classList.remove('bdNo'); } catch { this.w = null; Object.assign(this.eb.style, { left: b[0] + 'px', top: b[1] + 'px', width: b[2] + 'px', height: b[3] + 'px' }); this.eb.classList.add('bdNo'); }
   }
   tap(x, y) { const B = this.L.box, hit = (n) => x > B[n][0] && x < B[n][0] + B[n][2] && y > B[n][1] && y < B[n][1] + B[n][3];
-    if (hit('stage')) { if (this.w) { const i = this.w.pick(x - B.stage[0], y - B.stage[1]); if (i >= 0) this.peek(i); } }
+    // the middle of the H is Jarvis; its cables are still the markets
+    if (hit('stage')) { const s = B.stage; if (Math.hypot(x - s[0] - s[2] / 2, y - s[1] - s[3] / 2) < s[2] * .17) this.talk(); else if (this.w) { const i = this.w.pick(x - s[0], y - s[1]); if (i >= 0) this.peek(i); } }
     else if (hit('belt')) { const z = B.belt[4] || 1, k = Math.round(((x - B.belt[0]) / z - B.belt[2] / z / 2 + this.off) / 66); if (k >= 0 && k < this.MK.length) this.peek(this.ORD[k]); }
     else if (hit('list')) { const z = B.list[4] || 1, i = Math.floor(((x - B.list[0]) / z - 72) / 84), q = this.list[i]; if (i >= 0 && q) this.on.card(q.s.s); }
     else if (hit('chart') || hit('checks')) { const c = this.MK[this.m].c; if (c) this.on.card(c.s); }
     else if (hit('limits')) this.on.go('auto'); else if (hit('why')) this.on.go('markets'); else if (hit('agents')) this.on.go('bots'); }
+  talk() { if (window.TK && window.TK.tap) window.TK.tap(); }
+  // the H is Jarvis's face: a label under it says what Jarvis is doing, and the brain beats while it speaks
+  jarvis(dt) {
+    let el = this.jv;
+    if (!el) { el = this.jv = this.root.appendChild(document.createElement('button')); el.type = 'button'; el.className = 'bdJv'; el.innerHTML = '<i></i><span></span>'; el.onclick = (e) => { e.stopPropagation(); this.talk(); }; el.onpointerup = (e) => e.stopPropagation(); }
+    const m = document.documentElement.dataset.jarvis || 'standby', b = this.L.box.stage;
+    if (el.dataset.s !== m) { el.dataset.s = m; el.lastChild.textContent = m === 'speak' ? 'Jarvis is speaking' : m === 'listen' ? 'Say "Jarvis"' : m === 'active' ? 'Listening' : 'Tap the H to talk'; if (m !== 'standby' && this.w) this.w.voice(.09); }
+    if (m === 'speak' && (this.vt = (this.vt || 0) + dt) > .42) { this.vt = 0; if (this.w) this.w.voice(.055); }
+    el.style.left = (this.L.cx + (this.pc ? 6 : 4)) + 'px'; el.style.top = (b[1] + b[3] - (this.pc ? 40 : 34)) + 'px'; el.style.display = this.e ? 'none' : '';
+  }
   peek(i) { this.look = { t: 0 }; this.begin(i, 2.6); }
   begin(i, d) { this.m = i; this.ft = 0; this.beat = d; this.stamp = 0; this.ck = 0; const m = this.MK[i]; this.K = m.c ? 1.25 : clamp(this.ps / .7, .25, .62); this.bar[m.gi] = 1; this.flow('belt', 'stage', COL[m.gi]); }
   popup(x, y, s, c, big) { this.pop.push({ x, y, s, c, t: 0, big }); if (this.pop.length > 6) this.pop.shift(); }
@@ -182,7 +193,7 @@ class Board {
     [x, y, W, H] = this.P('log'); g.save(); this.logs.slice(0, Math.floor((H - 6) / 17)).forEach((q, i) => { q.t += dt; const Y = 18 + i * 17 - (1 - eo(this.logs[0].t / .1)) * 17; g.globalAlpha = Math.max(.45, 1 - i * .09); g.fillStyle = q.c; g.beginPath(); g.arc(14, Y - 4, 2, 0, 7); g.fill(); this.txt(short(q.n, 13), 24, Y, 11.5, 600, T.ink); this.txt(short(q.v, this.pc ? 27 : 36), W - 12, Y, 11.5, 500, T.mute, 'right'); g.globalAlpha = 1; }); g.restore();
     if (!this.stamp && t > tv && !e) { this.stamp = 1; this.log(nm, (s ? 'Shortlisted, ' + m.why.charAt(0).toLowerCase() + m.why.slice(1) : m.why), col); this.flow('checks', s ? 'list' : 'why', s ? T.up : col); }
     if (this.w && this.ft < 8) this.w.orb(this.m);
-    this.xfer(dt); this.play(dt);
+    this.xfer(dt); this.play(dt); this.jarvis(dt);
   }
   // a hand-off between two panels: the facing edges light up, sender first. Nothing is drawn over the text.
   flow(a, b, c) {

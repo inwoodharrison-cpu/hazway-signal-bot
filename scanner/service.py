@@ -19,6 +19,7 @@ import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
+from . import goldrules
 from . import alerts, gold_guard as G
 from . import ask
 from . import jarvis
@@ -159,12 +160,12 @@ class Scanner:
         if not self.auto or self.paused or not b or not got: return False
         if not b["demo"] and not (got[0]["kind"] == "live" and os.getenv("SCANNER_AUTO_LIVE", "0") == "1"): return False
         idea = got[0]
-        if b["demo"] and idea.get("origin") == "lab":
+        if b["demo"] and idea.get("origin") in ("lab", "gold"):
             paused = B.lab_trial_paused(B.rolling_edge(self.S.db, idea.get("setup"), now))
             if paused:
                 B.note(self.S.db, "lab", f"{idea.get('setup')}: {paused}", now)
                 return False
-        if b["demo"] and idea.get("origin") != "lab":
+        if b["demo"] and idea.get("origin") not in ("lab", "gold"):
             proven = (B.signal_proof(self.S, B.rules()["proof_trades"]) if idea.get("origin") == "signal-bot" else B.proof(self.S.db, B.rules()["proof_trades"])).get(idea.get("setup"), {}).get("proven")
             if not proven and not B.rolling_edge(self.S.db, idea.get("setup"), now).get("positive"):
                 return False
@@ -277,6 +278,7 @@ class Scanner:
             cards.append({"sym": f["sym"], "side": f["side"], "rank": 0, "strength": round(min(99, 60 + 8 * f["t"])), "plan": p, "origin": "lab", "strategy": f["id"], "strategy_ok": f["ok"], "lined": self.drivers.tag(self.lab.spec(f["id"]), m), "passed": f["passed"], "five_year": f.get("five_year"), "source": m.source, "spread": sp,
                           "spread_atr": sp / f["risk"], "held": held(m, False), "verify": E.verify(m.bars, sc[f["sym"]]) if f["sym"] in sc else "not enough price history", "live": quote_live(q, now, LIVE_AGE),
                           "always_open": m.always_open, "ref": f["key"]})
+        cards += self.gold_cards(ms, spreads, sc, styles, now, quote_live, LIVE_AGE)
         gold = ms.get("XAUUSD")
         for c in B.signal_cards(S, now, gold.quote if gold else None) if styles["signal-bot"] else []:
             q = gold.quote if gold else None
@@ -301,12 +303,13 @@ class Scanner:
                 hist.append((now, m.quote["mid"]))
                 self.mids[sym] = hist[-6:]
         fresh = []
-        for c in sorted(cards, key=lambda c: (("lab", "signal-bot", "scanner").index(c["origin"]), -c["strength"])):
+        for c in sorted(cards, key=lambda c: (("gold", "lab", "signal-bot", "scanner").index(c["origin"]), -c["strength"])):
             m = ms.get(c["sym"])
             if m:
                 sizing.apply(c, m, self.mids.get(c["sym"]), bridge, S.db, ctx["rules"], paper_now, now)
-                execution.apply(c, m)
-            gold_only = paper_gold and c["sym"] == G.SYM
+                if c["origin"] == "gold": c["adverse"] = None          # these two entry filters were never in the long test
+                else: execution.apply(c, m)
+            gold_only = paper_gold and c["sym"] == G.SYM and c["origin"] != "gold"
             if gold_only:
                 try:
                     if c["origin"] == "signal-bot":
@@ -412,6 +415,63 @@ class Scanner:
                     for k, v in roles.items()]
         except Exception:
             return None
+
+    def gold_cards(self, ms, spreads, sc, styles, now, quote_live, live_age):
+        """The long-tested gold rules. A card exists only for the half hour after a rule's candle closes on a signal."""
+        m = ms.get("XAUUSD"); q = m.quote if m else None
+        if not m or m.source == "yahoo" or not q or not q.get("bid") or not styles.get("gold", True): return []
+        uk = lambda ts: dt.datetime.fromtimestamp(float(ts), LONDON)
+        out = []
+        extra = B.rows(self.S.db, "SELECT side,opened FROM scanner_paper WHERE origin='gold' AND status='OPEN'")
+        taken = {x["side"] for x in extra if now - x["opened"] < 3600}
+        for g in sorted(goldrules.signals(m.bars, now, uk), key=lambda g: not g["core"]):
+            if not g["core"]:                                        # as tested: one new daily-set trade per direction an hour, three at once
+                if g["side"] in taken or len(extra) >= 3: continue
+                taken.add(g["side"])
+            rule = goldrules.RULES[g["rule"]]
+            s = 1 if g["side"] == "BUY" else -1; e = q["ask"] if s > 0 else q["bid"]
+            sp, a = spreads.get("XAUUSD", (q["ask"] - q["bid"], None))
+            p = {"side": g["side"], "tag": rule["tag"], "ready": True, "wait": None, "held": True, "level": e, "entry": e,
+                 "stop": e - s * g["risk"], "target": e + s * g["risk"] * g["rr"], "rr": g["rr"], "atr": a or g["risk"], "problem": None,
+                 "target_why": "trailing stop" if g["trail"] else "3 times the risk", "trail": g["trail"], "exit": "tested",
+                 "close_by": B.cap_close_by(now + rule["seconds"], now, False, "XAUUSD")}
+            weekend = B.weekend_entry_block(now, False, "XAUUSD")
+            held = "market closed" if not quote_live(q, now, live_age) else weekend or self.news.block(m.currencies, now)
+            out.append({"sym": "XAUUSD", "side": g["side"], "rank": 0, "strength": 80 if g["core"] else 70, "plan": p, "origin": "gold", "strategy": g["rule"], "strategy_ok": True,
+                        "passed": g["core"], "five_year": {"ok": True} if g["core"] else {"ok": False, "why": "daily-set rule: paper and demo only"}, "source": m.source, "spread": sp, "spread_atr": sp / g["risk"] if sp is not None else None,
+                        "held": held, "verify": None, "live": quote_live(q, now, live_age), "always_open": False, "ref": f"{g['rule']}:{g['bar']}"})
+        return out
+
+    def gold_view(self, private, now, rl):
+        """The gold strategies for the page: what each is waiting for, what it has done on paper, and what MT5 still needs."""
+        m = self.src.markets.get("XAUUSD")
+        if not m: return None
+        rows = B.rows(self.S.db, "SELECT setup,side,status,r,live_r,closed FROM scanner_paper WHERE origin='gold'")
+        wait = goldrules.watch(m.bars, now, private)
+        shut = B.weekend_entry_block(now, False, "XAUUSD")
+
+        def record(tags):
+            mine = [t for t in rows if t["setup"] in tags]
+            done = [t["r"] for t in mine if t["status"] != "OPEN" and t["r"] is not None]
+            live = [{"side": t["side"], "r": round(t["live_r"] or 0, 2)} for t in mine if t["status"] == "OPEN"]
+            return {"n": len(done), "total": round(sum(done), 2), "open": live}
+
+        core = [{"name": r["tag"], "about": r["about"], "wait": wait.get(k) or "Loading the price history", **record({r["tag"]})} for k, r in goldrules.RULES.items() if r["core"]]
+        extra = [r for r in goldrules.RULES.values() if not r["core"]]
+        out = {"core": core, "daily": {"rules": len(extra), **record({r["tag"] for r in extra})}, "shut": shut, "needs": []}
+        b = self.live_bridge(now)
+        if private and b:
+            if not b.get("trail"): out["needs"].append("Update the MT5 connector to version 1.27. Until then MT5 will not take these trades.")
+            if not b.get("algo"): out["needs"].append("Turn Algo Trading on in MT5.")
+            if not b.get("demo") and not rl["live"]: out["needs"].append("Real money is switched off, so these run on paper only.")
+        # the smallest gold trade is 0.01 lot, 1 ounce: what balance that needs at this risk setting
+        h1 = m.bars.get(60) or []
+        fx = self.src.markets.get("GBPUSD"); q = fx.quote if fx else None
+        if private and len(h1) > 120 and q and q.get("mid"):
+            a = [float(x) for x in goldrules.atr(*goldrules._cols(h1[-200:])[2:5])][-1]
+            share = rl["risk_pct"] / 100 * (B.HALF if b and not b.get("demo") else 1)
+            out["min_balance"] = int(round(3 * a / q["mid"] / share, -1))
+        return out
 
     def mark_paper(self, now):
         """Advance open paper trades from the quotes already held. Safe to call between scans."""
@@ -615,12 +675,13 @@ class Scanner:
             routed = sizing.route(idea["sym"], idea["side"], {**q, "source": m.source}, self.live_bridge(now))
             blocked = sizing.thin(routed)
             if blocked: return blocked
-            atr = plan.get("atr")
-            against = sizing.adverse(idea["side"], atr, self.mids.get(idea["sym"]))
-            if against: return against
-            flow = execution.flow(m.bars, q, idea["side"])
-            if flow["against"]: return "order flow is against this side"
-        if idea["origin"] != "lab" and not session_allows(m, now): return "outside London and New York hours"
+            if idea["origin"] != "gold":                            # not part of the long test
+                atr = plan.get("atr")
+                against = sizing.adverse(idea["side"], atr, self.mids.get(idea["sym"]))
+                if against: return against
+                flow = execution.flow(m.bars, q, idea["side"])
+                if flow["against"]: return "order flow is against this side"
+        if idea["origin"] not in ("lab", "gold") and not session_allows(m, now): return "outside London and New York hours"
         weekend = B.weekend_entry_block(now, m.always_open, m.sym)
         if weekend: return weekend
         b = self.live_bridge(now)
@@ -798,12 +859,13 @@ class Scanner:
             "dropped": R["dropped"], "missing": s["missing"], "verdicts": verdicts, "blocked": sum(not v["pass"] for v in verdicts),
             "rules": {k: rl[k] for k in ("risk_pct", "daily_stop_pct", "weekly_stop_pct", "max_open", "min_score", "proof_trades", "live")},
             "proof": B.proof(self.S.db, rl["proof_trades"]), "paper": B.paper_account(self.S.db, rl["risk_pct"]),
-            "paper_open": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["live_r"] or 0, 2), "rr": t["rr"], "opened": t["opened"], "px": [f"{t[k]:.{self.digits(t['sym'])}f}" for k in ("entry", "stop", "target")]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' ORDER BY id DESC LIMIT 40")],
+            "paper_open": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["live_r"] or 0, 2), "rr": t["rr"], "opened": t["opened"], "trail": bool(t.get("trail")), "px": [f"{x:.{self.digits(t['sym'])}f}" for x in (t["entry"], B.stop_now(t), t["target"])]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' ORDER BY id DESC LIMIT 40")],
             "paper_closed": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["r"], 2), "status": t["status"], "closed": t["closed"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status!='OPEN' ORDER BY closed DESC LIMIT 30")],
             "breadth": [[t["ts"], t["bull"], t["bear"]] for t in reversed(B.rows(self.S.db, "SELECT ts,bull,bear FROM scanner_scans ORDER BY ts DESC LIMIT 90"))]})
         base["agents"] = self.crew()
         base["lab"] = self.lab.view(base["proof"], rl["proof_trades"])
         if private: base["lab"]["lined"] = self.drivers.view(); base["lab"]["writer"] = self.lab.writing(base["proof"], rl["proof_trades"])
+        base["gold"] = self.gold_view(private, now, rl)
         day = dt.datetime.fromtimestamp(now, LONDON).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         base["today_r"] = round(sum(t["r"] for t in B.rows(self.S.db, "SELECT r FROM scanner_paper WHERE status!='OPEN' AND closed>=?", (day,))), 2)
         base["risk"] = desk.risk_view(rl, base["paper"], base["paper_open"], base["today_r"], self.bridge if private else None)
@@ -885,7 +947,7 @@ class Scanner:
         unmatched = None
         if isinstance(j.get("unmatched"), list):
             unmatched = [txt(s, 20) for s in j.get("unmatched")[:140] if txt(s, 20)]
-        self.bridge = {"at": now, "demo": j.get("demo") is True, "algo": j.get("algo") is True, "currency": txt(j.get("currency"), 5), "server": txt(j.get("server")), "login_tail": txt(j.get("login_tail"), 4), "login_hash": txt(j.get("login_hash"), 32), "hedging": j.get("hedging") is not False, "stop_latched": j.get("stop_latched") is True,
+        self.bridge = {"at": now, "demo": j.get("demo") is True, "algo": j.get("algo") is True, "currency": txt(j.get("currency"), 5), "server": txt(j.get("server")), "login_tail": txt(j.get("login_tail"), 4), "login_hash": txt(j.get("login_hash"), 32), "hedging": j.get("hedging") is not False, "trail": j.get("trail") is True, "stop_latched": j.get("stop_latched") is True,
                        "week_stop_latched": j.get("week_stop_latched") is True,
                        "balance": num(j.get("balance")), "equity": num(j.get("equity")), "day_start": num(j.get("day_start")), "week_start": num(j.get("week_start")), "positions": pos, "symbols": syms, "offered": offered, "unmatched": unmatched, "bots": bots}
         LV.note_tickets(self, now)

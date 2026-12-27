@@ -1,0 +1,232 @@
+"""Gold entry rules taken from a long history test, 27 Dec 2026.
+
+Data: HistData 1-minute XAUUSD, Mar 2009 to Jan 2026. 7,500 variants; rules kept only for what they did on 2009-2021, then
+scored on 2022-2026. Costs: 0.35 spread and slippage a trade, 5% a year to hold a long overnight. Stop counts first when a
+minute touches both. With that many variants some of this is luck; the edge is small and has had losing years.
+
+Core: three rules that may trade real money (through every existing gate and switch), at half size until proven live.
+Daily: thinner rules that add activity (about one signal a day). Paper and demo only.
+Nothing that traded more often than this held up after costs, so quiet days are expected.
+tools/gold_rules_test.py re-runs the core numbers through this file.
+"""
+import json
+import os
+
+import numpy as np
+
+TF = {15: 900, 60: 3600, 240: 14400, 1440: 86400}
+FRESH = 1800                       # a signal is acted on for 30 minutes after its candle closes; the core test held up to 60 late
+NO_TARGET = 10.0                   # trailing rules have no target in the test; MT5 needs one, so it sits far away
+FRAME = {15: "M15", 60: "H1", 240: "H4", 1440: "daily"}
+CORE = {
+    "gold-break": ("Gold H4 breakout", "Buys a new 55-candle 4-hour high while gold is above its 200-day average."),
+    "gold-pull4": ("Gold H4 pullback", "Buys or sells the turn after a dip to the 4-hour average, with the daily trend."),
+    "gold-asia": ("Gold Asia pullback", "The same turn on the 1-hour chart, only from midnight to 7am UK."),
+}
+NAME = {"trend": "breakout", "pullback": "pullback", "sweep": "sweep", "dip": "dip"}
+WHEN = {"all": (0, 1440), "london_ny": (420, 1020), "london": (420, 660), "ny": (780, 1020), "asia": (0, 420)}
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gold_rules.json")) as f:
+    RULES = {r["id"]: r for r in json.load(f)}
+for key, r in RULES.items():
+    r["tag"], r["about"] = CORE.get(key) or (f"Gold daily {NAME[r['kind']]} {FRAME[r['tf']]}", "Daily set: paper and demo only.")
+    r["seconds"] = TF[r["tf"]] * r["hold"]
+
+
+def ema(x, n):
+    out = np.empty(len(x)); a = 2 / (n + 1); v = x[0]
+    for i, p in enumerate(x):
+        v += a * (p - v); out[i] = v
+    return out
+
+
+def atr(h, l, c, n=14):
+    pc = np.r_[c[0], c[:-1]]
+    tr = np.maximum(h - l, np.maximum(np.abs(h - pc), np.abs(l - pc)))
+    out = np.empty(len(tr)); v = tr[0]
+    for i, x in enumerate(tr):
+        v += (x - v) / n; out[i] = v
+    return out
+
+
+def _cols(rows):
+    a = np.asarray([r[:5] for r in rows], float)
+    return a[:, 0], a[:, 1], a[:, 2], a[:, 3], a[:, 4]
+
+
+def _closed(rows, tf, now):
+    return [r for r in rows or [] if r[0] + TF[tf] <= now]
+
+
+def signals(bars, now, london):
+    """bars: {minutes: rows of (time, open, high, low, close, ...)}. london(ts) gives a UK datetime. Returns every rule that
+    fired on its last closed candle. Never looks at a candle that has not closed."""
+    cache = {}
+
+    def get(tf):
+        if tf not in cache:
+            rows = _closed(bars.get(tf), tf, now)
+            cache[tf] = _cols(rows) if len(rows) >= 60 else None
+        return cache[tf]
+
+    days = get(1440)
+    if days is None or len(days[0]) < 220:
+        return []
+
+    def daily(before):                                             # closes of days that had finished by then
+        return days[4][days[0] + 86400 <= before]
+
+    out = []
+    for key, rule in RULES.items():
+        tf, kind = rule["tf"], rule["kind"]
+        got = get(tf)
+        if got is None or len(got[0]) < 120:
+            continue
+        t, o, h, l, c = got
+        closed_at = t[-1] + TF[tf]
+        if not 0 <= now - closed_at <= FRESH:
+            continue
+        a = atr(h, l, c)[-1]
+        if not a > 0:
+            continue
+        side, risk = _FIRE[kind](rule, t, o, h, l, c, a, closed_at, get, daily, london)
+        if side and risk > 0:
+            out.append({"rule": key, "core": rule["core"], "side": "BUY" if side > 0 else "SELL", "risk": float(risk),
+                        "rr": float(rule["tp"] or NO_TARGET), "trail": float(rule["trail"] * risk), "bar": int(t[-1])})
+    return out
+
+
+def watch(bars, now, prices=True):
+    """What each core rule is waiting for right now, in plain words, from closed candles only. prices=False keeps levels out."""
+    days = _closed(bars.get(1440), 1440, now); h4 = _closed(bars.get(240), 240, now); h1 = _closed(bars.get(60), 60, now)
+    if len(days) < 220 or len(h4) < 120 or len(h1) < 120:
+        return {}
+    dc = np.array([d[4] for d in days], float)
+    e50, e200 = ema(dc, 50)[-1], ema(dc, 200)[-1]
+    trend = 1 if e50 > e200 and dc[-1] > e200 else -1 if e50 < e200 and dc[-1] < e200 else 0
+    top = max(r[2] for r in h4[-55:])
+    level = lambda x, word: f"{x:,.2f}" if prices else word
+    out = {"gold-break": f"Waiting for a 4-hour close above {level(top, 'its 55-candle high')}" if dc[-1] > e200 else "Off: gold is under its 200-day average"}
+    for key, rows, when in (("gold-pull4", h4, ""), ("gold-asia", h1, ", midnight to 7am UK")):
+        if not trend:
+            out[key] = "Off: no clear daily trend"
+            continue
+        line = ema(np.array([r[4] for r in rows], float), 20)[-1]
+        out[key] = f"Daily trend {'up' if trend > 0 else 'down'}: waiting for a dip to {level(line, 'the average')} and a turn {'up' if trend > 0 else 'down'}{when}"
+    return out
+
+
+def _allowed(way, side):
+    return way == "both" or (way == "long" and side > 0) or (way == "short" and side < 0)
+
+
+def _with_day(n, side, closed_at, daily):
+    """The last finished day is on the trade's side of its n-day average."""
+    if not n:
+        return True
+    d = daily(closed_at // 86400 * 86400)
+    return np.sign(d[-1] - ema(d, n)[-1]) == side
+
+
+def _trend(rule, t, o, h, l, c, a, closed_at, get, daily, london):
+    n = rule["n"]
+    hh, ll, hp, lp = h[-n - 1:-1].max(), l[-n - 1:-1].min(), h[-n - 2:-2].max(), l[-n - 2:-2].min()
+    up, dn = c[-1] > hh, c[-1] < ll
+    if not (up or dn) or (up and c[-2] > hp) or (dn and c[-2] < lp):
+        return 0, 0
+    side = 1 if up else -1
+    if not _allowed(rule["way"], side) or not _with_day(rule["day"], side, closed_at, daily):
+        return 0, 0
+    return side, a * rule["stop"]
+
+
+def _pullback(rule, t, o, h, l, c, a, closed_at, get, daily, london):
+    lo, hi = WHEN[rule["when"]]; uk = london(closed_at)
+    if not lo <= uk.hour * 60 + uk.minute < hi:
+        return 0, 0
+    if rule["ht"] == 1440:
+        hc = daily(closed_at)
+    else:
+        ht = get(rule["ht"])
+        if ht is None:
+            return 0, 0
+        hc = ht[4][ht[0] + TF[rule["ht"]] <= closed_at]
+    if len(hc) < 120:
+        return 0, 0
+    fast, slow = ema(hc, rule["fast"])[-1], ema(hc, rule["slow"])[-1]
+    trend = 1 if fast > slow and hc[-1] > slow else -1 if fast < slow and hc[-1] < slow else 0
+    if not trend or not _allowed(rule["way"], trend):
+        return 0, 0
+    e = ema(c, rule["dip"])
+    near = e[-1]
+    if trend == 1:
+        fired = (l[-1] <= near or l[-2] <= near) and c[-1] > near and c[-1] > o[-1] and c[-1] > h[-2]
+        swing = c[-1] - l[-6:].min() + .2 * a
+    else:
+        fired = (h[-1] >= near or h[-2] >= near) and c[-1] < near and c[-1] < o[-1] and c[-1] < l[-2]
+        swing = h[-6:].max() - c[-1] + .2 * a
+    if not fired:
+        return 0, 0
+    return trend, max(swing, a) if rule["stop"] == "swing" else a * float(rule["stop"][3:])
+
+
+def _sweep(rule, t, o, h, l, c, a, closed_at, get, daily, london):
+    hours = get(60)
+    if hours is None:
+        return 0, 0
+    bar_day = lambda ts: london(ts).date()
+    today = bar_day(t[-1])
+    start = [london(x) for x in t[-110:]]
+    mine = [i for i, d in zip(range(len(t) - len(start), len(t)), start) if d.date() == today]
+    levels, asia_hi, asia_lo = {}, None, None
+    for ts, hi, lo in zip(hours[0], hours[2], hours[3]):
+        u = london(ts); d = u.date()
+        if d < today:
+            was = levels.get(d); levels[d] = (max(hi, was[0]), min(lo, was[1])) if was else (hi, lo)
+        elif d == today and u.hour < 7:
+            asia_hi = hi if asia_hi is None else max(asia_hi, hi); asia_lo = lo if asia_lo is None else min(asia_lo, lo)
+    past = [levels[d] for d in sorted(levels)][-5:]
+    after = 420 if rule["level"] == "asia" else 0
+    if rule["level"] == "asia":
+        H, L = asia_hi, asia_lo
+    elif len(past) < (5 if rule["level"] == "week" else 1):
+        return 0, 0
+    elif rule["level"] == "week":
+        H, L = max(x[0] for x in past), min(x[1] for x in past)
+    else:
+        H, L = past[-1]
+    if H is None:
+        return 0, 0
+
+    def swept(i):
+        u = london(t[i])
+        if u.hour * 60 + u.minute < after:
+            return 0
+        dn = h[i] > H and c[i] < H
+        up = l[i] < L and c[i] > L
+        return 1 if up and not dn else -1 if dn and not up else 0
+
+    side = swept(len(t) - 1)
+    if not side or any(swept(i) == side for i in mine[:-1]):      # only the first reclaim of the day counts
+        return 0, 0
+    u = london(t[-1]); lo, hi = WHEN[rule["when"]]
+    if not lo <= u.hour * 60 + u.minute < hi or not _with_day(rule["day"], side, closed_at, daily):
+        return 0, 0
+    if rule["stop"] == "atr2":
+        return side, 2 * a
+    wick = (c[-1] - l[-1] if side > 0 else h[-1] - c[-1]) + .3 * a
+    return side, max(wick, a)
+
+
+def _dip(rule, t, o, h, l, c, a, closed_at, get, daily, london):
+    up = dn = None
+    for x in np.diff(c, prepend=c[0]):
+        u, d = max(x, 0), max(-x, 0)
+        up, dn = (u, d) if up is None else (up + .5 * (u - up), dn + .5 * (d - dn))
+    rsi = 100 * up / (up + dn + 1e-12)
+    side = 1 if rsi < rule["rsi"] else -1 if rsi > 100 - rule["rsi"] else 0
+    if not side or np.sign(c[-1] - ema(c, rule["ema"])[-1]) != side or not _allowed(rule["way"], side):
+        return 0, 0
+    return side, a * rule["stop"]
+
+
+_FIRE = {"trend": _trend, "pullback": _pullback, "sweep": _sweep, "dip": _dip}

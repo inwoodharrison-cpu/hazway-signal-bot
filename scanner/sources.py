@@ -232,9 +232,10 @@ class Sources:
         due, edge = self.due(m, tf, now)
         if not due: return
         rows = m.bars.get(tf) or []
-        gap = int((now - rows[-1][0]) // (tf * 60)) + 3 if rows else DEEP
+        deep = KEEP if m.sym == "XAUUSD" else DEEP                 # gold's 200-day average wants the longer history
+        gap = int((now - rows[-1][0]) // (tf * 60)) + 3 if rows else deep
         r = await client.get(f"{cfg[0]}/instruments/{m.code}/candles", headers={"Authorization": "Bearer " + cfg[1]},
-                             params={"price": "M", "granularity": TF_OANDA[tf], "count": min(DEEP, max(TOP_UP, gap)), "alignmentTimezone": "UTC", "dailyAlignment": 0})
+                             params={"price": "M", "granularity": TF_OANDA[tf], "count": min(deep, max(TOP_UP, gap)), "alignmentTimezone": "UTC", "dailyAlignment": 0})
         r.raise_for_status()
         merge(m, tf, parse_oanda_candles(r.json()), now); m.fetched[tf] = edge
 

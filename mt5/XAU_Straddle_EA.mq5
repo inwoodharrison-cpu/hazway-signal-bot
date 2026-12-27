@@ -66,6 +66,9 @@ input double InpQuietMaxATR              = 1.0;         // Previous candle range
 input group "Account protection"
 input double InpMaxDailyLossPct          = 3.0;         // Stop opening new trades for the day after this % loss (0 = off)
 
+input group "Real money lock"
+input bool   InpAllowRealAccount = false;   // false = demo accounts and the tester only
+
 input group "General"
 input double InpPipSize                  = 0.10;        // Gold pip in price units (0.10 = $0.10)
 input long   InpMagic                    = 20261220;    // Magic number
@@ -129,6 +132,8 @@ double BufferValue(const int handle, const int shift)
 //+------------------------------------------------------------------+
 int OnInit()
 {
+   if(!InpAllowRealAccount && !MQLInfoInteger(MQL_TESTER) && AccountInfoInteger(ACCOUNT_TRADE_MODE) != ACCOUNT_TRADE_MODE_DEMO)
+   { Print("Real account: this robot is locked to demo. It has not been shown to make money."); return INIT_FAILED; }
    // XAUUSD only (allows broker suffixes such as XAUUSDm or XAUUSD.r)
    string s = _Symbol;
    StringToUpper(s);
