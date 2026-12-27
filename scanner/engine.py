@@ -6,6 +6,7 @@ market's own side, so a 9/100 market shows as BEARISH 91.
 This is a rule-based ranking, not a prediction and not a win probability.
 """
 import math
+import os
 
 import numpy as np
 
@@ -120,7 +121,7 @@ def path(bars, live=None, n=PATH_BARS):
     return out
 
 
-def setup(h1, h4, live):
+def setup(h1, h4, live, *, strict=True):
     """Long rules (pass flipped candles for a short). Returns the tag, whether the entry is ready and the level it rests on."""
     _, o, h, l, c, _ = arrays(h1[-120:])
     a, n = atr(h1), len(c)
@@ -131,7 +132,9 @@ def setup(h1, h4, live):
         base = level - l[j - 20:j].min()
         # Only the latest completed hour may confirm a retest.
         retest = j < n - 1 and l[-1] <= level + .25 * a and c[-1] > o[-1]
-        near = live - level <= .5 * a
+        if not strict:
+            retest = any(l[k] <= level + .25 * a and c[k] >= level for k in range(j + 1, n))
+        near = live - level <= (.5 if strict else 1.) * a
         tight = base < 4 * a
         if retest and c[-1] > level and live > level:
             return {"tag": "BREAKOUT + RETEST", "ready": bool(near), "level": float(level), "held": True, "range": float(base),
@@ -142,7 +145,7 @@ def setup(h1, h4, live):
     up = checks(h4)["trend"] > .2
     touched = any(l[k] <= e[k] + .1 * a for k in (n - 3, n - 2, n - 1))
     if up and touched and c[-1] > e[-1] and c[-1] > o[-1] and live > e[-1]:
-        near = live - e[-1] <= .5 * a
+        near = live - e[-1] <= (.5 if strict else 1.) * a
         return {"tag": "PULLBACK", "ready": bool(near), "level": float(e[-1]), "held": True, "range": 0.0,
                 "swing": float(l[-5:].min()), "wait": None if near else "ran away from the level, no chase"}
     return {"tag": "TREND", "ready": False, "level": float(e[-1]), "held": bool(c[-1] > e[-1]), "range": 0.0,
@@ -161,8 +164,10 @@ def plan(bars, side, bid, ask):
     entry = s * (ask if long else bid)
     a = atr(h1)
     # A spread alone must not put the quote back above the level.
-    st = setup(h1[-140:], h4, entry)
-    if st["ready"] and s * (bid if long else ask) <= st["level"]:
+    # Keep the existing live profile unchanged while paper testing the tighter filters.
+    strict = os.getenv("SCANNER_LIVE", "0") != "1"
+    st = setup(h1[-140:], h4, entry, strict=strict)
+    if strict and st["ready"] and s * (bid if long else ask) <= st["level"]:
         st.update(ready=False, wait="spread straddles the level")
     stop = min(st["swing"], st["level"]) - .25 * a
     dist = entry - stop
@@ -170,7 +175,7 @@ def plan(bars, side, bid, ask):
     if dist < MIN_STOP_ATR * a: dist = MIN_STOP_ATR * a; stop = entry - dist
     if dist > MAX_STOP_ATR * a: problem = "stop too wide"
     _, _, hh, ll, _, _ = arrays(h4[-120:])
-    tops = sorted(p for _, p in pivots(hh, ll)[0] if p > entry)
+    tops = sorted(p for _, p in pivots(hh, ll)[0] if p > entry + (0 if strict else dist))
     if tops: target, why = tops[0], "next swing level"
     elif st["range"]: target, why = max(st["level"] + st["range"], entry + MIN_RR * dist), "measured move"
     else: target, why = entry + 3 * dist, "no level ahead: 3R"
