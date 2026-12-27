@@ -113,10 +113,18 @@ def paper_step(t, bars15, quote, now):
     s = 1 if t["side"] == "BUY" else -1
     risk, half = abs(t["entry"] - t["stop"]), (t["spread"] or 0) / 2
     r_at = lambda px: s * (px - t["entry"]) / risk
+    deadline = t.get("close_by") or t["opened"] + PAPER_MAX_AGE
     last = t["last_bar"] or int(t["opened"])
     for b in bars15:
         if b[0] < last or b[0] < t["opened"]: continue
         o, worst, best = b[1] - s * half, (b[3] if s > 0 else b[2]) - s * half, (b[2] if s > 0 else b[3]) - s * half
+        if b[0] >= deadline:
+            # After a missed deadline only the first executable open is known.
+            if s * (o - t["stop"]) <= 0:
+                return "STOP", o, r_at(o), b[0], r_at(o)
+            if s * (o - t["target"]) >= 0:
+                return "TARGET", t["target"], r_at(t["target"]), b[0], r_at(t["target"])
+            return "TIME", o, r_at(o), b[0], r_at(o)
         if s * (worst - t["stop"]) <= 0:
             px = o if s * (o - t["stop"]) < 0 else t["stop"]
             return "STOP", px, r_at(px), b[0] + 900, r_at(px)
@@ -127,7 +135,7 @@ def paper_step(t, bars15, quote, now):
         px = quote["bid"] if s > 0 else quote["ask"]; live = r_at(px)
         if s * (px - t["stop"]) <= 0: return "STOP", px, live, last, live
         if s * (px - t["target"]) >= 0: return "TARGET", t["target"], r_at(t["target"]), last, r_at(t["target"])
-        if now > (t.get("close_by") or t["opened"] + PAPER_MAX_AGE): return "TIME", px, live, last, live
+        if now >= deadline and quote["ts"] >= deadline: return "TIME", px, live, last, live
     return "OPEN", None, None, last, live
 
 
