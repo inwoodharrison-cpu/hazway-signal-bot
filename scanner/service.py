@@ -1130,6 +1130,14 @@ def install(S):
     async def scanner_ask(request: Request):
         j = await owner(request, 12288); return JSONResponse(await asker.ask(j.get("q"), j.get("past")), headers=no_store)
 
+    @app.post("/api/scanner/ask/script")
+    async def scanner_script(request: Request):
+        j = await owner(request, 70000); return JSONResponse(await asker.script(j.get("task"), j.get("name"), j.get("code"), j.get("error")), headers=no_store)
+
+    @app.post("/api/scanner/ask/chart")
+    async def scanner_chart(request: Request):
+        j = await owner(request, 4096); return JSONResponse(await asker.chart(j.get("q")), headers=no_store)
+
     @app.post("/api/scanner/ask/voice")
     async def scanner_voice(request: Request):
         guard(request); sound = bytearray()

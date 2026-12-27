@@ -1,4 +1,4 @@
-/* Built-in indicators. Each is ordinary Pine that runs in Quant's own engine, so any of them can be opened and edited. */
+/* Built-in indicators. Each is ordinary Pine that runs in HazView's own engine, so any of them can be opened and edited. */
 const INDICATORS = (() => {
   const I = (id, group, name, body, overlay = true) => ({ id: 'b-' + id, group, name, code: `//@version=6\nindicator("${name}", overlay=${overlay})\n${body}\n` });
   const ma = (id, fn, name) => I(id, 'Moving averages', name, `len = input.int(50, "Length", minval=1)\nplot(ta.${fn}(close, len), "${name}", color=#2962ff, linewidth=2)`);

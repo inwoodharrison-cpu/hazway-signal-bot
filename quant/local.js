@@ -25,7 +25,7 @@ async function localChat(input,o={}) {
 async function requestLocal(input,o) {
  if(!['127.0.0.1','localhost'].includes(location.hostname))return siteReply(input,o);
  const messages=typeof input==='string'?[{role:'user',content:input}]:input.map(m=>({...m}));
- if(messages.length>1&&messages[0].content.startsWith('You are Hazway Quant'))messages[0].role='system';
+ if(messages.length>1&&messages[0].content.startsWith('You are HazView'))messages[0].role='system';
  const defs=o.tools?.map(t=>({type:'function',function:{name:t.name,description:t.description,parameters:t.inputSchema}}));
  for(let turn=0;turn<12;turn++){
   o.voice?.status('Waiting for Ollama');

@@ -72,6 +72,7 @@ const TV = (() => {
     if (!this.d || !this.sc) return;
     if (own) { Types.paint(this, type); this.tag(this.d.c[this.n - 1], this.d.c[this.n - 1] >= this.d.o[this.n - 1] ? K.up : K.dn, '#fff'); }
     if (P.vp) profile(this); if (P.patterns) patterns(this);
+    nearStart(this);
   };
   function volume(ch) {
     const d = ch.d; if (!P.volume || !d?.v || !ch.sc) return; const [a, b] = ch.range(); let mx = 0; for (let i = a; i <= b; i++) mx = Math.max(mx, d.v[i] || 0); if (!mx) return;
@@ -125,6 +126,7 @@ const TV = (() => {
   const onChart = () => cells.flatMap(c => c.scripts);
   async function addIndicator(I) {
     let s = S.scripts.find(x => x.lib === I.id);
+    if (s) await freshen(s, I);
     if (!s) { let code = I.code; if (I.file) { const r = await fetch(I.file); if (!r.ok) throw new Error('That script did not load'); code = await r.text(); } s = newScript(I.name, code, 'library'); s.lib = I.id; }
     await attach(s);
   }
@@ -132,7 +134,7 @@ const TV = (() => {
     const d = panel('Indicators', `<input class="f2" id="iq" placeholder="Search" aria-label="Search indicators" style="width:100%"><div class="row" style="margin:10px 0"><button class="go" id="inew">Create indicator</button><button class="sec" id="ipaste">Paste Pine Script</button></div><div id="il"></div>`);
     const list = () => { const q = $('#iq').value.toLowerCase(), mine = S.scripts.filter(s => !String(s.lib || '').startsWith('b-')).map(s => ({ id: 's:' + s.id, group: 'My scripts', name: s.name, s })); let g = ''; $('#il').innerHTML = [...INDICATORS, ...mine].filter(i => i.name.toLowerCase().includes(q)).map(i => `${i.group !== g ? `<h3>${esc(g = i.group)}</h3>` : ''}<button class="irow" data-i="${esc(i.id)}"><span>${esc(i.name)}${i.about ? `<small>${esc(i.about)}</small>` : ''}</span></button>`).join(''); $('#il').querySelectorAll('[data-i]').forEach(b => b.onclick = () => { const id = b.dataset.i; d.close(); const I = INDICATORS.find(i => i.id === id); (I ? addIndicator(I) : attach(S.scripts.find(s => 's:' + s.id === id))).then(() => toast('Added to the chart')).catch(e => toast(e.message)); }); };
     $('#iq').oninput = list; list();
-    $('#inew').onclick = () => { d.close(); const s = newScript('My indicator', NEW_INDICATOR); attach(s).then(() => { S.tab = 'code'; openTray(true); tab('code'); }); };
+    $('#inew').onclick = () => { d.close(); Editor.create('indicator'); };
     $('#ipaste').onclick = () => { const p = panel('Paste Pine Script', `<p class="note">Open your script in TradingView's Pine Editor, select all, copy, and paste it here.</p><textarea class="f2" id="pp" rows="12" style="width:100%;font-family:monospace" aria-label="Pine Script"></textarea><div class="row" style="margin-top:10px"><button class="go" id="padd">Add to chart</button></div>`); $('#padd').onclick = () => { const code = $('#pp').value.trim(); if (!code) return; p.close(); const s = newScript(/(?:indicator|strategy)\s*\(\s*["']([^"']+)/.exec(code)?.[1] || 'Imported script', code); attach(s).catch(e => { toast(e.message); S.tab = 'code'; openTray(true); tab('code'); }); }; };
   }
   function intervals() {
@@ -147,6 +149,10 @@ const TV = (() => {
     if (m[2] === 's' || m[2] === 'T') SPECIAL[name] ||= m[2] === 's' ? { secs: n } : { ticks: n };
     const v = m[2] === 's' ? n / 60 : m[2] === 'T' ? Math.min(.0165, n / 1e6) : n * { m: 1, h: 60, D: 1440, W: 10080, M: 43200 }[m[2]];
     TFS.push([name, v]); TFS.sort((a, b) => a[1] - b[1]); return v;
+  }
+  async function goTf(mins) {
+    if (!TFS.some(t => t[1] === mins)) defineTf(mins % 43200 === 0 ? mins / 43200 + 'M' : mins % 10080 === 0 ? mins / 10080 + 'W' : mins % 1440 === 0 ? mins / 1440 + 'D' : mins % 60 === 0 ? mins / 60 + 'h' : mins + 'm');
+    paintTf(); await setTf(mins);
   }
   function pickTf(name) { const v = defineTf(name); if (!P.custom.includes(name)) { P.custom = [...P.custom, name].slice(-12); saveP(); } paintTf(); setTf(v).catch(e => toast(e.message)); }
   function chartType(t) { P.types.main = t; saveP(); $('#ctype').value = t; cells.forEach(c => { c.shown = null; drawCell(c); }); }
@@ -177,7 +183,7 @@ const TV = (() => {
   const saveA = () => keep('hzAlerts', alerts);
   function ring(text) {
     toast(text); const log = load('hzAlertLog', []); log.unshift({ at: Date.now(), text }); keep('hzAlertLog', log.slice(0, 100));
-    try { if (window.Notification?.permission === 'granted') new Notification('Hazway Quant', { body: text }); } catch { }
+    try { if (window.Notification?.permission === 'granted') new Notification('HazView', { body: text }); } catch { }
     try { const a = new AudioContext(), o = a.createOscillator(), g = a.createGain(); o.connect(g); g.connect(a.destination); o.frequency.value = 880; g.gain.setValueAtTime(.18, a.currentTime); g.gain.exponentialRampToValueAtTime(.001, a.currentTime + .6); o.start(); o.stop(a.currentTime + .6); setTimeout(() => a.close(), 900); } catch { }
   }
   const price = sym => priceNow(sym) || quotes[sym]?.price;
@@ -220,44 +226,232 @@ const TV = (() => {
     const names = NAMES().filter(k => !MK[k].spreadOf), out = () => $('#so2');
     const table = (head, rows) => `<table class="t"><thead><tr>${head.map(x => `<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`;
     const wire = () => out().querySelectorAll('[data-s]').forEach(r => r.onclick = () => { d.close(); openMarket(r.dataset.s); });
-    $('#sm').onclick = async () => { out().innerHTML = '<p class="note">Scanning…</p>'; const rows = []; for (const k of names) { try { const q = await raw(k, 1440), c = q.c.slice(-200), n = c.length, last = c[n - 1], trend = last > avg(c.slice(-50)) ? (avg(c.slice(-20)) > avg(c.slice(-50)) ? 'Up' : 'Mixed') : (avg(c.slice(-20)) < avg(c.slice(-50)) ? 'Down' : 'Mixed'); rows.push({ k, day: (last / c[n - 2] - 1) * 100, week: (last / c[n - 6] - 1) * 100, month: (last / c[n - 22] - 1) * 100, rsi: rsi(c), trend }); } catch { } } rows.sort((a, b) => b.day - a.day); const pc = v => `<td class="${sgn(v)}">${v.toFixed(2)}%</td>`; out().innerHTML = table(['Market', 'Day', 'Week', 'Month', 'RSI 14', 'Trend'], rows.map(r => `<tr data-s="${r.k}"><td>${MK[r.k].name}</td>${pc(r.day)}${pc(r.week)}${pc(r.month)}<td>${r.rsi.toFixed(0)}</td><td>${r.trend}</td></tr>`)); wire(); };
+    $('#sm').onclick = async () => { out().innerHTML = '<p class="note">Scanning…</p>'; const rows = []; for (const k of names) { try { const q = await raw(k, 1440), c = q.c.slice(-200), n = c.length, last = c[n - 1], trend = last > avg(c.slice(-50)) ? (avg(c.slice(-20)) > avg(c.slice(-50)) ? 'Up' : 'Mixed') : (avg(c.slice(-20)) < avg(c.slice(-50)) ? 'Down' : 'Mixed'); const bt = await fetch(`/api/chart-trades?sym=${k}`).then(r => r.ok ? r.json() : null).then(j => j?.trades || []).catch(() => []), open = bt.find(t => !t.closed_at), bot = open ? `${open.side === 'BUY' ? 'Buy' : 'Sell'} open` : bt.length ? `${bt.length} trades` : ''; rows.push({ k, bot, day: (last / c[n - 2] - 1) * 100, week: (last / c[n - 6] - 1) * 100, month: (last / c[n - 22] - 1) * 100, rsi: rsi(c), trend }); } catch { } } rows.sort((a, b) => b.day - a.day); const pc = v => `<td class="${sgn(v)}">${v.toFixed(2)}%</td>`; out().innerHTML = table(['Market', 'Day', 'Week', 'Month', 'RSI 14', 'Trend', 'Hazway Auto'], rows.map(r => `<tr data-s="${r.k}"><td>${MK[r.k].name}</td>${pc(r.day)}${pc(r.week)}${pc(r.month)}<td>${r.rsi.toFixed(0)}</td><td>${r.trend}</td><td>${r.bot}</td></tr>`)); wire(); };
     $('#sp').onclick = async () => { const s = S.scripts.find(x => x.id === S.sel) || S.scripts.find(x => onChart().includes(x.id)); if (!s) return out().innerHTML = '<p class="note">Add an indicator to the chart first.</p>'; const tf = Math.max(15, Math.round(cell().tf)), rows = []; for (const k of names) { out().innerHTML = `<p class="note">Running ${esc(s.name)} on ${MK[k].name}…</p>`; try { const r = await runCode(s.code, tf, { sym: k, params: s.params, bars: 1500 }), last = r.T.length - 1, vals = r.plots.filter(p => !p.hide).slice(0, 3).map(p => { const v = p.data[last]; return v === v && v != null ? (+v).toFixed(MK[k].dg) : 'no value'; }), sig = r.alerts.filter(a => a.hits.some(i => i >= last - 2)).map(a => a.title).concat(r.bt?.trades.some(t => t.i >= last - 2) ? ['New trade'] : []); rows.push(`<tr data-s="${k}"><td>${MK[k].name}</td><td>${vals.join(' / ')}</td><td>${esc(sig.join(', ')) || 'none'}</td></tr>`); } catch (e) { rows.push(`<tr><td>${MK[k].name}</td><td colspan="2">${esc(e.message)}</td></tr>`); } } out().innerHTML = `<p class="note">${esc(s.name)} on ${tfName(tf)}. Signals are from the last three candles.</p>` + table(['Market', 'Latest values', 'Signals'], rows); wire(); };
   }
 
   /* ── theme, bottom panel, toolbars ── */
-  const THEMES = { dark: { bg: '#131722', grid: '#1f2433', ink: '#d1d4dc', mute: '#787b86', up: '#089981', dn: '#f23645', gold: '#2962ff', line: '#2a2e39', me: '#2962ff', ai: '#ab47bc' }, light: { bg: '#ffffff', grid: '#eef0f4', ink: '#131722', mute: '#6a6d78', up: '#2962ff', dn: '#131722', gold: '#2962ff', line: '#e0e3eb', me: '#2962ff', ai: '#8e24aa' } };
-  function theme(name) { P.theme = THEMES[name] ? name : 'dark'; saveP(); Object.assign(K, THEMES[P.theme]); document.documentElement.dataset.theme = P.theme; cells.forEach(c => c.chart.paint()); }
+  const THEMES = { dark: { bg: '#000000', grid: '#151515', ink: '#d1d4dc', mute: '#787b86', up: '#089981', dn: '#f23645', gold: '#2962ff', line: '#242424', me: '#2962ff', ai: '#ab47bc' }, light: { bg: '#ffffff', grid: '#eef0f4', ink: '#131722', mute: '#6a6d78', up: '#2962ff', dn: '#131722', gold: '#2962ff', line: '#e0e3eb', me: '#2962ff', ai: '#8e24aa' } };
+  function theme(name) { P.theme = THEMES[name] ? name : 'dark'; saveP(); document.documentElement.dataset.theme = P.theme; applyColours(); }
+  /* ── candle and background colours, as the person picked them ── */
+  const BASE_O = { ...O }; const lum = hex => { const n = parseInt(hex.slice(1, 7), 16); return (.299 * (n >> 16) + .587 * (n >> 8 & 255) + .114 * (n & 255)) / 255; };
+  function applyColours() {
+    const own = Object.fromEntries(Object.entries(P.colors || {}).filter(([, v]) => /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(v)));
+    Object.assign(O, BASE_O, P.opt || {}); if (P.grid === false) O.gridV = O.gridH = false;
+    Object.assign(K, { wu: null, wd: null, bu: null, bd: null, bg2: null, cross: null, gridV: null, gridH: null }, THEMES[P.theme], own);
+    if (own.bg) Object.assign(K, lum(own.bg) > .55 ? { ink: '#131722', mute: '#5c606b', grid: own.grid || '#00000014' } : { ink: '#d6d8de', mute: '#8b8f9a', grid: own.grid || '#ffffff12' });
+    cells.forEach(c => c.chart.paint());
+  }
+  const PRESETS = { 'HazView': {}, 'TradingView': { bg: '#131722', up: '#089981', dn: '#f23645' }, 'Pure black': { bg: '#000000', up: '#00e676', dn: '#ff1744' }, 'Blue and white': { bg: '#0e1420', up: '#2962ff', dn: '#e8eaf0' }, 'Gold': { bg: '#101010', up: '#d9b45b', dn: '#6f7480' }, 'Paper': { bg: '#ffffff', up: '#089981', dn: '#f23645' } };
   function openTray(v) { const open = v ?? document.body.classList.contains('notray'); document.body.classList.toggle('notray', !open); setTimeout(() => cells.forEach(c => c.chart.size()), 50); }
   function quantChat(v) { S.set.nochat = v != null ? !v : !S.set.nochat; document.body.classList.toggle('nochat', !!S.set.nochat); save('set'); if (innerWidth < 861) view(S.set.nochat ? 'chart' : 'chat'); setTimeout(() => cells.forEach(c => c.chart.size()), 50); }
 
-  const ICON = { cursor: 'M6 3l12 9-6 1-3 6z', trend: 'M4 19L19 5M4 19h.1M19 5h.1', hline: 'M3 12h18M12 12h.1', fib: 'M4 5h16M4 10h16M4 14h16M4 19h16', rect: 'M4 6h16v12H4z', text: 'M5 5h14M12 5v14', long: 'M4 4h16v7H4zM4 13h16v7H4z', measure: 'M3 17L17 3l4 4L7 21zM7 13l2 2M11 9l2 2', magnet: 'M6 4v8a6 6 0 0012 0V4M6 8h4M14 8h4', lock: 'M6 11h12v9H6zM9 11V8a3 3 0 016 0v3', eye: 'M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12zM12 10v4', trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', undo: 'M9 7L4 12l5 5M4 12h10a5 5 0 015 5' };
+  const ICON = { abcd: 'M3 18l5-11 4 7 4-9 5 13', redo: 'M15 7l5 5-5 5M20 12H10a5 5 0 00-5 5', cursor: 'M6 3l12 9-6 1-3 6z', trend: 'M4 19L19 5M4 19h.1M19 5h.1', hline: 'M3 12h18M12 12h.1', fib: 'M4 5h16M4 10h16M4 14h16M4 19h16', rect: 'M4 6h16v12H4z', text: 'M5 5h14M12 5v14', long: 'M4 4h16v7H4zM4 13h16v7H4z', measure: 'M3 17L17 3l4 4L7 21zM7 13l2 2M11 9l2 2', magnet: 'M6 4v8a6 6 0 0012 0V4M6 8h4M14 8h4', lock: 'M6 11h12v9H6zM9 11V8a3 3 0 016 0v3', eye: 'M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12zM12 10v4', trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', undo: 'M9 7L4 12l5 5M4 12h10a5 5 0 015 5' };
   const svg = k => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[k]}"/></svg>`;
   function toolbar() {
     const bar = h('nav', '', ''); bar.id = 'tools'; bar.setAttribute('aria-label', 'Drawing tools');
-    const groups = [['cursor', 'Cursor'], ['trend', 'Lines'], ['fib', 'Fibonacci'], ['rect', 'Shapes'], ['text', 'Text'], ['long', 'Trades and measuring']];
-    bar.innerHTML = groups.map(([k, g]) => `<button data-g="${g}" title="${g}" aria-label="${g}">${svg(k)}</button>`).join('') + '<i></i>' + [['magnet', 'Snap to candles'], ['lock', 'Lock drawings'], ['eye', 'Hide drawings'], ['undo', 'Undo'], ['trash', 'Remove all drawings']].map(([k, t]) => `<button data-t="${k}" title="${t}" aria-label="${t}">${svg(k)}</button>`).join('');
-    bar.querySelectorAll('[data-g]').forEach(b => b.onclick = e => { e.stopPropagation(); if (b.dataset.g === 'Cursor') return Draw.pick(null); const items = Object.entries(Draw.TOOLS).filter(([, v]) => v[2] === b.dataset.g).map(([k, v]) => [v[0], () => Draw.pick(k)]); if (b.dataset.g === 'Trades and measuring') items.push(['Eraser', () => Draw.pick('eraser')]); items.length === 1 ? items[0][1]() : pop(b, items); });
-    bar.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { const k = b.dataset.t; if (k === 'magnet') Draw.toggle('magnet'); if (k === 'lock') Draw.toggle('lock'); if (k === 'eye') Draw.toggle('hide'); if (k === 'undo') Draw.undo(); if (k === 'trash' && Draw.count(cell().sym) && confirm(`Remove all ${Draw.count(cell().sym)} drawings on ${MK[cell().sym].name}?`)) Draw.clear(cell().sym); });
-    const style = h('div'); style.id = 'dstyle'; style.hidden = true;
-    const sync = () => { const s = Draw.st; bar.querySelector('[data-t=magnet]').classList.toggle('on', s.magnet); bar.querySelector('[data-t=lock]').classList.toggle('on', s.lock); bar.querySelector('[data-t=eye]').classList.toggle('on', s.hide); bar.querySelectorAll('[data-g]').forEach(b => b.classList.toggle('on', s.tool ? (Draw.TOOLS[s.tool]?.[2] || 'Trades and measuring') === b.dataset.g : b.dataset.g === 'Cursor')); style.hidden = !s.sel && !s.tool; const col = s.sel?.color || s.color; style.innerHTML = `<b>${s.sel ? Draw.TOOLS[s.sel.kind][0] : s.tool === 'eraser' ? 'Eraser: tap a drawing' : Draw.TOOLS[s.tool]?.[0] || ''}</b>` + Draw.COLORS.map(c => `<button data-c="${c}" style="background:${c}" class="${c === col ? 'on' : ''}" aria-label="Colour ${c}"></button>`).join('') + `<select aria-label="Line width">${[1, 2, 3, 4].map(w => `<option ${w === (s.sel?.width || s.width) ? 'selected' : ''}>${w}</option>`).join('')}</select>` + (s.sel ? '<button class="del">Delete</button>' : '<button class="del">Cancel</button>'); style.querySelectorAll('[data-c]').forEach(b => b.onclick = () => Draw.style({ color: b.dataset.c })); style.querySelector('select').onchange = e => Draw.style({ width: +e.target.value }); style.querySelector('.del').onclick = () => Draw.st.sel ? Draw.remove() : Draw.pick(null); };
-    Draw.onChange(sync); $('#work').prepend(bar); $('#cells').append(style); sync();
+    const groups = [['cursor', 'Cursor'], ['trend', 'Lines'], ['fib', 'Fibonacci'], ['abcd', 'Patterns'], ['rect', 'Shapes'], ['text', 'Text'], ['long', 'Trades and measuring']];
+    bar.innerHTML = groups.map(([k, g]) => `<button data-g="${g}" title="${g}" aria-label="${g}">${svg(k)}</button>`).join('') + '<i></i>' + [['magnet', 'Snap to candles'], ['lock', 'Lock drawings'], ['eye', 'Hide drawings'], ['undo', 'Undo'], ['redo', 'Redo'], ['trash', 'Remove all drawings']].map(([k, t]) => `<button data-t="${k}" title="${t}" aria-label="${t}">${svg(k)}</button>`).join('');
+    bar.querySelectorAll('[data-g]').forEach(b => b.onclick = e => { e.stopPropagation(); if (b.dataset.g === 'Cursor') return Draw.pick(null); const items = Object.entries(Draw.TOOLS).filter(([, v]) => v[2] === b.dataset.g).map(([k, v]) => [v[0], () => Draw.pick(k)]); if (b.dataset.g === 'Trades and measuring') items.push(['Eraser', () => Draw.pick('eraser')]); items.push(['All tools and favourites', () => More.allTools()]); pop(b, items); });
+    bar.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { const k = b.dataset.t; if (k === 'magnet') Draw.toggle('magnet'); if (k === 'lock') Draw.toggle('lock'); if (k === 'eye') Draw.toggle('hide'); if (k === 'undo') Draw.undo(); if (k === 'redo') Draw.redo(); if (k === 'trash' && Draw.count(cell().sym) && confirm(`Remove all ${Draw.count(cell().sym)} drawings on ${MK[cell().sym].name}?`)) Draw.clear(cell().sym); });
+    const sync = () => { const s = Draw.st; bar.querySelector('[data-t=magnet]').classList.toggle('on', s.magnet); bar.querySelector('[data-t=lock]').classList.toggle('on', s.lock); bar.querySelector('[data-t=eye]').classList.toggle('on', s.hide); bar.querySelectorAll('[data-g]').forEach(b => b.classList.toggle('on', s.tool ? (Draw.TOOLS[s.tool]?.[2] || 'Trades and measuring') === b.dataset.g : b.dataset.g === 'Cursor')); };
+    Draw.onChange(sync); $('#work').prepend(bar); sync();
+  }
+  /* ── header, bottom bar and symbol search ── */
+  const G = { code: 'M9 7l-5 5 5 5M15 7l5 5-5 5', full: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', home: 'M4 11l8-7 8 7M6 10v10h12V10M10 20v-6h4v6', compare: 'M12 5v14M5 12h14', tree: 'M4 6h16M8 12h12M8 18h12', camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 100 7 3.5 3.5 0 000-7z', cog: 'M12 9a3 3 0 100 6 3 3 0 000-6zM19.4 13.5l1.6 1.2-2 3.4-1.9-.8a7.600 7.6 0 01-2.6 1.5L14.200 21h-4.4l-.3-2.2a7.6 7.6 0 01-2.6-1.5l-1.9.8-2-3.4 1.6-1.2a7.6 7.6 0 010-3L3 9.3l2-3.4 1.9.8a7.6 7.6 0 012.6-1.5L9.8 3h4.4l.3 2.2a7.6 7.6 0 012.6 1.5l1.9-.8 2 3.4-1.6 1.2a7.6 7.6 0 010 3z', bot: 'M7 8h10a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM12 4v4M9.5 13.5h.01M14.5 13.5h.01M3 13v2M21 13v2', search: 'M11 4a7 7 0 100 14 7 7 0 000-14zM16.5 16.5L21 21', fx: 'M4 19c3 0 3-14 7-14M5 11h6M13 11l6 8M19 11l-6 8', alert: 'M12 8v5l3 2M12 5a8 8 0 100 16 8 8 0 000-16zM4 6l3-3M20 6l-3-3', replay: 'M11 7L5 12l6 5zM19 7l-6 5 6 5z', layout: 'M4 4h16v16H4zM12 4v16M12 12h8', scan: 'M4 5h16l-6 7v6l-4 2v-8z', hist: 'M12 4c4.4 0 8 1.3 8 3s-3.6 3-8 3-8-1.3-8-3 3.6-3 8-3zM4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3', list: 'M8 6h12M8 12h12M8 18h12M4 6h.1M4 12h.1M4 18h.1', spark: 'M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z', more: 'M5 12h.1M12 12h.1M19 12h.1', candles: 'M7 3v4M7 17v4M4.5 7h5v10h-5zM17 5v3M17 15v4M14.5 8h5v7h-5z', chev: 'M7 10l5 5 5-5', pencil: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', gear: 'M12 9a3 3 0 100 6 3 3 0 000-6zM12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1', mic: 'M12 4a2.5 2.5 0 012.5 2.5v5a2.5 2.5 0 01-5 0v-5A2.5 2.5 0 0112 4zM6 11a6 6 0 0012 0M12 17v4' };
+  const ic = k => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${G[k]}"/></svg>`;
+  const mk = (icon, label, fn, id, cls = '') => { const b = h('button', 'hb ' + cls, ic(icon) + (label ? `<span>${label}</span>` : '')); if (id) b.id = id; b.title = b.ariaLabel = label || id; if (fn) b.onclick = fn; return b; };
+  const sep = () => h('i', 'sep');
+  const moreItems = () => [
+    ['Pine editor', () => Editor.open()], ['Full screen', fullScreen],
+    innerWidth < 1081 ? ['Bot trades', botDlg] : null, innerWidth < 861 ? ['Alerts', alertsDlg] : null, innerWidth < 1081 ? ['Screener', screener] : null, innerWidth < 861 ? ['Layouts', layouts] : null, innerWidth < 861 ? ['Replay', () => $('#replayBtn').click()] : null, innerWidth < 861 ? ['Watchlist', () => toggleWatch()] : null, ['Load older history', historyMenu],
+    ['Chart settings', () => Pro.settings()], ['Save a picture of the chart', () => Pro.snapshot()], [P.volume ? 'Hide volume' : 'Show volume', () => { P.volume = !P.volume; saveP(); cells.forEach(c => c.chart.paint()); }], ['Volume profile: visible range', () => setVp('visible')], ['Volume profile: each day', () => setVp('session')], ['Time price opportunity (TPO)', () => setVp('tpo')], P.vp ? ['Turn profile off', () => setVp('')] : null, [P.patterns ? 'Turn chart patterns off' : 'Auto chart patterns', () => { P.patterns = !P.patterns; saveP(); cells.forEach(c => c.chart.paint()); }], ...More.items(), ['Spread chart', compare], ['Back to Hazway Auto', () => { location.href = '/scanner'; }], ['Download chart data', () => exportData().catch(x => toast(x.message))], ['Long and short levels', () => $('#bothNow').click()], [P.theme === 'dark' ? 'Light theme' : 'Dark theme', () => theme(P.theme === 'dark' ? 'light' : 'dark')], [document.body.classList.contains('notray') ? 'Show Pine editor and tester' : 'Hide Pine editor and tester', () => openTray()], ['Testing settings', () => $('#setBtn').click()], ['Full screen', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()]];
+  const chartTypeDlg = () => Pro.settings('symbol');
+  function symbolSearch(first) {
+    const d = panel('Symbol search', '<input id="symq" placeholder="Market or command, for example bot trades" aria-label="Search markets and commands" autocomplete="off"><div id="symr"></div>');
+    const ACTS = [['Bot trades', 'Put Hazway Auto trades on the chart', showBot], ['Pine editor', 'Create and edit indicators and strategies', () => Editor.open()], ['New indicator', 'Start a blank indicator', () => Editor.create('indicator')], ['New strategy', 'Start a strategy you can test', () => Editor.create('strategy')], ['Indicators', 'Add one to the chart', indicators], ['Screener', 'Every market side by side', screener], ['Alerts', 'Price alerts', alertsDlg], ['Compare', 'Another market on the same chart', () => More.compare()], ['Chart settings', 'Colours and style', () => Pro.settings()], ['Full screen', 'HazView on its own', fullScreen]];
+    const paint = () => {
+      const q = $('#symq').value.toLowerCase().trim(), acts = q ? ACTS.filter(a => a[0].toLowerCase().includes(q)) : [];
+      const marks = NAMES().filter(k => (k + ' ' + MK[k].name).toLowerCase().includes(q));
+      const cmd = q && !acts.length && !marks.length && window.TVCmd(q, true);
+      $('#symr').innerHTML = acts.map(a => `<button class="symrow" data-a2="${ACTS.indexOf(a)}"><b>${a[0]}</b><span>${a[1]}</span></button>`).join('') + (cmd ? `<button class="symrow" data-cmd><b>Do it</b><span>${esc(q)}</span></button>` : '') + marks.map(k => `<button class="symrow" data-k="${k}"><b>${k}</b><span>${MK[k].name}</span></button>`).join('') || '<p class="note">No market or command matches that.</p>';
+      $('#symr').querySelectorAll('[data-k]').forEach(b => b.onclick = () => { d.close(); openMarket(b.dataset.k); });
+      $('#symr').querySelectorAll('[data-a2]').forEach(b => b.onclick = () => { d.close(); ACTS[+b.dataset.a2][2](); });
+      $('#symr').querySelector('[data-cmd]')?.addEventListener('click', () => { d.close(); window.TVCmd(q); });
+    };
+    $('#symq').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#symr button')?.click(); } };
+    $('#symq').oninput = paint; if (typeof first === 'string') $('#symq').value = first; paint(); if (innerWidth >= 861) $('#symq').focus();
   }
   function header() {
-    const top = $('#top .tools'), mk = (label, fn, id) => { const b = h('button', 'q', label); if (id) b.id = id; b.onclick = fn; return b; };
+    const top = $('#top'), tools = $('#top .tools');
     $('#ctype').innerHTML = Types.LIST.map(([v, n]) => `<option value="${v}">${n}</option>`).join(''); $('#ctype').value = typeOf(); $('#ctype').onchange = e => chartType(e.target.value);
-    $('#layout').hidden = true; $('#showChat').style.display = 'none';
-    $('#tfs').after(mk('More', intervals, 'moreTf'));
-    top.prepend(mk('Indicators', indicators, 'indBtn'), mk('Alerts', alertsDlg), mk('Screener', screener), mk('Layouts', layouts));
-    top.append(mk('More tools', e => { e.stopPropagation(); pop(e.currentTarget, [[P.volume ? 'Hide volume' : 'Show volume', () => { P.volume = !P.volume; saveP(); cells.forEach(c => c.chart.paint()); }], ['Volume profile: visible range', () => setVp('visible')], ['Volume profile: each day', () => setVp('session')], ['Time price opportunity (TPO)', () => setVp('tpo')], P.vp ? ['Turn profile off', () => setVp('')] : null, [P.patterns ? 'Turn chart patterns off' : 'Auto chart patterns', () => { P.patterns = !P.patterns; saveP(); cells.forEach(c => c.chart.paint()); }], ['Spread chart', compare], ['Download chart data', () => exportData().catch(x => toast(x.message))], ['Long and short levels', () => $('#bothNow').click()], ['Import prices', () => $('#dataBtn').click()], [P.theme === 'dark' ? 'Light theme' : 'Dark theme', () => theme(P.theme === 'dark' ? 'light' : 'dark')], [document.body.classList.contains('notray') ? 'Show Pine editor and tester' : 'Hide Pine editor and tester', () => openTray()], ['Full screen', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()]]); }), mk('Watchlist', () => toggleWatch()), mk('Quant', () => quantChat(), 'quantBtn'));
-    const wl = h('aside', '', '<h3>Watchlist</h3><table><thead><tr><th>Market</th><th>Last</th><th>Day</th></tr></thead><tbody></tbody></table>'); wl.id = 'wl'; wl.hidden = !P.watch || innerWidth < 1100; $('#work').append(wl);
+    $('#layout').hidden = true; $('#showChat').style.display = 'none'; $('#sym').hidden = true;
+    const symb = mk('search', 'XAUUSD', () => symbolSearch(), 'symBtn'); $('#brand').after(symb, sep());
+    $('#tfs').after(mk('chev', '', intervals, 'moreTf'), sep(), mk('candles', '', chartTypeDlg, 'typeBtn'), mk('fx', 'Indicators', indicators, 'indBtn'), mk('compare', 'Compare', () => More.compare(), 'cmpBtn', 'desk'), mk('alert', 'Alert', alertsDlg, 'alBtn', 'desk'), mk('code', 'Pine editor', () => Editor.open(), 'peBtn', 'desk'), mk('replay', 'Replay', () => $('#replayBtn').click(), 'rpBtn', 'desk'), mk('layout', 'Layout', layouts, 'layBtn', 'desk'), mk('pencil', '', () => document.body.classList.toggle('drawing'), 'penBtn', 'phone'));
+    tools.prepend(mk('bot', 'Bot trades', botDlg, 'botBtn', 'desk'), mk('hist', 'History', historyMenu, 'histBtn', 'desk'), mk('scan', 'Screener', screener, 'scanBtn', 'desk'), mk('list', '', () => toggleWatch(), 'wlBtn', 'desk'));
+    $('#callBtn').innerHTML = ic('mic'); $('#callBtn').className = 'hb'; $('#callBtn').title = 'Talk to Jarvis'; $('#callBtn').ariaLabel = 'Talk to Jarvis';
+    tools.append(mk('full', '', () => fullScreen(), 'fsBtn', 'desk'), mk('camera', '', () => Pro.snapshot(), 'shotBtn', 'desk'), mk('cog', '', () => Pro.settings(), 'cfgBtn', 'desk'), $('#callBtn'), mk('more', '', e => { e.stopPropagation(); pop(e.currentTarget, moreItems()); }, 'dotBtn'), mk('home', 'Hazway Auto', () => { location.href = '/scanner'; }, 'homeBtn', 'desk'), mk('spark', 'Jarvis', () => quantChat(), 'quantBtn', 'desk accent'));
+    ['#replayBtn', '#setBtn', '#dataBtn', '#bothNow'].forEach(q => $(q).style.display = 'none');
+    const wl = h('aside', '', '<h3>Watchlist</h3><table><thead><tr><th>Symbol</th><th>Last</th><th>Chg%</th></tr></thead><tbody></tbody></table>'); wl.id = 'wl'; wl.hidden = !P.watch || innerWidth < 1100; $('#work').append(wl);
+    const foot = h('footer', '', RANGES.map(([k]) => `<button data-r="${k}">${k}</button>`).join('') + '<button id="goDate">Go to date</button><span class="grow"></span><span id="hstat" role="status"></span><span id="lstat"><i></i><b>Connecting</b></span><time id="clock"></time>'); foot.id = 'foot'; $('#desk').append(foot);
+    foot.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { foot.querySelectorAll('[data-r]').forEach(x => x.setAttribute('aria-pressed', x === b)); setRange(b.dataset.r).catch(e => toast(e.message)); });
+    document.fonts?.load('12px HV').then(() => cells.forEach(c => c.chart.paint())).catch(() => { });
+    $('#goDate').onclick = () => { const d = panel('Go to date', '<input id="gd" type="date" min="2003-05-05" aria-label="Date"><div class="row"><button class="go" id="gdgo">Go</button></div>'); $('#gdgo').onclick = () => { const t = Date.parse($('#gd').value) / 1000; if (!t) return; d.close(); goTo(t).catch(e => toast(e.message)); }; };
+    const nav = $('#mob'); if (nav && !$('#mobWl')) { const chat = nav.querySelector('[data-v=chat]'); if (chat) chat.textContent = 'Jarvis'; const w = h('button', '', 'Watchlist'); w.id = 'mobWl'; w.onclick = () => toggleWatch(); nav.append(w); }
+    const TIPS = { symBtn: 'Change market', moreTf: 'More timeframes', typeBtn: 'Candles, colours and chart type', indBtn: 'Add an indicator', alBtn: 'Set a price alert', rpBtn: 'Replay the past', layBtn: 'Split into more charts', penBtn: 'Drawing tools', botBtn: 'Show what your bot traded', histBtn: 'Load older history', scanBtn: 'Scan all markets', wlBtn: 'Show or hide the watchlist', dotBtn: 'More', quantBtn: 'Ask Jarvis', shotBtn: 'Save a picture of the chart', cfgBtn: 'Chart settings' };
+    for (const [id, tip] of Object.entries(TIPS)) { const b = $('#' + id); if (b) { b.title = tip; b.ariaLabel = tip; } }
+    setInterval(() => { const s = cell()?.sym; if (s) { symb.querySelector('span').textContent = s; } $('#clock').textContent = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/London' }) + ' UK'; const fresh = Date.now() - lastTick < 15000, st = $('#lstat'); st.classList.toggle('on', fresh); st.querySelector('b').textContent = fresh ? 'Live ticks' : 'No new ticks'; }, 500);
   }
+
+  /* ── long history: fetched in blocks, oldest added in front of what is loaded ── */
+  const DONE = {}, CHUNKS = {}, BUSYH = {}; const MAXBARS = 900000;
+  const chunkStart = (res, id) => res === 1 ? Date.UTC(+id.slice(0, 4), +id.slice(5) - 1, 1) / 1000 : res === 1440 ? 0 : Date.UTC(+id, 0, 1) / 1000;
+  async function olderBlock(sym, res) {
+    const k = sym + ':' + res, d = await raw(sym, res); if (d.t.length >= MAXBARS) return 0;
+    CHUNKS[k] ||= (await (await fetch(`history-index?sym=${sym}&res=${res}`)).json()).chunks; const done = DONE[k] ||= new Set();
+    const list = CHUNKS[k].filter(id => !done.has(id) && chunkStart(res, id) < d.t[0]).reverse(); let empty = 0;
+    for (const id of list) {
+      const r = await fetch(`history?sym=${sym}&res=${res}&chunk=${id}`); if (!r.ok) throw new Error('Older prices did not load. Try again.');
+      const add = parse(await r.text()); done.add(id); let n = 0; while (n < add.t.length && add.t[n] < d.t[0]) n++;
+      if (n) { for (const key of ['t', 'o', 'h', 'l', 'c', 'v']) d[key] = add[key].slice(0, n).concat(d[key]); return n; }
+      if (++empty > 3) break;
+    }
+    return 0;
+  }
+  function dropCache(sym) { for (const key in cacheS) if (key.startsWith(sym + ':')) delete cacheS[key]; }
+  const status = tx => { const e = $('#hstat'); if (e) e.textContent = tx; };
+  async function ensureBack(sym, tf, from) {
+    const res = resOf(tf), k = sym + ':' + res; if (MK[sym].spreadOf || special(tf)) return;
+    if (BUSYH[k]) return BUSYH[k];
+    return BUSYH[k] = (async () => {
+      let added = 0;
+      try {
+        for (;;) {
+          const d = await raw(sym, res); if (d.t[0] <= from) break;
+          status(`Loading history: back to ${new Date(d.t[0] * 1000).getUTCFullYear()}, ${d.t.length.toLocaleString('en-GB')} candles`);
+          const n = await olderBlock(sym, res); if (!n) break; added += n; dropCache(sym); ver++;
+          for (const c of cells) if (c.sym === sym) await drawCell(c);
+        }
+        if (added) for (const c of cells) if (c.sym === sym) for (const id of c.scripts) await rerun(S.scripts.find(s => s.id === id), c).catch(() => { });
+      } finally { delete BUSYH[k]; status(''); }
+      return added;
+    })();
+  }
+  function historyMenu() {
+    const c = cell(), now = Date.now() / 1000, opts = [['1 year', 1], ['3 years', 3], ['5 years', 5], ['10 years', 10], ['Everything available', 40]];
+    const d = panel('Load history for backtests', `<p class="note">${MK[c.sym].name}, ${tfName(c.tf)}. Gold goes back to 2003. Longer spans take a while the first time; strategies are then tested on all of it.</p>` + opts.map(([n, y]) => `<button class="irow" data-y="${y}">${n}</button>`).join(''));
+    d.querySelectorAll('[data-y]').forEach(b => b.onclick = () => { d.close(); ensureBack(c.sym, c.tf, now - b.dataset.y * 365.25 * 86400).then(() => toast(`${cell().chart.d.t.length.toLocaleString('en-GB')} candles loaded`)).catch(e => toast(e.message)); });
+  }
+  const RANGES = [['1D', 1, 1], ['5D', 5, 7], ['1M', 30, 31], ['3M', 60, 92], ['6M', 240, 183], ['1Y', 1440, 366], ['5Y', 10080, 1830], ['All', 10080, 14600]];
+  async function setRange(key) {
+    const [, tf, days] = RANGES.find(r => r[0] === key); await setTf(tf); const c = cell(), d = c.chart.d, from = d.t[d.t.length - 1] - days * 86400; await ensureBack(c.sym, tf, from);
+    const ch = c.chart; ch.show(Math.max(0, ch.idx(Math.max(from, ch.d.t[0]))), ch.n - 1 + 4);
+  }
+  async function goTo(t) {
+    const c = cell(); await ensureBack(c.sym, c.tf, t - 86400 * 3); const ch = c.chart, i = ch.idx(Math.max(t, ch.d.t[0])); ch.off = -(ch.n - 1 - Math.min(ch.n - 1, i + Math.floor(ch.pw / ch.w / 2))); ch.pz = 1; ch.po = 0; ch.paint();
+  }
+  // Scrolling back near the first candle fetches the block before it.
+  let lastAsk = 0;
+  function nearStart(ch) {
+    const c = cells.find(x => x.chart === ch); if (!c || !ch.d || ch.range()[0] > 150 || Date.now() - lastAsk < 1500 || MK[c.sym].spreadOf || special(c.tf) || Types.RECAST.includes(typeOf())) return;
+    const res = resOf(c.tf), d = RAW[c.sym + ':' + res]; if (!d?.t.length || BUSYH[c.sym + ':' + res] || d.atStart) return; lastAsk = Date.now();
+    ensureBack(c.sym, c.tf, d.t[0] - 1).then(n => { if (!n) d.atStart = true; }).catch(e => status(e.message));
+  }
+
+  /* ── tick by tick ── */
+  let lastTick = 0, tickBusy = false;
+  let redrawing = false;
+  async function onTick(sym, price, at) {
+    let fresh = false;
+    for (const res of [1, 5, 15, 60, 1440]) {
+      const d = RAW[sym + ':' + res]; if (!d?.t.length) continue; const i = d.t.length - 1, b = Math.floor(at / (res * 60)) * res * 60;
+      if (Math.abs(price / d.c[i] - 1) > .03 && at - d.t[i] < 3600) return;
+      if (b === d.t[i]) { d.c[i] = price; d.h[i] = Math.max(d.h[i], price); d.l[i] = Math.min(d.l[i], price); }
+      else if (b > d.t[i]) { d.t.push(b); d.o.push(price); d.h.push(price); d.l.push(price); d.c.push(price); d.v.push(0); }
+    }
+    for (const c of cells) {
+      if (c.sym !== sym || special(c.tf) || Types.RECAST.includes(typeOf())) continue; const d = cacheS[sym + ':' + c.tf]; if (!d?.t.length) continue; const i = d.t.length - 1, span = c.tf * 60;
+      if (at < d.t[i] + span) { d.c[i] = price; d.h[i] = Math.max(d.h[i], price); d.l[i] = Math.min(d.l[i], price); c.chart.ha = null; c.chart.paint(); legend(c, null); } else fresh = true;
+    }
+    checkAlerts();
+    // a new candle: redraw and recalculate without holding up the prices that keep arriving
+    if (fresh && !redrawing) { redrawing = true; try { dropCache(sym); ver++; for (const c of cells) if (c.sym === sym) { await drawCell(c); for (const id of c.scripts) { const s = S.scripts.find(x => x.id === id); if (!s) continue; await rerun(s, c).catch(() => { }); scriptAlerts(s, c); } } } finally { redrawing = false; } }
+  }
+  /* Prices arrive as a stream: the candle moves on every price change. Asking every half second is the fallback. */
+  let es = null, watching = '', waiting = null; const pushed = {};
+  function stream() {
+    const syms = document.hidden || Rep.on ? '' : [...new Set(cells.map(c => c.sym).filter(s => !MK[s].spreadOf))].sort().join(',');
+    if (syms === watching && es && es.readyState !== 2) return;
+    es?.close(); es = null; watching = syms; if (!syms) return;
+    es = new EventSource('/api/live-stream?syms=' + syms);
+    es.onmessage = e => {
+      const q = JSON.parse(e.data); if (!q.price || Rep.on) return; pushed[q.sym] = lastTick = Date.now();
+      // prices that land together are all applied, so the candle keeps the true high and low
+      waiting ||= []; waiting.push(q);
+      if (waiting.length === 1) queueMicrotask(async () => { const all = waiting; waiting = null; for (const t of all) { const at = Math.max(t.timestamp, seenAt[t.sym] || 0); seenAt[t.sym] = at; await onTick(t.sym, +t.price, at); } });
+    };
+  }
+  let seenAt = {}, pollN = 0;
+  async function tickLoop() {
+    if (tickBusy || document.hidden || Rep.on) return; tickBusy = true; pollN++;
+    try {
+      for (const sym of new Set(cells.map(c => c.sym))) {
+        if (MK[sym].spreadOf) continue; let price = null, at = 0;
+        if (Date.now() - (pushed[sym] || 0) < 5000) continue;                   // the stream has it covered
+        if (sym === GOLD) { const q = (await (await fetch('/api/live-quote?display=true').catch(() => null))?.json().catch(() => null))?.quote; if (q?.streaming && q.price) { price = +q.price; at = q.timestamp; } }
+        if (price == null && pollN % 4 === 0) { const r = await fetch(`ticks?sym=${sym}&since=${seenAt[sym] || Date.now() / 1000 - 60}`); if (r.ok) { const rows = (await r.json()).rows; for (const [t, bid] of rows.slice(-200)) if (t > (seenAt[sym] || 0)) { seenAt[sym] = t; lastTick = Date.now(); await onTick(sym, bid, t); } } continue; }
+        if (price != null && at > (seenAt[sym] || 0)) { seenAt[sym] = at; lastTick = Date.now(); await onTick(sym, price, at); }
+      }
+    } catch (e) { console.warn('ticks', e.message); } finally { tickBusy = false; }
+  }
+
   function setVp(v) { P.vp = v; saveP(); cells.forEach(c => c.chart.paint()); }
+
+  /* ── Hazway Auto's own paper trades on the chart ── */
+  const BOT = {};
+  function botApply(c) {
+    const rows = P.bot === false ? [] : BOT[c.sym] || []; c.chart.bot = rows;
+    for (const r of rows) if (r.status === 'OPEN' && r.entry != null) c.chart.pos = c.chart.pos.concat([{ price: r.entry, color: '#2962ff', text: `Bot ${r.side === 'BUY' ? 'buy' : 'sell'}` }, { price: r.sl, color: '#f23645', text: 'Bot stop' }, { price: r.tp1, color: '#089981', text: 'Bot target' }]);
+  }
+  async function pollBot() {
+    if (document.hidden) return; let changed = false;
+    for (const sym of new Set(cells.map(c => c.sym))) { const r = await fetch(`/api/chart-trades?sym=${sym}`).catch(() => null); if (!r?.ok) continue; const rows = (await r.json()).trades, was = JSON.stringify(BOT[sym] || []); if (JSON.stringify(rows) !== was) { BOT[sym] = rows; changed = true; } }
+    if (changed) for (const c of cells) await drawCell(c);
+  }
+  const botShow = v => { P.bot = v; saveP(); cells.forEach(c => drawCell(c)); $('#botBtn')?.setAttribute('aria-pressed', v); };
+  /* "bot trades": turn them on, fetch the latest, and take the chart to the newest one */
+  async function showBot() {
+    botShow(true); await pollBot();
+    const sym = cell().sym, rows = BOT[sym] || [];
+    if (!rows.length) return toast(`Hazway Auto has no trades on ${MK[sym].name} yet`);
+    const last = rows.reduce((a, r) => r.opened > a.opened ? r : a);
+    await goTo(last.opened).catch(e => toast(e.message));
+    toast(`${rows.length} bot trade${rows.length === 1 ? '' : 's'} on the chart`);
+  }
+  function fullScreen() {
+    const d = document, e = d.documentElement;
+    if (d.fullscreenElement) return void d.exitFullscreen();
+    if (e.requestFullscreen) return void e.requestFullscreen().catch(() => toast('Full screen was blocked'));
+    dlg('<h2>Make HazView its own app</h2><p class="note">On an iPhone: open this page in Safari, tap Share, then Add to Home Screen. It opens full screen with its own icon.</p><form><div class="row"><button class="go">OK</button></div></form>', () => { });
+  }
+  function botDlg() {
+    const sym = cell().sym, rows = BOT[sym] || [], when = t => new Date(t * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
+    const d = panel('Bot trades', `<p class="note">Hazway Auto's paper trades on ${MK[sym].name}. Tap one to see it on the chart.</p><div class="row"><button class="go" id="botTg">${P.bot === false ? 'Show on chart' : 'Hide from chart'}</button></div>` + (rows.length ? rows.slice(0, 60).map(r => `<button class="irow" data-t="${r.opened}">${r.side === 'BUY' ? 'Buy' : 'Sell'} · ${esc(r.setup)}<small>${when(r.opened)} · ${r.status === 'OPEN' ? 'still open' : r.auto_r == null ? r.status : (r.auto_r > 0 ? '+' : '') + r.auto_r.toFixed(2) + 'R'}</small></button>`).join('') : '<p class="note">No bot trades on this market yet. They appear here as soon as it takes one.</p>'));
+    $('#botTg').onclick = () => { d.close(); botShow(P.bot === false); };
+    d.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { d.close(); botShow(true); goTo(+b.dataset.t).catch(e => toast(e.message)); });
+  }
 
   /* ── spoken or typed commands: act straight away ── */
   const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, fifteen: 15, thirty: 30, forty: 45 };
   function command(text, dry) {
     const q = text.toLowerCase().replace(/^(hey |ok |okay )?(quant|jarvis)[, ]*/, '').replace(/[.!?]+$/, '').trim(); if (!q || q.length > 70) return false;
     const go = f => { if (!dry) f(); return true; }; let m;
+    if (/^(show |turn on |put (up |on )?|add )?(the |my )?(bot|hazway( auto)?) trades?( on( the)? chart)?$/.test(q)) return go(showBot);
+    if (q === 'toggle bot trades') return go(() => P.bot === false || !Object.values(BOT).some(r => r.length) ? showBot() : botShow(false));
+    if (/^(hide|remove|clear|turn off) (the |my )?(bot|hazway( auto)?) trades?$/.test(q)) return go(() => botShow(false));
+    if (/^(open |show )?(the |my )?(pine |script )?(editor|scripts?)$/.test(q)) return go(() => Editor.open());
+    if ((m = /^(?:new|create|make)(?: an?| a new)? (indicator|strategy)$/.exec(q))) return go(() => Editor.create(m[1]));
+    if (/^(go )?full ?screen$/.test(q)) return go(fullScreen);
     if ((m = /^(?:add|show|put on) (?:the )?(.+?)(?: indicator)?$/.exec(q))) { const alias = { rsi: 'b-rsi', macd: 'b-macd', 'bollinger': 'b-bb', 'bollinger bands': 'b-bb', 'ema': 'b-emas', 'emas': 'b-emas', 'supertrend': 'b-st', 'super trend': 'b-st', ichimoku: 'b-ichi', atr: 'b-atr', stochastic: 'b-stoch', 'sdp': 'b-sdp', 'sdp levels': 'b-sdp', 'key levels indicator': 'b-sdp', 'online boss': 'b-sdp', 'xau map': 'b-map', 'support and resistance': 'b-swing', 'fair value gaps': 'b-fvg', sessions: 'b-sess', 'pivot points': 'b-pivots' }, id = alias[m[1]]; if (id) return go(() => addIndicator(INDICATORS.find(i => i.id === id)).catch(e => toast(e.message))); }
     if (/^(remove|clear|hide) (all )?(the )?indicators$/.test(q)) return go(() => { cells.forEach(c => c.scripts = []); refresh(); tab(); save('ui'); });
     if (/^(remove|clear|delete) (all )?(the |my )?drawings$/.test(q)) return go(() => { Draw.clear(cell().sym); toast('Drawings removed. Undo brings them back.'); });
@@ -277,17 +471,26 @@ const TV = (() => {
     if (/^(show |hide |toggle )?(the )?watch ?list$/.test(q)) return go(() => toggleWatch());
     return false;
   }
-  window.TVCmd = command;
+  window.TVBasic = command;
+  window.TVCmd = (text, dry) => Jarvis.handle(text, dry, command);
 
+  setTimeout(() => document.querySelector('#boot')?.remove(), 25000);
+  /* links from the bot site, such as /quant#screener, open that panel straight away */
+  function openFromLink() {
+    const go = { screener, alerts: alertsDlg, bot: botDlg, layouts, indicators, compare: () => More.compare(), settings: () => Pro.settings() }[location.hash.slice(1)];
+    if (!go) return; history.replaceState(null, '', location.pathname + location.search); go();
+    if (go === screener) $('#sm')?.click();
+  }
   async function start() {
     P.custom.forEach(n => { try { defineTf(n); } catch { } });
     header(); toolbar(); theme(P.theme); document.body.classList.add('notray');
     if (innerWidth >= 861) { S.set.nochat = true; document.body.classList.add('nochat'); } else view('chart');
     const code = $('#tabs'); code?.addEventListener('click', () => openTray(true));
+    setInterval(tickLoop, 500); stream(); setInterval(stream, 2000); document.addEventListener('visibilitychange', stream); Pro.init(); More.init(); applyColours(); document.querySelector('#boot')?.remove(); setTimeout(openFromLink, 800); addEventListener('hashchange', openFromLink); pollBot().catch(() => { }); setInterval(() => pollBot().catch(() => { }), 15000);
     pollQuotes(); setInterval(() => pollQuotes().catch(() => { }), 15000);
     let busy = false; setInterval(async () => { if (busy) return; busy = true; try { await live(); } catch (e) { console.warn('live', e.message); } busy = false; }, 5000);
   }
-  return { start, volume, command, theme, addIndicator, P, findPatterns, bins, openTray };
+  return { ui: { goTf, P, saveP, apply: () => applyColours(), theme, typeOf, chartType, PRESETS, search: symbolSearch, ring, goTo, alerts: alertsDlg }, start, ensureBack, setRange, goTo, onTick, botApply, volume, command, theme, addIndicator, P, findPatterns, bins, openTray };
 })();
 window.TV = TV;
 

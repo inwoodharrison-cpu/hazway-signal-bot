@@ -8,7 +8,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, Request, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, StreamingResponse
 import time as _time
 import sdp, sys
 import agents
@@ -1937,6 +1937,50 @@ async def live_quote(request: Request, display: bool = False, tf: int = 5):
                          "sdp_v4":sdp_snapshots() if feed_id=="twelve_data" else {}},
                          headers={"Cache-Control":"no-store"})
 
+def stream_quote(owner, sym="XAUUSD"):
+    """The newest price held in memory for a market, for HazView. Licensed broker prices go to the owner only."""
+    now = _time.time()
+    if owner:
+        if sym == "XAUUSD" and broker_display_enabled():
+            q = BROKER.quote
+            if q and BROKER.state == "connected" and now - q["received_at"] <= 15:
+                return {"sym": sym, "price": q["price"], "timestamp": q["timestamp"], "source": "OANDA"}
+        # the scanner holds its own streaming sockets for every market it watches
+        sc = globals().get("SCANNER")
+        m = sc.src.markets.get(sym) if sc else None
+        q = (m.quote if m else None) or {}
+        if (m and q.get("streaming") and q.get("tradeable", True) and now - q.get("received_at", 0) <= 20
+                and (m.source != "oanda" or broker_display_enabled())):
+            return {"sym": sym, "price": q["mid"], "timestamp": q["ts"], "source": m.source}
+    if sym == "XAUUSD":
+        q = FEED.quote("dukascopy")
+        if q and q.get("price") and now - q["received_at"] <= 30:
+            return {"sym": sym, "price": q["price"], "timestamp": q["timestamp"], "source": "Dukascopy"}
+    return None
+
+@app.get("/api/live-stream")
+async def live_stream(request: Request, syms: str = "XAUUSD"):
+    """Every price change, pushed to the chart the moment it arrives (checked 25 times a second)."""
+    want = [s for s in dict.fromkeys(syms.split(",")) if s in quant_app.SYMS][:8] or ["XAUUSD"]
+    async def ticks():
+        last, began, checked, beat, owner = {}, _time.time(), 0.0, 0.0, False
+        yield "retry: 1000\n\n"
+        while _time.time() - began < 600 and not await request.is_disconnected():   # the browser reconnects by itself
+            now = _time.time()
+            if now - checked > 30:
+                checked, owner = now, bool(broker_authorized(request))
+            for sym in want:
+                q = stream_quote(owner, sym)
+                if q and (q["price"], q["timestamp"]) != last.get(sym):
+                    last[sym], beat = (q["price"], q["timestamp"]), now
+                    yield "data: " + json.dumps(q) + "\n\n"
+            if now - beat > 10:
+                beat = now
+                yield ": still here\n\n"
+            await asyncio.sleep(0.04)
+    return StreamingResponse(ticks(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no", "Vary": "Cookie"})
+
 def desk_roster():
     from desk_accountability import roster, age_of
     stamp=_time.time()
@@ -1992,6 +2036,14 @@ def precision_api():
 def trade_quality_api():
     import trade_quality as TQ
     with db() as con: return JSONResponse(TQ.report(con),headers={"Cache-Control":"no-store"})
+
+@app.get("/api/chart-trades")
+def chart_trades_api(request: Request, sym: str = "XAUUSD"):
+    """Hazway Auto's paper trades for one market, for HazView. Prices of an open trade are for the owner only."""
+    import mainframe
+    keys = ("id", "side", "status", "setup", "entry", "sl", "tp1", "opened", "closed_at", "auto_r", "live_r")
+    rows = [{k: r[k] for k in keys} for r in mainframe.trades(sys.modules[__name__], broker_authorized(request)) if r["symbol"] == sym][:200]
+    return JSONResponse({"trades": rows}, headers={"Cache-Control": "no-store", "Vary": "Cookie"})
 
 @app.get("/api/state")
 def state_api(request: Request, book: str = "auto"):
