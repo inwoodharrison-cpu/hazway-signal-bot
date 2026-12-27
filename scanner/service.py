@@ -21,6 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 from . import alerts
 from . import ask
 from . import book as B
+from . import collab
 from . import desk
 from . import chart
 from . import drivers
@@ -102,7 +103,7 @@ class Scanner:
         self.S, self.src, self.news = S, Sources(intermarket.oanda_cfg), NewsGuard()
         self.state, self.rets, self.bridge, self.cmds = None, {}, None, []
         self.last_error, self.bad_keys, self.ctx = None, [], None
-        B.init(S.db); desk.init(S.db)
+        B.init(S.db); desk.init(S.db); collab.init(S.db)
         self.seen_verdicts = {}
         self.whales = {"available": False, "moves": [], "why": "On-chain feed has not been read yet."}
         self.whale_at = 0
@@ -505,10 +506,14 @@ class Scanner:
         if not m or not m.quote: return 5
         return m.digits if m.source == "oanda" else 5 if m.quote["mid"] < 10 else 3 if m.quote["mid"] < 500 else 2
 
-    def view(self, private, now=None):
-        """Prices, the account and approvals only for the signed-in owner; everyone else sees scores and shapes in ATR units."""
+    def view(self, private, now=None, role=None):
+        """Prices, the account and approvals only for the signed-in owner; everyone else sees scores and shapes in ATR units.
+        A collab watcher sees live signals and the risk panel. Approve, reject and strategy switching stay with the owner."""
+        role = role or ("owner" if private else "public")
+        private, watch = role == "owner", role in ("owner", "collab")
         s, now = self.state, now or time.time()
-        base = {"ready": bool(s), "private": private, "error": self.last_error if private else bool(self.last_error), "every": EVERY, "paused": self.paused, "auto": self.auto, "auto_live": os.getenv("SCANNER_AUTO_LIVE", "0") == "1", "gates": B.GATES}
+        base = {"ready": bool(s), "private": private, "role": role, "can": {"approve": private, "styles": private, "control": private, "invite": private},
+                "error": self.last_error if watch else bool(self.last_error), "every": EVERY, "paused": self.paused, "auto": self.auto, "auto_live": os.getenv("SCANNER_AUTO_LIVE", "0") == "1", "gates": B.GATES}
         base["sources"] = {"mode": self.src.mode, **self.src.status}
         base["styles"] = desk.styles(self.S.db)
         if not s: return base
@@ -521,7 +526,7 @@ class Scanner:
             m, p = ms[c["sym"]], c["plan"]
             h = m.bars[60][-18:]; a = p["atr"]
             q = {"s": c["sym"], "side": c["side"], "rank": c["rank"], "score": int(c["strength"]), "tag": p["tag"], "ready": p["ready"], "held": c["held"], "wait": p["wait"] or p["problem"],
-                 "bars": [round((b[2] - b[3]) / a, 2) for b in h], "up": [int(b[4] >= b[1]) for b in h], "verdict": c["verdict"] if private or c["verdict"]["gate"] != 3 or c["verdict"]["pass"] else {**c["verdict"], "why": "risk cap"}, "group": m.group,
+                 "bars": [round((b[2] - b[3]) / a, 2) for b in h], "up": [int(b[4] >= b[1]) for b in h], "verdict": c["verdict"] if watch or c["verdict"]["gate"] != 3 or c["verdict"]["pass"] else {**c["verdict"], "why": "risk cap"}, "group": m.group,
                  "confidence": c.get("confidence") or desk.confidence(self.S.db, p["tag"], now),
                  "regime": desk.regime(sc.get(c["sym"]), s["paths"].get(c["sym"])),
                  "mtf": desk.mtf_check(c["side"], (sc.get(c["sym"]) or {}).get("tf"))}
@@ -530,9 +535,9 @@ class Scanner:
                 q.update(badge=m.badge, name=m.name, rr=p["rr"], held_level=p["held"], target_why=p["target_why"], tf=sc[c["sym"]]["tf"], parts=sc[c["sym"]]["parts"], no_volume=sc[c["sym"]]["no_volume"],
                          k=[[n(b[1]), n(b[2]), n(b[3]), n(b[4])] for b in m.bars[60][-24:]], tw=p.get("target_why"), lv={"stop": n(p["stop"]), "target": n(p["target"]), "level": n(p["level"])},
                          hit=bool(c["sym"] in hits and hits[c["sym"]]["side"] == c["side"]))
-                if private: q["px"] = {k: f"{p[k]:.{self.digits(c['sym'])}f}" for k in ("entry", "stop", "target", "level")}
+                if watch: q["px"] = {k: f"{p[k]:.{self.digits(c['sym'])}f}" for k in ("entry", "stop", "target", "level")}
             return q
-        public = lambda v: v if private or v["pass"] or v["gate"] != 3 else {**v, "why": "risk cap"}          # never tell strangers what the account holds
+        public = lambda v: v if watch or v["pass"] or v["gate"] != 3 else {**v, "why": "risk cap"}          # never tell strangers what the account holds
         verdicts = [{"s": c["sym"], "side": c["side"], "origin": c["origin"], "gate": c["verdict"]["gate"], "pass": c["verdict"]["pass"], "why": public(c["verdict"])["why"]} for c in s["cards"] + s["rest"]]
         rl = B.rules()
         base.update({
@@ -566,9 +571,12 @@ class Scanner:
         base["whales"] = self.whales
         waiting = B.ideas(self.S.db, "state='WAITING'")
         base["waiting"] = len(waiting)
+        if watch:
+            keys = ("id", "sym", "side", "setup", "score", "kind", "state", "reason", "origin", "created", "expires", "ticket") if private else ("sym", "side", "setup", "score", "kind", "state", "reason", "origin", "created", "expires")
+            f = lambda i: {**{k: i[k] for k in keys}, "rr": i["plan"]["rr"], "px": {k: f"{i['plan'][k]:.{self.digits(i['sym'])}f}" for k in ("entry", "stop", "target")}}
+            base["ideas"] = [f(i) for i in waiting]
+            if private: base["recent"] = [f(i) for i in B.ideas(self.S.db, "state!='WAITING'", limit=12)]
         if private:
-            f = lambda i: {**{k: i[k] for k in ("id", "sym", "side", "setup", "score", "kind", "state", "reason", "origin", "created", "expires", "ticket")}, "rr": i["plan"]["rr"], "px": {k: f"{i['plan'][k]:.{self.digits(i['sym'])}f}" for k in ("entry", "stop", "target")}}
-            base["ideas"], base["recent"] = [f(i) for i in waiting], [f(i) for i in B.ideas(self.S.db, "state!='WAITING'", limit=12)]
             base["checks"] = B.checks(self.S.db, dt.datetime.fromtimestamp(now, LONDON).date().isoformat())
             base["activity"] = B.rows(self.S.db, "SELECT t,kind,text FROM scanner_log ORDER BY id DESC LIMIT 60")
             base["audit"] = desk.recent(self.S.db)
@@ -581,6 +589,9 @@ class Scanner:
             base["ask_ai"] = ask.ready()
             base["desk_health"] = self.desk_health()
             base["mt5_ready"] = len(os.getenv("HAZWAY_MT5_TOKEN", "")) >= 24
+            base["collab"] = collab.listing(self.S.db, now)
+        elif role == "collab":
+            base["collab"] = {"watching_as": "guest", "note": "You can see live signals and the risk panel. Approve, reject and strategy switching stay with the owner."}
         return base
 
     # ── MT5 connector ─────────────────────────────────────────
@@ -657,8 +668,48 @@ def install(S):
         if small and "gzip" in request.headers.get("accept-encoding", ""): return Response(small, media_type=PAGE_FILES[name], headers={**head, "Content-Encoding": "gzip"})
         return Response(data, media_type=PAGE_FILES[name], headers=head)
 
+    def scanner_role(request: Request):
+        return collab.role(S.broker_authorized(request), request.cookies.get(collab.COOKIE), S.db)
+
     @app.get("/api/scanner/state")
-    def scanner_state(request: Request): return JSONResponse(sc.view(S.broker_authorized(request)), headers=no_store)
+    def scanner_state(request: Request):
+        role = scanner_role(request)
+        return JSONResponse(sc.view(role == "owner", role=role), headers=no_store)
+
+    @app.get("/scanner/join", response_class=HTMLResponse)
+    def scanner_join_page():
+        return HTMLResponse("""<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Watch Hazway</title></head><body style="background:#101114;color:#f2f2f2;font:16px system-ui;padding:24px;max-width:420px;margin:auto"><h1>Watch the scanner</h1><p>Enter the invite code. You can see live signals and the risk panel. You cannot approve trades or switch strategies.</p><form method="post"><label for="code">Invite code</label><input id="code" name="code" required autocomplete="one-time-code" style="display:block;width:100%;box-sizing:border-box;padding:12px;margin:12px 0"><button style="padding:12px 16px">Join</button></form></body></html>""", headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"})
+
+    @app.post("/scanner/join")
+    async def scanner_join(request: Request):
+        from broker_access import valid_origin
+        from fastapi.responses import RedirectResponse
+        origin = request.headers.get("origin")
+        if origin and origin != "null" and not valid_origin(origin): raise HTTPException(403, "Open the scanner directly")
+        body = await request.body()
+        if len(body) > 2048: raise HTTPException(413, "Too large")
+        from urllib.parse import parse_qs
+        code = (parse_qs(body.decode("utf-8", "replace")).get("code") or [""])[0]
+        got = collab.accept(S.db, code)
+        if not got: raise HTTPException(403, "That invite is not valid")
+        B.note(S.db, "collab", "joined as " + got["label"])
+        out = RedirectResponse("/scanner", status_code=303)
+        out.set_cookie(collab.COOKIE, got["token"], max_age=collab.SESSION_TTL, httponly=True, samesite="strict", secure=request.url.scheme == "https")
+        return out
+
+    @app.post("/api/scanner/collab/invite")
+    async def scanner_collab_invite(request: Request):
+        j = await owner(request)
+        got = collab.invite(sc.S.db, j.get("label"))
+        B.note(sc.S.db, "collab", "invite for " + got["label"])
+        return JSONResponse({"ok": True, "message": "Invite created. Code " + got["code"] + " — shown once.", **got}, headers=no_store)
+
+    @app.post("/api/scanner/collab/revoke")
+    async def scanner_collab_revoke(request: Request):
+        j = await owner(request)
+        ok = collab.revoke(sc.S.db, j.get("id") or 0)
+        if ok: B.note(sc.S.db, "collab", "watcher signed out")
+        return JSONResponse({"ok": ok, "message": "Watcher signed out." if ok else "That watcher was not found."}, headers=no_store)
 
     @app.get("/api/scanner/history")
     def scanner_history(request: Request, source: str = "backtest"):
