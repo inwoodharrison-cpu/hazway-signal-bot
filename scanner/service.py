@@ -19,7 +19,7 @@ import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
-from . import alerts
+from . import alerts, gold_guard as G
 from . import ask
 from . import jarvis
 from . import jarvis_brain
@@ -121,7 +121,7 @@ class Scanner:
         self.S, self.src, self.news = S, Sources(intermarket.oanda_cfg), NewsGuard()
         self.state, self.rets, self.bridge, self.cmds = None, {}, None, []
         self.last_error, self.bad_keys, self.ctx = None, [], None
-        B.init(S.db); desk.init(S.db); collab.init(S.db)
+        B.init(S.db); G.init(S.db); desk.init(S.db); collab.init(S.db)
         self.seen_verdicts = {}
         self.whales = {"available": False, "moves": [], "why": "On-chain feed has not been read yet."}
         self.whale_at = 0
@@ -138,6 +138,9 @@ class Scanner:
         self.desk_watch = alerts.Watch(self, time.time())
         self.trade_events = []
         self.pos_seen = {}
+        self.gold_status = {}
+        self.scan_finished = self.mark_finished = time.time()
+        self.restarts = 0
 
     def set_paused(self, on):
         self.paused = on
@@ -228,10 +231,21 @@ class Scanner:
         R = E.rank(scored, rets=self.rets)
         ms_taken = (time.perf_counter() - t0) * 1000
 
+        paper_gold = not B.rules()["live"]
+        gold = ms.get(G.SYM)
+        if paper_gold:
+            try:
+                self.gold_status = G.observe(S.db, gold, now)
+            except Exception as exc:
+                self.gold_status = {"hold": "gold data unavailable"}
+                print("GOLD_GUARD", type(exc).__name__, flush=True)
+
         def held(m, hours=True):
             q = m.quote
             if m.source != "yahoo" and not quote_live(q, now, LIVE_AGE): return "market closed"
             if m.source == "yahoo": return "delayed price only"
+            if paper_gold and m.sym == G.SYM:
+                return self.gold_status.get("hold") or self.news.block(m.currencies, now)
             if hours and not session_allows(m, now): return "outside London and New York hours"
             weekend = B.weekend_entry_block(now, m.always_open, m.sym)
             if weekend: return weekend
@@ -292,7 +306,24 @@ class Scanner:
             if m:
                 sizing.apply(c, m, self.mids.get(c["sym"]), bridge, S.db, ctx["rules"], paper_now, now)
                 execution.apply(c, m)
-            c["verdict"] = v = B.run_gates(c, ctx)
+            gold_only = paper_gold and c["sym"] == G.SYM
+            if gold_only:
+                try:
+                    if c["origin"] == "signal-bot":
+                        v = {"pass":False, "gate":4, "why":"tracked by signal bot only"}
+                    else:
+                        v = G.decide(c, m, ctx, self.gold_status, paper_now)
+                        if not c.get("checked") and c["plan"].get("ready"):
+                            G.review(S.db, c, m, now, v["why"])
+                except Exception as exc:
+                    c.pop("checked", None)
+                    v = {"pass":False, "gate":2, "why":"gold validation unavailable"}
+                    print("GOLD_CHECK_ERROR", type(exc).__name__, flush=True)
+            else:
+                v = B.run_gates(c, ctx)
+            if gold_only and c["origin"] == "scanner":
+                self.gold_status["decision"] = v["why"]
+            c["verdict"] = v
             if c.get("origin") == "lab" and v.get("why") and str(v.get("why")).startswith("Lab trial paused"):
                 key = ("lab-pause", c["plan"].get("tag"))
                 if self.seen_verdicts.get(key) != v.get("why"):
@@ -302,9 +333,15 @@ class Scanner:
                 c["plan"]["size"] = min(c["plan"].get("size") or 1, (c.get("size") or {}).get("size") or 1)
             if c.get("checked") and c["origin"] == "lab": self.lab.seen[c["ref"]] = -1               # taken or stopped by a risk cap: do not offer it again
             if c.get("checked") and c["origin"] != "signal-bot" and B.open_paper(S.db, c, now):
+                if gold_only:
+                    ctx["paper_open"].append({"sym":G.SYM, "side":c["side"]})
+                    v["why"] = "gold opened on paper only"
+                    self.gold_status["last_action"] = "paper open"
                 B.note(S.db, "paper", f"{c['sym']} {c['side']} opened on paper: {c['plan']['tag']}", now)
                 events.append((f"Paper OPEN {c['sym']} {c['side']}", c["plan"]["tag"]))
-            if v["gate"] == 5 and not any(i["sym"] == c["sym"] and i["state"] == "WAITING" for i in ctx["active"]):
+            elif gold_only and c.get("checked"):
+                v["why"] = "paper cooldown or duplicate"
+            if not gold_only and v["gate"] == 5 and not any(i["sym"] == c["sym"] and i["state"] == "WAITING" for i in ctx["active"]):
                 iid = B.queue(S.db, c, v, now)
                 if iid:
                     fresh.append(iid); ctx["active"].append({"id": iid, "sym": c["sym"], "side": c["side"], "state": "WAITING", "kind": v["kind"]})
@@ -319,6 +356,9 @@ class Scanner:
             elif sym in R["dropped"]: v = {"gate": 2 if "spread" in R["dropped"][sym] else 1, "pass": False, "why": R["dropped"][sym]}
             else: v = {"gate": 1, "pass": False, "why": "score too low" if max(raw, 100 - raw) < R0 else "outside the top 18"}
             rest.append({"sym": sym, "side": "BUY" if raw is None or raw >= 50 else "SELL", "origin": "scanner", "verdict": v})
+        if paper_gold:
+            self.gold_status["decision"] = next((c["verdict"]["why"] for c in cards+rest
+                if c["sym"]==G.SYM and c["origin"]=="scanner"), "not in universe")
         B.log_checks(S.db, dt.datetime.fromtimestamp(now, LONDON).date().isoformat(), [{**c, "setup": c["plan"]["tag"] if c["origin"] != "scanner" else ""} for c in cards] + rest, now)
         desk.attach(S.db, cards, now)
         self.note_verdicts(cards, rest, now)
@@ -380,6 +420,8 @@ class Scanner:
             for t in closed:
                 B.note(self.S.db, "paper", f"{t['sym']} {t['side']} paper trade {({'TARGET': 'hit its target', 'STOP': 'was stopped out', 'TIME': 'ran out of time'})[t['status']]}: {t['r']:+.2f}R", now)
             self.paper_marked_at = now
+            try: G.advance(self.S.db, self.src.markets.get(G.SYM), now)
+            except Exception as exc: print("GOLD_REVIEW_ERROR", type(exc).__name__, flush=True)
             return closed
 
     async def mark_loop(self):
@@ -390,13 +432,14 @@ class Scanner:
                 t0 = time.time()
                 try:
                     if self.src.markets:
-                        await self.src.refresh_quotes(client)
+                        await asyncio.wait_for(self.src.refresh_quotes(client), timeout=40)
                         closed = await asyncio.to_thread(self.mark_paper, time.time())
                         if closed:
                             import go_live
                             for t in closed:
                                 go_live.note_trade(f"Paper {t['status']} {t['sym']} {t['side']}", f"{t['r']:+.2f}R · {t.get('setup') or ''}", "trade")
                             await go_live.flush(self.S)
+                        self.mark_finished = time.time()
                         failing = False
                 except asyncio.CancelledError: raise
                 except Exception as exc:
@@ -406,6 +449,40 @@ class Scanner:
                         except Exception: pass
                 await asyncio.sleep(max(1, MARK_EVERY - (time.time() - t0)))
 
+    async def watch_gold(self):
+        # Never duplicate a compute thread or replay a broker action. Network
+        # timeouts unwind the current iteration before its normal retry.
+        state = self.S.app.state
+        while True:
+            await asyncio.sleep(60)
+            try:
+                if os.getenv("SCANNER_ENABLED", "1") == "0": continue
+                if self.recover_worker(): self.restarts += 1
+                marker = getattr(state, "scanner_mark_task", None)
+                if marker and marker.done() and not marker.cancelled():
+                    marker.exception()
+                    state.scanner_mark_task = asyncio.create_task(self.mark_loop())
+                    self.restarts += 1
+                now = time.time()
+                m = self.src.markets.get(G.SYM)
+                status = dict(self.gold_status)
+                crew = self.crew()
+                status.update(agents=len(crew), stale_running=sum(a["s"]=="running" and
+                    now-(_ts(a["at"]) or 0)>600 for a in crew.values()),
+                    ready_scan=bool(self.state), news_verified=bool(self.news.ok),
+                    paused=self.paused, oanda_stream=bool(self.src.oanda_streaming(now)),
+                    calendar_hold=self.news.block(("USD",),now), last_error=bool(self.last_error))
+                status.update(scan_age=int(now-self.scan_finished), mark_age=int(now-self.mark_finished),
+                              stalled=now-self.scan_finished > 240 or now-self.mark_finished > 90,
+                              restarted=self.restarts, failed_agents=sum(a["s"]=="failed" for a in crew.values()),
+                              feed=G.feed(m,now) or "fresh", telegram=self.tg_state.get("ok"),
+                              tg_last_accepted=getattr(self.S,"TG_HEALTH",{}).get("last_delivery_ok"),
+                              paper_profile=not B.rules()["live"])
+                self.gold_health = status
+                print("HAZWAY_GOLD_HEALTH", json.dumps(status, default=str), flush=True)
+            except asyncio.CancelledError: raise
+            except Exception as exc: print("GOLD_WATCH_ERROR", type(exc).__name__, flush=True)
+
     async def loop(self):
         await asyncio.sleep(12)
         self.src.start_streams()
@@ -414,8 +491,11 @@ class Scanner:
                 while True:
                     t0 = time.time(); self.src.start_streams()          # brings back a stream that has died
                     try:
-                        await self.src.refresh(client, t0); await self.drivers.refresh(client, t0); await self.refresh_whales(client, t0)
+                        await asyncio.wait_for(self.src.refresh(client, t0), timeout=150)
+                        await asyncio.wait_for(self.drivers.refresh(client, t0), timeout=45)
+                        await asyncio.wait_for(self.refresh_whales(client, t0), timeout=45)
                         fresh, _ = await asyncio.to_thread(self.compute, time.time())
+                        self.scan_finished = time.time()
                         self.last_error = None
                         import go_live
                         go_live.enforce(self.S, time.time())
@@ -437,6 +517,12 @@ class Scanner:
                                 await self.notify(iid, taken=True)
                         await self.retry_notifies()
                     except asyncio.CancelledError: raise
+                    except asyncio.TimeoutError:
+                        self.last_error = "scanner refresh timed out"
+                        print("HAZWAY_SCAN_TIMEOUT restarting worker", flush=True)
+                        # Exit via finally so streams close. Doctor/watch_gold
+                        # may replace this task only after it has finished.
+                        return
                     except Exception as exc:
                         self.last_error = type(exc).__name__ + ": " + str(exc)[:120]
                         print("HAZWAY_SCANNER_ERROR", self.last_error, flush=True)
@@ -946,6 +1032,13 @@ def install(S):
         if not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
         return JSONResponse({**sc.abroad.get(region, sc.shares).view(), "regions": [b.short() for b in (sc.shares, *sc.abroad.values())]}, headers=no_store)
 
+    @app.get("/api/scanner/gold-review")
+    def scanner_gold_review(request: Request):
+        if not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
+        return JSONResponse({"health":getattr(sc, "gold_health", sc.gold_status),
+                             "observations": B.rows(S.db, "SELECT * FROM gold_review ORDER BY at DESC LIMIT 100")},
+                            headers=no_store)
+
     @app.get("/api/scanner/gold")
     def scanner_gold(request: Request):
         if not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
@@ -1120,6 +1213,7 @@ def install(S):
     async def scanner_start():
         if os.getenv("SCANNER_ENABLED", "1") != "0":
             app.state.scanner_task = asyncio.create_task(sc.loop())
+            app.state.gold_watch = asyncio.create_task(sc.watch_gold())
             app.state.scanner_mark_task = asyncio.create_task(sc.mark_loop())
         app.state.jarvis_tts_task = asyncio.create_task(jarvis.prewarm())
     return sc
