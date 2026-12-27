@@ -543,6 +543,7 @@ class Scanner:
                 "error": self.last_error if watch else bool(self.last_error), "every": EVERY, "paused": self.paused, "auto": self.auto, "auto_live": os.getenv("SCANNER_AUTO_LIVE", "0") == "1", "gates": B.GATES}
         base["sources"] = {"mode": self.src.mode, **self.src.status}
         base["styles"] = desk.styles(self.S.db)
+        base["feed"] = desk.feed_status(self.src.markets, now, (s or {}).get("now") if s else None, self.src.mode, LIVE_AGE)
         if not s: return base
         R, ms, sc = s["rank"], s["markets"], s["score"]
         short = {(c["sym"], c["side"]): c for c in s["cards"] if c["origin"] == "scanner"}
@@ -571,7 +572,7 @@ class Scanner:
             "ts": s["now"], "ms": round(s["ms"], 1), "session": s["session"], "news": {"ok": self.news.ok, "next": self.news.next(now)},
             "count": {"total": len(ms), "scored": len(sc), "bull": sum(x["raw"] >= 50 for x in sc.values()), "bear": sum(x["raw"] < 50 for x in sc.values()), "live": sum(bool(m.quote and m.quote["tradeable"] and now - m.quote["ts"] < LIVE_AGE) for m in ms.values())},
             "groups": [{"name": g, "score": round(sum(sc[x]["raw"] for x in s["groups"][g]) / len(s["groups"][g])), "n": len(s["groups"][g]), "path": [round(v, 2) for v in thin(s["avg"][g])]} for g in U.GROUPS if g in s["groups"]],
-            "markets": [{"s": x, "g": ms[x].group, "raw": round(sc[x]["raw"], 1), "path": [round(v, 2) for v in thin(s["paths"][x])], "hr": round(s["paths"][x][-1] - s["paths"][x][-5], 2), "regime": desk.regime(sc[x], s["paths"][x])} for x in R["order"]],
+            "markets": [{"s": x, "g": ms[x].group, "raw": round(sc[x]["raw"], 1), "path": [round(v, 2) for v in thin(s["paths"][x])], "hr": round(s["paths"][x][-1] - s["paths"][x][-5], 2), "regime": desk.regime(sc[x], s["paths"][x]), "feed": desk.feed_kind(ms[x], now, LIVE_AGE)} for x in R["order"]],
             "longs": [card(short[(x, "BUY")], True) for x in R["longs"]], "shorts": [card(short[(x, "SELL")], True) for x in R["shorts"]],
             "dropped": R["dropped"], "missing": s["missing"], "verdicts": verdicts, "blocked": sum(not v["pass"] for v in verdicts),
             "rules": {k: rl[k] for k in ("risk_pct", "daily_stop_pct", "max_open", "min_score", "proof_trades", "live")},
