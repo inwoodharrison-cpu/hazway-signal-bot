@@ -1,13 +1,15 @@
 """Real prices for every scanned market. Read-only: no order endpoint is ever called from here.
 
-OANDA   most markets: native M15/H1/H4/D candles and one pricing call for every live bid/ask
-Kraken  crypto: native candles, true volume, live bid/ask, no key
+OANDA   most markets: native M15/H1/H4/D candles, and a pricing stream for every live bid/ask
+Kraken  crypto: native candles, true volume, WebSocket ticker bid/ask, no key
 Yahoo   only when OANDA is unavailable: delayed, no bid/ask, so those markets can be ranked but never ordered
 
+Live quotes stream. REST pricing is only the fallback when a stream is down. Candles stay on REST.
 One market is always priced from one source. If its source changes, its history is rebuilt, never spliced.
 """
 import asyncio
 import datetime as dt
+import json
 import math
 import time
 
@@ -19,6 +21,10 @@ TF_OANDA = {15: "M15", 60: "H1", 240: "H4", 1440: "D"}
 DEEP, TOP_UP, KEEP = 320, 12, 400
 SETTLE = 6                # seconds after a bar closes before asking for it
 OANDA_RETRY = 300
+STREAM_IDLE = 30          # OANDA heartbeats every 5 s; reconnect if the stream goes quiet
+QUOTE_STALE = 15          # same gold-feed rule: a tradeable tick older than 15 s is not live
+QUOTE_FUTURE = 3          # reject a provider timestamp more than 3 s ahead of the clock
+KRAKEN_WS = "wss://ws.kraken.com/v2"
 
 
 def _iso(t):
@@ -81,6 +87,98 @@ def parse_oanda_prices(payload):
     return out
 
 
+def stream_root(rest_root):
+    """OANDA serves the pricing stream on stream-*, not api-*."""
+    return (rest_root or "").replace("://api-", "://stream-", 1)
+
+
+def parse_oanda_stream_event(event):
+    """('heartbeat', None), ('price', (code, quote)), or (None, None). Stream PRICE lines may omit type."""
+    if not isinstance(event, dict):
+        return None, None
+    if event.get("type") == "HEARTBEAT":
+        return "heartbeat", None
+    got = parse_oanda_prices({"prices": [event]})
+    if not got:
+        return None, None
+    code = next(iter(got))
+    return "price", (code, got[code])
+
+
+def accept_stream_quote(prev, quote, now):
+    """Keep a streamed bid/ask only when it is sane. Same age window as the gold OANDA feed.
+
+    Tradeable ticks must be no more than 3 s in the future and must not go backwards. A later
+    tradeable tick older than 15 s is refused, same as gold. The first last price may be older so
+    the scanner can still rank a closed market; quote_live then refuses it.
+    """
+    if not quote:
+        return None
+    try:
+        ts, bid, ask = float(quote["ts"]), float(quote["bid"]), float(quote["ask"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not all(map(math.isfinite, (ts, bid, ask))) or not 0 < bid <= ask:
+        return None
+    age = now - ts
+    if age < -QUOTE_FUTURE:
+        return None
+    if prev and ts < float(prev.get("ts") or 0):
+        return None
+    if prev and quote.get("tradeable") and age > QUOTE_STALE:
+        return None
+    out = dict(quote)
+    out["received_at"] = now
+    out["streaming"] = True
+    return out
+
+
+def quote_live(q, now, rest_age=300):
+    """True when a quote may be used as a live two-sided price.
+
+    Streamed quotes use the gold feed window: provider time and receive time both within 15 s.
+    REST fallback quotes keep the scanner's 300 s window, because a poll can be a minute old.
+    """
+    if not q or not q.get("tradeable") or not q.get("bid"):
+        return False
+    try:
+        ts = float(q["ts"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if q.get("streaming"):
+        try:
+            rec = float(q["received_at"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        return -QUOTE_FUTURE <= now - ts <= QUOTE_STALE and 0 <= now - rec <= QUOTE_STALE
+    return now - ts <= rest_age
+
+
+def parse_kraken_ticker(msg, now=None):
+    """Quotes keyed by our symbol (BTCUSD) from a Kraken WebSocket v2 ticker snapshot or update."""
+    now = time.time() if now is None else now
+    out = {}
+    if not isinstance(msg, dict) or msg.get("channel") != "ticker":
+        return out
+    for row in msg.get("data") or []:
+        try:
+            ws = str(row["symbol"])
+            bid, ask = float(row["bid"]), float(row["ask"])
+            if not (0 < bid <= ask):
+                continue
+            ts = _iso(row["timestamp"]) if row.get("timestamp") else now
+            q = {"bid": bid, "ask": ask, "mid": (bid + ask) / 2, "ts": ts, "tradeable": True}
+            try:
+                if row.get("bid_qty") is not None: q["bid_size"] = float(row["bid_qty"])
+                if row.get("ask_qty") is not None: q["ask_size"] = float(row["ask_qty"])
+            except (TypeError, ValueError):
+                pass
+            out[ws.replace("/", "")] = q
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
 class Sources:
     def __init__(self, oanda_cfg):
         self.oanda_cfg = oanda_cfg               # callable -> (root, token, account) or None
@@ -90,6 +188,10 @@ class Sources:
         self.oanda_retry_at = 0
         self.discovered_at = 0
         self._crypto_task = None
+        self._oanda_stream_task = None
+        self._kraken_stream_task = None
+        self.oanda_stream_at = 0
+        self.kraken_stream_at = 0
 
     # ── which markets ─────────────────────────────────────────
     async def discover(self, client, now):
@@ -194,9 +296,169 @@ class Sources:
         await asyncio.gather(*jobs)
         if self._crypto_task is None or self._crypto_task.done():
             self._crypto_task = asyncio.create_task(self._crypto(client))
-        await asyncio.gather(self._oanda_quotes(client, cfg), self._kraken_quotes(client))
+        await self._quotes(client, cfg, now)
         if errors: self.status["candles"] = f"{len(errors)} of {len(jobs)} downloads failed ({errors[0]})"
         elif jobs: self.status["candles"] = "ok"
+
+    def start_streams(self):
+        """Keep one OANDA pricing stream and one Kraken ticker socket. Safe to call more than once."""
+        if self._oanda_stream_task is None or self._oanda_stream_task.done():
+            self._oanda_stream_task = asyncio.create_task(self._oanda_stream())
+        if self._kraken_stream_task is None or self._kraken_stream_task.done():
+            self._kraken_stream_task = asyncio.create_task(self._kraken_stream())
+
+    async def stop_streams(self):
+        tasks = [t for t in (self._oanda_stream_task, self._kraken_stream_task) if t]
+        for t in tasks:
+            t.cancel()
+        for t in tasks:
+            try: await t
+            except asyncio.CancelledError: pass
+        self._oanda_stream_task = self._kraken_stream_task = None
+        self.oanda_stream_at = self.kraken_stream_at = 0
+
+    def oanda_streaming(self, now=None):
+        now = time.time() if now is None else now
+        if not self.oanda_stream_at or now - self.oanda_stream_at > STREAM_IDLE:
+            return False
+        return any(m.quote for m in self.markets.values() if m.source == "oanda")
+
+    def kraken_streaming(self, now=None):
+        now = time.time() if now is None else now
+        if not self.kraken_stream_at or now - self.kraken_stream_at > STREAM_IDLE:
+            return False
+        return any(m.quote for m in self.markets.values() if m.source == "kraken")
+
+    def apply_oanda_event(self, event, now=None):
+        now = time.time() if now is None else now
+        kind, payload = parse_oanda_stream_event(event)
+        if kind == "heartbeat":
+            self.oanda_stream_at = now
+            return True
+        if kind != "price":
+            return False
+        code, quote = payload
+        for m in self.markets.values():
+            if m.source == "oanda" and m.code == code:
+                kept = accept_stream_quote(m.quote, quote, now)
+                if not kept:
+                    return False
+                m.quote = kept
+                self.oanda_stream_at = now
+                n = sum(1 for x in self.markets.values() if x.source == "oanda" and x.quote)
+                self.status["oanda"] = f"live, streaming {n} prices"
+                return True
+        return False
+
+    def apply_kraken_ticker(self, msg, now=None):
+        now = time.time() if now is None else now
+        got = parse_kraken_ticker(msg, now)
+        n = 0
+        for m in self.markets.values():
+            if m.source == "kraken" and m.sym in got:
+                kept = accept_stream_quote(m.quote, got[m.sym], now)
+                if kept:
+                    m.quote = kept
+                    n += 1
+        if n:
+            self.kraken_stream_at = now
+            self.status["kraken"] = "streaming"
+        return n
+
+    async def _quotes(self, client, cfg, now):
+        """Use streamed quotes while the sockets are healthy; REST poll only as the drop fallback."""
+        jobs = []
+        if self.mode == "oanda" and self.oanda_streaming(now):
+            n = sum(1 for m in self.markets.values() if m.source == "oanda" and m.quote)
+            self.status["oanda"] = f"live, streaming {n} prices"
+        else:
+            jobs.append(self._oanda_quotes(client, cfg))
+        if self.kraken_streaming(now):
+            self.status["kraken"] = "streaming"
+        else:
+            jobs.append(self._kraken_quotes(client))
+        if jobs:
+            await asyncio.gather(*jobs)
+
+    async def _oanda_stream(self):
+        delay = 2
+        while True:
+            cfg = self.oanda_cfg() if self.mode == "oanda" else None
+            codes = tuple(sorted(m.code for m in self.markets.values() if m.source == "oanda"))
+            if not cfg or not codes:
+                self.oanda_stream_at = 0
+                await asyncio.sleep(2)
+                continue
+            url = stream_root(cfg[0]) + "/accounts/" + cfg[2] + "/pricing/stream"
+            try:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(15, connect=10)) as client:
+                    async with client.stream("GET", url, params={"instruments": ",".join(codes), "snapshot": "true"},
+                                             headers={"Authorization": "Bearer " + cfg[1]}) as response:
+                        if response.status_code in (401, 403, 404):
+                            self.oanda_stream_at = 0
+                            self.status["oanda"] = "stream unavailable"
+                            await asyncio.sleep(60)
+                            continue
+                        response.raise_for_status()
+                        delay = 2
+                        async for line in response.aiter_lines():
+                            now_codes = tuple(sorted(m.code for m in self.markets.values() if m.source == "oanda"))
+                            if now_codes != codes or self.mode != "oanda":
+                                break
+                            if not line:
+                                continue
+                            try:
+                                event = json.loads(line)
+                            except ValueError:
+                                continue
+                            self.apply_oanda_event(event)
+            except asyncio.CancelledError:
+                self.oanda_stream_at = 0
+                raise
+            except Exception as exc:
+                # Never log credentials, account IDs or request headers.
+                self.oanda_stream_at = 0
+                self.status["oanda"] = "stream error: " + type(exc).__name__
+            await asyncio.sleep(delay)
+            delay = min(60, delay * 2)
+
+    async def _kraken_stream(self):
+        delay = 2
+        while True:
+            ms = [m for m in self.markets.values() if m.source == "kraken"]
+            codes = tuple(sorted(m.code for m in ms))
+            if not codes:
+                self.kraken_stream_at = 0
+                await asyncio.sleep(2)
+                continue
+            symbols = [U.kraken_ws(m.sym) for m in ms]
+            try:
+                import websockets
+                async with websockets.connect(KRAKEN_WS, open_timeout=10, ping_interval=20, close_timeout=5) as ws:
+                    await ws.send(json.dumps({"method": "subscribe", "params": {
+                        "channel": "ticker", "symbol": symbols, "event_trigger": "bbo", "snapshot": True}}))
+                    delay = 2
+                    while True:
+                        raw = await asyncio.wait_for(ws.recv(), timeout=STREAM_IDLE)
+                        now_codes = tuple(sorted(m.code for m in self.markets.values() if m.source == "kraken"))
+                        if now_codes != codes:
+                            break
+                        try:
+                            msg = json.loads(raw)
+                        except (TypeError, ValueError):
+                            continue
+                        if self.apply_kraken_ticker(msg):
+                            continue
+                        if isinstance(msg, dict) and (msg.get("channel") == "heartbeat" or msg.get("method") == "pong"):
+                            self.kraken_stream_at = time.time()
+            except asyncio.CancelledError:
+                self.kraken_stream_at = 0
+                raise
+            except Exception as exc:
+                self.kraken_stream_at = 0
+                self.status["kraken"] = "stream error: " + type(exc).__name__
+            await asyncio.sleep(delay)
+            delay = min(60, delay * 2)
 
     async def _oanda_quotes(self, client, cfg):
         ms = [m for m in self.markets.values() if m.source == "oanda"]

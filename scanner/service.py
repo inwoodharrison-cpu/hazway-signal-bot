@@ -34,7 +34,7 @@ from . import labrun
 from . import replay
 from . import universe as U
 from . import xaumap
-from .sources import Sources
+from .sources import Sources, quote_live
 
 LONDON, NEW_YORK = ZoneInfo("Europe/London"), ZoneInfo("America/New_York")
 EVERY = 60
@@ -192,7 +192,7 @@ class Scanner:
 
         def held(m, hours=True):
             q = m.quote
-            if m.source != "yahoo" and (not q["tradeable"] or now - q["ts"] > LIVE_AGE): return "market closed"
+            if m.source != "yahoo" and not quote_live(q, now, LIVE_AGE): return "market closed"
             if m.source == "yahoo": return "delayed price only"
             if hours and not ses["open"]: return "outside London and New York hours"
             return self.news.block(m.currencies, now)
@@ -207,7 +207,7 @@ class Scanner:
                 bid, ask = (q["bid"], q["ask"]) if q.get("bid") else (q["mid"], q["mid"])
                 cards.append({"sym": sym, "side": side, "rank": k + 1, "strength": round(raw if side == "BUY" else 100 - raw, 1), "plan": E.plan(m.bars, side, bid, ask),
                               "origin": "scanner", "source": m.source, "spread": spreads[sym][0], "spread_atr": scored[sym]["spread_atr"], "held": held(m),
-                              "verify": E.verify(m.bars, sc[sym]), "live": bool(q["tradeable"] and now - q["ts"] <= LIVE_AGE and q.get("bid"))})
+                              "verify": E.verify(m.bars, sc[sym]), "live": quote_live(q, now, LIVE_AGE)})
         proof = B.proof(S.db, B.rules()["proof_trades"])
         self.drivers.update(ms, now)
         for f in self.lab.fired(ms, now, proof):
@@ -219,13 +219,13 @@ class Scanner:
                  "target_why": "strategy target", "problem": None, "close_by": now + f["hold"]}
             # The spread is judged against this trade's own stop: an hourly yardstick would wrongly block daily strategies.
             cards.append({"sym": f["sym"], "side": f["side"], "rank": 0, "strength": round(min(99, 60 + 8 * f["t"])), "plan": p, "origin": "lab", "strategy": f["id"], "strategy_ok": f["ok"], "lined": self.drivers.tag(self.lab.spec(f["id"]), m), "passed": f["passed"], "five_year": f.get("five_year"), "source": m.source, "spread": sp,
-                          "spread_atr": sp / f["risk"], "held": held(m, False), "verify": E.verify(m.bars, sc[f["sym"]]) if f["sym"] in sc else "not enough price history", "live": bool(q["tradeable"] and now - q["ts"] <= LIVE_AGE),
+                          "spread_atr": sp / f["risk"], "held": held(m, False), "verify": E.verify(m.bars, sc[f["sym"]]) if f["sym"] in sc else "not enough price history", "live": quote_live(q, now, LIVE_AGE),
                           "ref": f["key"]})
         gold = ms.get("XAUUSD")
         for c in B.signal_cards(S, now, gold.quote if gold else None) if styles["signal-bot"] else []:
             q = gold.quote if gold else None
             c.update(rank=0, source=gold.source if gold else None, spread=spreads.get("XAUUSD", (None,))[0], spread_atr=scored.get("XAUUSD", {}).get("spread_atr"),
-                     held=held(gold) if q else "no gold price", verify=None, live=bool(q and q.get("bid") and q["tradeable"] and now - q["ts"] <= LIVE_AGE))
+                     held=held(gold) if q else "no gold price", verify=None, live=quote_live(q, now, LIVE_AGE))
             cards.append(c)
 
         closed = B.track_paper(S.db, ms, now)
@@ -322,38 +322,42 @@ class Scanner:
 
     async def loop(self):
         await asyncio.sleep(12); watch = alerts.Watch(self, time.time())
-        async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=10)) as client:
-            while True:
-                t0 = time.time()
-                try:
-                    await self.src.refresh(client, t0); await self.drivers.refresh(client, t0); await self.refresh_whales(client, t0)
-                    fresh, _ = await asyncio.to_thread(self.compute, time.time())
-                    self.last_error = None
-                    import go_live
-                    go_live.enforce(self.S, time.time())
-                    for title, body in getattr(self, "trade_events", []) or []:
-                        go_live.note_trade(title, body, "trade")
-                    self.trade_events = []
-                    await go_live.flush(self.S)
-                    cfg = self.src.oanda_cfg() if self.src.mode == "oanda" else None
-                    if cfg and self.lab.due(t0) and (self.lab_task is None or self.lab_task.done()): self.lab_task = asyncio.create_task(self.lab.run(client, cfg, dict(self.src.markets), t0))
-                    if os.getenv("SCANNER_SHARES", "1") != "0" and (self.shares_task is None or self.shares_task.done()):          # one country at a time
-                        book = next((b for b in (self.shares, *self.abroad.values()) if b.due(t0)), None)
-                        if book: self.shares_task = asyncio.create_task(book.refresh(client, t0))
-                    if len(self.lab.seen) > 20000: self.lab.seen.clear()
-                    for iid in fresh:
-                        await self.notify(iid, taken=await asyncio.to_thread(self.run_auto, iid))
-                except asyncio.CancelledError: raise
-                except Exception as exc:
-                    self.last_error = type(exc).__name__ + ": " + str(exc)[:120]
-                    print("HAZWAY_SCANNER_ERROR", self.last_error, flush=True)
-                try:
-                    if self.S.TG_TOKEN and self.S.TG_CHAT and os.getenv("SCANNER_ALERTS", "1") != "0":
-                        for text in await asyncio.to_thread(watch.check, time.time(), self.last_error is None): await self.private(text)
-                        await self.tg_check(time.time())
-                except asyncio.CancelledError: raise
-                except Exception as exc: print("HAZWAY_SCANNER_ALERT", type(exc).__name__, flush=True)
-                await asyncio.sleep(max(5, EVERY - (time.time() - t0)))
+        self.src.start_streams()
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=10)) as client:
+                while True:
+                    t0 = time.time()
+                    try:
+                        await self.src.refresh(client, t0); await self.drivers.refresh(client, t0); await self.refresh_whales(client, t0)
+                        fresh, _ = await asyncio.to_thread(self.compute, time.time())
+                        self.last_error = None
+                        import go_live
+                        go_live.enforce(self.S, time.time())
+                        for title, body in getattr(self, "trade_events", []) or []:
+                            go_live.note_trade(title, body, "trade")
+                        self.trade_events = []
+                        await go_live.flush(self.S)
+                        cfg = self.src.oanda_cfg() if self.src.mode == "oanda" else None
+                        if cfg and self.lab.due(t0) and (self.lab_task is None or self.lab_task.done()): self.lab_task = asyncio.create_task(self.lab.run(client, cfg, dict(self.src.markets), t0))
+                        if os.getenv("SCANNER_SHARES", "1") != "0" and (self.shares_task is None or self.shares_task.done()):          # one country at a time
+                            book = next((b for b in (self.shares, *self.abroad.values()) if b.due(t0)), None)
+                            if book: self.shares_task = asyncio.create_task(book.refresh(client, t0))
+                        if len(self.lab.seen) > 20000: self.lab.seen.clear()
+                        for iid in fresh:
+                            await self.notify(iid, taken=await asyncio.to_thread(self.run_auto, iid))
+                    except asyncio.CancelledError: raise
+                    except Exception as exc:
+                        self.last_error = type(exc).__name__ + ": " + str(exc)[:120]
+                        print("HAZWAY_SCANNER_ERROR", self.last_error, flush=True)
+                    try:
+                        if self.S.TG_TOKEN and self.S.TG_CHAT and os.getenv("SCANNER_ALERTS", "1") != "0":
+                            for text in await asyncio.to_thread(watch.check, time.time(), self.last_error is None): await self.private(text)
+                            await self.tg_check(time.time())
+                    except asyncio.CancelledError: raise
+                    except Exception as exc: print("HAZWAY_SCANNER_ALERT", type(exc).__name__, flush=True)
+                    await asyncio.sleep(max(5, EVERY - (time.time() - t0)))
+        finally:
+            await self.src.stop_streams()
 
     # ── Telegram ──────────────────────────────────────────────
     async def tg(self, method, **body):
@@ -403,7 +407,7 @@ class Scanner:
             q, plan = m.quote or {}, idea["plan"]
             if m.source == "yahoo" or not q.get("tradeable") or not all(
                 isinstance(q.get(k), (int, float)) and math.isfinite(q[k]) for k in ("bid", "ask", "ts")
-            ) or not 0 < q["bid"] <= q["ask"] or not 0 <= now - q["ts"] <= LIVE_AGE:
+            ) or not 0 < q["bid"] <= q["ask"] or not quote_live(q, now, LIVE_AGE):
                 return "no current two-sided price at dispatch"
             distance = abs(plan["entry"] - plan["stop"])
             if distance <= 0 or abs(B.drift(plan, idea["side"], q)) > B.MAX_DRIFT_R:
@@ -583,7 +587,7 @@ class Scanner:
         rl = B.rules()
         base.update({
             "ts": s["now"], "ms": round(s["ms"], 1), "session": s["session"], "news": {"ok": self.news.ok, "next": self.news.next(now)},
-            "count": {"total": len(ms), "scored": len(sc), "bull": sum(x["raw"] >= 50 for x in sc.values()), "bear": sum(x["raw"] < 50 for x in sc.values()), "live": sum(bool(m.quote and m.quote["tradeable"] and now - m.quote["ts"] < LIVE_AGE) for m in ms.values())},
+            "count": {"total": len(ms), "scored": len(sc), "bull": sum(x["raw"] >= 50 for x in sc.values()), "bear": sum(x["raw"] < 50 for x in sc.values()), "live": sum(bool(m.quote and quote_live(m.quote, now, LIVE_AGE)) for m in ms.values())},
             "groups": [{"name": g, "score": round(sum(sc[x]["raw"] for x in s["groups"][g]) / len(s["groups"][g])), "n": len(s["groups"][g]), "path": [round(v, 2) for v in thin(s["avg"][g])]} for g in U.GROUPS if g in s["groups"]],
             "markets": [{"s": x, "g": ms[x].group, "raw": round(sc[x]["raw"], 1), "path": [round(v, 2) for v in thin(s["paths"][x])], "hr": round(s["paths"][x][-1] - s["paths"][x][-5], 2), "regime": desk.regime(sc[x], s["paths"][x])} for x in R["order"]],
             "longs": [card(short[(x, "BUY")], True) for x in R["longs"]], "shorts": [card(short[(x, "SELL")], True) for x in R["shorts"]],
