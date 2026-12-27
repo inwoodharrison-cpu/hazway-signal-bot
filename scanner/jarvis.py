@@ -148,7 +148,9 @@ def parse(text, symbols=None):
     if LIVE_BLOCK.search(q):
         out.update(do="block", say="Real-money trading stays locked. I won't turn that on by voice.")
         return out
-    if ORDER_BLOCK.search(q) and not re.search(r"\b(?:show|chart|what|whats|how)\b", q):
+    chart_open = bool(re.search(r"\b(?:show|open|display|pull up|switch to|chart)\b", q) and not re.search(r"\b(?:trade|order|position|buy|sell)\b", q))
+    nav_open = bool(re.search(r"\b(?:open|show|go to|take me to)\b.{0,18}\b(?:trades|news|auto|markets|settings|strategy|strategies|lab|bots|brain|ideas|results|live)\b", q))
+    if ORDER_BLOCK.search(q) and not chart_open and not nav_open and not re.search(r"\b(?:show|chart|what|whats|how)\b", q):
         out.update(do="block", say="I can't place trades by voice. I can show the chart, Auto, or today's results.")
         return out
     if re.search(r"\b(?:kill switch|killswitch|emergency stop)\b", q):
@@ -163,7 +165,11 @@ def parse(text, symbols=None):
 
     tf = timeframe(q)
     sym = market(q, symbols)
-    wants_chart = bool(re.search(r"\b(?:chart|charts|candle|candles|graph)\b", q) or (sym and tf) or (sym and re.search(r"\b(?:show|open|display)\b", q) and tf))
+    if tf and not sym and len(q.split()) <= 6 and not re.search(r"\b(?:news|trade|trades)\b", q):
+        use, asked = chart_tf("XAUUSD", tf)
+        out.update(do="timeframe", tf=use, asked_tf=asked, say=_tf_name(use).replace(" minute", "-minute") + ".")
+        return out
+    wants_chart = bool(re.search(r"\b(?:chart|charts|candle|candles|graph)\b", q) or (sym and tf) or (sym and re.search(r"\b(?:show|open|display|pull up|switch to)\b", q)))
     if wants_chart or (sym and tf):
         use, asked = chart_tf(sym or "XAUUSD", tf)
         name = (sym or "XAUUSD")
@@ -171,7 +177,7 @@ def parse(text, symbols=None):
         if asked and use != asked:
             note = f" This chart's closest size is { _tf_name(use) }."
         label = "Gold" if name == "XAUUSD" else _nice(name)
-        spoken = f"Pulling up {_tf_name(use).replace(' minute', '-minute')} {label}."
+        spoken = f"{label}."
         out.update(do="chart", sym=name, tf=use, asked_tf=asked, say=spoken + note)
         return out
 
@@ -179,31 +185,31 @@ def parse(text, symbols=None):
         high = bool(re.search(r"\bhigh impact\b", q))
         out.update(do="news", go="markets", mk="news", high=high, say="Showing today's news.")
         return out
-    if re.search(r"\b(?:p and l|pnl|p l|profit and loss|whats my p)\b", q) or (
-        re.search(r"\b(?:trade|trades|traded|trading)\b", q) and re.search(r"\b(?:today|so far|any|show|been)\b", q)
+    if re.search(r"\b(?:p and l|pnl|p l|profit and loss|whats my p)\b", q) or q in ("trades", "open trades") or (
+        re.search(r"\b(?:trade|trades|traded|trading)\b", q) and re.search(r"\b(?:today|so far|any|show|been|open|go)\b", q)
     ):
         out.update(do="trades", go="auto", say="Opening today's trades.")
         return out
-    if re.search(r"\b(?:settings|kill)\b", q) and re.search(r"\b(?:show|open|go)\b", q):
-        out.update(do="nav", go="settings", say="Opening Settings.")
+    if re.search(r"\b(?:settings|kill)\b", q) and re.search(r"\b(?:show|open|go|take me)\b", q):
+        out.update(do="nav", go="settings", say="Settings.")
         return out
-    if re.search(r"\b(?:show|open|go to|goto)\b.{0,12}\bauto\b|\bauto trader\b", q) or q in ("auto", "show auto"):
-        out.update(do="nav", go="auto", say="Opening Auto.")
+    if re.search(r"\b(?:show|open|go to|goto|take me to)\b.{0,18}\b(?:auto|ideas)\b|\bauto trader\b|\bideas\b", q) or q in ("auto", "show auto", "ideas"):
+        out.update(do="nav", go="auto", say="Auto.")
         return out
-    if re.search(r"\b(?:show|open|go to)\b.{0,12}\b(?:markets|market)\b", q) or q in ("markets", "show markets"):
-        out.update(do="nav", go="markets", say="Opening Markets.")
+    if re.search(r"\b(?:show|open|go to|take me to)\b.{0,18}\b(?:markets|market)\b", q) or q in ("markets", "show markets"):
+        out.update(do="nav", go="markets", say="Markets.")
         return out
-    if re.search(r"\b(?:show|open|go to)\b.{0,12}\b(?:results|result)\b", q):
-        out.update(do="nav", go="results", say="Opening Results.")
+    if re.search(r"\b(?:show|open|go to|take me to)\b.{0,18}\b(?:results|result)\b", q):
+        out.update(do="nav", go="results", say="Results.")
         return out
-    if re.search(r"\b(?:show|open|go to)\b.{0,12}\b(?:lab|strategy lab)\b", q):
-        out.update(do="nav", go="lab", say="Opening the Strategy lab.")
+    if re.search(r"\b(?:strategy page|strategies|strategy lab|open strategy|open lab|take me to the strategy|take me to strategy)\b", q) or re.search(r"\b(?:show|open|go to|take me to)\b.{0,18}\b(?:lab|strategy|strategies)\b", q) or q in ("lab", "strategy", "strategies"):
+        out.update(do="nav", go="lab", say="Strategy.")
         return out
-    if re.search(r"\b(?:show|open|go to)\b.{0,12}\bbots\b", q):
-        out.update(do="nav", go="bots", say="Opening Bots.")
+    if re.search(r"\b(?:show|open|go to|take me to)\b.{0,18}\bbots\b", q) or q == "bots":
+        out.update(do="nav", go="bots", say="Bots.")
         return out
-    if re.search(r"\b(?:show|open|go to)\b.{0,12}\b(?:brain|live|board|home)\b", q) or q in ("brain", "show brain"):
-        out.update(do="nav", go="live", say="Opening the live board.")
+    if re.search(r"\b(?:show|open|go to|take me to)\b.{0,18}\b(?:brain|live|board|home)\b", q) or q in ("brain", "show brain"):
+        out.update(do="nav", go="live", say="Brain.")
         return out
     if re.search(r"\b(?:status|what.?s the status|whats the status|are you (?:there|online)|system status)\b", q):
         out.update(do="status", go="auto", say="Checking status.")
@@ -279,12 +285,14 @@ EDGE_VOICES = {
 }
 PREWARM = (
     "Welcome, Haz. Listening.",
-    "Pulling up 5-minute Gold.",
-    "Showing today's news.",
-    "Opening today's trades.",
-    "Opening Auto.",
-    "Opening Settings.",
-    "Opening the live board.",
+    "Gold.",
+    "Bitcoin.",
+    "Strategy.",
+    "News.",
+    "Trades.",
+    "Auto.",
+    "Settings.",
+    "Brain.",
     "Standing by.",
 )
 _CACHE = OrderedDict()
