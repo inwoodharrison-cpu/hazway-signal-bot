@@ -539,7 +539,7 @@ void ManageOpen()
       Remember(t, id);                                               // reading keeps the record from expiring
       if(GlobalVariableCheck("HZC_" + id) && (double)TimeGMT() >= GlobalVariableGet("HZC_" + id))
       {
-         if(trade.PositionClose(t)) Print("Hazway bridge: ", s, " closed at its time limit.");
+         if(trade.PositionClose(t) && trade.ResultRetcode() == TRADE_RETCODE_DONE && !PositionSelectByTicket(t)) Print("Hazway bridge: ", s, " closed at its time limit.");
          else { Print("Hazway bridge: could not close ", t, " at its time limit: ", trade.ResultRetcodeDescription()); quietUntil = GetTickCount64() + 5000; }
          continue;
       }
@@ -550,8 +550,8 @@ void ManageOpen()
       if(now <= 0) continue;
       double gain = buy ? now - open : open - now, room = (double)SymbolInfoInteger(s, SYMBOL_TRADE_STOPS_LEVEL) * SymbolInfoDouble(s, SYMBOL_POINT);
       bool ok = true;
-      if(gain > room) ok = trade.PositionModify(t, NormalizeDouble(open, (int)SymbolInfoInteger(s, SYMBOL_DIGITS)), tp);
-      else if(gain <= 0) ok = trade.PositionClose(t);                // price is already back at entry: this is where the stop would have been
+      if(gain > room) ok = trade.PositionModify(t, NormalizeDouble(open, (int)SymbolInfoInteger(s, SYMBOL_DIGITS)), tp) && trade.ResultRetcode() == TRADE_RETCODE_DONE;
+      else if(gain <= 0) ok = trade.PositionClose(t) && trade.ResultRetcode() == TRADE_RETCODE_DONE && !PositionSelectByTicket(t);                // price is already back at entry: this is where the stop would have been
       if(!ok) { Print("Hazway bridge: could not protect ", t, " at entry: ", trade.ResultRetcodeDescription()); quietUntil = GetTickCount64() + 2000; }
    }
 }
