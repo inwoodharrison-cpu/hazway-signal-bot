@@ -21,6 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 
 from . import alerts
 from . import ask
+from . import jarvis
 from . import book as B
 from . import collab
 from . import desk
@@ -75,7 +76,7 @@ def _ts(v):
     except (TypeError, ValueError): return None
 
 
-PAGE_FILES = {"brain.js": "text/javascript", "board.js": "text/javascript", "geist.woff2": "font/woff2"}
+PAGE_FILES = {"brain.js": "text/javascript", "board.js": "text/javascript", "jarvis.js": "text/javascript", "geist.woff2": "font/woff2"}
 
 
 @lru_cache(maxsize=8)
@@ -934,6 +935,20 @@ def install(S):
         j = await owner(request)
         ok, msg = desk.set_style(sc.S.db, str(j.get("key") or "")[:80], j.get("on") is True)
         return JSONResponse({"ok": ok, "message": msg}, headers=no_store)
+
+    @app.post("/api/scanner/jarvis")
+    async def scanner_jarvis(request: Request):
+        """Parse a Jarvis phrase and return a safe UI plan plus a live spoken summary. Read only."""
+        guard(request)
+        try: j = await request.json()
+        except Exception: j = {}
+        q = str((j or {}).get("q") or "")[:400]
+        role = scanner_role(request)
+        state = sc.view(role == "owner", role=role)
+        symbols = [m["s"] for m in state.get("markets") or []]
+        intent = jarvis.parse(q, symbols)
+        say = jarvis.snapshot(state, intent) if intent.get("do") in ("news", "trades", "status") else intent.get("say")
+        return JSONResponse({"ok": True, "intent": intent, "say": say or intent.get("say") or ""}, headers=no_store)
 
     @app.post("/api/scanner/command")
     async def scanner_command(request: Request):

@@ -1,0 +1,277 @@
+"""Jarvis / Talk to Hazway: wake-word detection, intent parsing and safe action plans.
+
+Read-only. Voice can open screens, charts and status. It cannot turn on real-money
+trading, place orders, or flip SCANNER_LIVE / SCANNER_AUTO_LIVE.
+"""
+import re
+
+WAKE = (
+    "hey jarvis", "hey hazway", "hey hasway", "hey has way", "hey haz way", "hey jarvish",
+    "ok jarvis", "ok hazway", "okay jarvis", "okay hazway",
+    "jarvis", "jarvish", "hazway", "hasway", "has way", "haz way",
+)
+WAKE_RE = re.compile(
+    r"\b(?:hey |ok |okay )?(?:jarvis|jarvish|hazway|hasway|has way|haz way)\b",
+    re.I,
+)
+
+NAMES = {
+    "XAUUSD": "gold|xau|xauusd",
+    "XAGUSD": "silver|xag|xagusd",
+    "USOIL": "oil|crude|wti|us oil|usoil",
+    "UKOIL": "brent|uk oil|ukoil",
+    "NATGAS": "natural gas|nat gas|natgas",
+    "COPPER": "copper",
+    "NAS100": "nasdaq|nas|nas100|us100|ustec",
+    "US30": "dow|dow jones|us30|wall street",
+    "SPX500": "s&p|s and p|sp500|spx|us500|s&p 500|spx500",
+    "US2000": "russell|us2000",
+    "GER40": "dax|germany|ger40|de40",
+    "UK100": "ftse|uk100",
+    "BTCUSD": "bitcoin|btc|btcusd",
+    "ETHUSD": "ethereum|eth|ether|ethusd",
+    "SOLUSD": "solana|sol",
+    "XRPUSD": "ripple|xrp",
+    "GBPUSD": "cable|pound|pound dollar|sterling|gbpusd",
+    "EURUSD": "euro|euro dollar|eurusd",
+    "USDJPY": "yen|dollar yen|usdjpy",
+    "GBPJPY": "pound yen|gbpjpy",
+    "AUDUSD": "aussie|audusd",
+    "NZDUSD": "kiwi|nzdusd",
+    "USDCAD": "loonie|usdcad",
+}
+
+# Chart minutes the page can actually draw. 5 is XAU Map gold; 30 is resampled from 15.
+TF_WORDS = (
+    (1, r"\b(?:1|one)[ -]?(?:m|min|mins|minute|minutes)\b"),
+    (5, r"\b(?:5|five)[ -]?(?:m|min|mins|minute|minutes)\b"),
+    (15, r"\b(?:15|fifteen)[ -]?(?:m|min|mins|minute|minutes)\b"),
+    (30, r"\b(?:30|thirty)[ -]?(?:m|min|mins|minute|minutes)\b"),
+    (60, r"\b(?:1|one)[ -]?(?:h|hr|hour|hours)\b|\bhourly\b|\b1h\b"),
+    (240, r"\b(?:4|four)[ -]?(?:h|hr|hour|hours)\b|\b4h\b"),
+    (1440, r"\b(?:1|one)[ -]?(?:d|day|daily)\b|\bdaily\b|\b1d\b"),
+)
+
+LIVE_BLOCK = re.compile(
+    r"\b(?:go live|enable live|turn on live|real money|real account|"
+    r"scanner[ _]?live|scanner[ _]?auto[ _]?live|auto live|live trading on|"
+    r"enable real|switch live on)\b",
+    re.I,
+)
+ORDER_BLOCK = re.compile(
+    r"\b(?:buy|sell|close|place|open)\b.{0,24}\b(?:trade|order|position|gold|bitcoin|eurusd)\b|"
+    r"\b(?:buy|sell) (?:gold|bitcoin|btc|eurusd|nasdaq)\b",
+    re.I,
+)
+
+
+def clean(text):
+    q = str(text or "").lower().replace("'", "").replace("'", "")
+    q = q.replace("&", " and ")
+    q = re.sub(r"[^a-z0-9+/ ]+", " ", q)
+    return re.sub(r"\s+", " ", q).strip()
+
+
+def wake(text):
+    """Return {hit, rest, name} for a wake word, including common mishearings."""
+    raw = str(text or "")
+    q = clean(raw)
+    m = WAKE_RE.search(q)
+    if not m:
+        return {"hit": False, "rest": q, "name": None, "only": False}
+    name = re.sub(r"^(?:hey|ok|okay) ", "", m.group(0)).strip()
+    rest = (q[: m.start()] + " " + q[m.end() :]).strip()
+    rest = re.sub(r"\s+", " ", rest)
+    return {"hit": True, "rest": rest, "name": name, "only": not rest}
+
+
+def market(q, symbols=None):
+    q = clean(q)
+    symbols = [s.upper() for s in (symbols or [])]
+    flat = re.sub(r"\b([a-z]{3}) ?/ ?([a-z]{3})\b", r"\1\2", q)
+    two = re.sub(r"\b([a-z]{3}) ([a-z]{3})\b", r"\1\2", flat)
+    pool = symbols or list(NAMES)
+    for s in pool:
+        if re.search(rf"\b{s.lower()}\b", flat) or re.search(rf"\b{s.lower()}\b", two):
+            return s
+    hit, best = None, 0
+    for sym, aliases in NAMES.items():
+        if symbols and sym not in symbols and sym != "XAUUSD":
+            continue
+        for w in aliases.split("|"):
+            if len(w) > best and re.search(rf"\b{re.escape(w)}\b", q):
+                hit, best = sym, len(w)
+    return hit
+
+
+def timeframe(q):
+    q = clean(q)
+    for minutes, pat in TF_WORDS:
+        if re.search(pat, q):
+            return minutes
+    return None
+
+
+def chart_tf(sym, asked):
+    """Map a requested candle size onto one the chart can draw."""
+    asked = int(asked or 0) or None
+    gold = (sym or "").upper() == "XAUUSD"
+    if asked == 1:
+        return (5 if gold else 15), asked
+    if asked == 5:
+        return (5 if gold else 15), asked
+    if asked in (15, 30, 60, 240, 1440):
+        return asked, asked
+    if asked:
+        return 60, asked
+    return (5 if gold else 60), None
+
+
+def parse(text, symbols=None):
+    """Turn a spoken phrase into a safe UI intent. Wake words are stripped first."""
+    heard = wake(text)
+    q = heard["rest"] if heard["hit"] else clean(text)
+    out = {
+        "q": q,
+        "raw": clean(text),
+        "wake": heard["hit"],
+        "wake_only": heard["only"],
+        "do": "unknown",
+        "say": "",
+    }
+    if heard["only"]:
+        out.update(do="greet", say="Welcome, Haz. Listening.")
+        return out
+    if not q:
+        out.update(do="unknown", say="I didn't catch that.")
+        return out
+    if LIVE_BLOCK.search(q):
+        out.update(do="block", say="Real-money trading stays locked. I won't turn that on by voice.")
+        return out
+    if ORDER_BLOCK.search(q) and not re.search(r"\b(?:show|chart|what|whats|how)\b", q):
+        out.update(do="block", say="I can't place trades by voice. I can show the chart, Auto, or today's results.")
+        return out
+    if re.search(r"\b(?:kill switch|killswitch|emergency stop)\b", q):
+        out.update(do="kill", go="settings", say="Opening the kill switch. Confirm it on the screen.")
+        return out
+    if re.search(r"\b(?:pause trading|pause the (?:bot|scanner)|pause new trades)\b", q) or q in ("pause", "pause trading"):
+        out.update(do="pause", go="settings", say="Opening Settings so you can pause new trades.")
+        return out
+    if re.search(r"\b(?:resume trading|unpause|resume the (?:bot|scanner))\b", q):
+        out.update(do="resume", go="settings", say="Opening Settings so you can resume new trades.")
+        return out
+
+    tf = timeframe(q)
+    sym = market(q, symbols)
+    wants_chart = bool(re.search(r"\b(?:chart|charts|candle|candles|graph)\b", q) or (sym and tf) or (sym and re.search(r"\b(?:show|open|display)\b", q) and tf))
+    if wants_chart or (sym and tf):
+        use, asked = chart_tf(sym or "XAUUSD", tf)
+        name = (sym or "XAUUSD")
+        note = ""
+        if asked and use != asked:
+            note = f" This chart's closest size is { _tf_name(use) }."
+        out.update(do="chart", sym=name, tf=use, asked_tf=asked, say=f"Opening the { _nice(name) } chart on the { _tf_name(use) }.{note}")
+        return out
+
+    if re.search(r"\b(?:news|headlines|high impact|calendar)\b", q) and not re.search(r"\bwhy\b", q):
+        high = bool(re.search(r"\bhigh impact\b", q))
+        out.update(do="news", go="markets", mk="news", high=high, say="Opening today's news.")
+        return out
+    if re.search(r"\b(?:p and l|pnl|p l|profit and loss|whats my p)\b", q) or (
+        re.search(r"\b(?:trade|trades|traded|trading)\b", q) and re.search(r"\b(?:today|so far|any|show|been)\b", q)
+    ):
+        out.update(do="trades", go="auto", say="Opening today's trades.")
+        return out
+    if re.search(r"\b(?:settings|kill)\b", q) and re.search(r"\b(?:show|open|go)\b", q):
+        out.update(do="nav", go="settings", say="Opening Settings.")
+        return out
+    if re.search(r"\b(?:show|open|go to|goto)\b.{0,12}\bauto\b|\bauto trader\b", q) or q in ("auto", "show auto"):
+        out.update(do="nav", go="auto", say="Opening Auto.")
+        return out
+    if re.search(r"\b(?:show|open|go to)\b.{0,12}\b(?:markets|market)\b", q) or q in ("markets", "show markets"):
+        out.update(do="nav", go="markets", say="Opening Markets.")
+        return out
+    if re.search(r"\b(?:show|open|go to)\b.{0,12}\b(?:results|result)\b", q):
+        out.update(do="nav", go="results", say="Opening Results.")
+        return out
+    if re.search(r"\b(?:show|open|go to)\b.{0,12}\b(?:lab|strategy lab)\b", q):
+        out.update(do="nav", go="lab", say="Opening the Strategy lab.")
+        return out
+    if re.search(r"\b(?:show|open|go to)\b.{0,12}\bbots\b", q):
+        out.update(do="nav", go="bots", say="Opening Bots.")
+        return out
+    if re.search(r"\b(?:show|open|go to)\b.{0,12}\b(?:brain|live|board|home)\b", q) or q in ("brain", "show brain"):
+        out.update(do="nav", go="live", say="Opening the live board.")
+        return out
+    if re.search(r"\b(?:status|what.?s the status|whats the status|are you (?:there|online)|system status)\b", q):
+        out.update(do="status", go="auto", say="Checking status.")
+        return out
+    if re.search(r"\b(?:mute|unmute|voice off|voice on|silence)\b", q):
+        out.update(do="mute", say="Toggling spoken replies.")
+        return out
+    if re.search(r"\b(?:stop listening|thats all|goodbye|hang up|end call)\b", q):
+        out.update(do="standby", say="Standing by.")
+        return out
+    out.update(do="ask", say="")
+    return out
+
+
+def _tf_name(tf):
+    return {1: "1 minute", 5: "5 minute", 15: "15 minute", 30: "30 minute", 60: "1 hour", 240: "4 hour", 1440: "1 day"}.get(int(tf or 0), "chart")
+
+
+def _nice(sym):
+    return {"XAUUSD": "gold", "BTCUSD": "Bitcoin", "ETHUSD": "Ethereum", "NAS100": "Nasdaq", "US30": "Dow", "SPX500": "S and P", "USOIL": "oil"}.get(sym, sym)
+
+
+def snapshot(state, intent):
+    """Live spoken summary from scanner state. Prefers MT5 trades and P&L when the account is connected."""
+    d = state or {}
+    do = (intent or {}).get("do")
+    if do == "news":
+        news = d.get("news") or {}
+        nxt = news.get("next") or {}
+        bits = []
+        if nxt.get("title"):
+            mins = nxt.get("in_min")
+            when = f" in {mins} minutes" if isinstance(mins, (int, float)) and mins < 90 else ""
+            bits.append(f"Next big event: {nxt['title']}{when}.")
+        elif news.get("ok"):
+            bits.append("Nothing big is coming up on the calendar.")
+        else:
+            bits.append("The news calendar is not confirmed, so new trades are held back.")
+        if intent.get("high") and nxt.get("title"):
+            bits.insert(0, "Here is the high-impact news.")
+        return " ".join(bits) or "Opening the news screen."
+    if do == "trades":
+        mt5 = d.get("mt5")
+        if mt5:
+            pos = mt5.get("positions") or []
+            pnl = float(mt5.get("equity") or 0) - float(mt5.get("day_start") or 0)
+            cur = mt5.get("currency") or ""
+            kind = "demo" if mt5.get("demo") else "real"
+            opened = ", ".join(f"{p.get('sym')} {str(p.get('side') or '').lower()}" for p in pos[:5]) or "none"
+            closed = mt5.get("closed") or []
+            extra = f" {len(closed)} scanner trade{'s' if len(closed) != 1 else ''} just closed on MT5." if closed else ""
+            bots = mt5.get("bots") or {}
+            bot_pnl = sum(float((b or {}).get("pnl_today") or 0) for b in bots.values())
+            bot = f" Bots today: {bot_pnl:+.2f} {cur}." if bots else ""
+            return (
+                f"MT5 {kind} account: {len(pos)} open trade{'s' if len(pos) != 1 else ''} ({opened}). "
+                f"Today's P and L is {pnl:+.2f} {cur}.{bot}{extra}"
+            ).strip()
+        opened = [t for t in (d.get("paper_open") or [])]
+        closed = d.get("paper_closed") or []
+        r = d.get("today_r")
+        paper = f"{len(opened)} paper trade{'s' if len(opened) != 1 else ''} open"
+        done = f"{len(closed)} recently closed"
+        pnl = f" Paper today is {r:+.2f} R." if isinstance(r, (int, float)) else ""
+        return f"MT5 isn't connected, so this is the paper book: {paper}, {done}.{pnl}"
+    if do == "status":
+        auto = "paused" if d.get("paused") else "on" if d.get("auto") else "off"
+        n = (d.get("count") or {}).get("scored")
+        live = (d.get("count") or {}).get("live")
+        mt5 = d.get("mt5")
+        link = "MT5 connected" if mt5 and mt5.get("live") else "MT5 not connected"
+        return f"Auto is {auto}. Last scan covered {n or 0} markets, {live or 0} with live prices. {link}."
+    return intent.get("say") or ""

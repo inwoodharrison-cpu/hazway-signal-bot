@@ -246,9 +246,11 @@ class Ask(Base):
         code = page[page.index("const AK=("):page.index("/* ═══ Talk to Hazway")]
         call = page[page.index("/* ═══ Talk to Hazway"):page.index("/* ═══ input ═══ */")]
         for part in (code, call):
-            for bad in ("post(", "http://", "https://", "eval(", "localStorage", "GROQ_API_KEY="): self.assertNotIn(bad, part)
+            for bad in ("post(", "http://", "https://", "eval(", "GROQ_API_KEY="): self.assertNotIn(bad, part)
+        self.assertNotIn("localStorage", code)
         self.assertEqual(code.count("fetch("), 2); self.assertIn("fetch('/api/scanner/ask'", code); self.assertIn("fetch('/api/scanner/gold'", code); self.assertIn("E(t).split", code)
-        self.assertEqual(call.count("fetch("), 1); self.assertIn("fetch('/api/scanner/ask/voice'", call)       # turning speech into words, nothing else
+        self.assertIn("HazwayJarvis.mount", call); self.assertIn("CH.open", call); self.assertIn("/api/scanner/gold", call)
+        self.assertIn("/scanner-file/jarvis.js", page); self.assertIn('id="hTalk"', page); self.assertIn("Arm Jarvis", page)
 
     def test_live_board_files_and_agents(self):
         import gzip, pathlib, types as ty
