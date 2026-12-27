@@ -412,6 +412,19 @@ class Service(Base):
         for chat, who in ((-100, 42), (42, 9), (9, 9)): asyncio.run(self.sc.on_callback(cb(chat, who, "y")))
         self.assertEqual(B.ideas(self.db)[0]["state"], "WAITING"); asyncio.run(self.sc.on_callback(cb(42, 42))); self.assertEqual(B.ideas(self.db)[0]["state"], "DECLINED")
         asyncio.run(self.sc.on_callback({"id": "q", "data": "sc:y:'; DROP"}))
+    def test_dispatch_rechecks_quote_after_approval(self):
+        m = next(iter(self.sc.src.markets.values()))
+        self.sc.src.markets["EURUSD"] = m
+        for changes, why in [({"ts": NOW-301}, "current"), ({"ask": 101, "bid":100.95}, "moved"), ({"bid":99.6}, "spread"), ({"ask":float("nan")}, "current")]:
+            with self.subTest(changes=changes):
+                with self.db() as con:
+                    con.execute("DELETE FROM scanner_ideas")
+                i = self.waiting()
+                self.assertTrue(B.decide(self.db, i, True, "web", self.ctx(bridge=self.bridge()), self.Q, NOW)[0])
+                m.quote = dict(self.Q, **changes)
+                self.assertEqual(B.take_orders(self.db, NOW+1, self.ctx(bridge=self.bridge()), lambda x: self.sc.recheck(x, NOW+1)), [])
+                self.assertIn(why, B.ideas(self.db)[0]["reason"])
+
     def test_auto_demo_first_and_keeps_the_caps(self):
         from unittest import mock
         m = next(iter(self.sc.src.markets.values())); self.sc.src.markets["EURUSD"] = m; m.quote = dict(self.Q)
