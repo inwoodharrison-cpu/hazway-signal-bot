@@ -120,20 +120,37 @@ class Gates(Base):
         self.assertEqual(g(self.card(sym="XAUUSD"), gold_open=True)[2], "signal bot already in gold")
         self.assertEqual(g(self.card(), bridge=self.bridge(demo=False))[:2], (4, False))
 
+    FY = {"ok": True, "r": 12.0, "n": 200, "years": 5, "why": None}
+
     def test_live_needs_proof_and_the_switch(self):
-        proven = {"PULLBACK": {"proven": True}}
+        proven = {"PULLBACK": {"proven": True, "five_year": self.FY}}
         self.assertEqual(B.run_gates(self.card(), self.ctx(proof=proven))["kind"], "demo")
         os.environ["SCANNER_LIVE"] = "1"
         self.assertEqual(B.run_gates(self.card(), self.ctx(proof=proven))["kind"], "live"); self.assertEqual(B.run_gates(self.card(), self.ctx())["kind"], "demo")
 
     def test_passed_strategy_may_trade_real_money_at_half_size_and_only_with_the_switch(self):
-        c, real = lambda **k: self.card(**{"origin": "lab", "strategy_ok": True, **k}), self.bridge(demo=False)
+        c, real = lambda **k: self.card(**{"origin": "lab", "strategy_ok": True, "five_year": self.FY, **k}), self.bridge(demo=False)
         v = B.run_gates(c(passed=True), self.ctx(bridge=real)); self.assertEqual((v["gate"], v["pass"]), (4, False))
         os.environ["SCANNER_LIVE"] = "1"
         x = c(passed=True); v = B.run_gates(x, self.ctx(bridge=real)); self.assertEqual((v["kind"], x["plan"]["size"]), ("live", .5))
         self.assertFalse(B.run_gates(c(passed=False), self.ctx(bridge=real))["pass"]); self.assertFalse(B.run_gates(c(passed=True, strategy_ok=False), self.ctx(bridge=real))["pass"]); self.assertFalse(B.run_gates(self.card(), self.ctx(bridge=real))["pass"])
         iid = B.queue(self.db, x, v, NOW); self.assertTrue(B.decide(self.db, iid, True, "web", self.ctx(bridge=real), self.Q, NOW)[0])
         f = self.take(NOW, bridge=real)[0].split("|"); self.assertEqual((f[8], f[9]), ("0.25", "0"))
+
+    def test_live_needs_five_years_of_profit(self):
+        real = self.bridge(demo=False)
+        os.environ["SCANNER_LIVE"] = "1"
+        lose = {"ok": False, "r": -4.0, "n": 200, "years": 5, "why": "not profitable over the last five years"}
+        v = B.run_gates(self.card(origin="lab", strategy_ok=True, passed=True), self.ctx(bridge=real))
+        self.assertEqual((v["gate"], v["pass"]), (4, False)); self.assertIn("five years", v["why"])
+        v = B.run_gates(self.card(origin="lab", strategy_ok=True, passed=True, five_year=lose), self.ctx(bridge=real))
+        self.assertEqual((v["gate"], v["pass"]), (4, False))
+        x = self.card(origin="lab", strategy_ok=True, passed=True, five_year=self.FY)
+        self.assertEqual(B.run_gates(x, self.ctx(bridge=real))["kind"], "live")
+        v = B.run_gates(self.card(), self.ctx(bridge=real, proof={"PULLBACK": {"proven": True}}))
+        self.assertEqual((v["gate"], v["pass"]), (4, False))
+        v = B.run_gates(self.card(), self.ctx(bridge=real, proof={"PULLBACK": {"proven": True, "five_year": self.FY}}))
+        self.assertEqual(v["kind"], "live")
 
     def test_limit_counts_only_the_scanners_own_trades(self):
         other = [dict(sym=str(i), side="BUY", magic=0, comment="manual") for i in range(5)]
@@ -707,6 +724,16 @@ class LabTests(unittest.TestCase):
         np, L = self.np, self.L; m = np.vstack([np.full(120, 4.0), np.tile([2.0, 3.0, 1.0], 40)]); s = ("INDICES", "Stretch fade", 2.5, 1440, "quick", "long"); q = ("INDICES", "Engulfing", 100, 1440, "quick", "long")
         got = {x[1]: g["passed"] for x, g in L.choose({s: m, q: m}, trial=True)}; self.assertEqual(got, {"Stretch fade": False, "Engulfing": True})
 
+    def test_last_five_losing_years_cannot_pass(self):
+        np, L = self.np, self.L
+        r = np.r_[np.full(84, 2.0), np.full(36, -3.0)]; m = np.vstack([np.full(120, 4.0), r])   # 7 of 10 years up, last five net down
+        s = ("FX MAJORS", "Engulfing", 100, 1440, "quick", "long")
+        got = L.choose({s: m}, trial=True); self.assertTrue(got); self.assertFalse(got[0][1]["passed"]); self.assertFalse(got[0][1]["five_year"]["ok"])
+
+    def test_four_years_is_not_enough_to_pass(self):
+        np, L = self.np, self.L; m = np.vstack([np.full(48, 4.0), np.full(48, 2.0)]); s = ("FX MAJORS", "Engulfing", 100, 1440, "quick", "long")
+        self.assertEqual(L.choose({s: m}, trial=True), []); self.assertFalse(L.five_year(m)["ok"])
+
     def test_hand_worked_trades(self):
         np = self.np; n = 240; z = np.zeros(n); t = np.arange(n) * 3600; o = np.full(n, 100.0); h, l, c = o + .1, o - .1, o.copy(); a = np.ones(n); s = z.astype(np.int8); s[225] = 1
         go = lambda: self.L._sim(t, o, h, l, c, a, z, s, 1.0, 2.0, 5, False, 0.0)[0]
@@ -721,8 +748,8 @@ class LabTests(unittest.TestCase):
         r = self.np.concatenate([v[:, 2] for v in pool.values()]); self.assertLess(abs(r.mean()), .05); self.assertLess(r.mean(), .01)
         self.assertEqual(L.pick(pool, 1420070400 + 30000 * 3600, 1420070400), [])
     def test_pick_only_uses_the_past(self):
-        L, np = self.L, self.np; t = np.arange(300) * 86400.0 * 10; good = np.c_[t, t + 3600, np.where(np.arange(300) % 3, 1.0, -.5)]; now = t[180]
-        future = good.copy(); future[180:, 2] = -9; s = ("FX MAJORS", "Breakout", 20, 60, "swing", "both")
+        L, np = self.L, self.np; t = np.arange(300) * 86400.0 * 10; good = np.c_[t, t + 3600, np.where(np.arange(300) % 3, 1.0, -.5)]; now = t[200]  # 2000 days, past the five-year floor
+        future = good.copy(); future[200:, 2] = -9; s = ("FX MAJORS", "Breakout", 20, 60, "swing", "both")
         self.assertEqual(L.pick({s: good}, now, 0)[0][1], L.pick({s: future}, now, 0)[0][1])
 
 
