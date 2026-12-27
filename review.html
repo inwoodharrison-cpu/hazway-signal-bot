@@ -8,11 +8,11 @@ h1{font-weight:600;font-size:26px;margin:18px 0 4px}h2{font-size:14px;font-weigh
 .row{padding:16px 0;border-top:1px solid #201e1a}.top{display:flex;justify-content:space-between}
 .meta{color:#8d877b;font-size:13px;margin-top:4px}.v{font-size:14px;margin-top:6px}.flag{color:#e06c64}.ok{color:#4fc38a}.wait{color:#b9b1a2}
 </style>
-<main><a href="/city-v8">‹ City</a><h1>Weekly review</h1><p class="sub">Real paper trades against the 9-month backtest, after spread. It only suggests. Nothing changes until you say.</p><div id="t">Loading…</div></main>
+<main><a href="/scanner">‹ Hazway Auto</a><h1>Weekly review</h1><p class="sub">Hazway Auto's paper trades against what each strategy made in its own test, after spread.</p><div id="t">Loading…</div></main>
 <script>
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e};
 const R=n=>(n>0?'+':'')+n.toFixed(1)+'R';
-async function load(){try{const d=await (await fetch('/api/review',{cache:'no-store'})).json();const t=document.getElementById('t');t.replaceChildren();
+async function load(){try{const d=await (await fetch('/api/review',{cache:'no-store'})).json();const t=document.getElementById('t');t.replaceChildren();if(!d.rows.length)t.append(el('div','meta','No strategies are running yet.'));
 for(const b of d.rows){const r=el('div','row'),top=el('div','top');top.append(el('span','',b.name),el('span','',R(b.R)));
 r.append(top,el('div','meta','This week: '+b.week_trades+' closed, '+R(b.week_R)),el('div','v '+b.state,b.verdict));t.append(r)}
 t.append(el('h2','',"This week's losses"));

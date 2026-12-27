@@ -19,6 +19,9 @@ from . import history
 URL = "https://api.groq.com/openai/v1/chat/completions"
 MODELS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b")     # each has its own free daily allowance, so the next takes over when one is used up
 ROUNDS, CLIP = 3, 2600
+HEAR = "https://api.groq.com/openai/v1/audio/transcriptions"
+EARS = "whisper-large-v3-turbo"
+SOUND = {"audio/webm": "webm", "audio/mp4": "mp4", "audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/wav": "wav"}
 UK = ZoneInfo("Europe/London")
 WHAT = {"backtest": "SIMULATED backtest, not real trades", "paper": "paper trades with pretend money, live since 25 December 2026", "mt5": "the owner's MT5 account"}
 
@@ -129,7 +132,7 @@ def clean(text):
 
 
 class Asker:
-    def __init__(self, sc, url=URL): self.sc, self.url, self.rest, self.busy = sc, url, {}, False
+    def __init__(self, sc, url=URL, ears=HEAR): self.sc, self.url, self.ears, self.rest, self.busy = sc, url, ears, {}, False
 
     async def _call(self, client, msgs, tools):
         """One request, on the first model with allowance left. Returns the message, or raises Full / BadKey / Broken."""
@@ -175,6 +178,23 @@ class Asker:
             return {"ok": True, "text": text, "check": unmatched(text, given)[:6]} if text else {"ok": False, "why": "broken"}
         except RuntimeError as e: return {"ok": False, "why": str(e)}
         finally: self.busy = False
+
+    async def hear(self, sound, kind):
+        """A short recording into words, on the same free Groq key. The sound is passed straight on and never stored."""
+        kind = str(kind or "").split(";")[0].strip().lower()
+        if not ready(): return {"ok": False, "why": "off"}
+        if kind not in SOUND or len(sound) < 800: return {"ok": False, "why": "broken"}
+        if self.rest.get(EARS, 0) > time.time(): return {"ok": False, "why": "full"}
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(25, connect=8)) as c:
+                r = await c.post(self.ears, headers={"Authorization": "Bearer " + os.getenv("GROQ_API_KEY", "").strip()}, files={"file": ("q." + SOUND[kind], sound, kind)},
+                                 data={"model": EARS, "language": "en", "temperature": "0", "prompt": "Hazway Auto trading: gold, XAUUSD, Nasdaq, DAX, backtest, paper trades, MT5, stop loss, drawdown."})
+        except httpx.HTTPError: return {"ok": False, "why": "broken"}
+        if r.status_code == 429: self.rest[EARS] = time.time() + 60; return {"ok": False, "why": "full"}
+        try: text = str(r.json()["text"]).strip()[:400] if r.status_code == 200 else ""
+        except (ValueError, KeyError, TypeError): text = ""
+        if not text: print("HAZWAY_VOICE", r.status_code, flush=True)
+        return {"ok": True, "text": text} if text else {"ok": False, "why": "key" if r.status_code in (401, 403) else "broken"}
 
     def look(self, call, v):
         f = call.get("function") or {}

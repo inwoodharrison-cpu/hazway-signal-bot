@@ -112,6 +112,21 @@ def verdict(rs, exp, sd):
 def _line(rs, exp, sd): return {"n": len(rs), "avg": round(sum(rs) / len(rs), 3) if rs else None, "win": round(sum(r > 0 for r in rs) / len(rs), 3) if rs else None, "total": round(sum(rs), 2), "verdict": verdict(rs, exp, sd)}
 
 
+def made(i, ds):
+    """What an order really made, in multiples of its planned risk, from MT5's own prices. None until all of it has closed."""
+    p, s = i["plan"], 1 if i["side"] == "BUY" else -1; risk = abs(p["entry"] - p["stop"]); o, c = [d for d in ds if d["entry"] == 0], [d for d in ds if d["entry"] != 0]; lots = sum(d["lots"] for d in o)
+    if not risk or not o or not c or abs(sum(d["lots"] for d in c) - lots) >= 1e-6: return None
+    return sum(s * d["price"] * d["lots"] for d in c) / lots / risk - sum(s * d["price"] * d["lots"] for d in o) / lots / risk
+
+
+def real(db):
+    """{idea id: R} for every scanner order MT5 has closed."""
+    deals = {}
+    for d in B.rows(db, "SELECT * FROM scanner_deals WHERE comment LIKE 'HZS%' AND t>=? ORDER BY t", (FRESH,)): deals.setdefault(d["comment"][3:], []).append(d)
+    got = {i["id"]: made(i, deals.get(i["id"], [])) for i in B.ideas(db, "ticket IS NOT NULL AND ticket!='' AND created>=?", (FRESH,), limit=2000)}
+    return {k: r for k, r in got.items() if r is not None}
+
+
 def check(db, picks):
     """picks: the Lab's strategies as [(name, id, average R in the study)]. Paper and MT5 trades from Lab strategies, next to what the backtest said to expect."""
     past = [t[7] for t in seed()["trades"]]
@@ -127,11 +142,10 @@ def check(db, picks):
     ideas = {i["id"]: i for i in B.ideas(db, "ticket IS NOT NULL AND ticket!='' AND created>=?", (FRESH,), limit=2000)}; deals, real, recent, slips = {}, [], [], []
     for d in B.rows(db, "SELECT * FROM scanner_deals WHERE comment LIKE 'HZS%' AND t>=? ORDER BY t", (FRESH,)): deals.setdefault(d["comment"][3:], []).append(d)
     for iid, i in sorted(ideas.items(), key=lambda x: x[1]["created"]):
-        p, s = i["plan"], 1 if i["side"] == "BUY" else -1; risk = abs(p["entry"] - p["stop"]); px = (json.loads(i["fill"] or "{}") or {}).get("price"); ds = deals.get(iid, []); r = None
+        p, s = i["plan"], 1 if i["side"] == "BUY" else -1; risk = abs(p["entry"] - p["stop"]); px = (json.loads(i["fill"] or "{}") or {}).get("price")
         if not risk: continue
         slip = s * (px - p["entry"]) / risk if px else None                                                     # above zero: a worse price than planned
-        o, c = [d for d in ds if d["entry"] == 0], [d for d in ds if d["entry"] != 0]; lots = sum(d["lots"] for d in o)
-        if o and c and abs(sum(d["lots"] for d in c) - lots) < 1e-6: r = sum(s * d["price"] * d["lots"] for d in c) / lots / risk - sum(s * d["price"] * d["lots"] for d in o) / lots / risk
+        r = made(i, deals.get(iid, []))
         if slip is not None: slips.append(slip)
         if r is not None and i["origin"] == "lab": real.append(r)
         recent.append([int(i["created"]), i["sym"], s, i["setup"], p["entry"], px, None if slip is None else round(slip, 3), None if r is None else round(r, 2)])

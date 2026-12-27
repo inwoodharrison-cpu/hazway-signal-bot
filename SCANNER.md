@@ -224,3 +224,11 @@ Previous configuration accepted 3% daily loss and six scanner trades. The bridge
 ## Sign-in and Telegram on phones (27 December 2026)
 - Signed out, every screen shows a Sign in card. Signed in, Bots says so, which is why the button goes.
 - Bots also shows whether Telegram is connected. Link codes survive a server update. A plain Start in a private chat with the bot also connects it, but only if alerts can't reach the owner now and Telegram says that person created the signals group. Group admins can't link themselves.
+
+## Hazway Auto is the main record (27 December 2026)
+- `/` opens Hazway Auto. The gold signal bot's own desk moved to `/gold`.
+- The City, Command, League, OS live panels, weekly review and Took vs Skipped read Auto's trades through `mainframe.py`, from 25 December 2026 on. It only reshapes `scanner_paper`, `scanner_ideas` and `scanner_deals`; nothing is copied or deleted. `?book=gold` on `/api/state`, `/api/skipped`, `/api/review` and `/api/competition` still gives the gold bot's ledger, which `/gold` and `/classic` use.
+- Took = the order reached MT5, with the account's real result once closed. Skipped = followed on paper but not sent. Ideas that failed a price check are counted, never given a result.
+- Open trades' levels are hidden from anyone not signed in, as on the main page. City levels and badges started again.
+- The gold signal bot, its Telegram group and its own loss limits are unchanged, and its calls still pass Auto's gates.
+- **Ask by voice:** the phone's own speech recognition first; if that isn't available, a recording of up to 20 seconds goes to Groq's free Whisper (`POST /api/scanner/ask/voice`, owner only, not stored). Answers are read out by the device. It can still only read, never trade.

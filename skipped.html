@@ -9,23 +9,24 @@ a{color:#d9b25f;text-decoration:none}h1{font-size:22px;margin:14px 0 4px}p.sub{c
 .row{padding:12px 0;border-top:1px solid #1d2430}.top{display:flex;justify-content:space-between;gap:10px}
 .why{color:#8f9aab;font-size:13px;margin-top:3px}.up{color:#4fd18b}.down{color:#ff6b6b}
 </style>
-<main><a href="/city-v8">&larr; City</a><h1>Trades it took vs trades it skipped</h1>
-<p class="sub">Every setup the scanner finds gets followed on paper, after spread. 1R = the amount risked on one trade.</p>
+<main><a href="/scanner">&larr; Hazway Auto</a> &nbsp; <a href="/city">City</a><h1>Trades it took vs trades it skipped</h1>
+<p class="sub">From Hazway Auto, all markets, counted from 25 December 2026. Took means the order reached MT5. Skipped means it was good enough to follow on paper but wasn't sent, so you can see what it would have made. 1R is the amount risked on one trade.</p>
 <div class="two"><div><div class="k">Took</div><div class="big" id="t">-</div><div class="why" id="tn"></div></div>
 <div><div class="k">Skipped</div><div class="big" id="s">-</div><div class="why" id="sn"></div></div></div>
-<div id="rows"><p class="sub">Loading</p></div></main>
+<div id="stop" class="why" style="margin:-10px 0 24px"></div><div id="rows"><p class="sub">Loading</p></div></main>
 <script>
 const el=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;return n};
 const R=v=>(v>0?'+':'')+v.toFixed(1)+'R';
 async function load(){try{const d=await(await fetch('/api/skipped',{cache:'no-store'})).json();
 for(const [id,x] of [['t',d.taken],['s',d.skipped]]){const b=document.getElementById(id);b.textContent=R(x.r);b.className='big '+(x.r>0?'up':x.r<0?'down':'');
 document.getElementById(id+'n').textContent=x.finished+' finished · '+x.won+' won · '+x.lost+' lost'}
+const st=d.stopped,sb=document.getElementById('stop');sb.textContent=st&&st.n?'Today '+st.n+' ideas were checked. Most common reasons they stopped: '+st.why.slice(0,3).map(w=>w.why+' ('+w.n+')').join(', ')+'. Those are never followed, so they have no result.':'';
 const box=document.getElementById('rows');box.replaceChildren();
-if(!d.rows.length)box.append(el('p','sub','Nothing yet. Setups will show up here as the scanner finds them.'));
+if(!d.rows.length)box.append(el('p','sub','No trades yet since the fresh start. They show up here as soon as Hazway Auto finds one worth following.'));
 for(const x of d.rows){const r=el('div','row'),top=el('div','top');
-top.append(el('span',null,x.side+' · '+x.strategy+' · '+new Date(x.time*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})));
-top.append(el('b',x.r>0?'up':x.r<0?'down':null,x.r==null?(x.status==='watching'?'running':'no result'):R(x.r)));
-r.append(top,el('div','why',x.taken?'Taken':'Skipped: '+x.reason));box.append(r)}
+top.append(el('span',null,x.side+' '+x.market+' · '+x.strategy+' · '+new Date(x.time*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})));
+top.append(el('b',x.r>0?'up':x.r<0?'down':null,x.r==null?(x.status==='watching'?'running':'no result yet'):R(x.r)));
+r.append(top,el('div','why',x.taken?'Taken'+(x.r==null?'':x.from==='MT5'?', real MT5 result':', paper result'):'Skipped: '+x.reason));box.append(r)}
 }catch(e){}}
 load();setInterval(load,30000);
 </script>

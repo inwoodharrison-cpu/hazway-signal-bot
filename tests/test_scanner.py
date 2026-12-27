@@ -385,6 +385,16 @@ class Service(Base):
         self.assertEqual(c.get(u + "7").json()["tf"], 60); self.assertEqual(c.get("/api/scanner/chart?sym=NOPE").status_code, 404)
         big = [(r[0], *(x * 1e-5 for x in r[1:5]), r[5]) for r in m.bars[60]]; a, b = CH.zones(m.bars[60]), CH.zones(big); self.assertEqual(len(a), len(b))      # tiny prices find the same zones
         for x, y in zip(a, b): self.assertAlmostEqual(x["top"], y["top"] * 1e5, delta=x["top"] * 1e-5)
+    def test_voice_is_owner_only_and_needs_real_sound(self):
+        c = self.client(); u = "/api/scanner/ask/voice"; h = {"x-hazway-request": "1", "content-type": "audio/mp4"}
+        self.assertEqual(c.post(u, content=b"x" * 900, headers=h).status_code, 401); c.cookies.set("ok", "1"); self.assertEqual(c.post(u, content=b"x" * 900, headers={"content-type": "audio/mp4"}).status_code, 403)
+        self.assertEqual(c.post(u, content=b"x" * 900, headers=h).json(), {"ok": False, "why": "off"}); self.assertEqual(c.post(u, content=b"x" * 1_600_000, headers=h).status_code, 413)
+        import httpx; from scanner import ask; from unittest import mock; seen = []
+        def groq(req): seen.append((str(req.url), req.headers["authorization"], b"whisper" in req.content, b"q.mp4" in req.content)); return httpx.Response(200, json={"text": " Why no trades today? "})
+        real = httpx.AsyncClient
+        with mock.patch.dict(os.environ, {"GROQ_API_KEY": "k" * 40}), mock.patch.object(ask.httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(groq))):
+            a = ask.Asker(None); self.assertEqual(asyncio.run(a.hear(b"x" * 900, "audio/mp4; codecs=x")), {"ok": True, "text": "Why no trades today?"}); self.assertEqual(asyncio.run(a.hear(b"x" * 900, "text/html"))["ok"], False)
+        self.assertEqual(seen, [(ask.HEAR, "Bearer " + "k" * 40, True, True)])
     def test_xau_map_is_owner_only(self):
         c = self.client(); self.assertEqual(c.get("/api/scanner/xaumap").status_code, 401); c.cookies.set("ok", "1")
         self.sc.src.oanda_cfg = lambda: None; self.assertEqual(c.get("/api/scanner/xaumap?tf=5").status_code, 503)

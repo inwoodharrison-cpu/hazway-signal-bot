@@ -10,10 +10,10 @@ h1{font-weight:600;font-size:26px;margin:18px 0 4px}p.sub{color:#8d877b;margin:0
 .name{font-size:18px}.meta,.best{color:#8d877b;font-size:13px;margin-top:3px}
 .r{font-size:22px;font-variant-numeric:tabular-nums}.up{color:#4fc38a}.down{color:#e06c64}
 </style>
-<main><a href="/city-v8">‹ City</a><h1>The league</h1><p class="sub">Three strategies, one table. Paper trades since the reset, after spread. R = multiples of the risk on a trade.</p><div id="t">Loading…</div></main>
+<main><a href="/scanner">‹ Hazway Auto</a><h1>The league</h1><p class="sub">Hazway Auto's strategies on paper since 25 December 2026, after spread. R = multiples of the risk on a trade.</p><div id="t">Loading…</div></main>
 <script>
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e};
-async function load(){try{const d=await (await fetch('/api/competition',{cache:'no-store'})).json();const t=document.getElementById('t');t.replaceChildren();
+async function load(){try{const d=await (await fetch('/api/competition',{cache:'no-store'})).json();const t=document.getElementById('t');t.replaceChildren();if(!d.rows.length)t.append(el('div','meta','No strategies are running yet.'));
 for(const b of d.rows){const r=el('div','row');r.append(el('div','pos',(b.joint?'=':'')+b.rank));
 const m=el('div');m.append(el('div','name',b.name),el('div','meta',b.wins+' won · '+b.losses+' lost'+(b.open?' · '+b.open+' open':'')));
 m.append(el('div','best',b.best?'Best: '+b.best.side+' at '+b.best.entry+' · +'+b.best.R.toFixed(1)+'R':'No winning trade yet'));

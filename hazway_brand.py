@@ -10,7 +10,7 @@ GOLD="#D7BB80"
 INK="#101820"
 # Coordinate system: 100 x 100. Large simple H, with restrained corner accent.
 APPS={
- "desk":("Hazway Desk","Desk","/","gold"),
+ "desk":("Hazway Desk","Desk","/gold","gold"),
  "city":("Hazway City","City","/city-v9","blue"),
  "alerts":("Hazway Alerts","Alerts","/notifications/","gold"),
  "strategy":("Hazway Strategy","Strategy","/os","green"),
@@ -112,9 +112,12 @@ b.onclick=()=>{if(!p.open)p.showModal();load()};setInterval(()=>{if(p.open&&!doc
 });
 </script>"""
 
+# The City follows Hazway Auto, so its button opens Auto's own took-and-skipped list. The gold desk keeps the gold bot's.
+SKIPPED_LINK="""<script>addEventListener('DOMContentLoaded',()=>{const a=document.createElement('a');a.textContent='Took vs skipped';a.href='/skipped';a.style.cssText='position:fixed;right:12px;bottom:70px;z-index:9998;background:#172531;color:#f2d28c;border:1px solid #a68c56;border-radius:8px;padding:10px;font:600 13px system-ui;text-decoration:none';document.body.append(a)});</script>"""
+
 def page(html,app):
     if "</head>" not in html: return html
-    extra=tags(app)+(rejected_panel() if app in ("desk","city") else "")
+    extra=tags(app)+(rejected_panel() if app=="desk" else SKIPPED_LINK if app=="city" else "")
     return html.replace("</head>",extra+"</head>",1)
 def install(S):
     @S.app.get("/api/desk/rejected")

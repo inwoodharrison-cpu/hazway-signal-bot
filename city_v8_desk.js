@@ -11,17 +11,18 @@ export function initCityDesk({T,scene,camera,departments,isInside,markDirty}){
  {const g=departments[1].g;g.updateWorldMatrix(true,false);lock.mesh.position.copy(g.localToWorld(new T.Vector3(0,2.4,10.4)));lock.mesh.quaternion.copy(g.getWorldQuaternion(new T.Quaternion()))}
  function frame(b){const {x,c}=b;x.clearRect(0,0,c.width,c.height);x.textAlign='center';x.shadowColor='rgba(0,0,0,.75)';x.shadowBlur=22;x.shadowOffsetY=4;return x}
  function openTrade(){return fresh()?(snap.signals||[]).find(s=>s.status==='OPEN'||s.status==='TP1'):null}
+ const openCount=()=>(snap?.signals||[]).filter(s=>s.status==='OPEN'||s.status==='TP1').length,px=v=>v==null?'-':Math.abs(v)<20?v.toFixed(5):v.toFixed(2);
  function drawSky(){const t=openTrade(),x=frame(sky,t?(t.side==='BUY'?'#2fd08a':'#ff5d6e'):'#c9a45c'),W=1360;
   if(!t){x.fillStyle='#f0dfb3';x.font='700 118px system-ui';x.fillText(fresh()?'NO OPEN TRADE':'WAITING FOR THE DESK',W/2,235);x.font='500 56px system-ui';x.fillStyle='#9fb6cc';x.fillText(desk?'Today '+signed(desk.risk.today_r)+'R':'',W/2,365)}
-  else{const price=snap.quote?.price,risk=Math.abs(t.entry-t.sl),dir=t.side==='BUY'?1:-1,r=Number.isFinite(price)&&risk>0?dir*(price-t.entry)/risk:null;
-   x.fillStyle=dir>0?'#2fd08a':'#ff5d6e';x.font='800 112px system-ui';x.fillText(t.side+'  '+(t.symbol||'XAUUSD'),W/2,135);
+  else{const dir=t.side==='BUY'?1:-1,r=Number.isFinite(t.live_r)?t.live_r:null,more=openCount()-1;
+   x.fillStyle=dir>0?'#2fd08a':'#ff5d6e';x.font='800 112px system-ui';x.fillText(t.side+'  '+(t.symbol||'XAUUSD')+(more>0?'  +'+more+' MORE':''),W/2,135,W-60);
    x.fillStyle=r===null?'#9fb6cc':r>=0?'#2fd08a':'#ff5d6e';x.font='800 176px system-ui';x.fillText(r===null?'price unavailable':signed(r)+'R',W/2,325,W-60);
-   x.font='600 49px system-ui';[['ENTRY',t.entry,'#ffd16b'],['STOP',t.sl,'#ff8297'],['TP1',t.tp1,'#61e8b1'],['TP2',t.tp2,'#61e8b1']].forEach(([l,v,col],i)=>{x.fillStyle=col;x.fillText(l+' '+n2(Number(v)),W*(i+.5)/4,450,W/4-20)})}
+   x.font='600 49px system-ui';if(t.entry==null){x.fillStyle='#9fb6cc';x.fillText('Sign in to see the levels',W/2,450)}else [['ENTRY',t.entry,'#ffd16b'],['STOP',t.sl,'#ff8297'],['TARGET',t.tp2,'#61e8b1']].forEach(([l,v,col],i)=>{x.fillStyle=col;x.fillText(l+' '+px(v),W*(i+.5)/3,450,W/3-20)})}
   sky.tex.needsUpdate=true}
- function drawRanks(){const x=frame(ranks,'#d4ad5e');x.fillStyle='#f0dfb3';x.font='700 58px system-ui';x.fillText('AGENT LEADERBOARD',400,82);
-  const a=(desk?.agents||[]);if(!a.length){x.font='500 36px system-ui';x.fillStyle='#9fb6cc';x.fillText('No closed trades with votes yet',400,310)}
-  a.slice(0,7).forEach((v,i)=>{const y=175+i*58;x.font='600 36px system-ui';x.textAlign='left';x.fillStyle=i===0?'#ffd16b':'#dbe8f4';x.fillText((i+1)+'.  '+v.agent.toUpperCase(),48,y,330);x.textAlign='right';x.fillStyle='#9fb6cc';x.fillText(Math.round(v.win_rate*100)+'%',560,y);x.fillStyle=v.r>=0?'#2fd08a':'#ff5d6e';x.fillText(signed(v.r)+'R',752,y)});
-  const ranked=a.filter(v=>v.trades>=5);if(ranked.length>1){x.textAlign='center';x.font='600 27px system-ui';x.fillStyle='#ffd16b';x.fillText('TOP FLOOR: '+ranked[0].agent.toUpperCase(),220,576,360);x.fillStyle='#ff9aa5';x.fillText('TO TRAINING: '+ranked.at(-1).agent.toUpperCase(),590,576,370)}
+ function drawRanks(){const x=frame(ranks,'#d4ad5e');x.fillStyle='#f0dfb3';x.font='700 58px system-ui';x.fillText('STRATEGY LEADERBOARD',400,82);
+  const a=(desk?.agents||[]);if(!a.length){x.font='500 36px system-ui';x.fillStyle='#9fb6cc';x.fillText('No closed trades yet',400,310)}
+  a.slice(0,7).forEach((v,i)=>{const y=175+i*58;x.font='600 36px system-ui';x.textAlign='left';x.fillStyle=i===0?'#ffd16b':'#dbe8f4';x.fillText((i+1)+'.  '+v.agent.toUpperCase(),48,y,400);x.textAlign='right';x.fillStyle='#9fb6cc';x.fillText(Math.round(v.win_rate*100)+'%',560,y);x.fillStyle=v.r>=0?'#2fd08a':'#ff5d6e';x.fillText(signed(v.r)+'R',752,y)});
+  const ranked=a.filter(v=>v.trades>=5);if(ranked.length>1){x.textAlign='center';x.font='600 27px system-ui';x.fillStyle='#ffd16b';x.fillText('BEST: '+ranked[0].agent.toUpperCase(),220,576,360);x.fillStyle='#ff9aa5';x.fillText('WEAKEST: '+ranked.at(-1).agent.toUpperCase(),590,576,370)}
   ranks.tex.needsUpdate=true}
  function drawLock(){const k=desk?.risk;lock.mesh.visible=fresh()&&k?.state==='locked';if(!lock.mesh.visible)return;const x=frame(lock,'#ff3b4e');x.fillStyle='#ff5d6e';x.font='800 92px system-ui';x.fillText(k.pause_until?'DESK PAUSED':'LIMIT HIT',400,125);x.font='500 39px system-ui';x.fillStyle='#ffd5d9';x.fillText(k.pause_until?'3 stops in a row':'Down '+n2(-k.today_r)+'R today',400,190);lock.tex.needsUpdate=true}
  const style=document.createElement('style');style.textContent=`
@@ -42,7 +43,7 @@ body.hz-immersive #hz-desk-chip{display:none}
  const el=(p,t,text,cls)=>{const n=document.createElement(t);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;p.append(n);return n};
  const mood=el(document.body,'div');mood.id='hz-mood';
  const storm=el(document.body,'div');storm.id='hz-storm';
- const chip=el(document.body,'button','Trading desk');chip.id='hz-desk-chip';
+ const chip=el(document.body,'button','Hazway Auto');chip.id='hz-desk-chip';
  const box=el(document.body,'section');box.id='hz-desk';box.hidden=true;
  chip.onclick=()=>{box.hidden=!box.hidden;if(!box.hidden){render();if(tab==='Replay')loadBars()}};
  for(const e of ['keydown','pointerdown','wheel','touchstart'])box.addEventListener(e,v=>v.stopPropagation());
@@ -50,19 +51,19 @@ body.hz-immersive #hz-desk-chip{display:none}
  function tickStorm(){const rel=fresh()&&desk?.release,left=rel?(Date.parse(rel.time)-Date.now())/60000:Infinity;
   storm.style.opacity=left<=30&&left>-15?String(Math.min(.85,.3+(30-Math.max(0,left))/45)):'0';
   mood.className=fresh()&&desk?desk.risk.state:'';
-  let text='Trading desk';
+  let text='Hazway Auto';
   if(fresh()&&desk){const k=desk.risk;text+=' · '+signed(k.today_r)+'R today';if(k.state==='locked')text+=k.pause_until?' · paused':' · limit hit';else if(k.state==='warning')text+=' · near limit';
    if(rel&&left>-15&&left<24*60)text+=' · '+(left<=0?rel.title+' live':rel.title+' in '+(left>=60?Math.floor(left/60)+'h ':'')+Math.floor(left%60)+'m')}
   chip.textContent=text}
- function render(){box.replaceChildren();const nav=el(box,'nav');for(const t of ['Why','Replay','Agents']){const b=el(nav,'button',t,t===tab?'on':'');b.onclick=()=>{tab=t;render();if(t==='Replay')loadBars()}}const x=el(nav,'button','Close');x.onclick=()=>box.hidden=true;
+ function render(){box.replaceChildren();const nav=el(box,'nav');for(const t of ['Why','Replay','Strategies']){const b=el(nav,'button',t,t===tab?'on':'');b.onclick=()=>{tab=t;render();if(t==='Replay')loadBars()}}const x=el(nav,'button','Close');x.onclick=()=>box.hidden=true;
   if(!desk){el(box,'p','Desk data unavailable right now.','m');return}
-  if(tab==='Why'){if(!desk.decisions.length)el(box,'p','No council decisions recorded yet.','m');
+  if(tab==='Why'){if(!desk.decisions.length)el(box,'p','Hazway Auto has not found a trade worth following yet.','m');
    for(const d of desk.decisions){const c=el(box,'details'),s=el(c,'summary');el(s,'span',(d.verdict==='TAKE'?'TOOK':d.verdict==='WAIT'?'WAITED':'SKIPPED')+' ',d.verdict==='TAKE'?'g':d.verdict==='WAIT'?'m':'b');el(s,'span',[d.side,d.entry,clockUK(d.time),d.strategy].filter(Boolean).join(' · '));
     for(const r of d.reasons)el(c,'p',r,'b');
     for(const v of d.votes){const row=el(c,'div','','v');el(row,'b',String(v.agent||'').toUpperCase()+' ');el(row,'span',v.veto?'BLOCKED IT':v.dir===d.side?'for, '+v.conf+'%':v.dir==='NEUTRAL'?'neutral':'against, '+v.conf+'%',v.veto||(v.dir!==d.side&&v.dir!=='NEUTRAL')?'b':v.dir===d.side?'g':'m');if(v.reason)el(row,'div',v.reason,'m')}}}
-  if(tab==='Agents'){if(!desk.agents.length)el(box,'p','No closed trades with recorded votes yet.','m');
-   for(const [i,a] of desk.agents.entries()){const row=el(box,'div','','v');el(row,'b',(i+1)+'. '+a.agent.toUpperCase()+'  ');el(row,'span',signed(a.r)+'R',a.r>=0?'g':'b');el(row,'span','  ·  won '+a.wins+' of '+a.trades+' it backed ('+Math.round(a.win_rate*100)+'%)','m')}
-   el(box,'p','R is the total from closed trades each agent voted for. Top floor and Training need at least 5 trades.','m')}
+  if(tab==='Strategies'){if(!desk.agents.length)el(box,'p','No closed trades yet.','m');
+   for(const [i,a] of desk.agents.entries()){const row=el(box,'div','','v');el(row,'b',(i+1)+'. '+a.agent.toUpperCase()+'  ');el(row,'span',signed(a.r)+'R',a.r>=0?'g':'b');el(row,'span','  ·  won '+a.wins+' of '+a.trades+' ('+Math.round(a.win_rate*100)+'%)','m')}
+   el(box,'p','Paper trades from Hazway Auto, after spread. 1R is the amount risked on one trade.','m')}
   if(tab==='Replay'){const cv=el(box,'canvas');cv.width=980;cv.height=520;const info=el(box,'p','');const sl=el(box,'input');sl.type='range';sl.min=0;sl.max=1000;sl.value=replayAt*1000;sl.oninput=()=>{replayAt=sl.value/1000;drawReplay(cv,info)};drawReplay(cv,info)}
  }
  function drawReplay(cv,info){const x=cv.getContext('2d'),W=cv.width,H=cv.height;x.clearRect(0,0,W,H);
