@@ -213,9 +213,13 @@ class Lab:
 
     def view(self, proof, need):
         d, out = self.data, []; bar = L.luck_bar(d.get("trials") or 0)
+        from . import book as B
         for q in d["picks"]:
             s = self.spec(q["id"]); tag = L.name(s); p = proof.get(tag) or {}
-            out.append({"id": q["id"], "name": f"{s[1]} {s[2]:g}" + (" (longs)" if s[5] == "long" else ""), "group": s[0], "tf": L.TFS[s[3]], "exit": s[4], "status": "dropped" if self.dropped(tag, proof) else "active" if q.get("passed") or p.get("proven") else "testing",
-                        "source": L.SOURCE.get(s[1], ""), "about": L.ABOUT.get(s[1], ""), "held": L.HELD.get(s[:2]), "side": s[5], "passed": bool(q.get("passed")), "proven": bool(p.get("proven")), "beats": (q.get("t") or 0) > bar, "years": q.get("years"), "win": q.get("win"), "train": {"n": q["n"], "avg": q["avg"], "t": q.get("t")}, "unseen": q.get("unseen"), "paper": {"n": p.get("n", 0), "avg": p.get("avg"), "need": need}, "regimes": q.get("regimes")})
+            edge = B.rolling_edge(self.db, tag); paused = B.lab_trial_paused(edge)
+            status = "dropped" if self.dropped(tag, proof) else "paused" if paused else "active" if q.get("passed") or p.get("proven") else "testing"
+            out.append({"id": q["id"], "name": f"{s[1]} {s[2]:g}" + (" (longs)" if s[5] == "long" else ""), "group": s[0], "tf": L.TFS[s[3]], "exit": s[4], "status": status,
+                        "source": L.SOURCE.get(s[1], ""), "about": L.ABOUT.get(s[1], ""), "held": L.HELD.get(s[:2]), "side": s[5], "passed": bool(q.get("passed")), "proven": bool(p.get("proven")), "beats": (q.get("t") or 0) > bar, "years": q.get("years"), "win": q.get("win"), "train": {"n": q["n"], "avg": q["avg"], "t": q.get("t")}, "unseen": q.get("unseen"), "paper": {"n": p.get("n", 0), "avg": p.get("avg"), "need": need}, "regimes": q.get("regimes"),
+                        "auto_paused": paused, "edge": {"n": edge.get("n"), "avg": edge.get("avg"), "ready": edge.get("ready")}})
         return {"ready": bool(d.get("trials")), "running": self.running, "progress": self.progress, "updated": d.get("updated") or d.get("through"), "trials": d.get("trials"), "bar": bar, "markets": d.get("markets"),
                 "years": d.get("years") or [], "proc": d.get("proc"), "families": len(L.FAMILIES), "simulated": d.get("simulated"), "strategies": out, "log": d["log"][:20]}

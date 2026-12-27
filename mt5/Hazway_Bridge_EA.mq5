@@ -11,15 +11,16 @@
 //|    and closes them at their time limit                            |
 //|                                                                   |
 //| SAFETY: demo accounts only unless you turn InpAllowRealAccount    |
-//| on. Fixed risk per trade, daily stop over ALL bots, open-trade    |
-//| limit. An order id is never placed twice. No martingale, no grid. |
-//| Needs a hedging account (netting accounts are refused).           |
+//| on. Fixed risk per trade, daily stop over ALL bots, weekly stop,  |
+//| open-trade limit. An order id is never placed twice. No martingale|
+//| no grid. Needs a hedging account (netting accounts are refused).  |
+//| Non-crypto trades flatten before the Friday weekend gap.          |
 //|                                                                   |
 //| SETUP: Tools > Options > Expert Advisors > allow WebRequest for   |
 //| the server address below, paste your key into InpKey.             |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.25"
+#property version   "1.26"
 #property description "Connects MT5 to the Hazway scanner. Demo only by default."
 
 #include <Trade/Trade.mqh>
@@ -33,11 +34,25 @@ input group "Safety (these limits apply here whatever the server says)"
 input bool   InpAllowRealAccount  = false;    // false = demo accounts only
 input double InpMaxRiskPct        = 1.0;      // Most a scanner trade may risk, % of balance
 input double InpDailyStopPct      = 2.0;      // No new scanner trades once the whole account is down this % today
+input double InpWeeklyStopPct     = 5.0;      // No new scanner trades once the whole account is down this % this week (until Monday)
 input bool   InpPauseBotsAtStop   = true;     // At that point also pause Hazway Gold and Stop & Reverse
 input int    InpMaxOpen           = 4;        // Most scanner trades open at once (your other bots do not count)
 input double InpMaxSpreadOfStop   = 0.15;     // Skip if the spread is more than this share of the stop distance
 input double InpMaxPriceGap       = 0.5;      // Skip if the broker price is more than this share of the stop away from the plan
 input double InpMaxMarginUsePct   = 50.0;     // Skip if margin would use more than this % of free margin
+
+input group "Weekend gap (FX, gold, indices: crypto stays open)"
+input bool   InpFridayFlatten     = true;     // Close non-crypto scanner trades before the weekend
+input int    InpFridayFlattenHour = 20;       // UK hour to flatten (broker-offset safe: uses GMT + London DST)
+input int    InpFridayFlattenMin  = 30;       // UK minute to flatten
+input int    InpFridayNoEntryHour = 12;       // UK hour after which new non-crypto entries are refused on Friday
+
+input group "Breakeven and trailing (single-target trades)"
+input double InpBreakevenR        = 1.0;      // Move SL to entry + buffer once price is this many R in profit (0 = off)
+input int    InpBreakevenBufferPts= 2;        // Extra points beyond entry so spread does not stop the trade at once
+input double InpTrailAfterR       = 0.0;      // Start an R-based trail once profit reaches this many R (0 = off)
+input double InpTrailStepR        = 0.5;      // Trail distance in R behind the best price
+input double InpTrailMinChangeR   = 0.10;     // Ignore SL updates smaller than this many R, so PositionModify is not spammed
 
 #define BRIDGE_MAGIC 20270202
 #define TAG "HZS"
@@ -184,6 +199,96 @@ bool DailyStop(const double start)
    if(start <= 0 || Eq() > start * (1.0 - MathMin(2.0, InpDailyStopPct) / 100.0)) return false;
    GlobalVariableSet("HZB_STOP_" + LoginHash(), Today()); GlobalVariablesFlush();
    Print("Hazway bridge: account down ", DoubleToString(MathMin(2.0, InpDailyStopPct), 1), "% today. No new scanner trades until tomorrow.");
+   return true;
+}
+
+// Last Sunday of `month` in `year`, 01:00 GMT, as a GMT datetime. Used for London DST.
+datetime LastSunday(const int year, const int month)
+{
+   MqlDateTime dt;
+   dt.year = year; dt.mon = month; dt.day = 31; dt.hour = 1; dt.min = 0; dt.sec = 0;
+   datetime t = StructToTime(dt);
+   TimeToStruct(t, dt);
+   while(dt.day_of_week != 0) { t -= 86400; TimeToStruct(t, dt); }
+   return t;
+}
+bool LondonDST(const datetime gmt)
+{
+   MqlDateTime dt; TimeToStruct(gmt, dt);
+   return gmt >= LastSunday(dt.year, 3) && gmt < LastSunday(dt.year, 10);
+}
+datetime LondonNow() { datetime gmt = TimeGMT(); return gmt + (LondonDST(gmt) ? 3600 : 0); }
+
+bool CryptoSym(const string name)
+{
+   string u = Upper(name);
+   string keys[] = {"BTC","XBT","ETH","SOL","XRP","ADA","DOGE","XDG","LTC","LINK","AVAX","DOT","BCH","UNI","ATOM","XLM","AAVE","TRX"};
+   for(int i = 0; i < ArraySize(keys); i++) if(StringFind(u, keys[i]) == 0 || StringFind(u, keys[i]) > 0 && StringFind(u, "USD") >= 0 && StringFind(u, keys[i]) <= 3) return true;
+   return false;
+}
+
+bool FridayNoEntry()
+{
+   MqlDateTime dt; TimeToStruct(LondonNow(), dt);
+   if(dt.day_of_week == 0 || dt.day_of_week == 6) return true;                 // Sunday / Saturday
+   return dt.day_of_week == 5 && dt.hour >= InpFridayNoEntryHour;
+}
+bool FridayFlattenNow()
+{
+   if(!InpFridayFlatten) return false;
+   MqlDateTime dt; TimeToStruct(LondonNow(), dt);
+   if(dt.day_of_week == 6 || dt.day_of_week == 0) return true;
+   if(dt.day_of_week != 5) return false;
+   return dt.hour > InpFridayFlattenHour || (dt.hour == InpFridayFlattenHour && dt.min >= InpFridayFlattenMin);
+}
+datetime FridayCloseGmt()
+{
+   datetime london = LondonNow();
+   MqlDateTime dt; TimeToStruct(london, dt);
+   int add = (5 - dt.day_of_week + 7) % 7;
+   datetime flat = london - (dt.hour * 3600 + dt.min * 60 + dt.sec) + add * 86400 + InpFridayFlattenHour * 3600 + InpFridayFlattenMin * 60;
+   if(flat <= london) flat += 7 * 86400;
+   datetime gmt = TimeGMT();
+   return flat - (london - gmt);                                              // London wall time back to GMT unix
+}
+
+// Balance at Monday 00:00 Europe/London, rebuilt from deal history so a restart cannot reset the weekly stop. -1 = not known.
+double WeekStart()
+{
+   if(!Online()) return -1;
+   datetime london = LondonNow();
+   MqlDateTime dt; TimeToStruct(london, dt);
+   int back = (dt.day_of_week + 6) % 7;                                       // Monday = 1 in MQL (Sunday = 0)
+   datetime mondayLondon = london - (dt.hour * 3600 + dt.min * 60 + dt.sec) - back * 86400;
+   datetime from = mondayLondon - (london - TimeGMT());                       // convert London midnight to GMT, then broker deals use server time window
+   datetime fromServer = TimeTradeServer() - (TimeGMT() - from);
+   double net = 0;
+   if(!HistorySelect(fromServer, TimeTradeServer() + 86400)) return -1;
+   for(int i = 0; i < HistoryDealsTotal(); i++)
+   {
+      ulong d = HistoryDealGetTicket(i);
+      if(d == 0) continue;
+      long type = HistoryDealGetInteger(d, DEAL_TYPE);
+      if(type != DEAL_TYPE_BUY && type != DEAL_TYPE_SELL) continue;
+      net += HistoryDealGetDouble(d, DEAL_PROFIT) + HistoryDealGetDouble(d, DEAL_SWAP) + HistoryDealGetDouble(d, DEAL_COMMISSION) + HistoryDealGetDouble(d, DEAL_FEE);
+   }
+   return AccountInfoDouble(ACCOUNT_BALANCE) - net;
+}
+double ThisWeek()
+{
+   MqlDateTime dt; TimeToStruct(LondonNow(), dt);
+   int back = (dt.day_of_week + 6) % 7;
+   datetime monday = LondonNow() - (dt.hour * 3600 + dt.min * 60 + dt.sec) - back * 86400;
+   TimeToStruct(monday, dt);
+   return dt.year * 1000.0 + dt.day_of_year;
+}
+bool WeekLatched() { return GlobalVariableCheck("HZB_WEEK_" + LoginHash()) && GlobalVariableGet("HZB_WEEK_" + LoginHash()) == ThisWeek(); }
+bool WeeklyStop(const double start)
+{
+   if(WeekLatched()) return true;
+   if(start <= 0 || Eq() > start * (1.0 - MathMin(5.0, InpWeeklyStopPct) / 100.0)) return false;
+   GlobalVariableSet("HZB_WEEK_" + LoginHash(), ThisWeek()); GlobalVariablesFlush();
+   Print("Hazway bridge: account down ", DoubleToString(MathMin(5.0, InpWeeklyStopPct), 1), "% this week. No new scanner trades until Monday.");
    return true;
 }
 
@@ -335,7 +440,7 @@ string Deals()
    return out;
 }
 
-string Report(const double dayStart)
+string Report(const double dayStart, const double weekStart)
 {
    string pos = "", sym = "", res = "";
    for(int i = 0; i < PositionsTotal(); i++)
@@ -371,9 +476,9 @@ string Report(const double dayStart)
    for(int i = 0; i < ArraySize(g_results); i++) res += (i > 0 ? "," : "") + g_results[i];
    string login = (string)AccountInfoInteger(ACCOUNT_LOGIN), acks = "";
    for(int i = 0; i < ArraySize(g_acks); i++) acks += (i > 0 ? "," : "") + "\"" + Esc(g_acks[i]) + "\"";
-   return "{\"v\":1," + JB("demo", IsDemo()) + "," + JB("hedging", Hedging()) + "," + JB("stop_latched", StopLatched()) + "," + JS("login_hash", LoginHash()) + "," + JB("algo", AlgoOn()) + "," + JS("currency", AccountInfoString(ACCOUNT_CURRENCY)) + "," + JS("server", AccountInfoString(ACCOUNT_SERVER)) + "," +
+   return "{\"v\":1," + JB("demo", IsDemo()) + "," + JB("hedging", Hedging()) + "," + JB("stop_latched", StopLatched()) + "," + JB("week_stop_latched", WeekLatched()) + "," + JS("login_hash", LoginHash()) + "," + JB("algo", AlgoOn()) + "," + JS("currency", AccountInfoString(ACCOUNT_CURRENCY)) + "," + JS("server", AccountInfoString(ACCOUNT_SERVER)) + "," +
           JS("login_tail", StringSubstr(login, (int)MathMax(0, StringLen(login) - 4))) + "," + JN("balance", AccountInfoDouble(ACCOUNT_BALANCE)) + "," + JN("equity", Eq()) + "," +
-          JN("day_start", MathMax(0, dayStart)) + ",\"positions\":[" + pos + "],\"symbols\":{" + sym + "},\"offered\":[" + offered + "],\"unmatched\":[" + unmatched + "],\"bots\":{\"gold\":" + BotJson("HZ_status.json") + ",\"sar\":" + BotJson("XAU_SAR_status.json") + "},\"acks\":[" + acks + "],\"results\":[" + res + "],\"clock\":" + (string)(long)(TimeTradeServer() - TimeGMT()) + ",\"deals\":[" + Deals() + "]}";
+          JN("day_start", MathMax(0, dayStart)) + "," + JN("week_start", MathMax(0, weekStart)) + ",\"positions\":[" + pos + "],\"symbols\":{" + sym + "},\"offered\":[" + offered + "],\"unmatched\":[" + unmatched + "],\"bots\":{\"gold\":" + BotJson("HZ_status.json") + ",\"sar\":" + BotJson("XAU_SAR_status.json") + "},\"acks\":[" + acks + "],\"results\":[" + res + "],\"clock\":" + (string)(long)(TimeTradeServer() - TimeGMT()) + ",\"deals\":[" + Deals() + "]}";
 }
 
 void Result(const string id, const bool ok, const string msg, const ulong ticket = 0, const double price = 0, const double lots = 0)
@@ -466,7 +571,7 @@ double CommissionPerLot(const string s)
 }
 
 // ORDER|id|symbol|side|entry|stop|target|tp1|risk %|demo only|expires|close by (both unix GMT, close by 0 = no time limit)
-void PlaceOrder(string &f[], const double dayStart)
+void PlaceOrder(string &f[], const double dayStart, const double weekStart)
 {
    if(ArraySize(f) < 12) return;
    string id = f[1], gv = "HZB_" + id;
@@ -481,11 +586,19 @@ void PlaceOrder(string &f[], const double dayStart)
    if(!IsDemo() && (f[9] != "0" || !InpAllowRealAccount)) { Result(id, false, "real account is blocked"); return; }
    if(!Hedging()) { Result(id, false, "netting account: a hedging account is needed"); return; }
    if(!AlgoOn()) { Result(id, false, "Algo Trading is off"); return; }
+   if(!CryptoSym(f[2]) && FridayNoEntry()) { Result(id, false, "no new non-crypto trades after Friday midday UK"); return; }
+   if(!CryptoSym(f[2]))
+   {
+      long flat = (long)FridayCloseGmt();
+      if(closeBy <= 0 || closeBy > flat) closeBy = flat;             // never hold FX/gold/indices through the weekend gap
+   }
    if((long)TimeGMT() > StringToInteger(f[10]) || (closeBy > 0 && (long)TimeGMT() >= closeBy)) { Result(id, false, "arrived too late (or the PC clock is wrong)"); return; }
    if(dist <= 0 || risk <= 0 || (buy ? !(stop < entry && target > entry) : !(stop > entry && target < entry))) { Result(id, false, "stop or target on the wrong side"); return; }
    if(tp1 > 0 && (buy ? !(tp1 > entry && tp1 < target) : !(tp1 < entry && tp1 > target))) tp1 = 0;
    if(DailyStop(dayStart)) { Result(id, false, "daily stop reached"); return; }
    if(dayStart <= 0) { Result(id, false, "today's results are not loaded, so the daily stop can't be checked"); return; }
+   if(WeeklyStop(weekStart)) { Result(id, false, "weekly stop reached"); return; }
+   if(weekStart <= 0) { Result(id, false, "this week's results are not loaded, so the weekly stop can't be checked"); return; }
    if(OpenIdeas() >= MathMin(4, InpMaxOpen)) { Result(id, false, "too many open trades"); return; }
    string s = Broker(f[2]);
    if(s == "") { Result(id, false, f[2] + " is not offered on this account"); return; }
@@ -523,6 +636,7 @@ void PlaceOrder(string &f[], const double dayStart)
    bool split = (part > 0 && half >= vmin && lots - half >= vmin - 1e-9);
    if(part > 0) GlobalVariableSet("HZP_" + id, part);                // at this price the stop goes to entry
    if(closeBy > 0) GlobalVariableSet("HZC_" + id, (double)closeBy);  // time limit
+   GlobalVariableSet("HZR_" + id, dist);                             // original stop distance, for +1R breakeven and trailing
    GlobalVariablesFlush();                                           // both survive a crash straight after the order
    ulong t1 = 0, t2 = 0; double p1 = 0, p2 = 0, v1 = 0, v2 = 0; string note = "";
    int one = Send(buy, split ? half : lots, s, sl, split ? part : tp, id, 0, t1, p1, v1);
@@ -551,7 +665,24 @@ bool TouchedSince(const string s, const bool buy, const datetime opened, const d
    return x > 0 && (buy ? x >= at : x <= at);
 }
 
+bool ProtectModify(const ulong ticket, const string s, const bool buy, const double want, const double tp, const double minChange)
+{
+   if(!PositionSelectByTicket(ticket)) return false;
+   double sl = PositionGetDouble(POSITION_SL);
+   double point = SymbolInfoDouble(s, SYMBOL_POINT);
+   double room = (double)SymbolInfoInteger(s, SYMBOL_TRADE_STOPS_LEVEL) * point;
+   double bid = SymbolInfoDouble(s, SYMBOL_BID), ask = SymbolInfoDouble(s, SYMBOL_ASK);
+   double px = buy ? bid : ask;
+   if(px <= 0 || point <= 0) return false;
+   if(buy && want >= px - room) return false;                        // broker would reject a stop inside SYMBOL_TRADE_STOPS_LEVEL
+   if(!buy && want <= px + room) return false;
+   if(sl > 0 && (buy ? want <= sl + minChange : want >= sl - minChange)) return true;   // already protected; do not spam PositionModify
+   int dg = (int)SymbolInfoInteger(s, SYMBOL_DIGITS);
+   return trade.PositionModify(ticket, NormalizeDouble(want, dg), tp) && trade.ResultRetcode() == TRADE_RETCODE_DONE;
+}
+
 // Two-target trades: once the first target trades, the stop on what is left goes to entry. Trades past their time limit are closed.
+// Single-target trades move to breakeven at +1R, then an optional R-based trail. Non-crypto trades flatten before the weekend.
 void ManageOpen()
 {
    static ulong quietUntil = 0;
@@ -567,22 +698,60 @@ void ManageOpen()
       double open = PositionGetDouble(POSITION_PRICE_OPEN), sl = PositionGetDouble(POSITION_SL), tp = PositionGetDouble(POSITION_TP);
       datetime opened = (datetime)PositionGetInteger(POSITION_TIME);
       Remember(t, id);                                               // reading keeps the record from expiring
+      if(FridayFlattenNow() && !CryptoSym(Ours(s)) && !CryptoSym(s))
+      {
+         if(trade.PositionClose(t) && trade.ResultRetcode() == TRADE_RETCODE_DONE && !PositionSelectByTicket(t)) Print("Hazway bridge: ", s, " closed before the weekend gap.");
+         else { Print("Hazway bridge: could not flatten ", t, " before the weekend: ", trade.ResultRetcodeDescription()); quietUntil = GetTickCount64() + 5000; }
+         continue;
+      }
       if(GlobalVariableCheck("HZC_" + id) && (double)TimeGMT() >= GlobalVariableGet("HZC_" + id))
       {
          if(trade.PositionClose(t) && trade.ResultRetcode() == TRADE_RETCODE_DONE && !PositionSelectByTicket(t)) Print("Hazway bridge: ", s, " closed at its time limit.");
          else { Print("Hazway bridge: could not close ", t, " at its time limit: ", trade.ResultRetcodeDescription()); quietUntil = GetTickCount64() + 5000; }
          continue;
       }
-      if(!GlobalVariableCheck("HZP_" + id) || (sl > 0 && (buy ? sl >= open : sl <= open))) continue;
-      ulong newest; bool alone = GlobalVariableCheck("HZQ_" + id) && CountIdea(id, newest) == 1;     // the first half has already closed
-      if(!alone && !TouchedSince(s, buy, opened, GlobalVariableGet("HZP_" + id))) continue;
       double now = buy ? SymbolInfoDouble(s, SYMBOL_BID) : SymbolInfoDouble(s, SYMBOL_ASK);
       if(now <= 0) continue;
-      double gain = buy ? now - open : open - now, room = (double)SymbolInfoInteger(s, SYMBOL_TRADE_STOPS_LEVEL) * SymbolInfoDouble(s, SYMBOL_POINT);
-      bool ok = true;
-      if(gain > room) ok = trade.PositionModify(t, NormalizeDouble(open, (int)SymbolInfoInteger(s, SYMBOL_DIGITS)), tp) && trade.ResultRetcode() == TRADE_RETCODE_DONE;
-      else if(gain <= 0) ok = trade.PositionClose(t) && trade.ResultRetcode() == TRADE_RETCODE_DONE && !PositionSelectByTicket(t);                // price is already back at entry: this is where the stop would have been
-      if(!ok) { Print("Hazway bridge: could not protect ", t, " at entry: ", trade.ResultRetcodeDescription()); quietUntil = GetTickCount64() + 2000; }
+      double gain = buy ? now - open : open - now;
+      double risk = GlobalVariableCheck("HZR_" + id) ? GlobalVariableGet("HZR_" + id) : MathAbs(open - sl);
+      double point = SymbolInfoDouble(s, SYMBOL_POINT);
+      double minChange = MathMax(point, (InpTrailMinChangeR > 0 && risk > 0) ? InpTrailMinChangeR * risk : point);
+      if(GlobalVariableCheck("HZP_" + id) && !(sl > 0 && (buy ? sl >= open : sl <= open)))
+      {
+         ulong newest; bool alone = GlobalVariableCheck("HZQ_" + id) && CountIdea(id, newest) == 1;     // the first half has already closed
+         if(alone || TouchedSince(s, buy, opened, GlobalVariableGet("HZP_" + id)))
+         {
+            double room = (double)SymbolInfoInteger(s, SYMBOL_TRADE_STOPS_LEVEL) * point;
+            bool ok = true;
+            if(gain > room) ok = trade.PositionModify(t, NormalizeDouble(open, (int)SymbolInfoInteger(s, SYMBOL_DIGITS)), tp) && trade.ResultRetcode() == TRADE_RETCODE_DONE;
+            else if(gain <= 0) ok = trade.PositionClose(t) && trade.ResultRetcode() == TRADE_RETCODE_DONE && !PositionSelectByTicket(t);                // price is already back at entry: this is where the stop would have been
+            if(!ok) { Print("Hazway bridge: could not protect ", t, " at entry: ", trade.ResultRetcodeDescription()); quietUntil = GetTickCount64() + 2000; }
+            continue;
+         }
+      }
+      if(risk <= 0) continue;
+      bool single = !GlobalVariableCheck("HZP_" + id);
+      if(single && InpBreakevenR > 0 && gain >= InpBreakevenR * risk)
+      {
+         double buf = MathMax(point, InpBreakevenBufferPts * point);
+         double be = buy ? open + buf : open - buf;
+         if(!(sl > 0 && (buy ? sl >= be - point : sl <= be + point)))
+         {
+            if(!ProtectModify(t, s, buy, be, tp, minChange))
+            { Print("Hazway bridge: could not move ", t, " to breakeven: ", trade.ResultRetcodeDescription()); quietUntil = GetTickCount64() + 2000; }
+         }
+      }
+      if(InpTrailAfterR > 0 && InpTrailStepR > 0 && gain >= InpTrailAfterR * risk)
+      {
+         if(!PositionSelectByTicket(t)) continue;
+         sl = PositionGetDouble(POSITION_SL);
+         double trail = buy ? now - InpTrailStepR * risk : now + InpTrailStepR * risk;
+         if(buy ? trail > open : trail < open)                       // never trail back through entry once the trail is live
+         {
+            if(!ProtectModify(t, s, buy, trail, tp, minChange) && trade.ResultRetcode() != TRADE_RETCODE_DONE)
+            { Print("Hazway bridge: could not trail ", t, ": ", trade.ResultRetcodeDescription()); quietUntil = GetTickCount64() + 2000; }
+         }
+      }
    }
 }
 
@@ -597,23 +766,25 @@ void OnTimer()
    {
       g_lastSync = ms;
       double start = DayStart();
+      double week = WeekStart();
       if(DailyStop(start) && InpPauseBotsAtStop)
       {
          PauseAtStop("HZ_cmd.txt", "HZ_status.json", "PG");
          PauseAtStop("XAU_SAR_cmd.txt", "XAU_SAR_status.json", "PS");
       }
-      if(Online()) Sync(start); else g_note = "MT5 is offline";
+      WeeklyStop(week);
+      if(Online()) Sync(start, week); else g_note = "MT5 is offline";
       Comment("Hazway bridge  |  ", IsDemo() ? "DEMO" : "REAL", Hedging() ? "" : " NETTING (orders refused)", "  |  ", g_note, "\nToday ", start > 0 ? DoubleToString(Eq() - start, 2) : "?", " ", AccountInfoString(ACCOUNT_CURRENCY),
-              StopLatched() ? "  |  DAILY STOP" : "", "  |  scanner trades open: ", OpenIdeas());
+              StopLatched() ? "  |  DAILY STOP" : "", WeekLatched() ? "  |  WEEKLY STOP" : "", "  |  scanner trades open: ", OpenIdeas());
    }
    g_busy = false;
 }
 
-void Sync(const double dayStart)
+void Sync(const double dayStart, const double weekStart)
 {
    char data[], reply[]; string replyHeaders;
    int delivered = ArraySize(g_results), acked = ArraySize(g_acks);
-   int n = StringToCharArray(Report(dayStart), data, 0, WHOLE_ARRAY, CP_UTF8);
+   int n = StringToCharArray(Report(dayStart, weekStart), data, 0, WHOLE_ARRAY, CP_UTF8);
    if(n > 0) ArrayResize(data, n - 1);                               // drop the end-of-string byte
    ResetLastError();
    int code = WebRequest("POST", InpServer + "/api/scanner/mt5/sync", "Content-Type: application/json\r\nX-Hazway-MT5: " + InpKey + "\r\n", 5000, data, reply, replyHeaders);
@@ -634,7 +805,7 @@ void Sync(const double dayStart)
    {
       string f[]; int k = StringSplit(lines[i], '|', f);
       if(k >= 2 && (f[0] == "WATCH" || f[0] == "NAME")) Watch(f[1], k >= 3 ? f[2] : "", f[0] == "WATCH");
-      else if(k >= 12 && f[0] == "ORDER") PlaceOrder(f, dayStart);
+      else if(k >= 12 && f[0] == "ORDER") PlaceOrder(f, dayStart, weekStart);
       else if(k >= 4 && f[0] == "CMD") RunCommand(f[1], f[2], f[3]);
    }
 }

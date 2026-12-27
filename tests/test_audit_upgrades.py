@@ -131,10 +131,12 @@ class ExitsAndSlip(Base):
         self.assertTrue(v["pass"])
         iid = B.queue(self.db, card, v, NOW)
         plan = B.ideas(self.db, "id=?", (iid,))[0]["plan"]
-        self.assertAlmostEqual(plan["close_by"], NOW + B.PAPER_MAX_AGE, places=0)
+        capped = B.cap_close_by(NOW + B.PAPER_MAX_AGE, NOW, False, "EURUSD")
+        self.assertAlmostEqual(plan["close_by"], capped, places=0)
+        self.assertLess(plan["close_by"], NOW + B.PAPER_MAX_AGE)
         self.assertTrue(B.decide(self.db, iid, True, "web", self.ctx(bridge=self.bridge()), self.Q, NOW + 1)[0])
         line = B.take_orders(self.db, NOW + 2, self.ctx(bridge=self.bridge(symbols={"EURUSD": {"bid": 99.95, "ask": 100.05}})))[0]
-        self.assertEqual(int(line.split("|")[11]), int(NOW + B.PAPER_MAX_AGE))
+        self.assertEqual(int(line.split("|")[11]), int(capped))
 
     def test_slippage_uses_mt5_send_quote(self):
         card = self.card()

@@ -26,6 +26,15 @@ BRIDGE_FRESH = 30
 PAPER_BALANCE = 10000.0
 HALF = .5                             # size for a strategy that passed the Lab but has no live proof yet
 MAGIC = {20270101: "Hazway Gold", 20261221: "Stop & Reverse", 20261220: "Straddle", 20270202: "Scanner"}
+# Kraken coins trade through the weekend. Everything else (FX, metals, indices, energy, bonds) gaps on Monday.
+CRYPTO = frozenset({
+    "BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "ADAUSD", "DOGEUSD", "LTCUSD", "LINKUSD", "AVAXUSD", "DOTUSD",
+    "BCHUSD", "UNIUSD", "ATOMUSD", "XLMUSD", "AAVEUSD", "TRXUSD", "SUIUSD", "NEARUSD", "HBARUSD", "ETCUSD",
+    "FILUSD", "ALGOUSD", "ICPUSD", "APTUSD", "ARBUSD", "OPUSD", "INJUSD", "TIAUSD", "FETUSD", "GRTUSD",
+    "CRVUSD", "LDOUSD", "COMPUSD", "SNXUSD", "SANDUSD", "MANAUSD", "IMXUSD", "PEPEUSD", "SHIBUSD",
+})
+FRIDAY_ENTRY_HOUR = 12                 # no new non-crypto entries from Friday 12:00 Europe/London
+FRIDAY_FLAT_HOUR, FRIDAY_FLAT_MIN = 20, 30     # flatten / cap close_by at Friday 20:30 Europe/London
 
 
 def _num(name, default, lo, hi):
@@ -37,9 +46,80 @@ def _num(name, default, lo, hi):
 def rules():
     """Hard limits. The ceilings are in code, so a mistyped setting can tighten risk but never loosen it past them."""
     return {"risk_pct": _num("SCANNER_RISK_PCT", 1, .05, 1), "daily_stop_pct": _num("SCANNER_DAILY_STOP_PCT", 2, .5, 2),
+            "weekly_stop_pct": _num("WEEKLY_LOSS_LIMIT_PCT", 5, .5, 5),
             "max_open": int(_num("SCANNER_MAX_OPEN", 4, 1, 4)), "min_score": _num("SCANNER_MIN_SCORE", 70, 60, 95),
             "proof_trades": int(_num("SCANNER_PROOF_TRADES", 30, 30, 500)),
             "live": os.getenv("SCANNER_LIVE", "0") == "1", "auto_live": os.getenv("SCANNER_AUTO_LIVE", "0") == "1", "demo_before_proof": os.getenv("SCANNER_DEMO_BEFORE_PROOF", "1") == "1"}
+
+
+def always_open_sym(sym, always_open=None):
+    """True for Kraken crypto (always_open). FX, gold, indices and the rest shut for the weekend."""
+    if always_open is True: return True
+    if always_open is False: return False
+    return str(sym or "").upper().replace("/", "") in CRYPTO
+
+
+def london(now):
+    return dt.datetime.fromtimestamp(now, UK)
+
+
+def week_start(now):
+    """Monday 00:00 Europe/London of the week that contains `now`."""
+    t = london(now)
+    return (t - dt.timedelta(days=t.weekday())).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+def next_monday(now):
+    """The coming Monday 00:00 Europe/London. A weekly latch set during the week expires then."""
+    return week_start(now) + 7 * 86400
+
+
+def friday_flatten_at(now):
+    """Upcoming Friday 20:30 Europe/London. If that moment has already passed, the Friday after."""
+    t = london(now)
+    days = (4 - t.weekday()) % 7
+    flat = (t + dt.timedelta(days=days)).replace(hour=FRIDAY_FLAT_HOUR, minute=FRIDAY_FLAT_MIN, second=0, microsecond=0)
+    if flat.timestamp() <= now:
+        flat = flat + dt.timedelta(days=7)
+    return flat.timestamp()
+
+
+def cap_close_by(close_by, now, always_open=False, sym=None):
+    """Non-crypto time limits never run past Friday 20:30 UK, so a trade cannot sit through the weekend gap."""
+    if always_open_sym(sym, always_open):
+        return close_by
+    cap = friday_flatten_at(now)
+    if close_by is None:
+        return cap
+    return min(float(close_by), cap)
+
+
+def cap_hold(hold, now, always_open=False, group=None, sym=None):
+    """Seconds a Lab (or other) trade may stay open. Crypto keeps its tested hold; others stop at Friday flatten."""
+    if hold is None:
+        hold = PAPER_MAX_AGE
+    deadline = cap_close_by(now + float(hold), now, always_open or group == "CRYPTO", sym)
+    return max(0.0, deadline - now)
+
+
+def weekend_entry_block(now, always_open=False, sym=None):
+    """Block new non-crypto entries from Friday 12:00 UK through the weekend. Crypto stays 24/7."""
+    if always_open_sym(sym, always_open):
+        return None
+    t = london(now)
+    if t.weekday() > 4 or (t.weekday() == 4 and (t.hour, t.minute) >= (FRIDAY_ENTRY_HOUR, 0)):
+        return "no new non-crypto trades after Friday 12:00 UK"
+    return None
+
+
+def lab_trial_paused(edge):
+    """A Lab trial with 10+ closed paper/demo trades and rolling expectancy at or below zero stays off demo Auto."""
+    if not edge or not edge.get("ready"):
+        return None
+    avg = edge.get("avg")
+    if avg is None or avg <= 0:
+        return "Lab trial paused: rolling paper expectancy is not positive after 10 trades"
+    return None
 
 
 def init(db):
@@ -103,8 +183,9 @@ def open_paper(db, card, now):
     with db() as con:
         if con.execute("SELECT 1 FROM scanner_paper WHERE sym=? AND side=? AND setup=? AND (status='OPEN' OR closed>?)", (card["sym"], card["side"], p["tag"], now - 4 * 3600)).fetchone():
             return False
+        close_by = cap_close_by(p.get("close_by") or (now + PAPER_MAX_AGE), now, card.get("always_open"), card["sym"])
         cur = con.execute("INSERT OR IGNORE INTO scanner_paper(opened,sym,side,setup,score,entry,stop,target,rr,level,spread,source,origin,close_by,last_bar,lined,live_r) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
-                          (now, card["sym"], card["side"], p["tag"], card["strength"], p["entry"], p["stop"], p["target"], p["rr"], p["level"], card["spread"], card["source"], card["origin"], p.get("close_by"), int(now), card.get("lined")))
+                          (now, card["sym"], card["side"], p["tag"], card["strength"], p["entry"], p["stop"], p["target"], p["rr"], p["level"], card["spread"], card["source"], card["origin"], close_by, int(now), card.get("lined")))
         return cur.rowcount == 1
 
 
@@ -271,9 +352,17 @@ def risk_block(card, ctx):
     if b: active = [i for i in active if not i.get("account") or i["account"] == account_of(b)]        # a trade left on another account must not block this one
     if ctx.get("killed"): return "kill switch is on"
     if ctx.get("paused"): return "scanner is paused"
+    now = ctx.get("now")
+    if now is not None:
+        blocked = weekend_entry_block(now, card.get("always_open"), card.get("sym"))
+        if blocked: return blocked
+    if ctx.get("weekly_latched"): return "weekly stop reached"
     if b:
         base = b.get("day_start") or b.get("balance") or 0
         if b.get("stop_latched") or base <= 0 or (b["equity"] - base) / base * 100 <= -R["daily_stop_pct"]: return "daily stop reached"
+        week = b.get("week_start") or 0
+        weekly = R.get("weekly_stop_pct", 5)
+        if b.get("week_stop_latched") or (week > 0 and (b["equity"] - week) / week * 100 <= -weekly): return "weekly stop reached"
         mine = [p for p in b.get("positions", []) if p.get("magic") == 20270202]
         ids = {p["comment"] for p in mine if p.get("comment")}                  # a two-part trade counts once; a blank comment counts by itself
         flying = sum(i["state"] in ("APPROVED", "SENT", "CHECK") and "HZS" + i["id"] not in ids for i in active)
@@ -359,10 +448,13 @@ def run_gates(card, ctx):
             p["size"] = HALF
             return {"gate": 5, "pass": True, "kind": "live", "why": ready + ", half size until proven live"}
         if not demo: return stop(4, "real trading is switched off")
-    if card["origin"] == "lab" and demo: return {"gate": 5, "pass": True, "kind": "demo", "why": ready + ", demo until proven"}
+    edge = (ctx.get("edge") or {}).get(p.get("tag")) or card.get("edge") or {}
+    if card["origin"] == "lab" and demo:
+        paused = lab_trial_paused(edge)
+        if paused: return stop(4, paused)
+        return {"gate": 5, "pass": True, "kind": "demo", "why": ready + ", demo until proven"}
     # Demo Auto only takes Lab trial/proven strategies, proven setups, or a setup whose own rolling paper expectancy is positive.
     # Unproven scanner setups stay on paper (or wait for a tap when Auto is off). Real-money locks stay in place.
-    edge = (ctx.get("edge") or {}).get(p.get("tag")) or card.get("edge") or {}
     if ctx.get("auto") and demo:
         if edge.get("positive"):
             return {"gate": 5, "pass": True, "kind": "demo", "why": ready + ", demo: rolling paper expectancy is positive"}
@@ -378,6 +470,7 @@ def queue(db, card, verdict, now):
     iid = secrets.token_hex(5)
     plan = dict(card["plan"])
     if not plan.get("close_by"): plan["close_by"] = now + PAPER_MAX_AGE
+    plan["close_by"] = cap_close_by(plan["close_by"], now, card.get("always_open"), card.get("sym"))
     with db() as con:
         cur = con.execute("INSERT OR IGNORE INTO scanner_ideas(id,created,expires,origin,sym,side,setup,score,plan,kind,state,reason,ref) VALUES(?,?,?,?,?,?,?,?,?,?,'WAITING',?,?)",
                           (iid, now, now + IDEA_TTL, card["origin"], card["sym"], card["side"], plan["tag"], card["strength"], json.dumps(plan), verdict["kind"], verdict["why"], ref))
@@ -471,7 +564,7 @@ def take_orders(db, now, ctx, recheck=lambda idea: None):
         with db() as con:
             if con.execute("UPDATE scanner_ideas SET state='SENT',sent=?,send_bid=?,send_ask=? WHERE id=? AND state='APPROVED'", (now, send_bid, send_ask, i["id"])).rowcount != 1: continue
         p = i["plan"]
-        close_by = p.get("close_by") or ((i.get("created") or now) + PAPER_MAX_AGE)
+        close_by = cap_close_by(p.get("close_by") or ((i.get("created") or now) + PAPER_MAX_AGE), now, None, i.get("sym"))
         out.append("ORDER|" + "|".join([i["id"], i["sym"], i["side"]] + [f"{p[k]:.8g}" for k in ("entry", "stop", "target")]
                                        + [f"{p.get('tp1') or 0:.8g}", f"{R['risk_pct'] * min(1, p.get('size') or 1):.3g}", "0" if i["kind"] == "live" and not b.get("demo") else "1", str(int(now + 45)), str(int(close_by))]))
         ctx["active"] = [{**a, "state": "SENT"} if a["id"] == i["id"] else a for a in ctx["active"]]

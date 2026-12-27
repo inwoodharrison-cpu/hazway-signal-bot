@@ -147,7 +147,7 @@ class Base(unittest.TestCase):
     PLAN = {"side": "BUY", "tag": "PULLBACK", "ready": True, "wait": None, "held": True, "level": 99.0, "entry": 100.0, "stop": 98.0, "target": 106.0, "rr": 3.0, "problem": None}
     def card(self, **k): return {"sym": "EURUSD", "side": "BUY", "strength": 80, "plan": dict(self.PLAN), "origin": "scanner", "source": "oanda", "spread": .1, "spread_atr": .03, "held": None, "verify": None, "live": True, **k}
     def bridge(self, **k): return {"at": NOW, "demo": True, "algo": True, "balance": 1000.0, "equity": 1000.0, "day_start": 1000.0, "positions": [], "symbols": {}, "login_hash": "abc", "hedging": True, "stop_latched": False, **k}
-    def ctx(self, **k): return {"rules": B.rules(), "bridge": None, "active": B.ideas(self.db, B.ACTIVE), "gold_open": False, "gold_limit": None, "corr": lambda a, b: 1.0 if a == b else 0.0, "paused": False, "in_flight": 0, "proof": {}, "signal_proof": {}, **k}
+    def ctx(self, **k): return {"rules": B.rules(), "bridge": None, "active": B.ideas(self.db, B.ACTIVE), "gold_open": False, "gold_limit": None, "corr": lambda a, b: 1.0 if a == b else 0.0, "paused": False, "in_flight": 0, "proof": {}, "signal_proof": {}, "now": NOW, **k}
     Q = {"bid": 99.95, "ask": 100.05, "mid": 100, "ts": NOW, "tradeable": True}
     def take(self, now, **k): return B.take_orders(self.db, now, self.ctx(**{"bridge": self.bridge(), **k}))
     def waiting(self, **k):
@@ -233,7 +233,7 @@ class Gates(Base):
         self.assertEqual(B.rules()["risk_pct"], 1)
         os.environ["SCANNER_RISK_PCT"] = "0.5"; self.assertEqual(B.rules()["risk_pct"], .5)
         os.environ.update(SCANNER_RISK_PCT="25", SCANNER_DAILY_STOP_PCT="90", SCANNER_MAX_OPEN="99", SCANNER_PROOF_TRADES="1")
-        r = B.rules(); self.assertEqual((r["risk_pct"], r["daily_stop_pct"], r["max_open"], r["proof_trades"]), (1, 2, 4, 30))
+        r = B.rules(); self.assertEqual((r["risk_pct"], r["daily_stop_pct"], r["weekly_stop_pct"], r["max_open"], r["proof_trades"]), (1, 2, 5, 4, 30))
         os.environ["SCANNER_RISK_PCT"] = "nan"; self.assertEqual(B.rules()["risk_pct"], 1)
         os.environ["SCANNER_RISK_PCT"] = "1.0"; self.assertEqual(B.rules()["risk_pct"], 1)
 

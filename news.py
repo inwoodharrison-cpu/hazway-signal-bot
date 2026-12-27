@@ -64,6 +64,35 @@ def expectation(ev):
     return ("leans BULLISH for gold if it prints as forecast" if bull else "leans BEARISH for gold if it prints as forecast") + \
            "; a bigger surprise the other way flips it"
 
+CITY_LOOKBACK = dt.timedelta(minutes=60)
+
+
+def city_calendar_events(cal, now):
+    """Calendar rows for the city and NewsGuard. Past events stay for 60 minutes so a restart still sees the post-release window."""
+    out = []
+    cutoff = now - CITY_LOOKBACK
+    for event in sorted(cal, key=lambda e: e["time"]):
+        try:
+            at = dt.datetime.fromisoformat(event["time"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if at < cutoff:
+            continue
+        e = dict(event)
+        e["expect"] = expectation(e)
+        name = e.get("title", "").lower()
+        above = None
+        if e.get("country") == "USD":
+            if any(k in name for k in USD_UP_BULLISH):
+                above = "BULLISH"
+            elif any(k in name for k in USD_UP_BEARISH):
+                above = "BEARISH"
+        e["above_forecast"] = above
+        e["below_forecast"] = ("BEARISH" if above == "BULLISH" else "BULLISH") if above else None
+        out.append(e)
+    return out
+
+
 def calendar_bias(ev):
     """+1 bullish gold / -1 bearish / 0 for a released USD event with an actual and forecast."""
     a, f = _num(ev.get("actual")), _num(ev.get("forecast"))
@@ -179,22 +208,9 @@ async def scan(S):
     blackout = (mins_to_next is not None and 0 <= mins_to_next <= 30) or (mins_since is not None and mins_since <= 15)
     # Read-only city calendar: expose the full available feed horizon without changing
     # upcoming/red_folder, the news score, or any trading/risk decisions.
-    city_calendar = []
-    for event in sorted(cal, key=lambda e: e["time"]):
-        if dt.datetime.fromisoformat(event["time"]) < now:
-            continue
-        e = dict(event)
-        e["expect"] = expectation(e)
-        name = e.get("title", "").lower()
-        above = None
-        if e.get("country") == "USD":
-            if any(k in name for k in USD_UP_BULLISH):
-                above = "BULLISH"
-            elif any(k in name for k in USD_UP_BEARISH):
-                above = "BEARISH"
-        e["above_forecast"] = above
-        e["below_forecast"] = ("BEARISH" if above == "BULLISH" else "BULLISH") if above else None
-        city_calendar.append(e)
+    # Keep the last 60 minutes so NewsGuard's 15-minute post-release cooldown
+    # (USD and other high-impact) survives a Railway restart.
+    city_calendar = city_calendar_events(cal, now)
     calendar_valid = bool(calendar_source and cal and any(
         abs((dt.datetime.fromisoformat(e["time"])-now).total_seconds()) <= 7*86400 for e in cal))
     return {"at": now.isoformat(timespec="seconds"), "bias": bias, "score": round(raw, 1), "why": why,
