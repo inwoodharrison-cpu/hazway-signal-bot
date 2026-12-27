@@ -221,7 +221,8 @@ def advance(con,minutes,now):
         row=dict(raw)
         prev=con.execute("SELECT evidence FROM quality_loss_research WHERE signal_id=?",(row["id"],)).fetchone()
         if prev and json.loads(prev[0]).get("state") in ("complete","unverified_official_stop","data_gap_expired"): continue
-        result=review_loss(row,minutes,now)
+        try: result=review_loss(row,minutes,now)
+        except ValueError: continue      # one old record with impossible levels must not stop the others
         con.execute("INSERT OR REPLACE INTO quality_loss_research VALUES(?,?)",(row["id"],json.dumps(result)))
 
 def report(con,limit=30):

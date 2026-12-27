@@ -932,6 +932,16 @@ class Scanner:
             base["collab"] = {"watching_as": "guest", "note": "You can see live signals and the risk panel. Approve, reject and strategy switching stay with the owner."}
         return base
 
+    def _note_price_gap(self, syms, now):
+        """Once a minute, how far the MT5 broker's gold price is from OANDA's. Log only: it changes no decision."""
+        import broker_feed
+        mt5 = next((v for k, v in syms.items() if k.upper().startswith("XAUUSD")), None)
+        q = broker_feed.BROKER.quote
+        if not mt5 or not q or now - q["received_at"] > 5 or now - getattr(self, "_gap_at", 0) < 60: return
+        self._gap_at = now
+        print("HAZWAY_PRICE_GAP", json.dumps({"mt5_minus_oanda": round((mt5["bid"] + mt5["ask"]) / 2 - q["price"], 3),
+              "mt5_spread": round(mt5["ask"] - mt5["bid"], 3), "oanda_spread": round(q["ask"] - q["bid"], 3)}), flush=True)
+
     # ── MT5 connector ─────────────────────────────────────────
     def sync(self, j, now):
         num = lambda v: float(v) if isinstance(v, (int, float)) and abs(v) < 1e12 else 0.0
@@ -958,6 +968,7 @@ class Scanner:
                        "week_stop_latched": j.get("week_stop_latched") is True,
                        "balance": num(j.get("balance")), "equity": num(j.get("equity")), "day_start": num(j.get("day_start")), "week_start": num(j.get("week_start")), "positions": pos, "symbols": syms, "offered": offered, "unmatched": unmatched, "bots": bots}
         LV.note_tickets(self, now)
+        self._note_price_gap(syms, now)
         self.shares.quotes({k: v for k, v in syms.items() if k not in self.src.markets}, now)
         import go_live
         open_ids = {i["id"] for i in B.ideas(self.S.db, "account=? AND state='FILLED'", (B.account_of(self.bridge),))}
