@@ -220,3 +220,7 @@ Previous configuration accepted 3% daily loss and six scanner trades. The bridge
 - Prices are OANDA's with New York days, loaded only while the map is open (about two months of 5-minute candles, then top-ups).
 - Left out: scalp mode (needs 3-minute candles or faster), the tables his chart hides by default, and the 1-hour sweep watch his clean view doesn't draw.
 - Its own results are shown with it. On his TradingView chart: 34 trades, +0.03R each. That is not an edge.
+
+## Sign-in and Telegram on phones (27 December 2026)
+- Signed out, every screen shows a Sign in card. Signed in, Bots says so, which is why the button goes.
+- Bots also shows whether Telegram is connected. Link codes survive a server update. A plain Start in a private chat with the bot also connects it, but only if alerts can't reach the owner now and Telegram says that person created the signals group. Group admins can't link themselves.
