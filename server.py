@@ -740,6 +740,9 @@ async def resolve_pending(minutes,stamp):
             with db() as con: _skip_pending(con,w["case_id"],sig,info)
             mark("archive","ok",f"limit order cancelled: {sig.get('strat')} · {info}",feed=False); continue
         reason=daily_loss_block(sig["side"])
+        if not reason and SIGNAL_MODE == "paper":
+            from scanner.gold_guard import signal_block
+            reason=signal_block(globals().get("SCANNER"),sig,stamp)
         if not reason:
             from desk_accountability import calendar_block
             reason=calendar_block(agents.NEWS,stamp)
@@ -931,6 +934,10 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     if not direct and (ai.get("verdict") or "").upper() in GROUP_SKIP:
         mark("analyst","ok","candidate held by Quant; no trade logged"); return
     mark("analyst", "ok", "STRATEGY DIRECT · council score advisory, pending" if direct else f"{ai['verdict']} · Quant score {ai['score']}/10")
+    if SIGNAL_MODE == "paper":
+        from scanner.gold_guard import signal_block
+        gold_reason=signal_block(globals().get("SCANNER"),sig,_time.time())
+        if gold_reason: return reject(gold_reason)
     if SIGNAL_MODE == "paper" and direct and (sig.get("paper_v2") or {}).get("pending"):
         return queue_pending(sig)
     import trade_rating
