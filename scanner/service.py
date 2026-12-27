@@ -231,6 +231,27 @@ class Scanner:
         self.state = {"now": now, "ms": ms_taken, "session": ses, "markets": ms, "score": sc, "paths": paths, "avg": avg, "groups": groups, "rank": R, "cards": cards, "rest": rest, "missing": missing}
         return fresh, closed
 
+    def recover_worker(self):
+        """Called on Doctor's event loop. Never start a second worker or revive cancellation."""
+        state = self.S.app.state
+        task = getattr(state, "scanner_task", None)
+        if os.getenv("SCANNER_ENABLED", "1") == "0" or not task or not task.done() or task.cancelled():
+            return False
+        task.exception()  # consume without logging exception details
+        state.scanner_task = asyncio.create_task(self.loop())
+        return True
+
+    def desk_health(self):
+        """Share the City roster, never raw notes, account details or trade authority."""
+        try:
+            roles = self.S.desk_roster()["roles"]
+            return [dict(role=k, job=v["job"], worker=v["worker_state"],
+                         heartbeat=v["heartbeat"], status=v["reported_status"],
+                         evidence=(v.get("evidence") or {}).get("state"))
+                    for k, v in roles.items()]
+        except Exception:
+            return None
+
     async def loop(self):
         await asyncio.sleep(12); watch = alerts.Watch(self, time.time())
         async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=10)) as client:
@@ -411,6 +432,7 @@ class Scanner:
                                               "positions": [{**p, "bot": B.MAGIC.get(p.get("magic"), "Manual / other")} for p in b.get("positions", [])]}
             base["telegram"] = None if not (self.S.TG_TOKEN and self.S.TG_CHAT) else {**{k: self.tg_state.get(k) for k in ("ok", "why", "since")}, "bot": self.tg_name, "held": len(self.tg_held)}
             base["ask_ai"] = ask.ready()
+            base["desk_health"] = self.desk_health()
             base["mt5_ready"] = len(os.getenv("HAZWAY_MT5_TOKEN", "")) >= 24
         return base
 
