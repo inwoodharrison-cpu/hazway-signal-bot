@@ -66,7 +66,7 @@ On the server the Lab repeats the full study weekly with OANDA prices, adds and 
 3. MT5: Tools > Options > Expert Advisors > allow WebRequest for `https://hazway-signal-bot-production.up.railway.app`.
 4. Open a spare chart, drop the EA on it, and paste the same key into `InpKey`. The other bots stay on their own charts.
 
-`Hazway_Gold_EA` and `XAU_SAR_EA` show their status on the page and take pause, resume and close from it, through the files they already use. `XAU_Straddle_EA` has no such files, so its trades show and count towards the limits but it can't be paused remotely. If the account loses 3% in a day the bridge pauses the first two until you resume them (`InpPauseBotsAtStop`).
+`Hazway_Gold_EA` and `XAU_SAR_EA` show their status on the page and take pause, resume and close from it, through the files they already use. `XAU_Straddle_EA` has no such files, so its trades show and count towards the limits but it can't be paused remotely. If the account loses 2% in a day the bridge pauses the first two until you resume them (`InpPauseBotsAtStop`).
 
 ## Known limits
 - OANDA is the only source with FX, index and metal spreads. If it is down at start-up, Yahoo's delayed prices rank markets but gate 2 stops every card.
@@ -197,3 +197,6 @@ Same rules, unchanged, on `scanner/shares_world.json` (42, 56 and 67 big compani
 - **Deflated Sharpe ratio** (Bailey and Lopez de Prado; the check in `purgedcv`, done by hand in `dsr.py`): over 2000 to 2026 the chance the shares edge is real is 81% if about 355 versions were tried and 47% if all 12,000 or so tests of the week count. On 2016 to 2026 alone, 21% and 4%. So it needs the paper record.
 - **Kronos** (MIT, AI trained on candles): downloads fine, not tested yet. It needs its own code run here, which needs the owner's permission. Published tests are on Chinese shares.
 - Not worth adding: quantstats and pyfolio (the Results page does it), aiomql and PyTrader (the bridge does it), vectorbt, NautilusTrader and Lean (engines, not edges).
+
+## Account limit audit, 27 December 2026
+Previous configuration accepted 3% daily loss and six scanner trades. The bridge defaulted to 3%. Both ignored other positions in the count. Server and bridge 1.21 now limit new scanner entries to four account trades, 2% daily loss and 0.5% planned risk. Each external position uses one slot. A split scanner order uses one. Other EAs can still place their own orders. Installing a server release cannot update a running terminal. No strategy return was tested by this change.
