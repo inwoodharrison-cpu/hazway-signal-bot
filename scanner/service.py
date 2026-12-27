@@ -422,10 +422,11 @@ class Scanner:
         if not m or m.source == "yahoo" or not q or not q.get("bid") or not styles.get("gold", True): return []
         uk = lambda ts: dt.datetime.fromtimestamp(float(ts), LONDON)
         out = []
-        extra = B.rows(self.S.db, "SELECT side,opened FROM scanner_paper WHERE origin='gold' AND status='OPEN'")
+        extra = B.rows(self.S.db, "SELECT side,opened FROM scanner_paper WHERE origin='gold' AND status='OPEN' AND setup!=?", (goldrules.SMC[0],))
         taken = {x["side"] for x in extra if now - x["opened"] < 3600}
         for g in sorted(goldrules.signals(m.bars, now, uk), key=lambda g: not g["core"]):
-            if not g["core"]:                                        # as tested: one new daily-set trade per direction an hour, three at once
+            own = goldrules.RULES[g["rule"]]["kind"] == "smc"         # tested on its own, so the daily set cannot crowd it out
+            if not g["core"] and not own:                            # as tested: one new daily-set trade per direction an hour, three at once
                 if g["side"] in taken or len(extra) >= 3: continue
                 taken.add(g["side"])
             rule = goldrules.RULES[g["rule"]]
@@ -438,7 +439,7 @@ class Scanner:
             weekend = B.weekend_entry_block(now, False, "XAUUSD")
             held = "market closed" if not quote_live(q, now, live_age) else weekend or self.news.block(m.currencies, now)
             out.append({"sym": "XAUUSD", "side": g["side"], "rank": 0, "strength": 80 if g["core"] else 70, "plan": p, "origin": "gold", "strategy": g["rule"], "strategy_ok": True,
-                        "passed": g["core"], "five_year": {"ok": True} if g["core"] else {"ok": False, "why": "daily-set rule: paper and demo only"}, "source": m.source, "spread": sp, "spread_atr": sp / g["risk"] if sp is not None else None,
+                        "passed": g["core"], "five_year": {"ok": True} if g["core"] else {"ok": False, "why": ("new rule" if own else "daily-set rule") + ": paper and demo only"}, "source": m.source, "spread": sp, "spread_atr": sp / g["risk"] if sp is not None else None,
                         "held": held, "verify": None, "live": quote_live(q, now, live_age), "always_open": False, "ref": f"{g['rule']}:{g['bar']}"})
         return out
 
@@ -456,8 +457,8 @@ class Scanner:
             live = [{"side": t["side"], "r": round(t["live_r"] or 0, 2)} for t in mine if t["status"] == "OPEN"]
             return {"n": len(done), "total": round(sum(done), 2), "open": live}
 
-        core = [{"name": r["tag"], "about": r["about"], "wait": wait.get(k) or "Loading the price history", **record({r["tag"]})} for k, r in goldrules.RULES.items() if r["core"]]
-        extra = [r for r in goldrules.RULES.values() if not r["core"]]
+        core = [{"name": r["tag"], "about": r["about"], "wait": wait.get(k) or "Loading the price history", **record({r["tag"]})} for k, r in goldrules.RULES.items() if r["core"] or r["kind"] == "smc"]
+        extra = [r for r in goldrules.RULES.values() if not r["core"] and r["kind"] != "smc"]
         out = {"core": core, "daily": {"rules": len(extra), **record({r["tag"] for r in extra})}, "shut": shut, "needs": []}
         b = self.live_bridge(now)
         if private and b:

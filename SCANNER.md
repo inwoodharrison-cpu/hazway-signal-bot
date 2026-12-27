@@ -257,3 +257,11 @@ rules picked on 2009-2021 and scored on 2022-2026, costs 0.35 a trade plus overn
 - MT5 needs Hazway_Bridge_EA 1.27 (trailing stop, no break-even move on these trades). Re-test the core: `python tools/gold_rules_test.py xauusd_M1.parquet`.
 
 The data is not the broker's feed and past results are not a promise.
+
+### Chart-pattern setups, tested 27 Dec 2026
+
+4-hour direction with 5 and 15 minute entries: support/resistance bounce and retest, floor pivots, structure shift, sweeps,
+fair value gaps (plain and strong). 2,112 versions, same data and costs. Only one family stood up on both the picking years and
+the unseen years: **sweep of a 1-hour swing, break back the other way leaving a gap, retest of the gap**, 5-minute, with the
+4-hour 50 average, 07:00-17:00 UK, trailing stop at twice the risk. About 14 trades a year, +0.20R / +0.25R / +0.41R
+(2009-17 / 2018-21 / 2022-26), worst drop 15R. Picked out of many, so treat it as unproven: paper and demo only.
