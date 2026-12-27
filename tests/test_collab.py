@@ -100,6 +100,7 @@ class Routes(unittest.TestCase):
         self.assertEqual(st["role"], "collab"); self.assertIn("px", st["longs"][0]); self.assertIn("paper", st); self.assertNotIn("mt5", st)
         self.assertFalse(st["can"]["approve"]); self.assertEqual(guest.post("/api/scanner/decide", json={"id": "x", "answer": "yes"}, headers=H).status_code, 401)
         self.assertEqual(guest.post("/api/scanner/control", json={"bot": "scanner", "cmd": "pause"}, headers=H).status_code, 401)
+        self.assertEqual(guest.post("/api/scanner/kill", json={"on": True}, headers=H).status_code, 401)
         self.assertEqual(guest.post("/api/scanner/collab/invite", json={"label": "x"}, headers=H).status_code, 401)
         both = self.client(); both.cookies.set("ok", "1"); both.cookies.set(collab.COOKIE, token)
         self.assertEqual(both.get("/api/scanner/state").json()["role"], "owner")

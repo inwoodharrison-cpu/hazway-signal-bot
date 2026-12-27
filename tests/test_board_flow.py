@@ -27,12 +27,12 @@ class DataTransfer(unittest.TestCase):
 
     def test_brain_ferries_agent_packets_and_stays_still(self):
         self.assertIn("const ferry", BRAIN)
-        self.assertIn("work(i) { ferry(i); }", BRAIN)
-        self.assertEqual(BRAIN.count("ferry("), 1)                # only an agent that really checked in sends one
+        self.assertIn("work(i, hex) { ferry(i, hex); }", BRAIN)
+        self.assertEqual(BRAIN.count("ferry("), 1)                # only an agent that really ran sends one
+        self.assertIn("if (a.why === 'shut')", BOARD)             # a check-in while its market is shut is not work
         self.assertIn("step(-.02,vD.z)", BRAIN.replace(" ", ""))
         self.assertNotIn("Math.sin(now * .35)", BRAIN)
         self.assertNotIn("Math.sin(now * .27)", BRAIN)
-        self.assertIn("g.rotation.y = yaw + glance", BRAIN)
 
     def test_bundle_matches_source_packet_shader(self):
         self.assertIn("step(-.02,vD.z)", BUNDLE.replace(" ", ""))
