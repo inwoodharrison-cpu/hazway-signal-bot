@@ -3,7 +3,7 @@
 1 AI RANKS     strong enough score, not trailing its group
 2 CODE CHECKS  score recomputes, price is live, spread is known and small, retest held, stop and target make sense
 3 RISK CAPS    fixed risk per trade, daily stop, open-trade and duplicate-exposure limits, across all bots
-4 PAPER FIRST  that setup has to have earned it on paper, after spread, with enough trades (a strategy that passed the Lab may go first at half size)
+4 PAPER FIRST  that setup has to have earned it on paper, after spread, with enough trades (a strategy that passed the Lab may go first at half size). Live money also needs a net profit over the last five years; missing years are a no.
 5 YOUR YES     waits for the owner. Nothing here can approve itself.
 """
 import datetime as dt
@@ -252,6 +252,16 @@ def risk_block(card, ctx):
     return None
 
 
+def five_year_cleared(card, ctx):
+    """Live money needs a last-five-year profit on this strategy. Missing proof is a no, not a pass."""
+    fy = card.get("five_year")
+    if not isinstance(fy, dict) or "ok" not in fy:
+        rec = ((ctx.get("signal_proof") if card.get("origin") == "signal-bot" else ctx.get("proof")) or {}).get((card.get("plan") or {}).get("tag")) or {}
+        fy = rec.get("five_year") if isinstance(rec, dict) else None
+    if isinstance(fy, dict) and fy.get("ok"): return None
+    return (fy.get("why") if isinstance(fy, dict) else None) or "not profitable over the last five years"
+
+
 def run_gates(card, ctx):
     """Returns the first gate that stops the card (1-5) and why. Gate 5 with state WAIT means it is ready for the owner."""
     R, p = ctx["rules"], card["plan"]
@@ -276,10 +286,14 @@ def run_gates(card, ctx):
     if why: return stop(3, why)
     proven = (ctx["signal_proof"] if card["origin"] == "signal-bot" else ctx["proof"]).get(p["tag"], {}).get("proven")
     ready = "sending to MT5" if ctx.get("auto") else "waiting for your yes"
-    if proven: return {"gate": 5, "pass": True, "kind": "live" if R["live"] else "demo", "why": ready}
+    live_bar = five_year_cleared(card, ctx) if R["live"] and card["origin"] in ("lab", "scanner") else None
+    if proven:
+        if live_bar: return stop(4, live_bar)
+        return {"gate": 5, "pass": True, "kind": "live" if R["live"] else "demo", "why": ready}
     demo = not ctx.get("bridge") or ctx["bridge"].get("demo")
     if card["origin"] == "lab" and card.get("passed"):               # it passed on years of history, so it may trade real money at half size while its live record builds
         if R["live"]:
+            if live_bar: return stop(4, live_bar)
             p["size"] = HALF
             return {"gate": 5, "pass": True, "kind": "live", "why": ready + ", half size until proven live"}
         if not demo: return stop(4, "real trading is switched off")

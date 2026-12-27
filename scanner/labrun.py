@@ -83,7 +83,7 @@ class Lab:
                     x = np.asarray(rows, float); b = dict(zip("tohlc", (x[:, 0].astype(np.int64), *(x[:, k].copy() for k in range(1, 5))))); b["atr"] = L.atr(b["h"], b["l"], b["c"]); cache[(m.sym, s[3])] = b
                 v = L.live_signal(cache[(m.sym, s[3])], s)
                 self.seen[key] = (seen or now) if v else -1
-                if v: out.append({"sym": m.sym, "id": q["id"], "tag": tag, "key": key, "ok": not self.dropped(tag, proof), "t": q.get("t", 0), "passed": bool(q.get("passed")), **v})
+                if v: out.append({"sym": m.sym, "id": q["id"], "tag": tag, "key": key, "ok": not self.dropped(tag, proof), "t": q.get("t", 0), "passed": bool(q.get("passed")), "five_year": q.get("five_year"), **v})
         return out
 
     # ── weekly re-pick ────────────────────────────────────────
@@ -122,7 +122,7 @@ class Lab:
             got = L.choose(book, trial=True); bar = L.luck_bar(len(book))
             for _, g in got: g["passed"] = g["passed"] and g["t"] > bar                             # testing thousands makes the best one look good by luck: it has to beat that too
             keep = [q for q in self.data["picks"] if self.spec(q["id"])[0] not in used]            # groups OANDA has no history for keep their last picks
-            old, new = {q["id"] for q in self.data["picks"]}, [{"id": L.sid(s), "n": g["n"], "avg": round(g["avg"], 3), "t": round(g["t"], 2), "passed": g["passed"]} for s, g in got]
+            old, new = {q["id"] for q in self.data["picks"]}, [{"id": L.sid(s), "n": g["n"], "avg": round(g["avg"], 3), "t": round(g["t"], 2), "passed": g["passed"], "five_year": g.get("five_year")} for s, g in got]
             self.data.update(picks=new + keep, trials=len(book), markets=count, updated=now, ran=now)
             ids = {q["id"] for q in new + keep}
             for i in ids - old: self.say("Added: " + L.name(self.spec(i)) + " on " + i.split("|")[0].title(), now)

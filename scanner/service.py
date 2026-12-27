@@ -216,7 +216,7 @@ class Scanner:
             p = {"side": f["side"], "tag": f["tag"], "ready": True, "wait": None, "held": True, "level": e, "entry": e, "stop": e - s * f["risk"], "target": e + s * f["risk"] * f["rr"], "rr": f["rr"], "atr": a,
                  "target_why": "strategy target", "problem": None, "close_by": now + f["hold"]}
             # The spread is judged against this trade's own stop: an hourly yardstick would wrongly block daily strategies.
-            cards.append({"sym": f["sym"], "side": f["side"], "rank": 0, "strength": round(min(99, 60 + 8 * f["t"])), "plan": p, "origin": "lab", "strategy": f["id"], "strategy_ok": f["ok"], "lined": self.drivers.tag(self.lab.spec(f["id"]), m), "passed": f["passed"], "source": m.source, "spread": sp,
+            cards.append({"sym": f["sym"], "side": f["side"], "rank": 0, "strength": round(min(99, 60 + 8 * f["t"])), "plan": p, "origin": "lab", "strategy": f["id"], "strategy_ok": f["ok"], "lined": self.drivers.tag(self.lab.spec(f["id"]), m), "passed": f["passed"], "five_year": f.get("five_year"), "source": m.source, "spread": sp,
                           "spread_atr": sp / f["risk"], "held": held(m, False), "verify": E.verify(m.bars, sc[f["sym"]]) if f["sym"] in sc else "not enough price history", "live": bool(q["tradeable"] and now - q["ts"] <= LIVE_AGE),
                           "ref": f["key"]})
         gold = ms.get("XAUUSD")

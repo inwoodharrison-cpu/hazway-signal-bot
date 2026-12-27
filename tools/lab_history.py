@@ -5,7 +5,7 @@
 Every quarter the Lab picks its strategies from earlier data only (passed ones first, then demo-trial ones) and trades the next
 quarter with them. Then the live portfolio rules are applied in time order: 0.5% a trade, a limit on open trades, one trade per
 market, no two trades that are the same bet, no trade whose spread is over 12% of its stop, and no new trades after losing 2% in a day.
-It starts in 2019 because the rule needs four years of history and the prices start in 2015.
+It starts in 2019 because the rule needs five years of history and the prices start in 2015.
 Not included, because history doesn't have it: the news filter. The strategy ideas themselves are
 famous today, and that is a kind of hindsight no backtest can remove.
 """

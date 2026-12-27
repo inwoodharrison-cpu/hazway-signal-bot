@@ -2,8 +2,9 @@
 
 How it avoids fooling itself:
   * A strategy is judged on a whole market group (all FX crosses, all indices...), never on the one market where it got lucky.
-  * PASSED needs 100+ trades spread over at least 4 years, a t-score of 3.5 or more measured across months, and profit in at least 70% of the years, using all
-    history before that moment. With thousands of strategies tried, some look great by luck, so the bar is far above the usual 2.
+  * PASSED needs 100+ trades spread over at least 5 years, a t-score of 3.5 or more measured across months, profit in at least 70% of the years, and a net profit
+    over the last five years, using all history before that moment. With thousands of strategies tried, some look great by luck, so the bar is far above the usual 2.
+  * A strategy cannot go live without that five-year profit. Missing years are a no. The live gates in book.py enforce the same rule.
   * Its neighbours have to work too: the same idea with other settings and exits is half of every strategy's score.
   * A strategy that failed on older years than the Lab can see is never passed, however good it looks since (HELD).
   * ON TRIAL is the best of the rest (score 1.5+). They trade on demo and paper only, to gather evidence.
@@ -54,7 +55,8 @@ ABOUT = {"Breakout": "Buys a new high, sells a new low.", "Breakout retest": "Wa
          "Engulfing": "Trades an engulfing candle with the trend.", "Fair value gap": "Enters when price returns to a fast three-candle gap.", "Turn of the month": "Buys at the end of the month.", "Overnight hold": "Buys late in the day and holds."}
 SIDES = ("both", "long")
 SHORT = {"need_t": 3.0, "min_n": 60, "steady": 1.0, "years": 3, "min_years": 3}         # first attempt, kept for the record: failed on unseen quarters
-LONG = {"need_t": 3.5, "min_n": 100, "steady": .7, "years": None, "min_years": 4}       # what the live Lab uses
+LONG = {"need_t": 3.5, "min_n": 100, "steady": .7, "years": None, "min_years": 5}       # what the live Lab uses
+FIVE_YEAR_MONTHS = 60                                                                 # last five years of the month table; live money is refused without this
 TRIAL_T, MAX_PICKS = 1.5, 14
 HELD = {("INDICES", "Stretch fade"): "Lost money on 1999 to 2014 (588 trades, -0.10R each), before the years it was picked on. Not cleared for real money."}     # tools/new_ideas.py
 RULE = 3                                                # goes up when the picking rule changes, so picks saved under an old rule are not kept
@@ -311,6 +313,35 @@ def months(tr, now, start):
     return np.array([np.bincount(m, minlength=M), np.bincount(m, x[:, 2], M)])
 
 
+def five_year(mm):
+    """Last five years of the month table must exist, have trades in each of those years, and finish above zero after costs.
+
+    Missing history is a no, not a pass. This is the live-money bar; Lab `passed` and the gates both use it.
+    """
+    if mm is None or getattr(mm, "ndim", 0) != 2 or mm.shape[1] < FIVE_YEAR_MONTHS:
+        return {"ok": False, "r": None, "n": 0, "years": 0, "why": "less than five years of history"}
+    last = mm[:, -FIVE_YEAR_MONTHS:]
+    n, r = int(last[0].sum()), float(last[1].sum())
+    yrs = [last[1][k:k + 12].sum() for k in range(0, FIVE_YEAR_MONTHS, 12) if last[0][k:k + 12].sum()]
+    if len(yrs) < 5:
+        return {"ok": False, "r": round(r, 3), "n": n, "years": len(yrs), "why": "trades in fewer than five of the last five years"}
+    if r <= 0:
+        return {"ok": False, "r": round(r, 3), "n": n, "years": len(yrs), "why": "not profitable over the last five years"}
+    return {"ok": True, "r": round(r, 3), "n": n, "years": len(yrs), "why": None}
+
+
+def five_year_from_years(years, last_year):
+    """Same rule from calendar-year buckets [{y, r, n}, ...]. Used by the sweep when the month table is not in hand."""
+    by = {int(x["y"]): x for x in (years or [])}
+    have = [by[y] for y in range(int(last_year) - 4, int(last_year) + 1) if y in by and (by[y].get("n") or 0)]
+    r = sum(float(x["r"]) for x in have); n = sum(int(x["n"]) for x in have)
+    if len(have) < 5:
+        return {"ok": False, "r": round(r, 3), "n": n, "years": len(have), "why": "trades in fewer than five of the last five years"}
+    if r <= 0:
+        return {"ok": False, "r": round(r, 3), "n": n, "years": len(have), "why": "not profitable over the last five years"}
+    return {"ok": True, "r": round(r, 3), "n": n, "years": len(have), "why": None}
+
+
 def grade(mm, rule=LONG):
     """Average, error measured across months (trades close together move together), t-score, and whether enough years made money."""
     n, M = mm[0].sum(), mm.shape[1]
@@ -318,7 +349,8 @@ def grade(mm, rule=LONG):
     avg = mm[1].sum() / n; by = mm[1] - avg * mm[0]; se = math.sqrt((by ** 2).sum() * M / (M - 1)) / n
     yrs = [mm[1][k:k + 12].sum() for k in range(0, M, 12) if mm[0][k:k + 12].sum()]
     if len(yrs) < rule["min_years"]: return None                    # a year or two of a new market is a mood, not a record
-    return {"n": int(n), "avg": float(avg), "t": float(avg / se) if se > 0 else 0.0, "steady": sum(y > 0 for y in yrs) >= rule["steady"] * len(yrs)}
+    fy = five_year(mm)
+    return {"n": int(n), "avg": float(avg), "t": float(avg / se) if se > 0 else 0.0, "steady": sum(y > 0 for y in yrs) >= rule["steady"] * len(yrs), "five_year": fy}
 
 
 def choose(book, rule=LONG, trial=False):
@@ -332,7 +364,7 @@ def choose(book, rule=LONG, trial=False):
     for s, g in G.items():
         around = near[(s[0], s[1], s[3], s[5])]; g["score"] = .5 * g["t"] + .5 * sum(around) / len(around)
         if g["avg"] <= 0: continue
-        g["passed"] = bool(g["t"] >= rule["need_t"] and g["steady"] and g["score"] >= TRIAL_T and s[:2] not in HELD)
+        g["passed"] = bool(g["t"] >= rule["need_t"] and g["steady"] and g["score"] >= TRIAL_T and s[:2] not in HELD and g["five_year"]["ok"])
         if (g["passed"] or (trial and g["score"] >= TRIAL_T)) and (g["passed"], g["score"]) > best.get(s[:2], ((False, 0),))[0]: best[s[:2]] = ((g["passed"], g["score"]), s, g)
     return [(s, g) for _, s, g in sorted(best.values(), key=lambda v: (-v[0][0], -v[0][1]))[:MAX_PICKS]]
 
