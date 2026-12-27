@@ -153,6 +153,11 @@ class Scanner:
         if not self.auto or self.paused or not b or not got: return False
         if not b["demo"] and not (got[0]["kind"] == "live" and os.getenv("SCANNER_AUTO_LIVE", "0") == "1"): return False
         idea = got[0]
+        if b["demo"] and idea.get("origin") == "lab":
+            paused = B.lab_trial_paused(B.rolling_edge(self.S.db, idea.get("setup"), now))
+            if paused:
+                B.note(self.S.db, "lab", f"{idea.get('setup')}: {paused}", now)
+                return False
         if b["demo"] and idea.get("origin") != "lab":
             proven = (B.signal_proof(self.S, B.rules()["proof_trades"]) if idea.get("origin") == "signal-bot" else B.proof(self.S.db, B.rules()["proof_trades"])).get(idea.get("setup"), {}).get("proven")
             if not proven and not B.rolling_edge(self.S.db, idea.get("setup"), now).get("positive"):
@@ -186,7 +191,7 @@ class Scanner:
         except Exception: limit = "gold loss limit unknown"
         import go_live
         return {"rules": R, "bridge": self.live_bridge(now), "active": active, "gold_open": gold_open, "gold_limit": limit, "corr": self.corr, "paused": self.paused, "auto": self.auto,
-                "killed": go_live.blocked(self.S),
+                "killed": go_live.blocked(self.S), "now": now, "weekly_latched": go_live.weekly_blocked(self.S, now),
                 "in_flight": sum(i["state"] in ("APPROVED", "SENT", "CHECK") for i in active), "proof": B.proof(self.S.db, R["proof_trades"]), "signal_proof": B.signal_proof(self.S, R["proof_trades"]),
                 "pairs": B.proof_pairs(self.S.db, R["proof_trades"]), "edge": B.rolling_edges(self.S.db, now),
                 "paper_open": B.rows(self.S.db, "SELECT sym,side FROM scanner_paper WHERE status='OPEN'")}
@@ -225,6 +230,8 @@ class Scanner:
             if m.source != "yahoo" and not quote_live(q, now, LIVE_AGE): return "market closed"
             if m.source == "yahoo": return "delayed price only"
             if hours and not session_allows(m, now): return "outside London and New York hours"
+            weekend = B.weekend_entry_block(now, m.always_open, m.sym)
+            if weekend: return weekend
             return self.news.block(m.currencies, now)
 
         cards = []
@@ -235,10 +242,10 @@ class Scanner:
                 m, q = ms[sym], ms[sym].quote
                 raw = sc[sym]["raw"]
                 bid, ask = (q["bid"], q["ask"]) if q.get("bid") else (q["mid"], q["mid"])
-                plan = E.plan(m.bars, side, bid, ask); plan["close_by"] = now + B.PAPER_MAX_AGE
+                plan = E.plan(m.bars, side, bid, ask); plan["close_by"] = B.cap_close_by(now + B.PAPER_MAX_AGE, now, m.always_open, m.sym)
                 cards.append({"sym": sym, "side": side, "rank": k + 1, "strength": round(raw if side == "BUY" else 100 - raw, 1), "plan": plan,
                               "origin": "scanner", "source": m.source, "spread": spreads[sym][0], "spread_atr": scored[sym]["spread_atr"], "held": held(m),
-                              "verify": E.verify(m.bars, sc[sym]), "live": quote_live(q, now, LIVE_AGE)})
+                              "verify": E.verify(m.bars, sc[sym]), "live": quote_live(q, now, LIVE_AGE), "always_open": m.always_open})
         proof = B.proof(S.db, B.rules()["proof_trades"])
         pairs = B.proof_pairs(S.db, B.rules()["proof_trades"])
         self.drivers.update(ms, now)
@@ -248,17 +255,19 @@ class Scanner:
             if not q or not q.get("bid"): continue
             s = 1 if f["side"] == "BUY" else -1; e = q["ask"] if s > 0 else q["bid"]; sp, a = spreads.get(f["sym"], (q["ask"] - q["bid"], E.atr(m.bars[60])))
             p = {"side": f["side"], "tag": f["tag"], "ready": True, "wait": None, "held": True, "level": e, "entry": e, "stop": e - s * f["risk"], "target": e + s * f["risk"] * f["rr"], "rr": f["rr"], "atr": a,
-                 "target_why": "strategy target", "problem": None, "close_by": now + f["hold"]}
+                 "target_why": "strategy target", "problem": None, "close_by": now + B.cap_hold(f["hold"], now, m.always_open, m.group, m.sym)}
             # The spread is judged against this trade's own stop: an hourly yardstick would wrongly block daily strategies.
             cards.append({"sym": f["sym"], "side": f["side"], "rank": 0, "strength": round(min(99, 60 + 8 * f["t"])), "plan": p, "origin": "lab", "strategy": f["id"], "strategy_ok": f["ok"], "lined": self.drivers.tag(self.lab.spec(f["id"]), m), "passed": f["passed"], "five_year": f.get("five_year"), "source": m.source, "spread": sp,
                           "spread_atr": sp / f["risk"], "held": held(m, False), "verify": E.verify(m.bars, sc[f["sym"]]) if f["sym"] in sc else "not enough price history", "live": quote_live(q, now, LIVE_AGE),
-                          "ref": f["key"]})
+                          "always_open": m.always_open, "ref": f["key"]})
         gold = ms.get("XAUUSD")
         for c in B.signal_cards(S, now, gold.quote if gold else None) if styles["signal-bot"] else []:
             q = gold.quote if gold else None
             c.update(rank=0, source=gold.source if gold else None, spread=spreads.get("XAUUSD", (None,))[0], spread_atr=scored.get("XAUUSD", {}).get("spread_atr"),
                      held=held(gold) if q else "no gold price", verify=None, live=quote_live(q, now, LIVE_AGE))
             if c.get("plan") and not c["plan"].get("close_by"): c["plan"]["close_by"] = now + B.PAPER_MAX_AGE
+            if c.get("plan"): c["plan"]["close_by"] = B.cap_close_by(c["plan"]["close_by"], now, False, "XAUUSD")
+            c["always_open"] = False
             cards.append(c)
 
         closed = self.mark_paper(now)
@@ -281,6 +290,11 @@ class Scanner:
                 sizing.apply(c, m, self.mids.get(c["sym"]), bridge, S.db, ctx["rules"], paper_now, now)
                 execution.apply(c, m)
             c["verdict"] = v = B.run_gates(c, ctx)
+            if c.get("origin") == "lab" and v.get("why") and str(v.get("why")).startswith("Lab trial paused"):
+                key = ("lab-pause", c["plan"].get("tag"))
+                if self.seen_verdicts.get(key) != v.get("why"):
+                    self.seen_verdicts[key] = v.get("why")
+                    B.note(S.db, "lab", f"{c['plan'].get('tag')}: {v['why']}", now)
             if v.get("pass"):
                 c["plan"]["size"] = min(c["plan"].get("size") or 1, (c.get("size") or {}).get("size") or 1)
             if c.get("checked") and c["origin"] == "lab": self.lab.seen[c["ref"]] = -1               # taken or stopped by a risk cap: do not offer it again
@@ -518,6 +532,8 @@ class Scanner:
             flow = execution.flow(m.bars, q, idea["side"])
             if flow["against"]: return "order flow is against this side"
         if idea["origin"] != "lab" and not session_allows(m, now): return "outside London and New York hours"
+        weekend = B.weekend_entry_block(now, m.always_open, m.sym)
+        if weekend: return weekend
         b = self.live_bridge(now)
         if b and not B.mt5_offers(b, idea["sym"]): return "not on MT5 broker"
         return self.news.block(m.currencies, now)
@@ -691,7 +707,7 @@ class Scanner:
             "markets": [{"s": x, "g": ms[x].group, "raw": round(sc[x]["raw"], 1), "path": [round(v, 2) for v in thin(s["paths"][x])], "hr": round(s["paths"][x][-1] - s["paths"][x][-5], 2), "regime": desk.regime(sc[x], s["paths"][x]), "feed": desk.feed_kind(ms[x], now, LIVE_AGE)} for x in R["order"]],
             "longs": [card(short[(x, "BUY")], True) for x in R["longs"]], "shorts": [card(short[(x, "SELL")], True) for x in R["shorts"]],
             "dropped": R["dropped"], "missing": s["missing"], "verdicts": verdicts, "blocked": sum(not v["pass"] for v in verdicts),
-            "rules": {k: rl[k] for k in ("risk_pct", "daily_stop_pct", "max_open", "min_score", "proof_trades", "live")},
+            "rules": {k: rl[k] for k in ("risk_pct", "daily_stop_pct", "weekly_stop_pct", "max_open", "min_score", "proof_trades", "live")},
             "proof": B.proof(self.S.db, rl["proof_trades"]), "paper": B.paper_account(self.S.db, rl["risk_pct"]),
             "paper_open": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["live_r"] or 0, 2), "rr": t["rr"], "opened": t["opened"], "px": [f"{t[k]:.{self.digits(t['sym'])}f}" for k in ("entry", "stop", "target")]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' ORDER BY id DESC LIMIT 40")],
             "paper_closed": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["r"], 2), "status": t["status"], "closed": t["closed"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status!='OPEN' ORDER BY closed DESC LIMIT 30")],
@@ -780,7 +796,8 @@ class Scanner:
         if isinstance(j.get("unmatched"), list):
             unmatched = [txt(s, 20) for s in j.get("unmatched")[:140] if txt(s, 20)]
         self.bridge = {"at": now, "demo": j.get("demo") is True, "algo": j.get("algo") is True, "currency": txt(j.get("currency"), 5), "server": txt(j.get("server")), "login_tail": txt(j.get("login_tail"), 4), "login_hash": txt(j.get("login_hash"), 32), "hedging": j.get("hedging") is not False, "stop_latched": j.get("stop_latched") is True,
-                       "balance": num(j.get("balance")), "equity": num(j.get("equity")), "day_start": num(j.get("day_start")), "positions": pos, "symbols": syms, "offered": offered, "unmatched": unmatched, "bots": bots}
+                       "week_stop_latched": j.get("week_stop_latched") is True,
+                       "balance": num(j.get("balance")), "equity": num(j.get("equity")), "day_start": num(j.get("day_start")), "week_start": num(j.get("week_start")), "positions": pos, "symbols": syms, "offered": offered, "unmatched": unmatched, "bots": bots}
         self.shares.quotes({k: v for k, v in syms.items() if k not in self.src.markets}, now)
         import go_live
         open_ids = {i["id"] for i in B.ideas(self.S.db, "account=? AND state='FILLED'", (B.account_of(self.bridge),))}

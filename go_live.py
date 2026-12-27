@@ -185,6 +185,69 @@ def daily_loss_reason(S, now=None):
     return None
 
 
+def paper_weekly(db, now, R):
+    week0 = B.week_start(now)
+    try:
+        prior = B.rows(db, "SELECT r FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL AND closed<?", (week0,))
+        acct = B.paper_account(db, R["risk_pct"])
+    except Exception:
+        return None
+    start = B.PAPER_BALANCE + sum(t["r"] for t in prior) * acct["per_r"]
+    if start <= 0:
+        return None
+    lost = (acct["equity"] - start) / start * 100
+    limit = R.get("weekly_stop_pct", 5)
+    if lost <= -limit:
+        return f"paper weekly loss {lost:.1f}% (limit {limit:g}%)"
+    return None
+
+
+def weekly_loss_reason(S, now=None):
+    """5% weekly circuit-breaker. Latches until Monday 00:00 Europe/London. None if inside limits."""
+    now = now or time.time()
+    sc, R = _sc(S), B.rules()
+    limit = R.get("weekly_stop_pct", 5)
+    b = sc.live_bridge(now) if sc else None
+    if b:
+        if b.get("week_stop_latched"):
+            return "MT5 weekly stop latched"
+        base = b.get("week_start") or 0
+        if base > 0 and (b["equity"] - base) / base * 100 <= -limit:
+            lost = (b["equity"] - base) / base * 100
+            return f"MT5 weekly loss {lost:.1f}% (limit {limit:g}%)"
+        return None
+    return paper_weekly(S.db, now, R) if getattr(S, "db", None) else None
+
+
+def weekly_blocked(S, now=None):
+    """True while the weekly latch is still in force. Clears itself at Monday 00:00 UK."""
+    now = now or time.time()
+    db = getattr(S, "db", None)
+    if not db:
+        return False
+    st = load(db)
+    until = st.get("weekly_until") or 0
+    return bool(until and now < until)
+
+
+def latch_weekly(S, reason, now=None):
+    now = now or time.time()
+    st = load(S.db)
+    until = B.next_monday(now)
+    if st.get("weekly_until") and now < st["weekly_until"]:
+        return st
+    st.update(weekly_until=until, weekly_reason=str(reason)[:240], weekly_at=now)
+    save(S.db, st)
+    sc = _sc(S)
+    if sc:
+        try:
+            B.note(S.db, "risk", f"weekly stop latched until Monday 00:00 UK: {reason}", now)
+        except Exception:
+            pass
+    note_trade("WEEKLY STOP", f"{reason}\nNo new trades until Monday 00:00 UK.", "health")
+    return st
+
+
 def enforce(S, now=None):
     now = now or time.time()
     if blocked(S):
@@ -200,6 +263,14 @@ def enforce(S, now=None):
     why = daily_loss_reason(S, now)
     if why:
         return kill(S, why, "daily-loss", now)
+    week = weekly_loss_reason(S, now)
+    if week:
+        latch_weekly(S, week, now)
+    elif weekly_blocked(S, now) is False:
+        st = load(S.db)
+        if st.get("weekly_until") and now >= st["weekly_until"]:
+            st.update(weekly_until=None, weekly_reason=None)
+            save(S.db, st)
     return load(S.db)
 
 
@@ -324,6 +395,7 @@ def public_status(S, now=None):
     watch = st.get("watch_at") or 0
     return {"killed": bool(st.get("killed")), "watch_age_s": round(now - watch) if watch else None,
             "daily_hit": bool(st.get("killed") and (st.get("by") == "daily-loss")),
+            "weekly_hit": weekly_blocked(S, now), "weekly_until": st.get("weekly_until"),
             "token_set": bool(secret()), "feed": feed_status(S, now),
             "faults": [k for k, _ in health_faults(S, now)]}
 

@@ -419,6 +419,12 @@ def live_signal(b, s):
     return {"side": "BUY" if v > 0 else "SELL", "risk": float(k * b["atr"][-1]), "rr": r, "hold": hold * tf * 60, "bar": int(b["t"][-1])}
 
 
+def capped_hold(hold, now, group=None, always_open=False, sym=None):
+    """Lab hold in seconds, shortened so a non-crypto trade cannot run past Friday 20:30 UK."""
+    from . import book as B
+    return B.cap_hold(hold, now, always_open=always_open or group == "CRYPTO", group=group, sym=sym)
+
+
 REGIME_LOOKBACK = 24
 REGIME_NEED = 20
 
