@@ -422,10 +422,11 @@ class Scanner:
         if not m or m.source == "yahoo" or not q or not q.get("bid") or not styles.get("gold", True): return []
         uk = lambda ts: dt.datetime.fromtimestamp(float(ts), LONDON)
         out = []
-        extra = B.rows(self.S.db, "SELECT side,opened FROM scanner_paper WHERE origin='gold' AND status='OPEN' AND setup!=?", (goldrules.SMC[0],))
+        extra = B.rows(self.S.db, "SELECT side,opened FROM scanner_paper WHERE origin='gold' AND status='OPEN' AND setup NOT IN (?,?,?)", (goldrules.SMC[0], *(v[0] for v in goldrules.TRADERS.values())))
         taken = {x["side"] for x in extra if now - x["opened"] < 3600}
-        for g in sorted(goldrules.signals(m.bars, now, uk), key=lambda g: not g["core"]):
-            own = goldrules.RULES[g["rule"]]["kind"] == "smc"         # tested on its own, so the daily set cannot crowd it out
+        for g in sorted(goldrules.signals(m.bars, now, uk, (q["bid"], q.get("ask") or q["bid"]) if quote_live(q, now, live_age) else None), key=lambda g: not g["core"]):
+            kind = goldrules.RULES[g["rule"]]["kind"]; own = kind in goldrules.OWN
+            trader = g["rule"] in goldrules.TRADERS                  # their published rules unchanged: no news or Friday filter of ours
             if not g["core"] and not own:                            # as tested: one new daily-set trade per direction an hour, three at once
                 if g["side"] in taken or len(extra) >= 3: continue
                 taken.add(g["side"])
@@ -434,13 +435,13 @@ class Scanner:
             sp, a = spreads.get("XAUUSD", (q["ask"] - q["bid"], None))
             p = {"side": g["side"], "tag": rule["tag"], "ready": True, "wait": None, "held": True, "level": e, "entry": e,
                  "stop": e - s * g["risk"], "target": e + s * g["risk"] * g["rr"], "rr": g["rr"], "atr": a or g["risk"], "problem": None,
-                 "target_why": "trailing stop" if g["trail"] else "3 times the risk", "trail": g["trail"], "exit": "tested",
-                 "close_by": B.cap_close_by(now + rule["seconds"], now, False, "XAUUSD")}
+                 "target_why": "trailing stop" if g["trail"] else "no target: time or trend exit" if trader else "3 times the risk", "trail": g["trail"], "exit": "tested",
+                 "close_by": g.get("until") or (now + rule["seconds"] if kind == "third" else B.cap_close_by(now + rule["seconds"], now, False, "XAUUSD"))}
             weekend = B.weekend_entry_block(now, False, "XAUUSD")
-            held = "market closed" if not quote_live(q, now, live_age) else weekend or self.news.block(m.currencies, now)
+            held = "market closed" if not quote_live(q, now, live_age) else None if trader else weekend or self.news.block(m.currencies, now)
             out.append({"sym": "XAUUSD", "side": g["side"], "rank": 0, "strength": 80 if g["core"] else 70, "plan": p, "origin": "gold", "strategy": g["rule"], "strategy_ok": True,
                         "passed": g["core"], "five_year": {"ok": True} if g["core"] else {"ok": False, "why": ("new rule" if own else "daily-set rule") + ": paper and demo only"}, "source": m.source, "spread": sp, "spread_atr": sp / g["risk"] if sp is not None else None,
-                        "held": held, "verify": None, "live": quote_live(q, now, live_age), "always_open": False, "ref": f"{g['rule']}:{g['bar']}"})
+                        "held": held, "verify": None, "live": quote_live(q, now, live_age), "always_open": trader, "paper_only": kind == "third", "ref": f"{g['rule']}:{g['bar']}"})
         return out
 
     def gold_view(self, private, now, rl):
@@ -457,8 +458,8 @@ class Scanner:
             live = [{"side": t["side"], "r": round(t["live_r"] or 0, 2)} for t in mine if t["status"] == "OPEN"]
             return {"n": len(done), "total": round(sum(done), 2), "open": live}
 
-        core = [{"name": r["tag"], "about": r["about"], "wait": wait.get(k) or "Loading the price history", **record({r["tag"]})} for k, r in goldrules.RULES.items() if r["core"] or r["kind"] == "smc"]
-        extra = [r for r in goldrules.RULES.values() if not r["core"] and r["kind"] != "smc"]
+        core = [{"name": r["tag"], "about": r["about"], "wait": wait.get(k) or "Loading the price history", **record({r["tag"]})} for k, r in goldrules.RULES.items() if r["core"] or r["kind"] in goldrules.OWN]
+        extra = [r for r in goldrules.RULES.values() if not r["core"] and r["kind"] not in goldrules.OWN]
         out = {"core": core, "daily": {"rules": len(extra), **record({r["tag"] for r in extra})}, "shut": shut, "needs": []}
         b = self.live_bridge(now)
         if private and b:
@@ -477,6 +478,11 @@ class Scanner:
     def mark_paper(self, now):
         """Advance open paper trades from the quotes already held. Safe to call between scans."""
         with self.paper_lock:
+            gold = self.src.markets.get("XAUUSD")
+            if gold:                                        # Rayner Teo's exit is a 4-hour close, not a price level
+                for t in B.rows(self.S.db, "SELECT id,side,opened FROM scanner_paper WHERE status='OPEN' AND setup=?", (goldrules.TRADERS["gold-third"][0],)):
+                    if goldrules.third_exit(gold.bars, t["side"], t["opened"], now):
+                        with self.S.db() as con: con.execute("UPDATE scanner_paper SET close_by=? WHERE id=?", (now, t["id"]))
             closed = B.track_paper(self.S.db, self.src.markets, now)
             for t in closed:
                 B.note(self.S.db, "paper", f"{t['sym']} {t['side']} paper trade {({'TARGET': 'hit its target', 'STOP': 'was stopped out', 'TIME': 'ran out of time'})[t['status']]}: {t['r']:+.2f}R", now)

@@ -9,8 +9,10 @@ Daily: thinner rules that add activity (about one signal a day). Paper and demo 
 Nothing that traded more often than this held up after costs, so quiet days are expected.
 tools/gold_rules_test.py re-runs the core numbers through this file.
 """
+import datetime as dt
 import json
 import os
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
@@ -25,12 +27,19 @@ CORE = {
     "gold-asia": ("Gold Asia pullback", "The same turn on the 1-hour chart, only from midnight to 7am UK."),
 }
 SMC = ("Gold 5m sweep + shift + gap", "Sweep of a 1-hour level, a break the other way, then the retest of the gap it left, with the 4-hour trend. Paper and demo only.")
+# Published rules from named traders, tested unchanged on OANDA gold, Jan 2023 to Dec 2026 (0.35 a trade). Paper and demo only.
+TRADERS = {
+    "gold-range": ("Gold range breakout (Rene Balke)", "Range 03:05 to 06:05 broker time, enter on the break of either side, stop 1% away, no target, out at 18:55. One buy and one sell a day."),
+    "gold-third": ("Gold H4 third pullback (Rayner Teo)", "4-hour 20 and 50 averages, third pullback or later, stop 2 ATR, out when a 4-hour candle closes past the 50. Paper only."),
+}
+OWN = ("smc", "range", "third")    # tested on their own: the daily set cannot crowd them out
+NEW_YORK = ZoneInfo("America/New_York")
 NAME = {"trend": "breakout", "pullback": "pullback", "sweep": "sweep", "dip": "dip"}
 WHEN = {"all": (0, 1440), "london_ny": (420, 1020), "london": (420, 660), "ny": (780, 1020), "asia": (0, 420)}
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gold_rules.json")) as f:
     RULES = {r["id"]: r for r in json.load(f)}
 for key, r in RULES.items():
-    r["tag"], r["about"] = CORE.get(key) or (SMC if r["kind"] == "smc" else None) or (f"Gold daily {NAME[r['kind']]} {FRAME[r['tf']]}", "Daily set: paper and demo only.")
+    r["tag"], r["about"] = CORE.get(key) or TRADERS.get(key) or (SMC if r["kind"] == "smc" else None) or (f"Gold daily {NAME[r['kind']]} {FRAME[r['tf']]}", "Daily set: paper and demo only.")
     r["seconds"] = TF[r["tf"]] * r["hold"]
 
 
@@ -59,7 +68,73 @@ def _closed(rows, tf, now):
     return [r for r in rows or [] if r[0] + TF[tf] <= now]
 
 
-def signals(bars, now, london):
+def broker(ts):
+    """The usual MT5 broker clock: New York plus seven hours."""
+    return dt.datetime.fromtimestamp(float(ts), NEW_YORK).replace(tzinfo=None) + dt.timedelta(hours=7)
+
+
+def _range_day(rows, now):
+    """Today's 03:05-06:05 range, the candles closed since, and when the day's trades end. None outside 06:05-18:55."""
+    today = broker(now)
+    if today.weekday() > 4 or not 365 <= today.hour * 60 + today.minute < 1135:
+        return None
+    rng, after = [], []
+    for r in _closed(rows, 5, now)[-240:]:
+        b = broker(r[0]); m = b.hour * 60 + b.minute
+        if b.date() == today.date() and m >= 185:
+            (rng if m < 365 else after).append(r)
+    if len(rng) < 18:
+        return None
+    end = today.replace(hour=18, minute=55, second=0, microsecond=0) - dt.timedelta(hours=7)
+    return max(r[2] for r in rng), min(r[3] for r in rng), after, end.replace(tzinfo=NEW_YORK).timestamp()
+
+
+def _range_signals(rule, key, bars, now, price):
+    got = _range_day(bars.get(5), now)
+    if not got:
+        return []
+    hi, lo, after, end = got
+    out = []
+    for side in (1, -1):
+        level = hi if side > 0 else lo
+        hit = lambda r: r[2] >= level if side > 0 else r[3] <= level
+        if any(hit(r) for r in after[:-1]):                        # the order filled earlier today
+            continue
+        just = bool(after) and hit(after[-1]) and now - (after[-1][0] + 300) <= FRESH_M5
+        through = bool(price) and (price[1] >= level if side > 0 else price[0] <= level)
+        if just or through:
+            entry = (price[1] if side > 0 else price[0]) if price else level
+            out.append({"rule": key, "core": False, "side": "BUY" if side > 0 else "SELL", "risk": entry * rule["stop"] / 100,
+                        "rr": NO_TARGET, "trail": 0.0, "bar": int(end) * 2 + (side > 0), "until": end})
+    return out
+
+
+def _third(rule, t, o, h, l, c, a, closed_at, get, daily, london):
+    fast, slow = ema(c, 20), ema(c, 50)
+    count, was, inside = 0, 0, False
+    for i in range(60, len(c)):
+        side = 1 if fast[i] > slow[i] else -1
+        if side != was:
+            count, was, inside = 0, side, False
+        touch = l[i] <= fast[i] if side > 0 else h[i] >= fast[i]
+        if touch and not inside:
+            count += 1
+        inside = touch
+    if count >= 3 and touch and (c[-1] - fast[-1]) * was > 0:
+        return was, rule["stop"] * atr(h, l, c, 20)[-1]
+    return 0, 0
+
+
+def third_exit(bars, side, opened, now):
+    """True once a 4-hour candle that closed after the entry has closed past the 50 average."""
+    rows = _closed(bars.get(240), 240, now)
+    if len(rows) < 120 or rows[-1][0] + TF[240] <= opened:
+        return False
+    c = np.array([r[4] for r in rows], float)
+    return bool((c[-1] - ema(c, 50)[-1]) * (1 if side == "BUY" else -1) < 0)
+
+
+def signals(bars, now, london, price=None):
     """bars: {minutes: rows of (time, open, high, low, close, ...)}. london(ts) gives a UK datetime. Returns every rule that
     fired on its last closed candle. Never looks at a candle that has not closed."""
     cache = {}
@@ -80,6 +155,9 @@ def signals(bars, now, london):
     out = []
     for key, rule in RULES.items():
         tf, kind = rule["tf"], rule["kind"]
+        if kind == "range":
+            out += _range_signals(rule, key, bars, now, price)
+            continue
         got = get(tf)
         if got is None or len(got[0]) < 120:
             continue
@@ -117,6 +195,10 @@ def watch(bars, now, prices=True):
     way = _h4_way(_cols(h4), now)
     out["gold-smc"] = (f"4-hour trend {'up' if way > 0 else 'down'}: waiting for a sweep of 1-hour {'support' if way > 0 else 'resistance'}, a break back and a gap retest, 7am to 5pm UK"
                        if way else "Off: no clear 4-hour trend")
+    got = _range_day(bars.get(5), now)
+    out["gold-range"] = (f"Waiting for a break above {level(got[0], 'the range high')} or below {level(got[1], 'the range low')}, until 18:55 broker time"
+                         if got else "Sets its range 1am to 4am UK, then trades the break")
+    out["gold-third"] = "Waiting for a third pullback to the 4-hour 20 average, with the trend"
     return out
 
 
@@ -296,4 +378,4 @@ def _smc(rule, t, o, h, l, c, a, closed_at, get, daily, london):
     return 0, 0
 
 
-_FIRE = {"smc": _smc, "trend": _trend, "pullback": _pullback, "sweep": _sweep, "dip": _dip}
+_FIRE = {"third": _third, "smc": _smc, "trend": _trend, "pullback": _pullback, "sweep": _sweep, "dip": _dip}

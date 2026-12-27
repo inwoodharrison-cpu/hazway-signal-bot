@@ -32,7 +32,7 @@ class Rules(unittest.TestCase):
 
     def test_three_core_rules_and_a_daily_set(self):
         self.assertEqual([k for k, r in R.RULES.items() if r["core"]].__len__(), 3)
-        self.assertEqual(len(R.RULES), 35)
+        self.assertEqual(len(R.RULES), 37)
 
     def test_breakout_fires_once_the_candle_has_closed(self):
         got = self.fired(gold_bars(self.close), self.close + 60)["gold-break"]

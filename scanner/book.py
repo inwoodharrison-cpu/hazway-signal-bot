@@ -454,6 +454,7 @@ def run_gates(card, ctx):
     card["checked"] = True                                         # good enough to be tested on paper
     mine = next((i for i in ctx.get("active", []) if i["sym"] == card["sym"] and i["side"] == card["side"]), None)
     if mine and mine["state"] == "WAITING": return {"gate": 5, "pass": True, "kind": mine.get("kind", "demo"), "why": "sending to MT5" if ctx.get("auto") else "waiting for your yes"}
+    if card.get("paper_only"): return stop(4, "paper only: MT5 cannot follow this exit yet")
     why = risk_block(card, ctx)
     if why: return stop(3, why)
     if card["origin"] == "gold" and ctx.get("bridge") and not ctx["bridge"].get("trail"):
