@@ -43,6 +43,7 @@ silSym   = input.symbol("TVC:SILVER", "Silver", group = gS)
 dxySym   = input.symbol("CAPITALCOM:DXY", "Dollar index", group = gS)
 maxSl    = input.float(6.0, "Biggest stop allowed ($6 = 60 pips)", minval = 1, group = gS)
 tpStep   = input.float(5.0, "Target step ($5 = 50 pips)", minval = 1, group = gS)
+tpRun    = input.float(30.0, "Runner target ($30 = 300 pips, tested best)", minval = 1, group = gS)
 colourBars = input.bool(true, "His candle colours (blue up, black down)", group = "Look")
 
 YEL = color.rgb(245, 214, 10)
@@ -432,7 +433,8 @@ if showSig and side == 0 and (buy or sell)
     tLines.push(line.new(bar_index, stopPx, bar_index + 30, stopPx, color = color.red, width = 2))
     for k = 1 to 3
         tLines.push(line.new(bar_index, entry + side * tpStep * k, bar_index + 30, entry + side * tpStep * k, color = color.new(color.green, 10), style = line.style_dashed))
-    label.new(bar_index, buy ? low : high, (buy ? "BUY " : "SELL ") + str.tostring(entry, format.mintick) + "\nOff " + str.tostring(atLv, format.mintick) + "\nSL " + str.tostring(stopPx, format.mintick) + "\nTP1 " + str.tostring(entry + side * tpStep, format.mintick), style = buy ? label.style_label_up : label.style_label_down, color = buy ? color.rgb(0, 150, 90) : color.rgb(210, 45, 45), textcolor = color.white, size = size.small)
+    tLines.push(line.new(bar_index, entry + side * tpRun, bar_index + 30, entry + side * tpRun, color = color.rgb(45, 98, 230), width = 2))
+    label.new(bar_index, buy ? low : high, (buy ? "BUY " : "SELL ") + str.tostring(entry, format.mintick) + "\nOff " + str.tostring(atLv, format.mintick) + "\nSL " + str.tostring(stopPx, format.mintick) + "\nTP1 " + str.tostring(entry + side * tpStep, format.mintick) + "\nRunner " + str.tostring(entry + side * tpRun, format.mintick), style = buy ? label.style_label_up : label.style_label_down, color = buy ? color.rgb(0, 150, 90) : color.rgb(210, 45, 45), textcolor = color.white, size = size.small)
     alert((buy ? "BUY " : "SELL ") + syminfo.ticker + " " + str.tostring(entry, format.mintick) + " SL " + str.tostring(stopPx, format.mintick) + " TP1 " + str.tostring(entry + side * tpStep, format.mintick), alert.freq_once_per_bar_close)
 
 var table t = table.new(position.bottom_right, 1, 3, bgcolor = color.new(color.white, 10), border_width = 1, border_color = color.gray, frame_width = 1, frame_color = color.gray)
