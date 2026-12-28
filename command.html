@@ -606,7 +606,7 @@ renderer.domElement.addEventListener('pointermove', e => { mp.set(e.clientX / in
 let down = null; renderer.domElement.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
 renderer.domElement.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5 && hoverK) focusAgent(hoverK); down = null; });
 addEventListener('keydown', e => { if (e.target.matches('input,select')) return; if (e.key === 'Escape') $('insp').style.display = 'none'; const k = e.key.toLowerCase(); if (k === 's') { stormPreview = !stormPreview; } if (k === 'o') banner('TARGET HIT', 'Preview · SELL Donchian breakout 15m', 'win'); if (k === 'l') banner('STOPPED OUT', 'Preview', 'loss'); const num = +e.key; if (num >= 1 && num <= Object.keys(VIEWS).length) go(Object.keys(VIEWS)[num - 1]); });
-addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); if (typeof sizeChart === 'function') sizeChart(); });
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); if (typeof R1080 !== 'undefined' && R1080 && typeof quality === 'function') quality(QL); if (typeof sizeChart === 'function') sizeChart(); });
 
 /* ---------- loop ---------- */
 const clock = new THREE.Clock(), tmp = new THREE.Vector3(); let acc = 0, panelAcc = 0;
@@ -933,9 +933,11 @@ Object.keys(THEMES).forEach(n => { const b = document.createElement('button'); b
 tbtn('▶ Tour', 'Director mode: auto-cycle the camera (T)', () => tour(!touring));
 tbtn('⌘K', 'Command palette (Ctrl/Cmd+K or /)', () => palette(true));
 tbtn('📷', 'Save screenshot (P)', shotPng);
+let R1080 = false; try { R1080 = localStorage.getItem('hzr') === '1'; } catch (e) {}
+const rb = tbtn(R1080 ? '1080p' : 'FULL', 'Render resolution: 1080p caps the 3D view at 1920x1080 so it runs smoothly on a big monitor (FULL = native)', () => { R1080 = !R1080; try { localStorage.setItem('hzr', R1080 ? '1' : '0'); } catch (e) {} rb.textContent = R1080 ? '1080p' : 'FULL'; quality(QL); });
 const qb = tbtn('HQ', 'Quality: HQ / Balanced / Low (auto-lowers if your screen lags)', () => { autoQ = false; try { localStorage.setItem('hzq', (QL + 1) % 3); } catch (e) {} quality((QL + 1) % 3); });
 tbtn('⛶', 'Fullscreen (F)', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.());
-let QL = 0; function quality(l) { QL = l; qb.textContent = ['HQ', 'MID', 'LOW'][l]; { const W = innerWidth * innerHeight, cap = [3.2e6, 1.5e6, .8e6][l], base = l === 0 ? Math.min(devicePixelRatio, 1.5) : l === 1 ? 1 : .65; renderer.setPixelRatio(Math.max(.5, Math.min(base, Math.sqrt(cap / W)))); const ms = l === 0 ? 4 : 0; [composer.renderTarget1, composer.renderTarget2, rt].forEach(r => { if (r && r.samples !== ms) { r.samples = ms; r.dispose(); } }); } bloom.enabled = l < 2; fxPass.enabled = l < 2; renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); }
+let QL = 0; function quality(l) { QL = l; qb.textContent = ['HQ', 'MID', 'LOW'][l]; { const W = innerWidth * innerHeight, cap = [3.2e6, 1.5e6, .8e6][l], base = l === 0 ? Math.min(devicePixelRatio, 1.5) : l === 1 ? 1 : .65; renderer.setPixelRatio(Math.min(Math.max(.5, Math.min(base, Math.sqrt(cap / W))), R1080 ? Math.min(1920 / innerWidth, 1080 / innerHeight) : 1e9)); const ms = l === 0 ? 4 : 0; [composer.renderTarget1, composer.renderTarget2, rt].forEach(r => { if (r && r.samples !== ms) { r.samples = ms; r.dispose(); } }); } bloom.enabled = l < 2; fxPass.enabled = l < 2; renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); }
 
 /* auto quality: if the frame rate stays low, step down one level (a manual click turns this off) */
 let autoQ = true; try { const q0 = localStorage.getItem('hzq'); if (q0 !== null) { autoQ = false; quality(+q0 || 0); } else if (innerWidth * innerHeight * Math.min(devicePixelRatio, 1.5) ** 2 > 2.4e6) quality(1); } catch (e) {}
