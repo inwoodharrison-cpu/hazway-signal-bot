@@ -15,15 +15,18 @@ function candles(tfMin, n = 5000, seed = 777) {
 }
 const files = [...new Set([...fs.readFileSync('quant/indicators.js', 'utf8').matchAll(/file: '(lib\/[^']+)'/g), ...fs.readFileSync('quant/library.js', 'utf8').matchAll(/file: '(lib\/[^']+)'/g)].map(m => m[1]))];
 assert.ok(files.length >= 12, 'expected the Hazway scripts in the menu, found ' + files.length);
+const bad = [];
 for (const f of files) {
   const src = fs.readFileSync('quant/' + f, 'utf8');
-  const fiveMinuteOnly = /runs on the 5 minute chart/.test(src);                // Hazway Gold Pro stops itself on any other chart
-  const tf = fiveMinuteOnly ? 5 : 15;
-  let out;
-  try { out = HQ.run(src, candles(tf), tf, { sym: 'XAUUSD' }); }
-  catch (e) { assert.fail(f + ' does not run in HazView: ' + e.message); }
-  assert.ok(out.meta && ['indicator', 'strategy'].includes(out.meta.kind), f + ' has no indicator() or strategy()');
+  for (const tf of [1, 5, 15, 60, 240, 1440]) {                                  // every script works on every timeframe
+    let out;
+    try { out = HQ.run(src, candles(tf), tf, { sym: 'XAUUSD' }); }
+    catch (e) { bad.push(f + ' on ' + tf + 'm: ' + e.message); continue; }
+    assert.ok(out.meta && ['indicator', 'strategy'].includes(out.meta.kind), f + ' has no indicator() or strategy()');
+  }
 }
+
+assert.equal(bad.join('\n'), '', 'scripts that fail on some timeframes');
 
 // SDP Plus: key-only by default, everything with the switch off
 {

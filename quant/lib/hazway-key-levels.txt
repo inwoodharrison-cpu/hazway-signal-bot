@@ -960,7 +960,7 @@ var float bullFloor = na
 var float bearCeiling = na
 var int bullBar = na
 var int bearBar = na
-if barstate.isconfirmed and (timeframe.period == "5" or timeframe.period == "15")
+if barstate.isconfirmed   // HazView copy: every timeframe
     if not na(bullTrigger)
         if close < bullFloor or bar_index-bullBar > 12
             bullTrigger := na

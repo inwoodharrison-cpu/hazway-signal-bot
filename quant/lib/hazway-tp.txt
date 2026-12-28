@@ -125,7 +125,7 @@ txtSize  = boxSize == "Large" ? size.large : boxSize == "Normal" ? size.normal :
 // ───── Symbol and timeframe
 tick   = str.upper(syminfo.ticker)
 isGold = anySym or str.contains(tick, "XAUUSD") or (str.contains(tick, "GOLD") and syminfo.type != "stock")
-isTF   = timeframe.isminutes and (timeframe.multiplier == 1 or timeframe.multiplier == 5 or timeframe.multiplier == 15)
+isTF   = true   // HazView copy: works on every timeframe (the original limited it to 1m / 5m / 15m)
 active = isGold and isTF
 
 // ───── Data

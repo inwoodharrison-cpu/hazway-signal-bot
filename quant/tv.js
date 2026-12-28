@@ -95,7 +95,7 @@ const HZFeed = (() => {
     if(replay)return {text:'Replay',live:false};
     if(!last || now-last.at>15 || last.at>now+2)return {text:'No fresh quote',live:false};
     if(sampled||last.source==='sample')return {text:'5s samples',live:false};
-    return {text:'Live · OANDA mid',live:true};
+    return {text:'Live',live:true};
   }
   return {F,empty,valid,mid,bucket,end,parse,aggregate,observe,reconcile,accept,status};
 })();
@@ -506,9 +506,18 @@ const TV = (() => {
     document.addEventListener('visibilitychange',connect);
     paint();connect();
   }
+  /* Round logo badges for the watchlist. Drawn in CSS so they work offline. Pairs show both currencies. */
+  const LOGO = {
+    XAUUSD: [['#d9b45b', '#3a2c07', 'Au']], XAGUSD: [['#c5ccd6', '#2b3340', 'Ag']], USOIL: [['#1d2733', '#e8eaf0', '🛢']],
+    NAS100: [['#1b6ef3', '#fff', 'N']], SPX500: [['#d6283b', '#fff', 'S&P']], US30: [['#12306b', '#fff', 'DJ']], US2000: [['#0f8f84', '#fff', 'R']],
+    GER40: [['linear-gradient(#111 33%,#dd0000 33% 66%,#ffce00 66%)', '#fff', '']], UK100: [['#1c2a5e', '#fff', 'UK']],
+    DXY: [['#2f8f55', '#fff', '$']], EURUSD: [['#1f4fbf', '#ffd400', '€'], ['#2f8f55', '#fff', '$']], GBPUSD: [['#c8102e', '#fff', '£'], ['#2f8f55', '#fff', '$']],
+    USDJPY: [['#2f8f55', '#fff', '$'], ['#f4f4f4', '#bc002d', '¥']], BTCUSD: [['#f7931a', '#fff', '₿']], ETHUSD: [['#5a6bd8', '#fff', 'Ξ']]
+  };
+  const logo = k => `<span class="lgw">${(LOGO[k] || [['#3a4150', '#fff', k.slice(0, 2)]]).map(([bg, fg, t]) => `<i class="lg" style="background:${bg};color:${fg}">${t}</i>`).join('')}</span>`;
   function watchlist() {
     const el = $('#wl'); if (!el || el.hidden) return;
-    el.querySelector('tbody').innerHTML = NAMES().filter(k => !MK[k].spreadOf).map(k => { const q = quotes[k], ch = q?.prev ? (q.price / q.prev - 1) * 100 : null; return `<tr data-s="${k}" tabindex="0" class="${cell()?.sym === k ? 'on' : ''}"><td>${MK[k].name}</td><td>${q ? q.price.toFixed(MK[k].dg) : '…'}</td><td class="${sgn(ch)}">${ch == null ? '' : (ch > 0 ? '+' : '') + ch.toFixed(2) + '%'}</td></tr>`; }).join('');
+    el.querySelector('tbody').innerHTML = NAMES().filter(k => !MK[k].spreadOf).map(k => { const q = quotes[k], ch = q?.prev ? (q.price / q.prev - 1) * 100 : null; return `<tr data-s="${k}" tabindex="0" class="${cell()?.sym === k ? 'on' : ''}"><td><div class="wm">${logo(k)}<span class="wn"><b>${MK[k].name}</b><small>${k}</small></span></div></td><td>${q ? q.price.toFixed(MK[k].dg) : '…'}</td><td class="${sgn(ch)}">${ch == null ? '' : (ch > 0 ? '+' : '') + ch.toFixed(2) + '%'}</td></tr>`; }).join('');
     el.querySelectorAll('[data-s]').forEach(r => r.onclick = () => { openMarket(r.dataset.s); if (innerWidth < 861) toggleWatch(false); });
   }
   async function openMarket(k) { if (innerWidth < 861) view('chart'); if (P.sync && cells.length > 1) { for (let i = 0; i < cells.length; i++) { setActive(i); await setSym(k).catch(e => toast(e.message)); } setActive(0); } else await setSym(k).catch(e => toast(e.message)); watchlist(); }
@@ -1134,7 +1143,26 @@ const TV = (() => {
       if(!option){if(!open)$('#tvx')?.click();throw Error('That setting value is not available.')}
       select.value=option.value;select.dispatchEvent(new Event('change',{bubbles:true}));if(!open)$('#setSave')?.click();return 'Updated '+choice[1];
     };
-    const color=/^(?:set|change|make) (?:the )?(bullish candles?|rising candles?|bearish candles?|falling candles?|background|crosshair|vertical grid lines|horizontal grid lines)(?: colo[u]?r)? (?:to )?(#[0-9a-f]{6}|red|green|blue|white|black|orange|purple|yellow|grey|gray|pink)$/.exec(q);
+    const NAMED={red:'#f23645',green:'#089981',blue:'#2962ff',white:'#ffffff',black:'#000000',orange:'#ff9800',purple:'#ab47bc',yellow:'#f1bf56',grey:'#787b86',gray:'#787b86',pink:'#ff66aa',teal:'#00bcd4',gold:'#d9b45b'};
+    const cn=Object.keys(NAMED).join('|');
+    const candle=new RegExp('^(?:set|change|make|turn|switch|colou?r|paint)(?: all)?(?: of)?(?: the| my)?(?: (bullish|bearish|rising|falling|up|down|'+cn+'))? candles?(?: colou?rs?)?(?: (?:to|into|as))? (#[0-9a-f]{6}|'+cn+')$').exec(q);
+    if(candle)return()=>{
+      const rgb=h=>{h=h.replace('#','');return[0,2,4].map(i=>parseInt(h.slice(i,i+2),16))},dist=(a,b)=>Math.hypot(...rgb(a).map((v,i)=>v-rgb(b)[i]));
+      const to=NAMED[candle[2]]||candle[2],who=candle[1];let sides;
+      if(!who)sides=['up','dn'];
+      else if(/^(bullish|rising|up)$/.test(who))sides=['up'];
+      else if(/^(bearish|falling|down)$/.test(who))sides=['dn'];
+      else{ // named by how they look now, e.g. "the white candles"
+        const here=NAMED[who],du=dist(K.up||'#000000',here),dd=dist(K.dn||'#000000',here);
+        if(Math.min(du,dd)<140)sides=[du<=dd?'up':'dn'];
+        else if(who==='white'||who==='green'||who==='blue')sides=['up'];
+        else if(who==='black'||who==='red')sides=['dn'];
+        else throw Error('No candles are '+who+' right now. Say bullish or bearish candles instead.');
+      }
+      for(const side of sides)(P.colors||={})[side]=to;saveP();applyColours();
+      return (sides.length>1?'All candles':sides[0]==='up'?'Bullish candles':'Bearish candles')+' are now '+(candle[2])+'.';
+    };
+    const color=/^(?:set|change|make|turn|switch|paint) (?:the |my )?(?:chart )?(bullish candles?|rising candles?|bearish candles?|falling candles?|background|crosshair|vertical grid lines|horizontal grid lines)(?: colo[u]?r)? (?:to |into |as )?(#[0-9a-f]{6}|red|green|blue|white|black|orange|purple|yellow|grey|gray|pink)$/.exec(q);
     if(color)return()=>{
       const keys={'bullish candle':'up','bullish candles':'up','rising candle':'up','rising candles':'up','bearish candle':'dn','bearish candles':'dn','falling candle':'dn','falling candles':'dn',background:'bg',crosshair:'cross','vertical grid lines':'gridV','horizontal grid lines':'gridH'},palette={red:'#f23645',green:'#089981',blue:'#2962ff',white:'#ffffff',black:'#000000',orange:'#ff9800',purple:'#ab47bc',yellow:'#f1bf56',grey:'#787b86',gray:'#787b86',pink:'#ff66aa'};
       (P.colors||={})[keys[color[1]]]=palette[color[2]]||color[2];saveP();applyColours();return 'Chart colour changed.';

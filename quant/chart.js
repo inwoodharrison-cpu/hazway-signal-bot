@@ -236,7 +236,7 @@ class Chart {
     const fill=(q,col)=>{if(!q||!Number.isFinite(q.price))return;const y=this.y(q.price);x.fillStyle=col;x.fillRect(left,Math.min(clamp(ye),clamp(y)),Math.max(0,right-left),Math.abs(clamp(ye)-clamp(y)));};
     x.save();x.font='bold 10px HV,sans-serif';x.textBaseline='middle';x.textAlign='center';
     const stop=levels.find(q=>q.kind==='sl'), targets=levels.filter(q=>q.kind==='tp');
-    fill(stop,'rgba(242,54,69,.10)');fill(targets[targets.length-1],'rgba(8,153,129,.10)');
+    fill(stop,'rgba(242,54,69,.045)');fill(targets[0],'rgba(8,153,129,.045)');
     const edge={up:[],down:[]};
     for(const q of levels){
       const y=this.y(q.price), off=y<0?' ↑':y>this.sc.h?' ↓':'', py=clamp(y);
