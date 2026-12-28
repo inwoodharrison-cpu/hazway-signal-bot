@@ -72,13 +72,13 @@ class Routes(unittest.TestCase):
     def test_public_stays_blind_collab_sees_signals_not_approve(self):
         self.sc.compute(NOW, self.news)
         pub, own, watch = self.sc.view(False), self.sc.view(True), self.sc.view(False, role="collab")
-        self.assertNotIn("px", pub["longs"][0]); self.assertIn("px", watch["longs"][0]); self.assertIn("px", own["longs"][0])
+        self.assertNotIn("px", pub["longs"][0]); self.assertNotIn("px", watch["longs"][0]); self.assertIn("px", own["longs"][0])
         self.assertEqual(watch["role"], "collab"); self.assertFalse(watch["private"]); self.assertFalse(watch["can"]["approve"]); self.assertFalse(watch["can"]["control"])
         self.assertTrue(own["can"]["approve"]); self.assertTrue(own["can"]["invite"])
         self.assertIn("paper", watch); self.assertIn("rules", watch); self.assertNotIn("mt5", watch)
         iid = self.waiting()
         watch = self.sc.view(False, role="collab")
-        self.assertTrue(watch["ideas"]); self.assertNotIn("id", watch["ideas"][0]); self.assertIn("px", watch["ideas"][0])
+        self.assertTrue(watch["ideas"]); self.assertNotIn("id", watch["ideas"][0]); self.assertNotIn("px", watch["ideas"][0])
         self.assertEqual(self.sc.view(True)["ideas"][0]["id"], iid)
 
     def test_invite_join_and_owner_only_commands(self):
@@ -97,7 +97,7 @@ class Routes(unittest.TestCase):
         self.assertTrue(token)
         guest.cookies.set(collab.COOKIE, token)
         st = guest.get("/api/scanner/state").json()
-        self.assertEqual(st["role"], "collab"); self.assertIn("px", st["longs"][0]); self.assertIn("paper", st); self.assertNotIn("mt5", st)
+        self.assertEqual(st["role"], "collab"); self.assertNotIn("px", st["longs"][0]); self.assertIn("paper", st); self.assertNotIn("mt5", st)
         self.assertFalse(st["can"]["approve"]); self.assertEqual(guest.post("/api/scanner/decide", json={"id": "x", "answer": "yes"}, headers=H).status_code, 401)
         self.assertEqual(guest.post("/api/scanner/control", json={"bot": "scanner", "cmd": "pause"}, headers=H).status_code, 401)
         self.assertEqual(guest.post("/api/scanner/kill", json={"on": True}, headers=H).status_code, 401)
