@@ -18,7 +18,7 @@ class ZoneWatchTests(unittest.TestCase):
         B.init(self.db);G.init(self.db);self.w=W.Watch(self.db)
         self.t=dt.datetime(2026,12,28,8,tzinfo=dt.timezone.utc).timestamp()
         self.z=dict(key="orange:1:old:101:99",born=self.t-600,color="orange",side=1,top=101.,bottom=99.)
-        self.m=SimpleNamespace(source="oanda",quote={},bars={1:[(self.t-60*i,102,103,101.5,102,10) for i in range(20,0,-1)],5:[],15:[]})
+        self.m=SimpleNamespace(source="oanda",quote={},bars={1:[(self.t-60*i,102,103,99.8,102,10) for i in range(20,0,-1)],5:[],15:[]})
     def quote(self,now,mid):
         self.m.quote={"bid":mid-.1,"ask":mid+.1,"ts":now,"tradeable":True,"streaming":True,"received_at":now}
     def rows(self): return B.rows(self.db,"SELECT * FROM gold_zone_watch")
@@ -45,6 +45,20 @@ class ZoneWatchTests(unittest.TestCase):
             self.assertEqual(entry["zone_color"],"orange")
             self.assertEqual(B.rows(self.db,"SELECT * FROM scanner_paper"),[])
             self.assertEqual(B.rows(self.db,"SELECT * FROM scanner_ideas"),[])
+    def test_sweep_watch_waits_for_opposite_follow_through(self):
+        with patch.object(W,"active_zones",return_value=[self.z]):
+            self.quote(self.t+2,102);self.w.step(self.m,self.t+2)
+            self.quote(self.t+10,100.5);self.w.step(self.m,self.t+10)
+            self.m.bars[1].append((self.t,101.4,103,99.2,102.5,10))
+            self.quote(self.t+66,102.5);self.assertEqual(self.w.step(self.m,self.t+66),0)
+            self.assertIn("follow-through",self.rows()[0]["reason"])
+            self.m.bars[1].append((self.t+60,102.5,104.4,102.3,104.1,10))
+            self.quote(self.t+126,104.1);self.assertGreater(self.w.step(self.m,self.t+126),0)
+            entry=B.rows(self.db,"SELECT * FROM gold_entry_research")[0]
+            self.assertTrue(entry["variant"].endswith("_sweep"))
+            self.assertLess(entry["stop"],99)
+            self.assertEqual(entry["opened"],self.t+126)
+
     def test_late_confirmation_and_stale_quote_do_not_create_entry(self):
         with patch.object(W,"active_zones",return_value=[self.z]):
             self.quote(self.t+2,102);self.w.step(self.m,self.t+2)

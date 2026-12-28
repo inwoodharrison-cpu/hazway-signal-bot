@@ -19,7 +19,7 @@ import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
-from . import goldrules, sdp_entry_research, gold_score_research, live_zone_watch
+from . import goldrules, sdp_entry_research, gold_score_research, live_zone_watch, liquidity_entry
 from . import alerts, gold_guard as G
 from . import ask
 from . import jarvis
@@ -352,6 +352,7 @@ class Scanner:
                                "plan":p,"source":gold.source,"spread":spreads[G.SYM][0],
                                "spread_atr":scored[G.SYM]["spread_atr"],"held":held(gold),
                                "verify":E.verify(gold.bars,sc[G.SYM]),"live":quote_live(q,now,LIVE_AGE),"always_open":False}
+                    candidate["held"] = candidate.get("held") or liquidity_entry.hold(gold.bars,side,now,q.get("mid"))
                     sizing.apply(candidate,gold,self.mids.get(G.SYM),bridge,S.db,ctx["rules"],paper_now,now)
                     execution.apply(candidate,gold)
                     gold_score_research.observe(S.db,candidate,gold,ctx,self.gold_status,paper_now,G.SYM in R["longs" if side=="BUY" else "shorts"])
@@ -367,6 +368,8 @@ class Scanner:
             if m:
                 c["held"] = c.get("held") or self.news.block(m.currencies, now)
                 if m.source != "oanda": c["held"] = c.get("held") or "OANDA price required"
+                if paper_gold and c["sym"] == G.SYM and c["origin"] != "signal-bot" and c["plan"].get("ready"):
+                    c["held"] = c.get("held") or liquidity_entry.hold(m.bars,c["side"],now,(m.quote or {}).get("mid"))
             gold_only = paper_gold and c["sym"] == G.SYM and c["origin"] != "gold"
             if gold_only:
                 try:
@@ -1050,6 +1053,7 @@ class Scanner:
         base["lab"] = self.lab.view(base["proof"], rl["proof_trades"])
         if private: base["lab"]["lined"] = self.drivers.view(); base["lab"]["writer"] = self.lab.writing(base["proof"], rl["proof_trades"])
         base["gold"] = self.gold_view(private, now, rl)
+        base["paper"]["gold_partial_results"] = B.gold_partial_results(self.S.db)
         day = dt.datetime.fromtimestamp(now, LONDON).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         base["today_r"] = round(sum(t["r"] for t in B.rows(self.S.db, "SELECT r FROM scanner_paper WHERE status!='OPEN' AND closed>=?", (day,))), 2)
         base["risk"] = desk.risk_view(rl, base["paper"], base["paper_open"], base["today_r"], self.bridge if private else None)
