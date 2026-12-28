@@ -47,6 +47,23 @@ class Flow(unittest.TestCase):
         got = dt.datetime.fromisoformat(rows[0]["received"]).timestamp()
         self.assertEqual(got, ca + 180 + 59)
 
+    def test_pending_fill_cannot_bypass_kill_switch(self):
+        sig = {"strat": "London ORB 15m (retest)", "setup": "ORB", "side": "BUY", "symbol": "XAUUSD", "tf": "15",
+               "entry": 4000.0, "sl": 3993.0, "tp1": 4010.0, "tp2": 4015.0, "time": TUE,
+               "risk_pips": 70, "strategy_direct": {"verified": True}}
+        V2.apply(sig)
+        self.S.queue_pending(sig)
+        with self.db() as con:
+            con.execute("CREATE TABLE settings(k TEXT PRIMARY KEY,v TEXT)")
+            con.execute("INSERT INTO settings VALUES('go_live',?)", ('{"killed":true}',))
+            key = con.execute("SELECT case_id FROM paper_pending").fetchone()[0]
+        with mock.patch.object(self.S, "notify", mock.AsyncMock()) as send:
+            self.assertFalse(asyncio.run(self.S.open_filled(key, sig, TUE + 300, False)))
+            send.assert_not_awaited()
+        with self.db() as con:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM signals").fetchone()[0], 0)
+            self.assertEqual(tuple(con.execute("SELECT state,reason FROM paper_pending").fetchone()), ("cancelled", "kill switch is on"))
+
     def test_expired_order_is_cancelled(self):
         sig = {"strat": "Donchian breakout 15m (50) \u26a1", "setup": "D", "side": "SELL", "symbol": "XAUUSD", "tf": "15", "entry": 4000.0, "sl": 4005.0,
                "tp1": 3990.0, "tp2": 3985.0, "time": TUE, "risk_pips": 70, "strategy_direct": {"verified": True}}
