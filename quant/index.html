@@ -4,6 +4,38 @@
 <body>
 <div id="boot" role="status"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#171b22"/><path fill="#f5f7fa" d="M6.088 8.264L9.473 8.264L9.473 14.356L14.308 14.356L12.47 8.264L16.145 8.264L21.173 23.736L17.596 23.736L15.613 17.663L9.473 17.663L9.473 23.736L6.088 23.736Z"/><path fill="#a7bcff" d="M22.092 8.264L25.912 8.264L21.173 23.736L17.596 23.736Z"/></svg><span>Loading your chart</span></div>
 <style>#boot{position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#000000;color:#b2b5be;font:500 14px system-ui,sans-serif}#boot svg{width:52px;height:52px}</style>
+<style>
+html { background-color:#000 }
+#hvAway { position:fixed; inset:0; z-index:2147483647; display:grid; place-items:center;
+  background:#171b22; pointer-events:none; opacity:0; will-change:opacity }
+#hvAway svg { width:clamp(120px,44vmin,220px); height:auto }
+html.hv-away #hvAway { opacity:1 }
+html.hv-away dialog[open], html.hv-away dialog::backdrop { visibility:hidden }
+</style>
+<script>
+(() => {
+  if (!(navigator.standalone || matchMedia('(display-mode: standalone)').matches)) return;
+  const cover = document.createElement('div');
+  cover.id = 'hvAway';
+  cover.setAttribute('aria-hidden','true');
+  cover.append(document.querySelector('#boot svg').cloneNode(true));
+  document.body.append(cover);
+  const show = away => document.documentElement.classList.toggle('hv-away',away);
+  const sync = () => show(document.hidden);
+  // On iOS focus can leave before the visibility notification. Keep the
+  // logo mounted so the switch only requires a compositor opacity change.
+  if (navigator.standalone) {
+    window.addEventListener('blur', () => show(true));
+    window.addEventListener('focus', sync);
+    for (const event of ['pointerdown','touchstart','keydown'])
+      window.addEventListener(event,sync,{capture:true,passive:true});
+  }
+  document.addEventListener('visibilitychange',sync);
+  window.addEventListener('pagehide',()=>show(true));
+  window.addEventListener('pageshow',sync);
+  sync();
+})();
+</script>
 <header id="top">
   <button id="brand" aria-label="About HazView"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#171b22"/><path fill="#f5f7fa" d="M6.088 8.264L9.473 8.264L9.473 14.356L14.308 14.356L12.47 8.264L16.145 8.264L21.173 23.736L17.596 23.736L15.613 17.663L9.473 17.663L9.473 23.736L6.088 23.736Z"/><path fill="#a7bcff" d="M22.092 8.264L25.912 8.264L21.173 23.736L17.596 23.736Z"/></svg><b>HazView</b></button>
   <select id="sym" aria-label="Market"></select><button id="bothNow" class="sec">Long + Short</button><button id="callBtn" class="go">Call</button>
