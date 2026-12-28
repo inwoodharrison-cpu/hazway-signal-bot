@@ -299,3 +299,138 @@ body :is(.hb,.q,.sec,.irow,.symrow,#tfs button,#foot button,#wl td){font-family:
  #tools button{min-width:44px;height:44px}
 }
 .setf{gap:8px}.setf #setReset{margin-right:auto}
+
+/* Focused chart workspace: a quiet, consistent tool surface around the
+   existing canvas. Price/indicator colours stay under chart settings. */
+:root {
+ --hv-chrome:#101216; --hv-surface:#191d24; --hv-edge:#262b34;
+ --hv-overlay:#101216e8; --hv-overlay-line:#777f951f;
+ --hv-strong:#e6e9ef; --hv-secondary:#a0a6b2;
+}
+:root[data-theme=light] {
+ --hv-chrome:#f7f8fb; --hv-surface:#edf0f5; --hv-edge:#dce1ea;
+ --hv-overlay:#ffffffed; --hv-overlay-line:#53627722;
+ --hv-strong:#1a2231; --hv-secondary:#626e80;
+}
+#top {background:var(--hv-chrome);border-bottom:1px solid var(--hv-edge);margin-bottom:0;gap:4px;padding-inline:10px}
+#work {gap:1px;background:var(--hv-edge)}
+#top #symBtn {background:var(--hv-surface);border:1px solid var(--hv-edge);border-radius:8px;color:var(--hv-strong);font-weight:650}
+#top .hb:hover,#top #tfs button:not([aria-pressed=true]):hover,#foot button:hover,#tools button:hover {background:var(--hv-surface);color:var(--hv-strong)}
+#top .hb svg {width:18px;height:18px;stroke-width:1.65}
+#top #tfs {gap:2px}
+#top #tfs button:not([aria-pressed=true]) {background:transparent;color:var(--hv-secondary)}
+#top #tfs button[aria-pressed=true] {background:#2962ff;color:white;font-weight:650}
+#top #moreTf {color:var(--hv-secondary)}
+#tools {background:var(--hv-chrome);padding-top:8px;width:46px;border-right:1px solid var(--hv-edge)}
+#tools button {width:36px;height:36px;color:var(--hv-secondary)}
+#tools button.on {color:#6b97ff;background:#2962ff20}
+#foot {background:var(--hv-chrome);border-top:1px solid var(--hv-edge);gap:4px}
+#lstat {color:var(--hv-secondary);padding:3px 8px;border:1px solid var(--hv-edge);border-radius:6px;font-size:12px}
+#lstat.on {color:var(--hv-strong)}
+#lstat.on i {background:#20b299;box-shadow:0 0 0 3px #20b29924}
+#wl {background:var(--hv-chrome);border-left:1px solid var(--hv-edge)}
+#wl h3 {font-size:14px;color:var(--hv-strong);padding:14px 14px 11px;border-color:var(--hv-edge);position:sticky;top:0;background:var(--hv-chrome);z-index:2}
+#wl th {position:sticky;top:44px;background:var(--hv-chrome);color:var(--hv-secondary);border-bottom:1px solid var(--hv-edge)}
+#wl td {padding-block:9px;border-bottom:1px solid var(--hv-edge)}
+#wl tr.on {background:var(--hv-surface);box-shadow:inset 2px 0 #2962ff}
+#wl td:first-child {font-weight:550}
+#cells .leg {left:8px;top:7px;right:70px}
+#cells .leg .px,#cells .leg .sc {width:max-content;max-width:100%;background:var(--hv-overlay);border:1px solid var(--hv-overlay-line);padding:2px 5px;border-radius:5px;text-shadow:none}
+#cells .leg .sl {pointer-events:none}
+#cells .leg .sc {gap:1px;margin-top:3px;color:var(--hv-strong);padding:1px 2px 1px 5px}
+#cells .leg .sc>span {margin-right:2px}
+#cells .leg .sc button.li {flex:none;filter:none;color:var(--hv-secondary);border-radius:5px}
+#cells .leg .sc button.li:hover {color:var(--hv-strong);background:var(--hv-surface)}
+#cells .leg .hvInterval {color:var(--hv-secondary)}
+#botPl {background:var(--hv-overlay);border:1px solid var(--hv-edge);border-radius:8px;color:var(--hv-secondary);gap:4px 12px;padding:7px 10px}
+#botPl b {color:var(--hv-strong)}
+#botPl .log {color:#7f9fff;font-weight:650}
+#botPl:hover {border-color:var(--acc)}
+#pop,#dlg {background:var(--hv-chrome);border-color:var(--hv-edge);box-shadow:0 12px 44px #0009}
+#pop {padding:6px;border-radius:10px;max-width:min(340px,calc(100vw - 16px))}
+#pop button {padding:10px 12px;font-weight:500}
+#pop button:hover {background:var(--hv-surface)}
+#dlg .tvh {border-color:var(--hv-edge)}
+#dlg .tvh h2 {font-size:19px;color:var(--hv-strong)}
+#dlg :is(.irow,.symrow) {background:var(--hv-surface);border:1px solid var(--hv-edge);margin-block:5px}
+#dlg :is(.irow,.symrow):hover {box-shadow:none;border-color:var(--acc)}
+#dlg .note {color:var(--hv-secondary);line-height:1.5}
+#dlg .trow {gap:4px 10px;line-height:1.4}
+#dlg .trow span {display:block;overflow-wrap:anywhere;font-weight:600}
+#dlg .trow small {overflow-wrap:anywhere}
+#dlg #markerRows .trow {grid-template-columns:minmax(0,1fr)}
+#dlg :is(#markPaper,#markZones,#markResearch,#markSkip,#markExactZones,#markClear) {
+ min-height:44px;border:1px solid var(--hv-edge);padding:0 10px;border-radius:8px;background:var(--hv-surface);
+ font-size:13px;font-weight:550
+}
+#dlg :is(#markPaper,#markZones,#markResearch,#markSkip,#markExactZones,#markClear):hover {border-color:var(--acc)}
+#dlg :is(#markerStatus,#exactZoneStatus):not(:empty) {padding:10px 12px;border-left:2px solid var(--acc);background:var(--hv-surface);border-radius:4px}
+#dlg #markerImport {display:block;margin-top:7px;width:100%;font-size:13px}
+#goldReview summary {white-space:normal;line-height:1.4!important;display:list-item;padding:12px;min-height:44px}
+#goldReview>div p {padding:8px 0;border-bottom:1px solid var(--hv-edge);overflow-wrap:anywhere}
+
+@media(min-width:861px) {
+ /* Timeframes have priority over secondary toolbar labels. Extra
+    user-pinned intervals still scroll, instead of clipping the toolbar. */
+ #top #tfs {min-width:min(228px,26vw);flex:0 1 auto;max-width:min(400px,30vw)}
+ #top #tfs button {min-width:34px;padding-inline:7px}
+ #top .sep {margin-inline:3px}
+ #top .tools {gap:1px}
+}
+@media (min-width:861px) and (max-width:1620px) {
+ #top :is(#cmpBtn,#alBtn,#peBtn,#rpBtn,#layBtn) span {display:none}
+ #top .hb {padding-inline:7px;min-width:32px}
+}
+@media (min-width:861px) and (max-width:1150px) {
+ #top #tfs {min-width:160px}
+ #top #tfs button {min-width:32px}
+ #top .sep {margin-inline:1px}
+ #top .hb {min-width:30px;padding-inline:5px}
+ #top #brand {margin-right:2px}
+ #top #symBtn {min-width:92px;padding-inline:7px}
+ #top #indBtn span {display:none}
+}
+@media(max-width:860px) {
+ #top {height:94px;min-height:94px;padding:0 5px 46px;gap:3px}
+ #top #tfs {left:5px;right:49px;bottom:1px;gap:2px}
+ #top #tfs button {flex:1 0 38px;min-width:38px;height:44px;border-radius:7px;font-size:13px;padding:0 2px}
+ #top #moreTf {right:3px;bottom:1px;width:44px;height:44px}
+ #top :is(#symBtn,#indBtn,#penBtn,#dotBtn){height:44px;min-height:44px;border-radius:7px;padding-inline:8px;font-size:13px}
+ #top #symBtn {padding-inline:9px}
+ #top #symBtn span {font-size:14px}
+ #top :is(#indBtn,#penBtn,#dotBtn) {color:var(--hv-strong)}
+ #top .tools {gap:0}
+ #tools {width:100%;height:46px;border-right:0;border-bottom:1px solid var(--hv-edge);padding:1px 5px;gap:2px}
+ #tools button {width:44px;min-width:44px;height:44px}
+ #cells .leg {left:6px;top:6px;right:65px}
+ #cells .leg .px {font-size:12px}
+ #cells .leg .px b {font-size:13px}
+ #cells .leg .sc {font-size:12px;max-width:100%;margin-top:2px}
+ #cells .leg .sc button.li {width:30px;height:31px}
+ #foot {height:42px;padding-inline:5px;gap:0}
+ #foot #mobileRange,#foot #goDate {padding-inline:8px}
+ #foot #lstat {font-size:11.5px;min-height:26px;padding-inline:6px;margin-right:2px}
+ #mob {background:var(--hv-chrome);border-top:1px solid var(--hv-edge)}
+ #mob button {height:48px;color:var(--hv-secondary);font-size:12px;border-radius:0}
+ #mob [aria-pressed=true] {color:var(--hv-strong);background:#2962ff13;box-shadow:inset 0 2px #2962ff}
+ #wl {top:94px;bottom:calc(48px + env(safe-area-inset-bottom));border-left:0}
+ #wl td{padding-block:13px}
+ #botPl {max-width:calc(100% - 80px);bottom:32px;padding:7px 8px;gap:4px 8px;font-size:11px;line-height:1.35}
+ #botPl span:first-child {font-weight:600;color:var(--hv-strong)}
+ #jcard {bottom:calc(100px + env(safe-area-inset-bottom))}
+ #dlg {max-height:calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));padding:14px}
+ #dlg .tvh h2 {font-size:18px}
+ #dlg .row {gap:6px}
+}
+@media (min-width:390px) and (max-width:860px) {
+ #top #brand {display:flex;flex:none;width:34px;height:44px;justify-content:center;margin:0}
+ #top #brand svg {width:25px;height:25px}
+ #top #symBtn svg {display:inline-block;width:15px;height:15px}
+}
+@media(max-width:360px) {
+ #top :is(#symBtn,#indBtn,#penBtn,#dotBtn) {padding-inline:6px}
+ #cells .leg .sc button.li {width:27px}
+}
+@media(prefers-reduced-motion:reduce) {
+ #top .hb:active,#top #tfs button:active,#foot button:active,#tools button:active {transform:none}
+}

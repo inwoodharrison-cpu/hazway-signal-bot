@@ -53,6 +53,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: node tests/hazview_mobile_gestures.js
+      - run: node tests/hazview_pine_correctness.js
+      - run: node tests/hazview_feed_accuracy.js
       - run: python -m pip install playwright
       - run: python -m playwright install --with-deps chromium
       - run: python tests/hazview_mobile_browser.py
+      - run: python tests/hazview_visual_layout.py

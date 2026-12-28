@@ -32,7 +32,9 @@ def fixture(route):
         return route.abort()
     path = url.path
     if path.startswith("/quant/data/") and path.endswith(".csv"):
-        return route.fulfill(content_type="text/csv", body=prices(int(re.search(r"(\d+)\.csv$", path)[1])))
+        res=int(re.search(r"(\d+)\.csv$", path)[1])
+        closed=(NOW//(res*60)-1)*res*60
+        return route.fulfill(content_type="text/csv", body=prices(res), headers={"X-Completed-Through":str(closed)})
     if path in ("/quant/live", "/quant/ticks"):
         return route.fulfill(json={"rows": []})
     if path == "/quant/history-index":
@@ -195,12 +197,14 @@ def mobile(browser, width):
     page.locator("#moreTf").click()
     page.locator("#tfMenu [data-tf='5m']").click()
     page.wait_for_function("cell().tf===5")
+    page.wait_for_function("cell().chart.scripts.some(s=>s.name.includes('SDP Levels')&&s.res?.key?.includes(':5:'))",timeout=12000)
     page.locator("#tfs [data-id='15']").click()
     page.wait_for_function("cell().tf===15 && cell().chart.tf===15")
     page.wait_for_timeout(400)
     page.locator("#mobileRange").click()
     page.locator("#pop").get_by_role("button",name="1D",exact=True).click()
     page.wait_for_function("cell().tf===1 && cell().chart.tf===1")
+    page.wait_for_function("cell().chart.scripts.some(s=>s.name.includes('SDP Levels')&&s.res?.key?.includes(':1:'))",timeout=12000)
     page.wait_for_timeout(400)
     page.locator("#tfs [data-id='15']").click()
     page.wait_for_function("cell().tf===15 && cell().chart.tf===15")

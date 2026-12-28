@@ -325,8 +325,8 @@ spec('hline(price,title,color,linestyle,linewidth)', (c, n, a) => c.sub ? null :
 const mark = (dflt) => (c, n, a) => { if (c.sub) return; const v = a.series; if (isNa(v) || v === false || v === 0) return; c.out.marks.push({ i: c.i + (a.offset || 0), loc: String(a.location || 'location.abovebar').slice(9), shape: String(a.style || dflt).replace('shape.', ''), color: isNa(a.color) ? COL.blue : a.color, text: a.text || a.char || '', title: a.title || '', y: a.location === 'location.absolute' ? v : undefined }); };
 spec('plotshape(series,title,style,location,color,offset,text,textcolor,editable,size,show_last,display)', mark('shape.xcross')); spec('plotchar(series,title,char,location,color,offset,text,textcolor,editable,size)', mark('char')); spec('plotarrow(series,title,colorup,colordown)', (c, n, a) => { if (!c.sub && a.series) c.out.marks.push({ i: c.i, loc: a.series > 0 ? 'belowbar' : 'abovebar', shape: a.series > 0 ? 'arrowup' : 'arrowdown', color: a.series > 0 ? COL.green : COL.red, text: '' }); });
 spec('fill(a,b,color,title)', () => { }); spec('bgcolor(color,offset,editable,show_last,title)', (c, n, a) => { if (!c.sub && !isNa(a.color)) c.out.bg[c.i + (a.offset || 0)] = a.color; }); spec('barcolor(color,offset)', (c, n, a) => { if (!c.sub && !isNa(a.color)) c.out.bars[c.i] = a.color; });
-spec('alertcondition(condition,title,message)', (c, n, a) => { if (c.sub) return; const o = slot(c, n, c.out.alerts, () => ({ title: a.title || 'Alert', message: a.message || '', hits: [] })); if (a.condition === true) o.hits.push(c.i); });
-spec('alert(message,freq)', (c, n, a) => { if (c.sub) return; const o = slot(c, n, c.out.alerts, () => ({ title: 'alert()', message: '', hits: [] })); o.hits.push(c.i); o.message = fmt(a.message); });
+spec('alertcondition(condition,title,message)', (c, n, a) => { if (c.sub) return; const o = slot(c, n, c.out.alerts, () => ({ id: n.id, title: a.title || 'Alert', message: a.message || '', hits: [] })); if (a.condition === true && c.confirmed(c.i)) o.hits.push(c.i); });
+spec('alert(message,freq)', (c, n, a) => { if (c.sub) return; const o = slot(c, n, c.out.alerts, () => ({ id: n.id, title: 'alert()', message: '', hits: [], messages: {} })); if (c.confirmed(c.i)) { o.hits.push(c.i); o.message = fmt(a.message); o.messages[c.i] = o.message; } });
 spec('indicator(title,shorttitle,overlay,format,precision)', (c, n, a) => { c.out.meta = { kind: 'indicator', title: a.title || 'Indicator', overlay: !!a.overlay }; });
 spec('strategy(title,shorttitle,overlay,format,precision,scale,pyramiding,calc_on_order_fills,calc_on_every_tick,max_bars_back,backtest_fill_limits_assumption,default_qty_type,default_qty_value,initial_capital,currency,slippage,commission_type,commission_value,process_orders_on_close)', (c, n, a) => { if (!c.out.meta) { c.out.meta = { kind: 'strategy', title: a.title || 'Strategy', overlay: a.overlay !== false }; c.bk.init(a); } });
 const inp = type => (c, n, a) => { let o = c.sites[n.id]; if (!o) { const base = String(a.title || 'Input ' + (c.out.inputs.length + 1)); let key = base, q = 2; while (c.out.inputs.some(x => x.key === key)) key = `${base} (${q++})`; const ty = type || (typeof a.defval === 'boolean' ? 'bool' : typeof a.defval === 'number' ? 'float' : 'string'); let v = c.params && key in c.params ? c.params[key] : a.defval; if (ty === 'int') v = Math.round(+v); if (ty === 'float' || ty === 'price') v = +v; if (ty === 'source' && typeof v === 'string') { o = { src: v }; } o = c.sites[n.id] = { v, src: ty === 'source' && typeof v === 'string' ? v : null }; c.out.inputs.push({ key, type: ty, def: ty === 'source' ? 'close' : a.defval, value: ty === 'source' ? (o.src || 'close') : v, min: a.minval, max: a.maxval, step: a.step, options: a.options, group: a.group }); } return o.src ? SER[o.src](c) : type === 'source' ? a.defval : o.v; };
@@ -347,7 +347,7 @@ const tk = c => c.opt.tick || 0.01, own = c => c.opt.sym || 'XAUUSD';
 const SER = { open: c => c.d.o[c.i], high: c => c.d.h[c.i], low: c => c.d.l[c.i], close: c => c.d.c[c.i], hl2: c => (c.d.h[c.i] + c.d.l[c.i]) / 2, hlc3: c => (c.d.h[c.i] + c.d.l[c.i] + c.d.c[c.i]) / 3, ohlc4: c => (c.d.o[c.i] + c.d.h[c.i] + c.d.l[c.i] + c.d.c[c.i]) / 4, hlcc4: c => (c.d.h[c.i] + c.d.l[c.i] + 2 * c.d.c[c.i]) / 4,
   volume: c => { c.noVol('volume'); return NaN; }, bar_index: c => c.i, last_bar_index: c => c.d.t.length - 1, time: c => c.d.t[c.i] * 1000, time_close: c => (c.d.t[c.i] + c.tf * 60) * 1000, timenow: c => c.d.t[c.d.t.length - 1] * 1000, last_bar_time: c => c.d.t[c.d.t.length - 1] * 1000, time_tradingday: c => sessDay(c.d.t[c.i]) * DAY * 1000,
   'ta.tr': c => TR(c, false), 'ta.vwap': c => { c.noVol('ta.vwap'); return NaN; }, 'ta.obv': c => { c.noVol('ta.obv'); return NaN; },
-  'barstate.isfirst': c => c.i === 0, 'barstate.islast': c => c.i === c.d.t.length - 1, 'barstate.isconfirmed': () => true, 'barstate.ishistory': () => true, 'barstate.isrealtime': () => false, 'barstate.isnew': () => true, 'barstate.islastconfirmedhistory': c => c.i === c.d.t.length - 1,
+  'barstate.isfirst': c => c.i === 0, 'barstate.islast': c => c.i === c.d.t.length - 1, 'barstate.isconfirmed': c => c.confirmed(c.i), 'barstate.ishistory': c => c.confirmed(c.i), 'barstate.isrealtime': c => !c.confirmed(c.i), 'barstate.isnew': () => true, 'barstate.islastconfirmedhistory': c => c.i === c.d.t.length - 1,
   'syminfo.tickerid': c => own(c), 'syminfo.ticker': c => own(c), 'syminfo.mintick': c => tk(c), 'syminfo.pointvalue': () => 1, 'syminfo.currency': () => 'USD', 'syminfo.type': () => 'commodity', 'syminfo.timezone': () => 'America/New_York', 'syminfo.prefix': () => 'OANDA', 'syminfo.root': c => own(c), 'syminfo.description': c => own(c), 'syminfo.session': () => '1800-1700',
   'timeframe.period': c => c.tf >= 10080 ? '1W' : c.tf >= 1440 ? '1D' : String(c.tf), 'timeframe.multiplier': c => c.tf >= 1440 ? 1 : c.tf, 'timeframe.isintraday': c => c.tf < 1440, 'timeframe.isminutes': c => c.tf < 1440, 'timeframe.isdaily': c => c.tf === 1440, 'timeframe.isweekly': c => c.tf === 10080, 'timeframe.ismonthly': c => c.tf === 43200, 'timeframe.isdwm': c => c.tf >= 1440, 'timeframe.isseconds': () => false,
   'strategy.position_size': c => c.bk.size(), 'strategy.position_avg_price': c => c.bk.avg(), 'strategy.equity': c => c.bk.equity(c.d.c[c.i]), 'strategy.netprofit': c => c.bk.bal - c.bk.cap, 'strategy.openprofit': c => c.bk.equity(c.d.c[c.i]) - c.bk.bal, 'strategy.initial_capital': c => c.bk.cap, 'strategy.opentrades': c => c.bk.lots.length, 'strategy.closedtrades': c => c.bk.trades.length, 'strategy.wintrades': c => c.bk.trades.filter(t => t.pnl > 0).length, 'strategy.losstrades': c => c.bk.trades.filter(t => t.pnl < 0).length, 'strategy.position_entry_name': c => c.bk.lots[0]?.id ?? '', 'strategy.max_drawdown': c => c.bk.ddMax, 'strategy.account_currency': () => 'GBP',
@@ -430,15 +430,58 @@ function compile(src) {
     return guard(n, (c, f) => { const v = o(c, f); if (isNa(v)) { if (m === 'delete' || m.startsWith('set_')) return; throw new PineError(`.${m}() was used on something empty (na)`); } if (m === 'copy' && !TYPED(v)) return { ...v }; if (v.kind === 'table') return; const k = TYPED(v) + '.' + m, S = B[k]; if (!S) throw new PineError(`.${m}() is not available here`); const q = [v, ...a.map(g => g(c, f))]; for (const [kk, g] of nm) q[S.p.indexOf(kk)] = g(c, f); return S.fn(c, f.s[id] || (f.s[id] = {}), ...q); });
   }
   function security(n) {
-    const a = order(n, ['symbol', 'timeframe', 'expression', 'gaps', 'lookahead', 'ignore_invalid_symbol', 'currency', 'calc_bars_count'], 'request.security'); if (!a[2]) E(n, 'request.security needs a symbol, a timeframe and a value');
-    const id = n.id; return guard(n, (c, f) => {
+    const names = ['symbol', 'timeframe', 'expression', 'gaps', 'lookahead', 'ignore_invalid_symbol', 'currency', 'calc_bars_count'];
+    const expr = n.named.expression || n.args[2];
+    // Only a literal positive offset on every expression can prove that
+    // lookahead_on does not expose the current HTF candle's future close.
+    const literalOffsets = x => x && x.k === 'hist' && x.n.k === 'lit' && Number.isInteger(x.n.v) && x.n.v > 0 ? [x.n.v] :
+      x && x.k === 'list' && x.items.length && x.items.every(y => literalOffsets(y).length) ? x.items.flatMap(literalOffsets) : [];
+    // A named user function may explicitly return such a value or tuple.
+    // Inspect only its terminal expression: do not recursively expand other
+    // calls or infer history through branches, arguments or dynamic offsets.
+    // This bounded proof cannot chase recursive function definitions.
+    const terminal = expr?.k === 'call' && expr.f.k === 'id' && !find(expr.f.name) ? funcs[expr.f.name]?.returnExpr : null;
+    const safeOffsets = literalOffsets(terminal || expr);
+    const nested = x => x && typeof x === 'object' && (x.k === 'call' && path(x.f) === 'request.security' ||
+      Object.values(x).some(v => typeof v === 'object' && nested(v)));
+    if (nested(expr)) E(n, 'Nested request.security calls are not supported here; the script was not run');
+    const a = order(n, names, 'request.security');
+    if (!a[2]) E(n, 'request.security needs a symbol, a timeframe and a value');
+    const id = n.id;
+    const empty = v => Array.isArray(v) ? v.map(() => NaN) : NaN;
+    return guard(n, (c, f) => {
       const key = f.path + ':' + id;
-      if (c.sub) { const v = a[2](c, f); (c.cap[key] || (c.cap[key] = []))[c.i] = v; return v; }
+      const sym = String(a[0](c, f)), tf = tfMin(a[1](c, f), c.tf);
+      const matches = sym.split(':').pop().toUpperCase() === own(c) || own(c) === 'XAUUSD' && /^(XAUUSD|GOLD)$/i.test(sym.split(':').pop());
+      if (c.sub) {
+        // Do not substitute the current symbol/timeframe for an unsupported
+        // dependency, including a request made indirectly by a function.
+        if (c.securityDepth) { c.unsafeSecurity = true; return NaN; }
+        if (!matches || tf !== c.tf) return empty(a[2](c, f));
+        c.securityDepth++;
+        let v; try { v = a[2](c, f); } finally { c.securityDepth--; }
+        (c.cap[key] || (c.cap[key] = []))[c.i] = v;
+        return v;
+      }
       let s = c.sec[key];
-      if (!s) { const sym = String(a[0](c, f)); if (sym.split(':').pop().toUpperCase() !== own(c) && !(own(c) === 'XAUUSD' && /XAUUSD|GOLD/i.test(sym))) { c.warn(`${sym} data is not loaded, so parts that use it stay empty`); s = c.sec[key] = { dead: true }; } else { const tf = tfMin(a[1](c, f), c.tf); if (tf < c.tf) { c.warn('Part of this script reads a smaller timeframe than the chart, so that part stays empty. Use a smaller chart timeframe to see it'); s = c.sec[key] = { dead: true }; } else { s = c.sec[key] = { tf, on: a[4] ? a[4](c, f) === 'barmerge.lookahead_on' : false }; if (tf > c.tf) { s.run = c.higher(tf); if (s.on && !(n.args[2]?.k === 'hist' || n.named.expression?.k === 'hist' || n.args[2]?.k === 'list')) c.warn('request.security uses lookahead_on without [1]. That lets the test see the future, so its results cannot be trusted'); } } } }
-      if (s.dead) { const v = a[2](c, f); return Array.isArray(v) ? v.map(() => NaN) : NaN; }
+      if (!s) {
+        if (!matches) { c.warn(`${sym} data is not loaded, so parts that use it stay empty`); s = c.sec[key] = { dead: true }; }
+        else if (tf < c.tf) { c.warn('Part of this script reads a smaller timeframe than the chart, so that part stays empty. Use a smaller chart timeframe to see it'); s = c.sec[key] = { dead: true }; }
+        else {
+          const on = a[4] ? a[4](c, f) === 'barmerge.lookahead_on' : false;
+          const gaps = a[3] ? a[3](c, f) === 'barmerge.gaps_on' : false;
+          if (tf > c.tf && on && !safeOffsets.length) throw new PineError('Unsafe request.security lookahead_on: every expression must use a positive literal history offset, such as close[1]. The script was not run to avoid future leakage.', n.line);
+          s = c.sec[key] = { tf, on, gaps, offsets: on ? safeOffsets : [] };
+          if (tf > c.tf) s.run = c.higher(tf);
+        }
+      }
+      if (s.dead) return empty(a[2](c, f));
       if (!s.run) return a[2](c, f);
-      const R = s.run, j = s.on ? R.map[c.i] : R.done[c.i], v = R.cap[key]; const z = j >= 0 && v ? v[j] : undefined; return z === undefined ? (Array.isArray(v && v.find(Array.isArray)) ? v.find(Array.isArray).map(() => NaN) : NaN) : z;
+      const R = s.run, j = s.on ? R.map[c.i] : R.done[c.i], v = R.cap[key];
+      const sparse = s.gaps && (c.i > 0 && (s.on ? R.map[c.i - 1] : R.done[c.i - 1]) === j);
+      const unavailable = s.on && s.offsets.some(k => R.complete[j - k] !== true);
+      const z = !sparse && !unavailable && j >= 0 && v ? v[j] : undefined;
+      return z === undefined ? empty(v && v.find(Array.isArray)) : z;
     });
   }
   function st(n) {
@@ -448,7 +491,7 @@ function compile(src) {
       case 'tuple': { const v = ex(n.init), ds = n.names.map(x => declare(x)), ss = ds.map(setv); return guard(n, (c, f) => { const x = v(c, f); if (!Array.isArray(x)) { if (isNa(x)) { ss.forEach(s => s(c, f, NaN)); return; } throw new PineError('The right side does not give a list of values'); } ss.forEach((s, i) => s(c, f, x[i])); return x; }); }
       case 'set': { const v = ex(n.val); if (n.to.k === 'id') { const d = find(n.to.name); if (!d) E(n, `"${n.to.name}" has not been defined. Use = the first time and := after that`); const set = setv(d); return (c, f) => { const x = v(c, f); set(c, f, x); return x; }; } const o = ex(n.to.o), k = n.to.name; return guard(n, (c, f) => { const t = o(c, f); if (isNa(t)) throw new PineError(`"${k}" was set on something empty (na)`); return t[k] = v(c, f); }); }
       case 'type': types[n.name] = n.fields.map(x => ({ name: x.name, def: x.def && ex(x.def) })); return () => { }; case 'enum': enums[n.name] = n.fields; return () => { };
-      case 'func': { if (fnc) E(n, 'A function cannot be defined inside another one'); const fn = { name: n.name, vars: [], params: null, run: null }; const defs = n.params.map(x => x.def && ex(x.def)); fnc = fn; push(); fn.params = n.params.map((x, i) => ({ name: x.name, def: defs[i], d: declare(x.name) })); fn.run = blk(n.body, true); pop(); fnc = null; if (n.method) methods[n.name] = fn; funcs[n.name] = fn; return () => { }; }
+      case 'func': { if (fnc) E(n, 'A function cannot be defined inside another one'); const tail = n.body[n.body.length - 1]; const fn = { name: n.name, vars: [], params: null, run: null, returnExpr: tail?.k === 'expr' ? tail.e : null }; const defs = n.params.map(x => x.def && ex(x.def)); fnc = fn; push(); fn.params = n.params.map((x, i) => ({ name: x.name, def: defs[i], d: declare(x.name) })); fn.run = blk(n.body, true); pop(); fnc = null; if (n.method) methods[n.name] = fn; funcs[n.name] = fn; return () => { }; }
     }
     return ex(n);
   }
@@ -504,10 +547,32 @@ class Broker {
 
 /* ───────── 7. Run ───────── */
 class Ctx {
-  constructor(prog, d, tf, opt, sub) { this.prog = prog; this.d = d; this.tf = tf; this.opt = opt; this.sub = !!sub; this.params = opt.params; this.i = 0; this.G = new Frame(prog.gvars, 'g'); this.sites = {}; this.sec = {}; this.hi = {}; this.cap = {}; this.depth = 0; this.loops = 0; this.t0 = Date.now(); this.warns = new Set(); this.out = { meta: null, plots: [], hlines: [], marks: [], bg: {}, bars: {}, objs: [], alerts: [], inputs: [], logs: [] }; this.bk = new Broker({ capital: 10000, spread: 0.3, risk: 1, sizing: 'risk', fx: 1, ...opt.broker }); }
+  constructor(prog, d, tf, opt, sub) { this.prog = prog; this.d = d; this.tf = tf; this.opt = opt; this.sub = !!sub; this.params = opt.params; this.i = 0; this.G = new Frame(prog.gvars, 'g'); this.sites = {}; this.sec = {}; this.hi = {}; this.cap = {}; this.depth = 0; this.securityDepth = 0; this.loops = 0; this.t0 = Date.now(); this.warns = new Set(); this.out = { meta: null, plots: [], hlines: [], marks: [], bg: {}, bars: {}, objs: [], alerts: [], inputs: [], logs: [] }; this.bk = new Broker({ capital: 10000, spread: 0.3, risk: 1, sizing: 'risk', fx: 1, ...opt.broker }); }
   warn(m) { this.warns.add(m); } noVol(f) { this.warn(`${f} needs volume, and this price history does not use it, so it reads as empty here`); }
   tick() { if ((++this.loops & 4095) === 0 && Date.now() - this.t0 > (this.opt.limit || 40000)) throw new PineError('The script is taking too long. Shorten its loops or the test period'); }
-  higher(tf) { if (this.hi[tf]) return this.hi[tf]; const h = aggregate(this.d, tf), s = new Ctx(this.prog, h, tf, this.opt, true); s.t0 = this.t0; s.exec(); const map = [], done = []; let j = 0; for (let i = 0; i < this.d.t.length; i++) { while (h.last[j] < i) j++; map[i] = j; done[i] = h.last[j] === i && i < this.d.t.length - 1 ? j : j - 1; } for (const w of s.warns) this.warns.add(w); return this.hi[tf] = { cap: s.cap, map, done }; }
+  confirmed(i) { return Array.isArray(this.opt.confirmed) ? this.opt.confirmed[i] === true : i < this.d.t.length - 1; }
+  higher(tf) {
+    if (this.hi[tf]) return this.hi[tf];
+    const h = aggregate(this.d, tf), complete = [];
+    for (let j = 0; j < h.last.length; j++) {
+      const i = h.last[j], first = j ? h.last[j - 1] + 1 : 0;
+      complete[j] = bucket(this.d.t[i] + this.tf * 60, tf) !== bucket(this.d.t[i], tf);
+      if (tf < 240) complete[j] = complete[j] && bucket(this.d.t[first] - this.tf * 60, tf) !== bucket(this.d.t[first], tf);
+      for (let k = first; complete[j] && k <= i; k++) complete[j] = this.confirmed(k) && (tf >= 240 || k === first || this.d.t[k] - this.d.t[k-1] === this.tf * 60);
+    }
+    const s = new Ctx(this.prog, h, tf, { ...this.opt, confirmed: complete }, true);
+    s.t0 = this.t0; s.exec();
+    if (s.unsafeSecurity) throw new PineError('Nested request.security calls are not supported here; the script was not run');
+    const map = [], done = []; let j = 0, latest = -1;
+    for (let i = 0; i < this.d.t.length; i++) {
+      while (h.last[j] < i) j++;
+      map[i] = j;
+      if (h.last[j] === i && complete[j]) latest = j;
+      done[i] = latest;
+    }
+    for (const w of s.warns) this.warns.add(w);
+    return this.hi[tf] = { cap: s.cap, map, done, complete };
+  }
   exec() { const n = this.d.t.length, st = () => !this.sub && this.out.meta && this.out.meta.kind === 'strategy'; for (let i = 0; i < n; i++) { this.i = i; this.depth = 0; if (st()) this.bk.bar(this.d, i); this.sub ? this.prog.soft(this, this.G) : this.prog.run(this, this.G); if (st()) this.bk.after(this.d, i); this.G.commit(i); if ((i & 511) === 0 && Date.now() - this.t0 > (this.opt.limit || 40000)) throw new PineError('The script is taking too long on this much history. Shorten the test period'); } return this; }
 }
 function stats(trades, eq, cap, times) {
@@ -520,7 +585,7 @@ function run(src, data, tf, opt = {}) { // data columns t,o,h,l,c at the chart t
   const live = o.objs.filter(x => !x.dead), keep = {}; const objs = live.reverse().filter(x => (keep[x.kind] = (keep[x.kind] || 0) + 1) <= 120).reverse();
   if (o.marks.length > 6000) o.marks = o.marks.slice(-6000);
   for (const pl of o.plots) for (let i = 0; i < data.t.length; i++) if (pl.data[i] === undefined) pl.data[i] = NaN;
-  const r = { ...o, objs, tf, warns: [...c.warns], n: data.t.length };
+  const r = { ...o, objs, tf, warns: [...c.warns], n: data.t.length, confirmed: data.t.map((_, i) => c.confirmed(i)) };
   if (o.meta.kind === 'strategy') { const b = c.bk; r.bt = { cap: b.cap, trades: b.trades, eq: b.eq, open: b.lots.map(l => ({ id: l.id, dir: l.dir, entry: l.entry, i: l.i, stop: l.stop0 })), noStop: b.noStop, bust: b.bust, stats: stats(b.trades, b.eq, b.cap, data.t) }; if (b.noStop) r.warns.push(`${b.noStop} trade${b.noStop > 1 ? 's' : ''} had no stop loss, so the size was the full account with no risk limit`); }
   return r;
 }
