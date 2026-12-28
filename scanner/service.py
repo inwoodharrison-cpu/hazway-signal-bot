@@ -928,7 +928,7 @@ class Scanner:
                 q.update(badge=m.badge, name=m.name, rr=p["rr"], held_level=p["held"], target_why=p["target_why"], tf=sc[c["sym"]]["tf"], parts=sc[c["sym"]]["parts"], no_volume=sc[c["sym"]]["no_volume"],
                          k=[[n(b[1]), n(b[2]), n(b[3]), n(b[4])] for b in m.bars[60][-24:]], tw=p.get("target_why"), lv={"stop": n(p["stop"]), "target": None if B.open_ended(p) else n(p["target"]), "level": n(p["level"])},
                          hit=bool(c["sym"] in hits and hits[c["sym"]]["side"] == c["side"]))
-                if watch: q["px"] = {k: "none" if k == "target" and B.open_ended(p) else f"{p[k]:.{self.digits(c['sym'])}f}" for k in ("entry", "stop", "target", "level")}
+                if private: q["px"] = {k: "none" if k == "target" and B.open_ended(p) else f"{p[k]:.{self.digits(c['sym'])}f}" for k in ("entry", "stop", "target", "level")}
             return q
         public = lambda v: v if watch or v["pass"] or v["gate"] != 3 else {**v, "why": "risk cap"}          # never tell strangers what the account holds
         verdicts = [{"s": c["sym"], "side": c["side"], "origin": c["origin"], "gate": c["verdict"]["gate"], "pass": c["verdict"]["pass"], "why": public(c["verdict"])["why"]} for c in s["cards"] + s["rest"]]
@@ -945,6 +945,8 @@ class Scanner:
             "paper_open": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["live_r"] or 0, 2), "rr": t["rr"], "opened": t["opened"], "trail": bool(t.get("trail")), "px": [f"{x:.{self.digits(t['sym'])}f}" for x in (t["entry"], B.stop_now(t))] + ["none" if B.open_ended(t) else f"{t['target']:.{self.digits(t['sym'])}f}"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' ORDER BY id DESC LIMIT 40")],
             "paper_closed": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["r"], 2), "status": t["status"], "closed": t["closed"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status!='OPEN' ORDER BY closed DESC LIMIT 30")],
             "breadth": [[t["ts"], t["bull"], t["bear"]] for t in reversed(B.rows(self.S.db, "SELECT ts,bull,bear FROM scanner_scans ORDER BY ts DESC LIMIT 90"))]})
+        if not private:
+            for trade in base["paper_open"]: trade.pop("px", None)
         base["agents"] = self.crew()
         base["lab"] = self.lab.view(base["proof"], rl["proof_trades"])
         if private: base["lab"]["lined"] = self.drivers.view(); base["lab"]["writer"] = self.lab.writing(base["proof"], rl["proof_trades"])
@@ -974,6 +976,8 @@ class Scanner:
             keys = ("id", "sym", "side", "setup", "score", "kind", "state", "reason", "origin", "created", "expires", "ticket") if private else ("sym", "side", "setup", "score", "kind", "state", "reason", "origin", "created", "expires")
             f = lambda i: {**{k: i[k] for k in keys}, "rr": i["plan"]["rr"], "px": {k: "none" if k == "target" and B.open_ended(i["plan"]) else f"{i['plan'][k]:.{self.digits(i['sym'])}f}" for k in ("entry", "stop", "target")}}
             base["ideas"] = [f(i) for i in waiting]
+            if not private:
+                for idea in base["ideas"]: idea.pop("px", None)
             if private: base["recent"] = [f(i) for i in B.ideas(self.S.db, "state!='WAITING'", limit=12)]
         if self.gold_mode: gold_lists(base)
         if private:
@@ -1166,7 +1170,10 @@ def install(S):
         if source not in ("backtest", "paper", "mt5", "check"): raise HTTPException(400, "Unknown source")
         if source != "backtest" and not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
         if source == "check": return JSONResponse(history.check(S.db, sc.expected()), headers=no_store)
-        return JSONResponse(history.get(S.db, source), headers=no_store)
+        got = history.get(S.db, source)
+        if not S.broker_authorized(request):
+            got = {**got, "trades": [t[:5] + [None, None] + t[7:] for t in got["trades"]]}
+        return JSONResponse(got, headers=no_store)
 
     xmap = xaumap.Map(lambda: sc.src.oanda_cfg())
 
