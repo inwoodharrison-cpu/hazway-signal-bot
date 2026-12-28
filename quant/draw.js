@@ -241,6 +241,8 @@ const Draw = (() => {
       }
       const h = hit(ch, q.x, q.y, slack);
       if (!h) { if (st.sel) { st.sel = null; emit(); repaint(); } return; }
+      // With a finger, putting it down near a level only selects it and the chart still pans. A line moves only when it was already selected before this touch.
+      if (e.pointerType !== 'mouse' && st.sel !== h.s) { st.sel = h.s; emit(); repaint(); return; }
       stop(e); ch.on.active?.(); c.setPointerCapture(e.pointerId); st.sel = h.s; emit(); repaint();
       if (!st.lock && !h.s.locked) st.drag = { ch, s: h.s, handle: h.handle, from: q, pts: h.s.pts.map(p => ({ ...p, i: ch.idx(p.t) })), moved: false };
     }, { capture: true });
