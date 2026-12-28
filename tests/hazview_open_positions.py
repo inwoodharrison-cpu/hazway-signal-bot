@@ -15,6 +15,9 @@ def run(browser):
     errors=load(page,configure)
     page.wait_for_function("cell().chart.bot.some(t=>t.id===6)")
     assert page.evaluate("cell().chart.positionLevels(cell().chart.bot[0]).filter(q=>q.label.startsWith('TP')).map(q=>q.price)") == [2702,2694,2686]
+    # a stop that has followed price says so, and shows where it started
+    names=page.evaluate("cell().chart.positionLevels(cell().chart.bot[0]).map(q=>q.label+' '+q.price)")
+    assert 'TRAIL SL 2716' in names and 'START SL 2718' in names and 'SL 2716' not in names, names
     expect(page.locator("#botPl")).to_have_count(0)
     page.locator("#hvHistory").click()
     expect(page.locator("#dlg")).to_contain_text("PAPER · SELL")

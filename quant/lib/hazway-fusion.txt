@@ -1,0 +1,247 @@
+//@version=6
+indicator("Hazway Fusion Backtest Audit", shorttitle="Fusion Audit", overlay=true, max_lines_count=100, max_labels_count=100, max_boxes_count=50, max_bars_back=500)
+
+// Key levels (yesterday / last week high-low), liquidity boxes above swing highs (BSL) and below swing lows (SSL)
+// that disappear once price sweeps them, and a live Bull % / Bear % written only on the level nearest price.
+gL = "Live Bull/Bear %"
+nBars  = input.int(1, "Use last N candles (1 = this candle only)", minval=1, maxval=50, group=gL)
+useVol = input.bool(true, "Weight by volume", group=gL)
+showPressure = input.bool(false, "Candle pressure estimate at nearest level", group=gL)
+txtSz  = input.string("Normal", "Text size", options=["Small", "Normal", "Large"], group=gL)
+gK = "Key levels"
+showD  = input.bool(true, "Yesterday high / low", group=gK)
+showW  = input.bool(true, "Last week high / low", group=gK)
+gQ = "Liquidity boxes"
+showQ  = input.bool(true, "Show liquidity boxes", group=gQ)
+swLen  = input.int(10, "Swing strength (bars each side)", minval=2, maxval=50, group=gQ)
+nQ     = input.int(2, "Boxes each side", minval=1, maxval=10, group=gQ)
+qH     = input.float(0.3, "Box height (ATR)", minval=0.05, step=0.05, group=gQ)
+
+cKey = color.rgb(70, 90, 230)
+cBsl = color.rgb(255, 150, 40)
+cSsl = color.rgb(40, 190, 220)
+a = ta.atr(14)
+[pdh, pdl] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+[pwh, pwl] = request.security(syminfo.tickerid, "W", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+
+// liquidity boxes
+var array<box> bB = array.new<box>()
+var array<float> bP = array.new<float>()
+var array<box> sB = array.new<box>()
+var array<float> sP = array.new<float>()
+ph = ta.pivothigh(high, swLen, swLen)
+pl = ta.pivotlow(low, swLen, swLen)
+if showQ and not na(ph)
+    array.push(bP, ph)
+    array.push(bB, box.new(bar_index - swLen, ph + qH * a, bar_index, ph, border_color=color.new(cBsl, 50), bgcolor=color.new(cBsl, 85), text="BSL", text_color=cBsl, text_size=size.tiny, text_halign=text.align_right))
+    if array.size(bP) > nQ
+        array.shift(bP)
+        box.delete(array.shift(bB))
+if showQ and not na(pl)
+    array.push(sP, pl)
+    array.push(sB, box.new(bar_index - swLen, pl, bar_index, pl - qH * a, border_color=color.new(cSsl, 50), bgcolor=color.new(cSsl, 85), text="SSL", text_color=cSsl, text_size=size.tiny, text_halign=text.align_right))
+    if array.size(sP) > nQ
+        array.shift(sP)
+        box.delete(array.shift(sB))
+if array.size(bP) > 0
+    for i = array.size(bP) - 1 to 0
+        if high > array.get(bP, i)
+            box.delete(array.get(bB, i))
+            array.remove(bB, i)
+            array.remove(bP, i)
+        else
+            box.set_right(array.get(bB, i), bar_index + 10)
+if array.size(sP) > 0
+    for i = array.size(sP) - 1 to 0
+        if low < array.get(sP, i)
+            box.delete(array.get(sB, i))
+            array.remove(sB, i)
+            array.remove(sP, i)
+        else
+            box.set_right(array.get(sB, i), bar_index + 10)
+
+// key level lines and the live % (drawn on the last bar only)
+var array<line> kL = array.new<line>()
+var array<label> kT = array.new<label>()
+f_key(float p, string t) =>
+    if not na(p)
+        array.push(kL, line.new(math.max(0, bar_index - 80), p, bar_index + 10, p, color=color.new(cKey, 20), width=1, style=line.style_dashed))
+        array.push(kT, label.new(bar_index + 10, p, t, style=label.style_label_left, color=color.new(color.black, 100), textcolor=color.new(cKey, 0), size=size.small))
+
+if barstate.islast
+    for l in kL
+        line.delete(l)
+    array.clear(kL)
+    for t in kT
+        label.delete(t)
+    array.clear(kT)
+    lv = array.new<float>()
+    if showD
+        f_key(pdh, "PDH")
+        f_key(pdl, "PDL")
+        array.push(lv, pdh)
+        array.push(lv, pdl)
+    if showW
+        f_key(pwh, "PWH")
+        f_key(pwl, "PWL")
+        array.push(lv, pwh)
+        array.push(lv, pwl)
+    for p in bP
+        array.push(lv, p)
+    for p in sP
+        array.push(lv, p)
+    bu = 0.0
+    be = 0.0
+    for j = 0 to math.min(nBars, bar_index + 1) - 1
+        w = useVol and nz(volume[j]) > 0 ? volume[j] : 1.0
+        rg = high[j] - low[j]
+        sh = rg > 0 ? (close[j] - low[j]) / rg : 0.5
+        bu += w * sh
+        be += w * (1 - sh)
+    pct = bu + be > 0 ? math.round(bu / (bu + be) * 100) : 50
+    best = float(na)
+    for p in lv
+        if not na(p) and (na(best) or math.abs(close - p) < math.abs(close - best))
+            best := p
+    best := na(best) ? close : best
+    sz = txtSz == "Small" ? size.small : txtSz == "Large" ? size.large : size.normal
+    if showPressure
+        array.push(kT, label.new(math.max(0, bar_index - 25), best, "Bull - " + str.tostring(pct) + "%", style=label.style_label_down, color=color.new(color.black, 100), textcolor=color.rgb(0, 200, 110), size=sz))
+        array.push(kT, label.new(math.max(0, bar_index - 25), best, "Bear - " + str.tostring(100 - pct) + "%", style=label.style_label_up, color=color.new(color.black, 100), textcolor=color.rgb(240, 70, 70), size=sz))
+
+// A confirmed level reaction arms the setup. A later structure break triggers it.
+gSignal = "Fusion signals"
+ageLimit = input.int(6, "Bars to confirm a level reaction", minval=1, maxval=25, group=gSignal)
+structure = input.int(3, "Prior bars for structure break", minval=2, maxval=20, group=gSignal)
+minVotes = input.int(3, "Minimum confirmations (out of 5)", minval=3, maxval=5, group=gSignal)
+allowedTF = input.bool(true, "Signals on 5m and 15m only", group=gSignal)
+showTrend = input.bool(false, "Show 21/55 EMA cloud", group=gSignal)
+showStats = input.bool(false, "Show TP1 outcome counts", group=gSignal)
+testStart = input.time(0, "Count signals from", group=gSignal)
+gRisk = "XAUUSD trade plan (price units)"
+stopDist = input.float(10, "Stop distance", minval=0.01, group=gRisk)
+target1 = input.float(5, "TP1 distance", minval=0.01, group=gRisk)
+target2 = input.float(10, "TP2 distance", minval=0.01, group=gRisk)
+target3 = input.float(15, "TP3 distance", minval=0.01, group=gRisk)
+if not (target1 < target2 and target2 < target3)
+    runtime.error("Set TP1 < TP2 < TP3 in the trade plan.")
+fast = ta.ema(close, 21)
+slow = ta.ema(close, 55)
+pFast = plot(showTrend ? fast : na, "Fast EMA", color=color.new(color.blue, 45))
+pSlow = plot(showTrend ? slow : na, "Slow EMA", color=color.new(color.gray, 60))
+fill(pFast, pSlow, color=fast > slow ? color.new(color.blue, 92) : color.new(color.red, 92))
+[hFast,hSlow] = request.security(syminfo.tickerid, "60", [ta.ema(close,50)[1],ta.ema(close,100)[1]], lookahead=barmerge.lookahead_on)
+[diP,diM,adx] = ta.dmi(14,14)
+[mac,signal,hist] = ta.macd(close,12,20,3)
+rsi = ta.rsi(close,14)
+haC = ohlc4
+var float haO = na
+haO := na(haO[1]) ? hl2 : (haO[1]+haC[1])/2
+avgVol = ta.sma(volume,20)
+buyVotes = (hFast > hSlow ? 1 : 0) + (fast > slow and fast-slow >= a*0.08 ? 1 : 0) + (adx >= 16 and diP > diM ? 1 : 0) + (hist > 0 and rsi > 50 and haC > haO ? 1 : 0) + (volume > avgVol*1.15 and close > open ? 1 : 0)
+sellVotes = (hFast < hSlow ? 1 : 0) + (fast < slow and slow-fast >= a*0.08 ? 1 : 0) + (adx >= 16 and diM > diP ? 1 : 0) + (hist < 0 and rsi < 50 and haC < haO ? 1 : 0) + (volume > avgVol*1.15 and close < open ? 1 : 0)
+var float swingLow = na
+var float swingHigh = na
+// Resolve against levels known before the reaction candle.
+float tol = a*0.25
+support(float p) => not na(p) and low <= p+tol and close > p and close > open and low >= p-a
+resistance(float p) => not na(p) and high >= p-tol and close < p and close < open and high <= p+a
+float buyLevel = support(swingLow) ? swingLow : support(pdl) ? pdl : support(pwl) ? pwl : na
+float sellLevel = resistance(swingHigh) ? swingHigh : resistance(pdh) ? pdh : resistance(pwh) ? pwh : na
+float top = ta.highest(high,structure)[1]
+float bottom = ta.lowest(low,structure)[1]
+var float armed = na
+var int side = 0
+var int since = 0
+var float trigger = na
+var float entry = na
+var int active = 0
+var bool reached1 = false
+var int totalSignals = 0
+var int hits2 = 0
+var int hits3 = 0
+var int fullStops = 0
+var bool reached2 = false
+var float equity = 0.0
+var float peak = 0.0
+var float drawdown = 0.0
+var int firstDate = time
+var int lastDate = time
+var int wins = 0
+var int losses = 0
+bool buy = false
+bool sell = false
+bool eligible = not allowedTF or (timeframe.isminutes and (timeframe.multiplier == 5 or timeframe.multiplier == 15))
+if barstate.isconfirmed
+    if active != 0
+        stopped = active == 1 ? low <= entry-stopDist : high >= entry+stopDist
+        hit1 = active == 1 ? high >= entry+target1 : low <= entry-target1
+        hit3 = active == 1 ? high >= entry+target3 : low <= entry-target3
+        if stopped
+            fullStops += 1
+            equity -= stopDist + 0.3
+        else
+            if not reached2 and (active == 1 ? high >= entry+target2 : low <= entry-target2)
+                hits2 += 1
+                reached2 := true
+            if hit3
+                hits3 += 1
+                equity += target3 - 0.3
+        peak := math.max(peak,equity)
+        drawdown := math.max(drawdown,peak-equity)
+        if stopped
+            if not reached1
+                losses += 1
+            active := 0
+        else
+            if hit1 and not reached1
+                wins += 1
+                reached1 := true
+            if hit3
+                active := 0
+    if side != 0 and (bar_index-since > ageLimit or (side == 1 ? close < armed : close > armed))
+        side := 0
+    if active == 0 and eligible and time >= testStart
+        buy := side == 1 and bar_index > since and close > trigger and close > open and buyVotes >= minVotes
+        sell := side == -1 and bar_index > since and close < trigger and close < open and sellVotes >= minVotes
+        if buy or sell
+            totalSignals += 1
+            reached2 := false
+            active := buy ? 1 : -1
+            entry := close
+            reached1 := false
+            side := 0
+        else if not na(buyLevel) and na(sellLevel) and (side != 1 or armed != buyLevel)
+            side := 1
+            since := bar_index
+            armed := buyLevel
+            trigger := math.max(high,top)
+        else if not na(sellLevel) and na(buyLevel) and (side != -1 or armed != sellLevel)
+            side := -1
+            since := bar_index
+            armed := sellLevel
+            trigger := math.min(low,bottom)
+    if not na(pl)
+        swingLow := pl
+    if not na(ph)
+        swingHigh := ph
+    if close < swingLow
+        swingLow := na
+    if close > swingHigh
+        swingHigh := na
+plotshape(buy,"Strong buy",shape.labelup,location.belowbar,color.blue,text="BUY",textcolor=color.white,size=size.small)
+plotshape(sell,"Strong sell",shape.labeldown,location.abovebar,color.red,text="SELL",textcolor=color.white,size=size.small)
+plot(active != 0 ? entry : na,"Entry",color.gray,style=plot.style_linebr)
+plot(active != 0 ? entry-active*stopDist : na,"SL",color.red,style=plot.style_linebr)
+plot(active != 0 ? entry+active*target1 : na,"TP1",color.new(color.blue,45),style=plot.style_linebr)
+plot(active != 0 ? entry+active*target2 : na,"TP2",color.new(color.blue,25),style=plot.style_linebr)
+plot(active != 0 ? entry+active*target3 : na,"TP3",color.blue,style=plot.style_linebr)
+alertcondition(buy or sell,"Any strong signal","Hazway Fusion strong signal | {{ticker}} {{interval}} | {{close}}")
+alertcondition(buy,"Strong BUY","Hazway Fusion BUY | {{ticker}} {{interval}} | {{close}}")
+alertcondition(sell,"Strong SELL","Hazway Fusion SELL | {{ticker}} {{interval}} | {{close}}")
+
+var table stats = table.new(position.top_right,1,1)
+if barstate.isconfirmed
+    lastDate := time
+if barstate.islast
+    table.cell(stats,0,0,"FUSION AUDIT " + timeframe.period + "m\n" + str.format_time(firstDate,"yyyy-MM-dd") + " to " + str.format_time(lastDate,"yyyy-MM-dd") + "\nSignals: " + str.tostring(totalSignals) + "\nTP1: " + str.tostring(wins) + " | SL before TP1: " + str.tostring(losses) + "\nTP2: " + str.tostring(hits2) + " | TP3: " + str.tostring(hits3) + "\nFull stops: " + str.tostring(fullStops) + " | Open: " + str.tostring(active != 0 ? 1 : 0) + "\nNet price units (0.30 cost): " + str.tostring(equity,"#.##") + "\nClosed equity max DD: " + str.tostring(drawdown,"#.##"),bgcolor=color.black,text_color=color.white,text_size=size.normal)

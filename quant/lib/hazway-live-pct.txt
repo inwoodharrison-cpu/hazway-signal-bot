@@ -1,0 +1,108 @@
+//@version=6
+indicator("hazway Live %", shorttitle="Live %", overlay=true, max_lines_count=50, max_labels_count=50, max_boxes_count=50, max_bars_back=60)
+
+// Key levels (yesterday / last week high-low), liquidity boxes above swing highs (BSL) and below swing lows (SSL)
+// that disappear once price sweeps them, and a live Bull % / Bear % written only on the level nearest price.
+gL = "Live Bull/Bear %"
+nBars  = input.int(1, "Use last N candles (1 = this candle only)", minval=1, maxval=50, group=gL)
+useVol = input.bool(true, "Weight by volume", group=gL)
+txtSz  = input.string("Normal", "Text size", options=["Small", "Normal", "Large"], group=gL)
+gK = "Key levels"
+showD  = input.bool(true, "Yesterday high / low", group=gK)
+showW  = input.bool(true, "Last week high / low", group=gK)
+gQ = "Liquidity boxes"
+showQ  = input.bool(true, "Show liquidity boxes", group=gQ)
+swLen  = input.int(10, "Swing strength (bars each side)", minval=2, maxval=50, group=gQ)
+nQ     = input.int(3, "Boxes each side", minval=1, maxval=10, group=gQ)
+qH     = input.float(0.3, "Box height (ATR)", minval=0.05, step=0.05, group=gQ)
+
+cKey = color.rgb(70, 90, 230)
+cBsl = color.rgb(255, 150, 40)
+cSsl = color.rgb(40, 190, 220)
+a = ta.atr(14)
+[pdh, pdl] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+[pwh, pwl] = request.security(syminfo.tickerid, "W", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+
+// liquidity boxes
+var array<box> bB = array.new<box>()
+var array<float> bP = array.new<float>()
+var array<box> sB = array.new<box>()
+var array<float> sP = array.new<float>()
+ph = ta.pivothigh(high, swLen, swLen)
+pl = ta.pivotlow(low, swLen, swLen)
+if showQ and not na(ph)
+    array.push(bP, ph)
+    array.push(bB, box.new(bar_index - swLen, ph + qH * a, bar_index, ph, border_color=color.new(cBsl, 50), bgcolor=color.new(cBsl, 85), text="BSL", text_color=cBsl, text_size=size.tiny, text_halign=text.align_right))
+    if array.size(bP) > nQ
+        array.shift(bP)
+        box.delete(array.shift(bB))
+if showQ and not na(pl)
+    array.push(sP, pl)
+    array.push(sB, box.new(bar_index - swLen, pl, bar_index, pl - qH * a, border_color=color.new(cSsl, 50), bgcolor=color.new(cSsl, 85), text="SSL", text_color=cSsl, text_size=size.tiny, text_halign=text.align_right))
+    if array.size(sP) > nQ
+        array.shift(sP)
+        box.delete(array.shift(sB))
+if array.size(bP) > 0
+    for i = array.size(bP) - 1 to 0
+        if high > array.get(bP, i)
+            box.delete(array.get(bB, i))
+            array.remove(bB, i)
+            array.remove(bP, i)
+        else
+            box.set_right(array.get(bB, i), bar_index + 10)
+if array.size(sP) > 0
+    for i = array.size(sP) - 1 to 0
+        if low < array.get(sP, i)
+            box.delete(array.get(sB, i))
+            array.remove(sB, i)
+            array.remove(sP, i)
+        else
+            box.set_right(array.get(sB, i), bar_index + 10)
+
+// key level lines and the live % (drawn on the last bar only)
+var array<line> kL = array.new<line>()
+var array<label> kT = array.new<label>()
+f_key(float p, string t) =>
+    if not na(p)
+        array.push(kL, line.new(bar_index - 80, p, bar_index + 10, p, color=color.new(cKey, 20), width=1, style=line.style_dashed))
+        array.push(kT, label.new(bar_index + 10, p, t, style=label.style_label_left, color=color.new(color.black, 100), textcolor=color.new(cKey, 0), size=size.small))
+
+if barstate.islast
+    for l in kL
+        line.delete(l)
+    array.clear(kL)
+    for t in kT
+        label.delete(t)
+    array.clear(kT)
+    lv = array.new<float>()
+    if showD
+        f_key(pdh, "PDH")
+        f_key(pdl, "PDL")
+        array.push(lv, pdh)
+        array.push(lv, pdl)
+    if showW
+        f_key(pwh, "PWH")
+        f_key(pwl, "PWL")
+        array.push(lv, pwh)
+        array.push(lv, pwl)
+    for p in bP
+        array.push(lv, p)
+    for p in sP
+        array.push(lv, p)
+    bu = 0.0
+    be = 0.0
+    for j = 0 to math.min(nBars, bar_index + 1) - 1
+        w = useVol and nz(volume[j]) > 0 ? volume[j] : 1.0
+        rg = high[j] - low[j]
+        sh = rg > 0 ? (close[j] - low[j]) / rg : 0.5
+        bu += w * sh
+        be += w * (1 - sh)
+    pct = bu + be > 0 ? math.round(bu / (bu + be) * 100) : 50
+    best = float(na)
+    for p in lv
+        if not na(p) and (na(best) or math.abs(close - p) < math.abs(close - best))
+            best := p
+    best := na(best) ? close : best
+    sz = txtSz == "Small" ? size.small : txtSz == "Large" ? size.large : size.normal
+    array.push(kT, label.new(bar_index - 25, best, "Bull - " + str.tostring(pct) + "%", style=label.style_label_down, color=color.new(color.black, 100), textcolor=color.rgb(0, 200, 110), size=sz))
+    array.push(kT, label.new(bar_index - 25, best, "Bear - " + str.tostring(100 - pct) + "%", style=label.style_label_up, color=color.new(color.black, 100), textcolor=color.rgb(240, 70, 70), size=sz))

@@ -1,0 +1,49 @@
+//@version=6
+indicator("Hazway 15m Trend Pullback", shorttitle="Haz PB15", overlay=true)
+// Tested on standard 15-minute XAUUSD candles. Prices are gold price units.
+[hFast,hSlow] = request.security(syminfo.tickerid,"60",[ta.ema(close,50)[1],ta.ema(close,100)[1]],lookahead=barmerge.lookahead_on)
+a = ta.atr(14)
+[p15a,p15b] = request.security(syminfo.tickerid,"15",[ta.ema(close,50)[1],ta.ema(close,100)[1]],lookahead=barmerge.lookahead_on)
+mid50 = ta.ema(close,50)
+longReset = ta.barssince(low <= mid50)
+shortReset = ta.barssince(high >= mid50)
+pullLong = hFast > hSlow and p15a > p15b and mid50 > mid50[3] and longReset <= 2 and close > mid50 and close > high[1] and low[1] <= mid50[1]+a[1]*0.25
+pullShort = hFast < hSlow and p15a < p15b and mid50 < mid50[3] and shortReset <= 2 and close < mid50 and close < low[1] and high[1] >= mid50[1]-a[1]*0.25
+
+var int direction = 0
+var float entryPrice = na
+var bool partialTaken = false
+bool buySignal = false
+bool sellSignal = false
+bool hitFirst = false
+bool hitSecond = false
+bool stopHit = false
+if timeframe.isminutes and timeframe.multiplier == 15 and barstate.isconfirmed
+    if direction != 0
+        favorable = direction == 1 ? high-entryPrice : entryPrice-low
+        adverse = direction == 1 ? entryPrice-low : high-entryPrice
+        if adverse >= (partialTaken ? 0 : 10)
+            stopHit := true
+            direction := 0
+        else
+            if not partialTaken and favorable >= 5
+                partialTaken := true
+                hitFirst := true
+            if favorable >= 10
+                hitSecond := true
+                direction := 0
+    if direction == 0 and (pullLong or pullShort)
+        buySignal := pullLong
+        sellSignal := not pullLong and pullShort
+        direction := buySignal ? 1 : -1
+        entryPrice := close
+        partialTaken := false
+plot(timeframe.isminutes and timeframe.multiplier==15 ? mid50 : na,"Pullback EMA",color=color.new(color.orange,30))
+plotshape(buySignal,"Pullback buy",shape.labelup,location.belowbar,color.blue,text="PB BUY",textcolor=color.white,size=size.small)
+plotshape(sellSignal,"Pullback sell",shape.labeldown,location.abovebar,color.red,text="PB SELL",textcolor=color.white,size=size.small)
+plot(direction!=0 ? entryPrice : na,"Entry",color.gray,style=plot.style_linebr)
+plot(direction!=0 ? entryPrice-direction*(partialTaken ? 0 : 10) : na,"SL / BE",color.red,style=plot.style_linebr)
+plot(direction!=0 and not partialTaken ? entryPrice+direction*5 : na,"TP1 half",color.new(color.blue,55),style=plot.style_linebr)
+plot(direction!=0 ? entryPrice+direction*10 : na,"TP2 runner",color.blue,style=plot.style_linebr)
+alertcondition(buySignal,"Pullback BUY","Hazway PB BUY | {{ticker}} {{interval}} | {{close}}")
+alertcondition(sellSignal,"Pullback SELL","Hazway PB SELL | {{ticker}} {{interval}} | {{close}}")

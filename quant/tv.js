@@ -949,9 +949,10 @@ const TV = (() => {
     c.chart.scannerZones=c.sym==='XAUUSD'&&P.exactScannerZones!==false&&!suppressed(c.sym,'zones')?SCANNER_ZONES:[];
     c.chart.scannerZoneStale=ZONES_CHECKED_AT==null||Date.now()/1000-ZONES_CHECKED_AT>30;
   }
+  let lastBotPoll = 0;
   async function pollBot() {
     if (document.hidden||botBusy) return;
-    botBusy=true;pollMarkers();
+    botBusy=true;lastBotPoll=Date.now();pollMarkers();
     try{
       let changed=false;
       for(const sym of new Set(cells.map(c=>c.sym))){
@@ -1269,7 +1270,7 @@ const TV = (() => {
     window.addEventListener('pagehide',suspendFeed);
     window.addEventListener('pageshow',event=>{if(event.persisted)resumeFeed();});
     window.addEventListener('online',resumeFeed);
-    Pro.init(); More.init(); applyColours(); document.querySelector('#boot')?.remove(); setTimeout(openFromLink, 800); addEventListener('hashchange', openFromLink); pollBot().catch(() => { }); setInterval(() => pollBot().catch(() => { }), 5000); setInterval(()=>pollMarkers().catch(()=>{}),2000); setTimeout(() => pollBot().catch(() => { }), 2500);
+    Pro.init(); More.init(); applyColours(); document.querySelector('#boot')?.remove(); setTimeout(openFromLink, 800); addEventListener('hashchange', openFromLink); pollBot().catch(() => { }); setInterval(() => { if (document.hidden) return; if (Object.values(BOT).some(r => r.some(x => x.status === 'OPEN')) || Date.now() - lastBotPoll > 5000) pollBot().catch(() => { }); }, 2000); setInterval(()=>pollMarkers().catch(()=>{}),2000); setTimeout(() => pollBot().catch(() => { }), 2500);
     pollQuotes(); setInterval(() => pollQuotes().catch(() => { }), 15000);
     setInterval(pollHistory,5000);
   }
@@ -1285,6 +1286,20 @@ const TV = (() => {
     });
     if(due.length)await live(due.map(tf=>({sym,tf})));
   }
+  /* Single-key shortcuts. C clears the chart, Shift+C clears only drawings, R jumps back to the latest candle, ? lists them. */
+  function clearDrawings(){const sym=cell().sym;Draw.clear(sym);S.draws=S.draws.filter(d=>(d.sym||GOLD)!==sym);syncDraws();Jarvis.stop(sym);return 'Drawings removed. Ctrl+Z brings them back.'}
+  function shortcutKey(e){
+    if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||e.repeat)return;
+    if(/INPUT|TEXTAREA|SELECT/.test(e.target?.tagName||'')||e.target?.isContentEditable||$('#dlg')?.open)return;
+    const k=e.key.toLowerCase();let run;
+    if(k==='c')run=e.shiftKey?async()=>clearDrawings():clearChart;
+    else if(k==='r'&&!e.shiftKey)run=async()=>{const ch=cell().chart;Object.assign(ch,{off:6,pz:1,po:0,w:7});ch.paint();return 'Back at the latest candle.'};
+    else if(e.key==='?')run=async()=>'C clear chart · Shift+C clear drawings · R latest candle · Ctrl+Z undo · / indicators';
+    if(!run)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    run().then(m=>toast(m)).catch(x=>toast(x.message||String(x)));
+  }
+  document.addEventListener('keydown',shortcutKey,{capture:true});
   return { refreshAnalysis, pins, ui: { goTf, P, saveP, apply: () => applyColours(), theme, typeOf, chartType, PRESETS, search: symbolSearch, ring, goTo, alerts: alertsDlg }, start, ensureBack, setRange, goTo, onTick, botApply, volume, command, clearChart, removeIndicators, theme, addIndicator, P, findPatterns, bins, openTray };
 })();
 window.TV = TV;

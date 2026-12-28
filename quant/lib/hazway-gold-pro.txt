@@ -1,0 +1,931 @@
+//@version=6
+indicator("Hazway Gold Pro V2", "HAZWAY V2", overlay = true, max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500, max_bars_back = 1000)
+
+// The three strategies the Hazway bot trades, on one chart. Use XAUUSD on the 5 minute chart.
+// Signals only print on closed candles.
+
+gS = "Strategies"
+useDon = input.bool(true, "Donchian breakout (15m)", group = gS)
+useLon = input.bool(true, "London breakout (15m)", group = gS)
+useSdp = input.bool(true, "Hazway SDP (5m)", group = gS)
+
+gT = "Trade management"
+tp1R    = input.float(2.0, "TP1, take half at (R)", step = 0.5, group = gT)
+tp2R    = input.float(5.0, "TP2 (R)", step = 0.5, group = gT)
+useLock = input.bool(true, "Lock in profit on the runner", group = gT, tooltip = "Once price reaches 3.5R, the stop moves up to +2R. Tested best on 9 months of data. The bot does not do this yet.")
+lockAt  = input.float(3.5, "When price reaches (R)", step = 0.5, group = gT)
+lockTo  = input.float(2.0, "Move stop to (R)", step = 0.5, group = gT)
+spread  = input.float(0.25, "Spread ($)", step = 0.05, group = gT)
+
+gR = "Protection"
+useFlip  = input.bool(true, "No opposite trade within 2 hours", group = gR)
+usePause = input.bool(true, "Pause 2 hours after 3 stops in a row", group = gR)
+
+gV = "Look"
+mode   = input.string("Mobile", "Screen", options = ["Mobile", "Desktop"], group = gV, tooltip = "Mobile shows one small panel and fewer drawings. Desktop shows everything.")
+mobile = mode == "Mobile"
+showTrades = input.bool(true, "Trade boxes", group = gV)
+showRange  = input.bool(true, "London range", group = gV)
+showTable  = input.bool(true, "Results panel", group = gV)
+gold  = input.color(#C9A45C, "Accent", group = gV)
+green = input.color(#4FC38A, "Profit", group = gV)
+red   = input.color(#E06C64, "Risk", group = gV)
+
+if timeframe.period != "5" and barstate.islast
+    runtime.error("Hazway Gold Pro runs on the 5 minute chart. Switch the chart to 5m.")
+
+type Trade
+    int      strat
+    int      dir
+    int      born
+    float    entry
+    float    risk
+    float    stop
+    bool     half
+    float    banked
+    float    qty
+    bool     live
+    box      riskBox
+    box      winBox
+    line     tp1Line
+    line     stopLine
+    label    tag
+
+var trades = array.new<Trade>()
+var names  = array.from("Donchian", "London", "SDP")
+var nTr    = array.new_int(3, 0)
+var nWin   = array.new_int(3, 0)
+var sumR   = array.new_float(3, 0.0)
+var last = array.from(0, 0)   // direction and time of the last trade taken
+var int stopsRow  = 0
+var int stopTime  = 0
+
+finish(Trade t, float exitPrice) =>
+    r = (t.banked + t.qty * t.dir * (exitPrice - t.entry) - spread) / t.risk
+    t.live := false
+    array.set(nTr, t.strat, array.get(nTr, t.strat) + 1)
+    array.set(sumR, t.strat, array.get(sumR, t.strat) + r)
+    if r > 0
+        array.set(nWin, t.strat, array.get(nWin, t.strat) + 1)
+    if showTrades
+        t.riskBox.set_right(time)
+        t.winBox.set_right(time)
+        t.tp1Line.set_x2(time)
+        t.stopLine.set_x2(time)
+        t.tag.set_text(array.get(names, t.strat) + "  " + (r > 0 ? "+" : "") + str.tostring(r, "0.0") + "R")
+        t.tag.set_textcolor(r > 0 ? green : red)
+    r
+
+// ── manage open trades (stop is assumed first if a candle touches both) ──
+if barstate.isconfirmed
+    for t in trades
+        if t.live and bar_index > t.born
+            d    = t.dir
+            best = d > 0 ? high : -low
+            wrst = d > 0 ? low : -high
+            float out = na
+            if wrst <= t.stop * d
+                out := t.stop
+            else
+                if not t.half and best >= (t.entry + d * tp1R * t.risk) * d
+                    t.banked := 0.5 * tp1R * t.risk
+                    t.qty   := 0.5
+                    t.half   := true
+                    t.stop   := t.entry
+                if t.half and useLock and best >= (t.entry + d * lockAt * t.risk) * d
+                    t.stop := d > 0 ? math.max(t.stop, t.entry + lockTo * t.risk) : math.min(t.stop, t.entry - lockTo * t.risk)
+                if t.half and best >= (t.entry + d * tp2R * t.risk) * d
+                    out := t.entry + d * tp2R * t.risk
+            if na(out) and bar_index - t.born >= 288
+                out := close
+            if showTrades
+                t.stopLine.set_y1(t.stop)
+                t.stopLine.set_y2(t.stop)
+                t.stopLine.set_x2(time)
+                t.tp1Line.set_x2(time)
+                t.riskBox.set_right(time)
+                t.winBox.set_right(time)
+            if not na(out)
+                r = finish(t, out)
+                if r < -0.9
+                    stopsRow += 1
+                    stopTime := time_close
+                else
+                    stopsRow := 0
+
+take(int strat, int dir, float entry, float stopPrice, float maxPips) =>
+    risk = math.abs(entry - stopPrice)
+    pips = risk / 0.1
+    ok   = risk > 0 and pips >= 15 and pips <= maxPips
+    h    = hour(time_close, "UTC")
+    if h == 21 or h == 22
+        ok := false
+    if ok and useFlip and array.get(last, 0) == -dir and time_close - array.get(last, 1) < 7200000
+        ok := false
+    if ok and usePause and stopsRow >= 3 and time_close - stopTime < 7200000
+        ok := false
+    if ok
+        for x in trades
+            if x.live and x.strat == strat and x.dir == dir
+                ok := false
+    if ok
+        t = Trade.new(strat, dir, bar_index, entry, risk, stopPrice, false, 0.0, 1.0, true)
+        side = dir > 0 ? "BUY" : "SELL"
+        if showTrades
+            tp2 = entry + dir * tp2R * risk
+            tp1 = entry + dir * tp1R * risk
+            t.riskBox  := box.new(time, math.max(entry, stopPrice), time, math.min(entry, stopPrice), xloc = xloc.bar_time, border_color = color.new(red, 70), bgcolor = color.new(red, 88))
+            t.winBox   := box.new(time, math.max(entry, tp2), time, math.min(entry, tp2), xloc = xloc.bar_time, border_color = color.new(green, 70), bgcolor = color.new(green, 91))
+            t.tp1Line  := line.new(time, tp1, time, tp1, xloc = xloc.bar_time, color = color.new(green, 35), style = line.style_dashed)
+            t.stopLine := line.new(time, stopPrice, time, stopPrice, xloc = xloc.bar_time, color = color.new(red, 20))
+            t.tag      := label.new(time, dir > 0 ? math.min(entry, stopPrice) : math.max(entry, stopPrice), array.get(names, strat) + "  " + side, xloc = xloc.bar_time, style = dir > 0 ? label.style_label_up : label.style_label_down, color = color.new(#0B0B0E, 10), textcolor = gold, size = size.small)
+        array.push(trades, t)
+        if array.size(trades) > 120
+            old = array.shift(trades)
+            if old.live
+                array.push(trades, old)
+        array.set(last, 0, dir)
+        array.set(last, 1, time_close)
+        msg = array.get(names, strat) + " " + side + " XAUUSD\nEntry " + str.tostring(entry, "0.00") + "\nSL " + str.tostring(stopPrice, "0.00") + "\nTP1 " + str.tostring(entry + dir * tp1R * risk, "0.00") + "\nTP2 " + str.tostring(entry + dir * tp2R * risk, "0.00")
+        alert(msg, alert.freq_once_per_bar_close)
+    ok
+
+close15 = barstate.isconfirmed and time_close == time_close("15")
+
+// ── 1. Donchian breakout: 15m close beyond the 50-candle range, with the 200 EMA ──
+f_don() =>
+    [close, ta.ema(close, 200), ta.highest(high, 50)[1], ta.lowest(low, 50)[1], ta.atr(14)]
+[dC, dE, dH, dL, dA] = request.security(syminfo.tickerid, "15", f_don())
+
+var int donBuyT  = 0
+var int donSellT = 0
+if useDon and close15
+    if dC > dH and dC > dE and time_close - donBuyT >= 3600000 and dA >= 1.5 and dA <= 10
+        donBuyT := time_close
+        take(0, 1, dC, dC - dA, 100)
+    if dC < dL and dC < dE and time_close - donSellT >= 3600000 and dA >= 1.5 and dA <= 10
+        donSellT := time_close
+        take(0, -1, dC, dC + dA, 100)
+
+// ── 2. London breakout: first strong 15m close outside the 00:00-07:00 UK range, before 10:00, stop at the middle ──
+ukH    = hour(time, "Europe/London")
+ukDay  = dayofmonth(time, "Europe/London")
+var float rHi = na
+var float rLo = na
+var int rStart = na
+var bool lonDone = false
+var box rangeBox = na
+if ta.change(ukDay) != 0
+    rHi := na
+    rLo := na
+    lonDone := false
+    rangeBox := na
+if ukH < 7
+    if na(rHi)
+        rHi := high
+        rLo := low
+        rStart := time
+        if showRange and useLon
+            rangeBox := box.new(time, high, time_close, low, xloc = xloc.bar_time, border_color = color.new(gold, 65), bgcolor = color.new(gold, 94))
+    else
+        rHi := math.max(rHi, high)
+        rLo := math.min(rLo, low)
+    if not na(rangeBox)
+        rangeBox.set_top(rHi)
+        rangeBox.set_bottom(rLo)
+        rangeBox.set_right(time_close)
+
+var float o15 = na
+var float h15 = na
+var float l15 = na
+if minute(time) % 15 == 0 or na(o15)
+    o15 := open
+    h15 := high
+    l15 := low
+else
+    h15 := math.max(h15, high)
+    l15 := math.min(l15, low)
+
+if useLon and close15 and not lonDone and not na(rHi)
+    startH = hour(time_close - 900000, "Europe/London")
+    if startH >= 7 and startH < 10
+        s = close > rHi ? 1 : close < rLo ? -1 : 0
+        if s != 0 and s * (close - o15) >= 0.5 * (h15 - l15)
+            lonDone := true
+            take(1, s, close, (rHi + rLo) / 2, 400)
+
+// ── 3. Hazway SDP: trendline sweep, then a break of structure the other way ──
+piv   = 7
+look  = 45
+var int   lhB = na
+var float lhP = na
+var int   phB = na
+var float phP = na
+var int   llB = na
+var float llP = na
+var int   plB = na
+var float plP = na
+var int   bullB = na
+var float bullX = na
+var int   bearB = na
+var float bearX = na
+
+winHi  = ta.highest(high, 2 * piv + 1)
+winLo  = ta.lowest(low, 2 * piv + 1)
+leftHi = ta.highest(high, piv)[piv + 1]
+leftLo = ta.lowest(low, piv)[piv + 1]
+
+if barstate.isconfirmed
+    if bar_index >= 2 * piv
+        if high[piv] == winHi and high[piv] > leftHi
+            phB := lhB
+            phP := lhP
+            lhB := bar_index - piv
+            lhP := high[piv]
+        if low[piv] == winLo and low[piv] < leftLo
+            plB := llB
+            plP := llP
+            llB := bar_index - piv
+            llP := low[piv]
+    sup = not na(plB) and not na(llB) and plB != llB ? llP + (llP - plP) / (llB - plB) * (bar_index - llB) : na
+    res = not na(phB) and not na(lhB) and phB != lhB ? lhP + (lhP - phP) / (lhB - phB) * (bar_index - lhB) : na
+    bullOn = not na(bullB) and bar_index - bullB <= look
+    bearOn = not na(bearB) and bar_index - bearB <= look
+    if not na(sup) and low < sup and bar_index > llB + piv
+        if bullOn
+            bullX := math.min(bullX, low)
+        else
+            bullB := bar_index
+            bullX := low
+    if not na(res) and high > res and bar_index > lhB + piv
+        if bearOn
+            bearX := math.max(bearX, high)
+        else
+            bearB := bar_index
+            bearX := high
+    bullOn := not na(bullB) and bar_index - bullB <= look
+    bearOn := not na(bearB) and bar_index - bearB <= look
+    inSess = ukH >= 7 and ukH < 20
+    if inSess and bullOn and not na(lhP) and close > lhP and close[1] <= lhP
+        if useSdp
+            take(2, 1, close, bullX - 0.5, 100)
+        bullB := na
+    if inSess and bearOn and not na(llP) and close < llP and close[1] >= llP
+        if useSdp
+            take(2, -1, close, bearX + 0.5, 100)
+        bearB := na
+
+// ── results panel ──
+var table panel = table.new(position.top_right, 4, 6, bgcolor = color.new(#07070A, 12), border_width = 0, frame_color = color.new(gold, 75), frame_width = 1)
+cell(int c, int r, string s, color col) =>
+    table.cell(panel, c, r, s, text_color = col, text_size = size.small, text_halign = c == 0 ? text.align_left : text.align_right)
+
+if showTable and not mobile and barstate.islast
+    muted = #8D877B
+    cell(0, 0, "HAZWAY", gold)
+    cell(1, 0, "Trades", muted)
+    cell(2, 0, "Win", muted)
+    cell(3, 0, "Result", muted)
+    tt = 0
+    tw = 0
+    tr = 0.0
+    for i = 0 to 2
+        n = array.get(nTr, i)
+        w = array.get(nWin, i)
+        r = array.get(sumR, i)
+        tt += n
+        tw += w
+        tr += r
+        cell(0, i + 1, array.get(names, i), #F3EFE6)
+        cell(1, i + 1, str.tostring(n), #F3EFE6)
+        cell(2, i + 1, n > 0 ? str.tostring(100.0 * w / n, "0") + "%" : "-", #F3EFE6)
+        cell(3, i + 1, (r > 0 ? "+" : "") + str.tostring(r, "0.0") + "R", r > 0 ? green : r < 0 ? red : muted)
+    cell(0, 4, "Total", gold)
+    cell(1, 4, str.tostring(tt), gold)
+    cell(2, 4, tt > 0 ? str.tostring(100.0 * tw / tt, "0") + "%" : "-", gold)
+    cell(3, 4, (tr > 0 ? "+" : "") + str.tostring(tr, "0.0") + "R", tr > 0 ? green : tr < 0 ? red : muted)
+    cell(0, 5, "On the history loaded, after spread", muted)
+    table.merge_cells(panel, 0, 5, 3, 5)
+
+// ══ Key levels, VWAP, RSI divergence and the market panel. Display only: none of this changes the trades. ══
+gK = "Key levels"
+showLv   = input.bool(true, "Key levels", group = gK)
+perSide  = input.int(3, "Levels to show each side of price", minval = 1, maxval = 8, group = gK)
+mergeTol = input.float(1.5, "Merge levels closer than ($)", step = 0.5, group = gK)
+showPD   = input.bool(true, "Previous day high and low", group = gK)
+showSw   = input.bool(true, "Swing highs and lows", group = gK)
+showVwap = input.bool(true, "VWAP", group = gK)
+showDiv  = input.bool(true, "RSI divergence", group = gK)
+showMkt  = input.bool(true, "Market panel", group = gK)
+divTrend = input.bool(true, "Only show RSI divergence with the trend", group = gK, tooltip = "Bull divergence above the 200 EMA, bear divergence below it. Won about 60% on 9 months of gold 5m data against 51% unfiltered.")
+ema200 = ta.ema(close, 200)
+
+f_tf() =>
+    ph = ta.pivothigh(high, 5, 5)
+    pl = ta.pivotlow(low, 5, 5)
+    [ta.valuewhen(not na(ph), ph, 0), ta.valuewhen(not na(pl), pl, 0), close > ta.ema(close, 50)]
+
+[h1m, l1m, u1m]    = request.security(syminfo.tickerid, "1", f_tf())
+[h5m, l5m, u5m]    = request.security(syminfo.tickerid, "5", f_tf())
+[h15m, l15m, u15m] = request.security(syminfo.tickerid, "15", f_tf())
+[h1h, l1h, u1h]    = request.security(syminfo.tickerid, "60", f_tf())
+[h4h, l4h, u4h]    = request.security(syminfo.tickerid, "240", f_tf())
+[pdh, pdl] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+
+vw = ta.vwap(hlc3)
+plot(showVwap ? vw : na, "VWAP", color = color.new(#6FA8FF, 25), linewidth = 1)
+
+swH = ta.pivothigh(high, 7, 7)
+swL = ta.pivotlow(low, 7, 7)
+plotshape(showSw and not mobile and not na(swH), "Swing high", shape.circle, location.abovebar, color.new(red, 45), offset = -7, size = size.tiny)
+plotshape(showSw and not mobile and not na(swL), "Swing low", shape.circle, location.belowbar, color.new(green, 45), offset = -7, size = size.tiny)
+
+rsi = ta.rsi(close, 14)
+rL = ta.pivotlow(rsi, 5, 5)
+rH = ta.pivothigh(rsi, 5, 5)
+var float prevRL = na
+var float prevPL = na
+var int   prevBL = na
+var float prevRH = na
+var float prevPH = na
+var int   prevBH = na
+if barstate.isconfirmed and not na(rL)
+    if showDiv and not na(prevRL) and bar_index - prevBL < 60 and low[5] < prevPL and rL > prevRL and rL < 40 and (not divTrend or close > ema200)
+        label.new(bar_index - 5, low[5], "Bull div", style = label.style_label_up, color = color.new(green, 82), textcolor = green, size = size.tiny)
+    prevRL := rL
+    prevPL := low[5]
+    prevBL := bar_index
+if barstate.isconfirmed and not na(rH)
+    if showDiv and not na(prevRH) and bar_index - prevBH < 60 and high[5] > prevPH and rH < prevRH and rH > 60 and (not divTrend or close < ema200)
+        label.new(bar_index - 5, high[5], "Bear div", style = label.style_label_down, color = color.new(red, 82), textcolor = red, size = size.tiny)
+    prevRH := rH
+    prevPH := high[5]
+    prevBH := bar_index
+
+// strong levels: swing points that caused a big move away, counted again each time price turns there
+minReact = input.float(3.0, "A reaction must be at least (x ATR)", minval = 1.0, step = 0.5, group = gK)
+bigReact = input.float(6.0, "Show a one-touch level if the reaction was (x ATR)", minval = 2.0, step = 0.5, group = gK)
+
+type Level
+    float price
+    int   touches
+    float react
+    int   seenAt
+
+var strongAll = array.new<Level>()
+lvAtr = ta.atr(14)
+lvPH  = ta.pivothigh(high, 12, 12)
+lvPL  = ta.pivotlow(low, 12, 12)
+lvLow12  = ta.lowest(low, 12)
+lvHigh12 = ta.highest(high, 12)
+
+addLevel(float p, float move) =>
+    int hit = -1
+    if strongAll.size() > 0
+        for i = 0 to strongAll.size() - 1
+            if math.abs(strongAll.get(i).price - p) <= mergeTol
+                hit := i
+                break
+    if hit >= 0
+        L = strongAll.get(hit)
+        L.touches += 1
+        L.react := math.max(L.react, move)
+        L.seenAt := bar_index
+    else
+        strongAll.push(Level.new(p, 1, move, bar_index))
+    if strongAll.size() > 250
+        int old = 0
+        for i = 1 to strongAll.size() - 1
+            if strongAll.get(i).seenAt < strongAll.get(old).seenAt
+                old := i
+        strongAll.remove(old)
+
+if barstate.isconfirmed
+    if not na(lvPH) and lvPH - lvLow12 >= minReact * lvAtr
+        addLevel(lvPH, (lvPH - lvLow12) / lvAtr)
+    if not na(lvPL) and lvHigh12 - lvPL >= minReact * lvAtr
+        addLevel(lvPL, (lvHigh12 - lvPL) / lvAtr)
+
+strongPs = array.new_float()
+for L in strongAll
+    if L.touches >= 2 or L.react >= bigReact
+        strongPs.push(L.price)
+
+var lvLines  = array.new<line>()
+var lvLabels = array.new<label>()
+
+drawLevel(float p, string txt, bool isPD) =>
+    col = isPD ? gold : p > close ? red : green
+    array.push(lvLines, line.new(bar_index - 45, p, bar_index + 12, p, color = color.new(col, 30), style = isPD ? line.style_solid : line.style_dashed))
+    array.push(lvLabels, label.new(bar_index + 13, p, txt + "  " + str.tostring(p, "0.0"), style = label.style_label_left, color = color.new(#0B0B0E, 25), textcolor = col, size = size.small))
+
+levelName(float p) =>
+    string txt = p > close ? "Resistance" : "Support"
+    for L in strongAll
+        if L.price == p
+            txt += L.touches >= 2 ? " · " + str.tostring(L.touches) + " touches" : " · big reaction"
+            break
+    txt
+
+if barstate.islast
+    for x in lvLines
+        x.delete()
+    for x in lvLabels
+        x.delete()
+    lvLines.clear()
+    lvLabels.clear()
+    if showLv
+        if showPD and not na(pdh)
+            drawLevel(pdh, "Yesterday high", true)
+        if showPD and not na(pdl)
+            drawLevel(pdl, "Yesterday low", true)
+        sorted = strongPs.copy()
+        sorted.sort(order.ascending)
+        lim = mobile ? 2 : perSide
+        n = sorted.size()
+        if n > 0
+            below = 0
+            for i = n - 1 to 0
+                p = sorted.get(i)
+                if p <= close and below < lim
+                    drawLevel(p, levelName(p), false)
+                    below += 1
+            above = 0
+            for i = 0 to n - 1
+                p = sorted.get(i)
+                if p > close and above < lim
+                    drawLevel(p, levelName(p), false)
+                    above += 1
+
+var table mkt = table.new(position.bottom_right, 2, 8, bgcolor = color.new(#07070A, 12), border_width = 0, frame_color = color.new(gold, 75), frame_width = 1)
+mrow(int r, string k, string v, color col) =>
+    table.cell(mkt, 0, r, k, text_color = #8D877B, text_size = size.small, text_halign = text.align_left)
+    table.cell(mkt, 1, r, v, text_color = col, text_size = size.small, text_halign = text.align_right)
+
+if showMkt and not mobile and barstate.islast
+    table.cell(mkt, 0, 0, "TREND", text_color = gold, text_size = size.small, text_halign = text.align_left)
+    table.cell(mkt, 1, 0, "", text_size = size.small)
+    mrow(1, "1m", u1m ? "Up" : "Down", u1m ? green : red)
+    mrow(2, "5m", u5m ? "Up" : "Down", u5m ? green : red)
+    mrow(3, "15m", u15m ? "Up" : "Down", u15m ? green : red)
+    mrow(4, "1H", u1h ? "Up" : "Down", u1h ? green : red)
+    mrow(5, "4H", u4h ? "Up" : "Down", u4h ? green : red)
+    mrow(6, "RSI", str.tostring(rsi, "0") + (rsi >= 70 ? "  overbought" : rsi <= 30 ? "  oversold" : ""), rsi >= 70 ? red : rsi <= 30 ? green : #F3EFE6)
+    mrow(7, "VWAP", close > vw ? "Price above" : "Price below", close > vw ? green : red)
+
+// ══ Trade history: win rate, TP hit rates, last 8 trades ══
+showHist = input.bool(true, "Trade history panel", group = "Look")
+
+var seen  = map.new<int, bool>()
+var hTxt  = array.new_string()
+var hR    = array.new_float()
+var int cAll = 0
+var int cWin = 0
+var int cTp1 = 0
+var int cTp2 = 0
+
+if barstate.isconfirmed
+    for t in trades
+        id = t.born * 10 + t.strat * 2 + (t.dir > 0 ? 1 : 0)
+        if not t.live and not seen.contains(id)
+            seen.put(id, true)
+            d = t.dir
+            best = d > 0 ? high : -low
+            hit2 = t.half and best >= (t.entry + d * tp2R * t.risk) * d
+            timedOut = bar_index - t.born >= 288 and (d > 0 ? low > t.stop : high < t.stop)
+            px = hit2 ? t.entry + d * tp2R * t.risk : timedOut ? close : t.stop
+            r = (t.banked + t.qty * d * (px - t.entry) - spread) / t.risk
+            cAll += 1
+            cWin += r > 0 ? 1 : 0
+            cTp1 += t.half ? 1 : 0
+            cTp2 += hit2 ? 1 : 0
+            hTxt.unshift(str.format_time(time_close, "dd MMM HH:mm", "Europe/London") + "  " + names.get(t.strat) + "  " + (d > 0 ? "BUY" : "SELL"))
+            hR.unshift(r)
+            if hTxt.size() > 8
+                hTxt.pop()
+                hR.pop()
+
+var table hist = table.new(position.bottom_left, 2, 15, bgcolor = color.new(#07070A, 12), border_width = 0, frame_color = color.new(gold, 75), frame_width = 1)
+hrow(int row, string k, string v, color kc, color vc) =>
+    table.cell(hist, 0, row, k, text_color = kc, text_size = size.small, text_halign = text.align_left)
+    table.cell(hist, 1, row, v, text_color = vc, text_size = size.small, text_halign = text.align_right)
+
+pct(int n) =>
+    cAll > 0 ? str.tostring(100.0 * n / cAll, "0") + "%" : "-"
+
+if showHist and not mobile and barstate.islast
+    hist.clear(0, 0, 1, 14)
+    hrow(0, "TRADE HISTORY", "", gold, gold)
+    hrow(1, "Trades", str.tostring(cAll), #8D877B, #F3EFE6)
+    hrow(2, "Wins / losses", str.tostring(cWin) + " / " + str.tostring(cAll - cWin), #8D877B, #F3EFE6)
+    hrow(3, "Win rate", pct(cWin), #8D877B, green)
+    hrow(4, "TP1 hit", pct(cTp1), #8D877B, green)
+    hrow(5, "TP2 hit", pct(cTp2), #8D877B, green)
+    hrow(6, "LAST TRADES", "", gold, gold)
+    if hTxt.size() > 0
+        for i = 0 to hTxt.size() - 1
+            r = hR.get(i)
+            hrow(7 + i, hTxt.get(i), (r > 0 ? "WIN  +" : "LOSS  ") + str.tostring(r, "0.0") + "R", #F3EFE6, r > 0 ? green : red)
+
+// ══ Setup radar and reaction zones. Display and alerts only: none of this changes the trades. ══
+gZ = "Radar and zones"
+showRadar = input.bool(true, "Setup radar", group = gZ)
+showZones = input.bool(true, "Reaction zones", group = gZ)
+showReact = input.bool(true, "Mark reactions off a zone", group = gZ)
+zoneW     = input.float(1.2, "Zone thickness each side ($)", minval = 0.2, step = 0.2, group = gZ)
+nearDist  = input.float(3.0, "Warn me when price is within ($)", minval = 0.5, step = 0.5, group = gZ)
+
+f_near(array<float> lv, float ref, int side) =>
+    float best = na
+    for p in lv
+        if not na(p) and side * (p - ref) > 0
+            if na(best) or side * (p - best) < 0
+                best := p
+    best
+
+zl = strongPs.copy()
+zl.push(pdh)
+zl.push(pdl)
+ref = nz(close[1], close)
+upPrev = f_near(zl, ref, 1)
+dnPrev = f_near(zl, ref, -1)
+upNow  = f_near(zl, close, 1)
+dnNow  = f_near(zl, close, -1)
+
+var warned = array.new_int(5, 0)
+warn(int slot, bool cond, string msg) =>
+    if barstate.isconfirmed and cond and time_close - warned.get(slot) >= 3600000
+        warned.set(slot, time_close)
+        alert(msg, alert.freq_once_per_bar_close)
+
+rejSell = not na(upPrev) and high >= upPrev - zoneW and close < upPrev - zoneW and close < open
+rejBuy  = not na(dnPrev) and low <= dnPrev + zoneW and close > dnPrev + zoneW and close > open
+var int lastRej = 0
+if barstate.isconfirmed and showReact and (rejSell or rejBuy) and bar_index - lastRej >= 6
+    lastRej := bar_index
+    if rejSell
+        label.new(bar_index, high, "Reaction", style = label.style_label_down, color = color.new(red, 75), textcolor = red, size = size.tiny)
+    else
+        label.new(bar_index, low, "Reaction", style = label.style_label_up, color = color.new(green, 75), textcolor = green, size = size.tiny)
+
+warn(0, not na(upNow) and upNow - close <= nearDist, "Gold is approaching resistance at " + str.tostring(upNow, "0.0") + ". Watch for a reaction.")
+warn(1, not na(dnNow) and close - dnNow <= nearDist, "Gold is approaching support at " + str.tostring(dnNow, "0.0") + ". Watch for a reaction.")
+
+var box zUp = na
+var box zDn = na
+if barstate.islast
+    box.delete(zUp)
+    box.delete(zDn)
+    if showZones and not na(upNow)
+        zUp := box.new(bar_index - 45, upNow + zoneW, bar_index + 12, upNow - zoneW, border_color = color.new(red, 70), bgcolor = color.new(red, 87), text = "Sell reaction zone", text_color = color.new(red, 15), text_size = size.tiny, text_halign = text.align_left)
+    if showZones and not na(dnNow)
+        zDn := box.new(bar_index - 45, dnNow + zoneW, bar_index + 12, dnNow - zoneW, border_color = color.new(green, 70), bgcolor = color.new(green, 87), text = "Buy reaction zone", text_color = color.new(green, 15), text_size = size.tiny, text_halign = text.align_left)
+
+// what each strategy is waiting for
+string donTxt = "Off"
+color donCol = #8D877B
+bool donNear = false
+if useDon
+    donUp = dC > dE
+    donLvl = donUp ? dH : dL
+    donDist = math.abs(donLvl - close)
+    if dA < 1.5 or dA > 10
+        donTxt := "Volatility not right"
+    else
+        donNear := donDist <= nearDist
+        donTxt := (donNear ? "NEARLY  " : "") + (donUp ? "Buy above " : "Sell below ") + str.tostring(donLvl, "0.0")
+        donCol := donNear ? gold : #F3EFE6
+
+string lonTxt = "Off"
+color lonCol = #8D877B
+bool lonNear = false
+if useLon
+    if ukH < 7
+        lonTxt := "Building the range"
+    else if lonDone
+        lonTxt := "Done for today"
+    else if ukH >= 10 or na(rHi)
+        lonTxt := "Closed till tomorrow"
+    else
+        toTop = math.abs(rHi - close)
+        toBot = math.abs(close - rLo)
+        lonNear := math.min(toTop, toBot) <= nearDist
+        lonTxt := (lonNear ? "NEARLY  " : "") + (toTop < toBot ? "Buy above " + str.tostring(rHi, "0.0") : "Sell below " + str.tostring(rLo, "0.0"))
+        lonCol := lonNear ? gold : #F3EFE6
+
+string sdpTxt = "Off"
+color sdpCol = #8D877B
+bool sdpNear = false
+if useSdp
+    bullArmed = not na(bullB) and bar_index - bullB <= look and not na(lhP)
+    bearArmed = not na(bearB) and bar_index - bearB <= look and not na(llP)
+    if ukH < 7 or ukH >= 20
+        sdpTxt := "Closed till 7am"
+    else if bullArmed and (not bearArmed or math.abs(lhP - close) <= math.abs(close - llP))
+        sdpNear := true
+        sdpTxt := "NEARLY  Lows swept, buy above " + str.tostring(lhP, "0.0")
+        sdpCol := gold
+    else if bearArmed
+        sdpNear := true
+        sdpTxt := "NEARLY  Highs swept, sell below " + str.tostring(llP, "0.0")
+        sdpCol := gold
+    else
+        sdpTxt := "Waiting for a sweep"
+
+warn(2, donNear, "Donchian setup nearly ready. " + donTxt)
+warn(3, lonNear, "London setup nearly ready. " + lonTxt)
+warn(4, sdpNear, "SDP setup nearly ready. " + sdpTxt)
+
+var table radar = table.new(position.top_left, 2, 5, bgcolor = color.new(#07070A, 12), border_width = 0, frame_color = color.new(gold, 75), frame_width = 1)
+rrow(int r, string k, string v, color kc, color vc) =>
+    table.cell(radar, 0, r, k, text_color = kc, text_size = mobile ? size.tiny : size.small, text_halign = text.align_left)
+    table.cell(radar, 1, r, v, text_color = vc, text_size = mobile ? size.tiny : size.small, text_halign = text.align_left)
+
+if showRadar and barstate.islast
+    rrow(0, "SETUP RADAR", "", gold, gold)
+    rrow(1, "Donchian", donTxt, #8D877B, donCol)
+    rrow(2, "London", lonTxt, #8D877B, lonCol)
+    rrow(3, "SDP", sdpTxt, #8D877B, sdpCol)
+    if mobile
+        rrow(4, "History", str.tostring(cAll) + " trades  " + pct(cWin) + " win  " + str.tostring(array.sum(sumR), "0.0") + "R", #8D877B, #F3EFE6)
+
+// ══ Moving averages, liquidity, order blocks, VWAP divergence. Display only: none of this changes the trades. ══
+gX = "Smart money"
+showMA   = input.bool(true, "Moving averages (50 and 200 EMA)", group = gX)
+showLiq  = input.bool(true, "Liquidity (equal highs and lows)", group = gX)
+showOB   = input.bool(true, "Order blocks", group = gX)
+showVDiv = input.bool(true, "VWAP divergence", group = gX)
+liqTol   = input.float(0.8, "Equal means within ($)", minval = 0.1, step = 0.1, group = gX)
+
+plot(showMA ? ta.ema(close, 50) : na, "EMA 50", color = color.new(gold, 35))
+plot(showMA ? ta.ema(close, 200) : na, "EMA 200", color = color.new(#B48CFF, 35))
+
+atrX = ta.atr(14)
+hh10 = ta.highest(high, 10)[1]
+ll10 = ta.lowest(low, 10)[1]
+pvH  = ta.pivothigh(high, 5, 5)
+pvL  = ta.pivotlow(low, 5, 5)
+
+type Zone
+    int   born
+    float top
+    float bot
+
+var obBull = array.new<Zone>()
+var obBear = array.new<Zone>()
+var liqHi  = array.new<Zone>()
+var liqLo  = array.new<Zone>()
+var float lastPH = na
+var float lastPL = na
+var int   lastPHb = na
+var int   lastPLb = na
+var float lastGapH = na
+var float lastGapL = na
+
+if barstate.isconfirmed
+    // drop anything price has already taken out
+    if obBull.size() > 0
+        for i = obBull.size() - 1 to 0
+            if close < obBull.get(i).bot
+                obBull.remove(i)
+    if obBear.size() > 0
+        for i = obBear.size() - 1 to 0
+            if close > obBear.get(i).top
+                obBear.remove(i)
+    if liqHi.size() > 0
+        for i = liqHi.size() - 1 to 0
+            if high > liqHi.get(i).top
+                liqHi.remove(i)
+    if liqLo.size() > 0
+        for i = liqLo.size() - 1 to 0
+            if low < liqLo.get(i).bot
+                liqLo.remove(i)
+    // order block: last opposite candle before a strong move that breaks structure
+    if close > hh10 and close - open > 1.2 * atrX
+        for k = 1 to 6
+            if close[k] < open[k]
+                obBull.push(Zone.new(bar_index - k, high[k], low[k]))
+                break
+    if close < ll10 and open - close > 1.2 * atrX
+        for k = 1 to 6
+            if close[k] > open[k]
+                obBear.push(Zone.new(bar_index - k, high[k], low[k]))
+                break
+    if obBull.size() > 30
+        obBull.shift()
+    if obBear.size() > 30
+        obBear.shift()
+    // swings: equal highs/lows are liquidity, and each swing is checked against VWAP
+    if not na(pvH)
+        gap = pvH - vw[5]
+        recent = not na(lastPHb) and bar_index - lastPHb < 80
+        if recent and math.abs(pvH - lastPH) <= liqTol and high < math.max(pvH, lastPH)
+            liqHi.push(Zone.new(lastPHb - 5, math.max(pvH, lastPH), math.max(pvH, lastPH)))
+        if showVDiv and recent and pvH > lastPH and gap > 0 and lastGapH > 0 and gap < 0.8 * lastGapH
+            label.new(bar_index - 5, pvH, "VWAP div", style = label.style_label_down, color = color.new(#6FA8FF, 82), textcolor = #6FA8FF, size = size.tiny)
+        lastPH := pvH
+        lastPHb := bar_index
+        lastGapH := gap
+    if not na(pvL)
+        gap = vw[5] - pvL
+        recent = not na(lastPLb) and bar_index - lastPLb < 80
+        if recent and math.abs(pvL - lastPL) <= liqTol and low > math.min(pvL, lastPL)
+            liqLo.push(Zone.new(lastPLb - 5, math.min(pvL, lastPL), math.min(pvL, lastPL)))
+        if showVDiv and recent and pvL < lastPL and gap > 0 and lastGapL > 0 and gap < 0.8 * lastGapL
+            label.new(bar_index - 5, pvL, "VWAP div", style = label.style_label_up, color = color.new(#6FA8FF, 82), textcolor = #6FA8FF, size = size.tiny)
+        lastPL := pvL
+        lastPLb := bar_index
+        lastGapL := gap
+
+var smBoxes = array.new<box>()
+var smLines = array.new<line>()
+
+drawOB(array<Zone> zs, color col, string txt) =>
+    int shown = 0
+    if zs.size() > 0
+        for i = zs.size() - 1 to 0
+            z = zs.get(i)
+            if shown < (mobile ? 1 : 2)
+                smBoxes.push(box.new(math.max(z.born, bar_index - 300), z.top, bar_index + 12, z.bot, border_color = color.new(col, 60), bgcolor = color.new(col, 91), text = txt, text_color = color.new(col, 25), text_size = size.tiny, text_halign = text.align_right))
+                shown += 1
+    shown
+
+drawLiq(array<Zone> zs) =>
+    int shown = 0
+    if zs.size() > 0
+        for i = zs.size() - 1 to 0
+            z = zs.get(i)
+            if shown < (mobile ? 1 : 2)
+                smLines.push(line.new(math.max(z.born, bar_index - 300), z.top, bar_index + 12, z.top, color = color.new(#B48CFF, 25), style = line.style_dashed))
+                smBoxes.push(box.new(bar_index + 2, z.top, bar_index + 12, z.top, border_color = color.new(#B48CFF, 100), bgcolor = color.new(#B48CFF, 100), text = "Liquidity", text_color = #B48CFF, text_size = size.tiny))
+                shown += 1
+    shown
+
+if barstate.islast
+    for b in smBoxes
+        b.delete()
+    for l in smLines
+        l.delete()
+    smBoxes.clear()
+    smLines.clear()
+    if showOB
+        drawOB(obBull, green, "Bullish OB")
+        drawOB(obBear, red, "Bearish OB")
+    if showLiq
+        drawLiq(liqHi)
+        drawLiq(liqLo)
+
+// ══ RSI meter and setup Fibonacci. Display only: none of this changes the trades. ══
+gF = "RSI meter and Fibonacci"
+showMeter = input.bool(true, "RSI meter", group = gF)
+showFib   = input.bool(true, "Fibonacci when a setup is forming", group = gF)
+fibAlways = input.bool(false, "Show Fibonacci all the time (to preview it)", group = gF)
+fibEntry  = input.float(0.618, "Best entry level", options = [0.382, 0.5, 0.618, 0.705, 0.786], group = gF)
+fibLook   = input.int(60, "Candles to measure the move over", minval = 20, maxval = 200, group = gF)
+
+var table meter = table.new(mobile ? position.top_right : position.top_center, 6, 2, bgcolor = color.new(#07070A, 12), border_width = 1, border_color = #07070A, frame_color = color.new(gold, 75), frame_width = 1)
+if showMeter and barstate.islast
+    seg = rsi < 30 ? 0 : rsi < 40 ? 1 : rsi < 50 ? 2 : rsi < 60 ? 3 : rsi < 70 ? 4 : 5
+    segTxt  = array.from("<30", "30", "40", "50", "60", "70+")
+    segName = array.from("Oversold", "Weak", "Leaning down", "Leaning up", "Strong", "Overbought")
+    segCol  = array.from(green, red, red, green, green, red)
+    for i = 0 to 5
+        on = i == seg
+        table.cell(meter, i, 1, segTxt.get(i), text_size = size.tiny, text_color = on ? #07070A : #8D877B, bgcolor = on ? segCol.get(i) : color.new(segCol.get(i), 88))
+    table.merge_cells(meter, 0, 0, 5, 0)
+    table.cell(meter, 0, 0, "RSI " + str.tostring(rsi, "0") + "  " + segName.get(seg), text_size = size.tiny, text_color = gold)
+
+var fibLines  = array.new<line>()
+var fibLabels = array.new<label>()
+var fibBoxes  = array.new<box>()
+
+if barstate.islast
+    for x in fibLines
+        x.delete()
+    for x in fibLabels
+        x.delete()
+    for x in fibBoxes
+        x.delete()
+    fibLines.clear()
+    fibLabels.clear()
+    fibBoxes.clear()
+    int fdir = 0
+    if sdpNear
+        fdir := str.contains(sdpTxt, "buy above") ? 1 : -1
+    else if donNear
+        fdir := str.contains(donTxt, "Buy above") ? 1 : -1
+    else if lonNear
+        fdir := str.contains(lonTxt, "Buy above") ? 1 : -1
+    else if fibAlways
+        fdir := close > ema200 ? 1 : -1
+    if showFib and fdir != 0 and bar_index > fibLook
+        // the move: furthest point in the direction of the trade, back to where it started
+        int endK = 0
+        float endP = fdir > 0 ? high : low
+        for k = 0 to fibLook - 1
+            v = fdir > 0 ? high[k] : low[k]
+            if fdir * (v - endP) > 0
+                endP := v
+                endK := k
+        int startK = endK
+        float startP = fdir > 0 ? low[endK] : high[endK]
+        for k = endK to endK + fibLook - 1
+            if k > bar_index
+                break
+            v = fdir > 0 ? low[k] : high[k]
+            if fdir * (v - startP) < 0
+                startP := v
+                startK := k
+        size_ = endP - startP
+        if math.abs(size_) > 1
+            x1 = bar_index - math.min(startK, 300)
+            x2 = bar_index + 12
+            ratios = array.from(0.0, 0.382, 0.5, 0.618, 0.705, 0.786, 1.0)
+            for r in ratios
+                best = math.abs(r - fibEntry) < 0.001
+                if best or (r != 0.705 and (not mobile or r == 0.0 or r == 0.5 or r == 0.618 or r == 1.0))
+                    p = endP - r * size_
+                    fibLines.push(line.new(x1, p, x2, p, color = best ? gold : color.new(#8D877B, 55), width = best ? 2 : 1, style = best ? line.style_solid : line.style_dotted))
+                    txt = best ? (fdir > 0 ? "BEST BUY " : "BEST SELL ") + str.tostring(p, "0.0") : str.tostring(r * 100, "0.#") + "%"
+                    fibLabels.push(label.new(x1, p, txt, style = label.style_label_right, color = best ? gold : color.new(#0B0B0E, 40), textcolor = best ? #07070A : #8D877B, size = size.tiny))
+            e = endP - fibEntry * size_
+            band = math.abs(size_) * 0.03
+            fibBoxes.push(box.new(x1, e + band, x2, e - band, border_color = color.new(gold, 100), bgcolor = color.new(gold, 82)))
+
+// ══ Heads up: session countdown, squeeze, confluence score, liquidity grabs. Display and alerts only: none of this changes the trades. ══
+gH = "Heads up"
+showSess  = input.bool(true, "Session countdown", group = gH)
+showSq    = input.bool(true, "Squeeze warning", group = gH)
+showScore = input.bool(true, "Confluence score", group = gH)
+showGrab  = input.bool(true, "Liquidity grabs (yesterday high and low)", group = gH)
+
+sqBasis = ta.sma(close, 20)
+sqDev   = 2.0 * ta.stdev(close, 20)
+sqRange = 1.5 * ta.sma(ta.tr(true), 20)
+sqOn    = sqDev < sqRange
+var int   sqRun = 0
+var float sqHi  = na
+var float sqLo  = na
+var box   sqBox = na
+if barstate.isconfirmed
+    if sqOn
+        sqRun += 1
+        sqHi := sqRun == 1 ? high : math.max(sqHi, high)
+        sqLo := sqRun == 1 ? low : math.min(sqLo, low)
+        if showSq and sqRun == 6
+            sqBox := box.new(bar_index - 5, sqHi, bar_index, sqLo, border_color = color.new(#6FA8FF, 55), bgcolor = color.new(#6FA8FF, 90), text = "Coiling", text_color = color.new(#6FA8FF, 15), text_size = size.tiny)
+            alert("Gold is coiling between " + str.tostring(sqLo, "0.0") + " and " + str.tostring(sqHi, "0.0") + ". Watch for the break.", alert.freq_once_per_bar_close)
+        if sqRun > 6 and not na(sqBox)
+            sqBox.set_right(bar_index)
+            sqBox.set_top(sqHi)
+            sqBox.set_bottom(sqLo)
+    else
+        sqRun := 0
+        sqBox := na
+
+grabBuy  = not na(pdl) and low < pdl and close > pdl and close[1] > pdl
+grabSell = not na(pdh) and high > pdh and close < pdh and close[1] < pdh
+var int lastGrab = 0
+if barstate.isconfirmed and showGrab and (grabBuy or grabSell) and bar_index - lastGrab >= 6
+    lastGrab := bar_index
+    if grabBuy
+        label.new(bar_index, low, "Liquidity grab", style = label.style_label_up, color = color.new(#B48CFF, 75), textcolor = #B48CFF, size = size.tiny)
+        alert("Liquidity grab: gold spiked under yesterday's low (" + str.tostring(pdl, "0.0") + ") and snapped back. Watch for a buy.", alert.freq_once_per_bar_close)
+    else
+        label.new(bar_index, high, "Liquidity grab", style = label.style_label_down, color = color.new(#B48CFF, 75), textcolor = #B48CFF, size = size.tiny)
+        alert("Liquidity grab: gold spiked over yesterday's high (" + str.tostring(pdh, "0.0") + ") and snapped back. Watch for a sell.", alert.freq_once_per_bar_close)
+
+f_until(string tz, int openH) =>
+    mins = hour(timenow, tz) * 60 + minute(timenow, tz)
+    left = openH * 60 - mins
+    left < 0 ? left + 1440 : left
+f_clock(int m) =>
+    m >= 60 ? str.tostring(math.floor(m / 60)) + "h " + str.tostring(m % 60) + "m" : str.tostring(m) + " min"
+
+cfHi  = ta.highest(high, 60)
+cfLo  = ta.lowest(low, 60)
+cfDir = close > ema200 ? 1 : -1
+cfFib = cfDir > 0 ? cfHi - 0.618 * (cfHi - cfLo) : cfLo + 0.618 * (cfHi - cfLo)
+cfLvl = (not na(upNow) and upNow - close <= 2.5) or (not na(dnNow) and close - dnNow <= 2.5)
+cfRsi = cfDir > 0 ? rsi < 45 : rsi > 55
+cfAt  = math.abs(close - cfFib) <= 0.1 * (cfHi - cfLo)
+utcH  = hour(time, "UTC")
+cfSes = utcH >= 7 and utcH < 17
+score = 1 + (cfLvl ? 1 : 0) + (cfAt ? 1 : 0) + (cfRsi ? 1 : 0) + (cfSes ? 1 : 0)
+
+var table heads = table.new(mobile ? position.bottom_right : position.middle_right, 2, 4, bgcolor = color.new(#07070A, 12), border_width = 0, frame_color = color.new(gold, 75), frame_width = 1)
+uprow(int r, string k, string v, color vc) =>
+    table.cell(heads, 0, r, k, text_color = #8D877B, text_size = mobile ? size.tiny : size.small, text_halign = text.align_left)
+    table.cell(heads, 1, r, v, text_color = vc, text_size = mobile ? size.tiny : size.small, text_halign = text.align_right)
+
+if barstate.islast
+    heads.clear(0, 0, 1, 3)
+    if showSess
+        lonIn = f_until("Europe/London", 8)
+        nyIn  = f_until("America/New_York", 8)
+        uprow(0, "London", "opens in " + f_clock(lonIn), lonIn <= 30 ? gold : #F3EFE6)
+        uprow(1, "New York", "opens in " + f_clock(nyIn), nyIn <= 30 ? gold : #F3EFE6)
+    if showSq
+        uprow(2, "Squeeze", sqRun >= 6 ? "Coiling" : "No", sqRun >= 6 ? #6FA8FF : #8D877B)
+    if showScore
+        uprow(3, "Confluence", str.tostring(score) + "/5 " + (cfDir > 0 ? "buy side" : "sell side"), score >= 4 ? gold : #F3EFE6)

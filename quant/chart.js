@@ -174,7 +174,8 @@ class Chart {
       const top=Math.min(y1,y2), h=Math.max(2,Math.abs(y2-y1));
       x.globalAlpha=.12;x.fillRect(left,top,this.pw-left,h);x.globalAlpha=.75;x.setLineDash([4,3]);x.strokeRect(left,top,Math.max(1,this.pw-left),h);x.setLineDash([]);
       x.globalAlpha=1;
-      const compact=this.pw<340, label=(this.scannerZoneStale?'LAST SCAN ':'SCAN ')+z.color.toUpperCase()+(z.color==='purple'?'':z.side>0?(compact?' D':' DEMAND'):(compact?' S':' SUPPLY'));
+      const compact=this.pw<340, px=((z.top+z.bottom)/2).toFixed(this.dg), what=z.color==='purple'?(compact?'WEEKLY':'WEEKLY VOLUME'):(z.color==='orange'?'M5 ':'M15 ')+(z.side>0?(compact?'D':'DEMAND'):(compact?'S':'SUPPLY')),
+        label=(this.scannerZoneStale?'LAST SCAN ':'')+what+' '+px;
       const w=x.measureText(label).width+8, pos=this.placeCallLabel(w,this.pw-w/2-3,top-9,-1);
       if(pos) {
         if(Math.abs(pos.y-top)>14) { x.globalAlpha=.65;x.beginPath();x.moveTo(this.pw-4,top);x.lineTo(Math.max(pos.x-w/2,Math.min(pos.x+w/2,this.pw-4)),pos.y);x.stroke();x.globalAlpha=1; }
@@ -214,11 +215,14 @@ class Chart {
   // Use actual stored targets and stops; never substitute floating profit for TP.
   positionLevels(t) {
     const sl=t.kind==='mt5'?t.sl:(t.trail_stop??t.sl), partial=t.exit_plan?.partial;
-    const levels=[{price:t.entry,label:(t.kind==='mt5'?t.source:'PAPER')+' '+t.side,colour:t.side==='BUY'?K.up:K.dn}];
-    if(Number.isFinite(sl)&&sl>0)levels.push({price:sl,label:'SL',colour:K.dn});
+    const levels=[{price:t.entry,label:(t.kind==='mt5'?t.source:'PAPER')+' '+t.side,colour:t.side==='BUY'?K.up:K.dn,kind:'entry'}];
+    // A stop that has followed price is shown as TRAIL SL, with where it started, so you can see it moving.
+    const trailing=t.kind!=='mt5'&&Number.isFinite(t.sl)&&Number.isFinite(t.trail_stop)&&Math.abs(t.trail_stop-t.sl)>1e-9;
+    if(Number.isFinite(sl)&&sl>0)levels.push({price:sl,label:trailing?'TRAIL SL':'SL',colour:K.dn,kind:'sl'});
+    if(trailing&&t.sl>0)levels.push({price:t.sl,label:'START SL',colour:K.dn,kind:'start',faint:true});
     if(t.exit_plan?.mode==='partials'&&Array.isArray(partial?.targets)){
-      partial.targets.forEach((q,i)=>{if(!q.filled&&Number.isFinite(q.price)&&q.price>0)levels.push({price:q.price,label:'TP'+(i+1)+' · '+Math.round(q.fraction*100)+'%',colour:K.up});});
-    }else if(Number.isFinite(t.tp1)&&t.tp1>0)levels.push({price:t.tp1,label:'TP',colour:K.up});
+      partial.targets.forEach((q,i)=>{if(!q.filled&&Number.isFinite(q.price)&&q.price>0)levels.push({price:q.price,label:'TP'+(i+1)+' · '+Math.round(q.fraction*100)+'%',colour:K.up,kind:'tp'});});
+    }else if(Number.isFinite(t.tp1)&&t.tp1>0)levels.push({price:t.tp1,label:'TP',colour:K.up,kind:'tp'});
     return levels.filter(q=>Number.isFinite(q.price)&&q.price>0);
   }
   openPositionMarks(t,a,b) {
@@ -231,16 +235,26 @@ class Chart {
     const clamp=v=>Math.max(0,Math.min(this.sc.h,v));
     const fill=(q,col)=>{if(!q||!Number.isFinite(q.price))return;const y=this.y(q.price);x.fillStyle=col;x.fillRect(left,Math.min(clamp(ye),clamp(y)),Math.max(0,right-left),Math.abs(clamp(ye)-clamp(y)));};
     x.save();x.font='bold 10px HV,sans-serif';x.textBaseline='middle';x.textAlign='center';
-    const stop=levels.find(q=>q.label==='SL'), targets=levels.filter(q=>q.label.startsWith('TP'));
+    const stop=levels.find(q=>q.kind==='sl'), targets=levels.filter(q=>q.kind==='tp');
     fill(stop,'rgba(242,54,69,.10)');fill(targets[targets.length-1],'rgba(8,153,129,.10)');
+    const edge={up:[],down:[]};
     for(const q of levels){
       const y=this.y(q.price), off=y<0?' ↑':y>this.sc.h?' ↓':'', py=clamp(y);
-      const label=q.label+' '+q.price.toFixed(this.dg)+off, w=x.measureText(label).width+9;
-      x.strokeStyle=q.colour;x.fillStyle=q.colour;x.lineWidth=q.label==='SL'?1.4:1;
-      if(!off){x.setLineDash(q.label.startsWith('TP')?[5,4]:[3,3]);x.beginPath();x.moveTo(left,y);x.lineTo(right,y);x.stroke();x.setLineDash([]);}
-      else {x.beginPath();x.moveTo(right-8,py+(off.includes('↑')?5:-5));x.lineTo(right-4,py);x.lineTo(right,py+(off.includes('↑')?5:-5));x.stroke();}
-      const pos=this.placeCallLabel(w,right-w/2-3,py,q.label.startsWith('TP')?-1:1);
+      if(off){edge[off.includes('↑')?'up':'down'].push(q);continue;}
+      const label=q.label+' '+q.price.toFixed(this.dg), w=x.measureText(label).width+9;
+      x.strokeStyle=q.colour;x.fillStyle=q.colour;x.lineWidth=q.kind==='sl'?1.4:1;x.globalAlpha=q.faint?.45:1;
+      x.setLineDash(q.kind==='tp'?[5,4]:q.faint?[2,4]:[3,3]);x.beginPath();x.moveTo(left,y);x.lineTo(right,y);x.stroke();x.setLineDash([]);
+      const pos=this.placeCallLabel(w,right-w/2-3,py,q.kind==='tp'?-1:1);
       if(pos){x.fillStyle=K.bg;x.fillRect(pos.x-w/2,pos.y-7,w,14);x.strokeStyle=q.colour;x.strokeRect(pos.x-w/2,pos.y-7,w,14);x.fillStyle=q.colour;x.fillText(label,pos.x,pos.y);}
+      x.globalAlpha=1;
+    }
+    // Levels beyond the screen share one pill at that edge, nearest to price first, so TP2 is never read as TP1.
+    for(const dir of ['up','down']){
+      const list=edge[dir].sort((a,b)=>dir==='up'?a.price-b.price:b.price-a.price);if(!list.length)continue;
+      const py=dir==='up'?5:this.sc.h-5, label=(dir==='up'?'↑ ':'↓ ')+list.map(q=>q.label.split(' · ')[0]+' '+q.price.toFixed(this.dg)).join(' · '), w=x.measureText(label).width+9;
+      x.strokeStyle=x.fillStyle=list[0].colour;x.lineWidth=1;x.beginPath();x.moveTo(right-8,py+(dir==='up'?5:-5));x.lineTo(right-4,py);x.lineTo(right,py+(dir==='up'?5:-5));x.stroke();
+      const pos=this.placeCallLabel(w,right-w/2-3,dir==='up'?py+12:py-12,dir==='up'?1:-1);
+      if(pos){x.fillStyle=K.bg;x.fillRect(pos.x-w/2,pos.y-7,w,14);x.strokeStyle=list[0].colour;x.strokeRect(pos.x-w/2,pos.y-7,w,14);x.fillStyle=list[0].colour;x.fillText(label,pos.x,pos.y);}
     }
     if(known&&left>0&&ye>=0&&ye<=this.sc.h){x.fillStyle=levels[0].colour;x.beginPath();x.arc(left,ye,3,0,7);x.fill();}
     x.restore();

@@ -1,6 +1,7 @@
 //@version=6
 // Hazway SDP Plus - our own build of the chart method Christian Clayton (Onlineboss) shows on stream.
 // Not his software. Best on XAUUSD, 10m (his chart). Gold: 1 pip = $0.10.
+// By default only the key levels and key zones near price are drawn (see "Key levels and zones only").
 indicator("Hazway SDP Plus", overlay = true, max_lines_count = 500, max_boxes_count = 500, max_labels_count = 500, max_bars_back = 2000)
 
 // ───── Inputs ─────
@@ -16,6 +17,12 @@ autoGap  = input.float(7.0, "Auto: minimum gap between lines ($)", minval = 1, g
 
 hideBroken = input.bool(true, "Hide levels price has broken (they return when price reacts again)", group = gL)
 pasteFrom = input.time(timestamp("2026-12-15T00:00:00+00:00"), "Pasted levels count from (stops them judging older candles)", group = gL)
+
+gK = "Key levels and zones only"
+keyOnly  = input.bool(true, "Show only the key levels and zones near price (off = show everything)", group = gK)
+keyLv    = input.int(3, "Key levels each side of price", minval = 1, maxval = 10, group = gK)
+keyZn    = input.int(2, "Key zones each side of price", minval = 0, maxval = 6, group = gK, tooltip = "Only strong zones count: a big move away, or one that has already turned price. A zone sitting on a key level ranks higher.")
+keyRange = input.float(60.0, "Only look this far from price ($)", minval = 5, group = gK)
 
 gZ = "Zones"
 showSD   = input.bool(true, "Orange supply / demand zones", group = gZ)
@@ -176,17 +183,50 @@ f_state(float v, bool manual) =>
                 armed := true
     [broken, math.min(5, 1 + holds), side, flipped, swept and age < 3]
 
+var array<float> keyPx = array.new<float>()
 if barstate.islast
     while lvLines.size() > 0
         line.delete(lvLines.pop())
     while lvLabs.size() > 0
         label.delete(lvLabs.pop())
+    keyPx.clear()
     if act.size() > 0
+        array<float> cV = array.new<float>()
+        array<int> cPw = array.new<int>()
+        array<int> cSd = array.new<int>()
+        array<bool> cFl = array.new<bool>()
+        array<bool> cSw = array.new<bool>()
+        array<float> cSc = array.new<float>()
+        array<bool> cPk = array.new<bool>()
         for v in act
-            if math.abs(v - close) < 200
+            if math.abs(v - close) < (keyOnly ? keyRange : 200)
                 [broken, pw, side, flipped, swept] = f_state(v, pasted and v >= his.min() and v <= his.max())
                 if side != 0 and not (hideBroken and broken)
-                    f_level(v, pw, side, flipped, swept)
+                    cV.push(v)
+                    cPw.push(pw)
+                    cSd.push(side)
+                    cFl.push(flipped)
+                    cSw.push(swept)
+                    // Strength first (each step of 1/5 is worth $20), a flip or sweep adds a little, nearer wins ties.
+                    cSc.push(pw * 20.0 + (flipped ? 6.0 : 0.0) + (swept ? 6.0 : 0.0) - math.abs(v - close))
+                    cPk.push(not keyOnly)
+        nC = cV.size()
+        if nC > 0
+            if keyOnly
+                for want in array.from(1, -1)
+                    for k = 1 to keyLv
+                        int best = -1
+                        float bestScore = -1000000.0
+                        for i = 0 to nC - 1
+                            if cSd.get(i) == want and not cPk.get(i) and cSc.get(i) > bestScore
+                                best := i
+                                bestScore := cSc.get(i)
+                        if best >= 0
+                            cPk.set(best, true)
+            for i = 0 to nC - 1
+                if cPk.get(i)
+                    f_level(cV.get(i), cPw.get(i), cSd.get(i), cFl.get(i), cSw.get(i))
+                    keyPx.push(cV.get(i))
 
 // ───── Orange supply / demand ─────
 // Supply = the last up candle before a strong drop. Demand = the last down candle before a strong rally.
@@ -538,6 +578,65 @@ if showSig and side == 0 and (buy or sell)
     tLines.push(line.new(bar_index, entry + side * tpRun, bar_index + 30, entry + side * tpRun, color = color.rgb(45, 98, 230), width = 2))
     label.new(bar_index, buy ? low : high, (buy ? "BUY " : "SELL ") + str.tostring(entry, format.mintick) + "\nOff " + str.tostring(atLv, format.mintick) + "\nSL " + str.tostring(stopPx, format.mintick) + "\nTP1 " + str.tostring(entry + side * tpStep, format.mintick) + "\nRunner " + str.tostring(entry + side * tpRun, format.mintick), style = buy ? label.style_label_up : label.style_label_down, color = buy ? color.rgb(0, 150, 90) : color.rgb(210, 45, 45), textcolor = color.white, size = size.small)
     alert((buy ? "BUY " : "SELL ") + syminfo.ticker + " " + str.tostring(entry, format.mintick) + " SL " + str.tostring(stopPx, format.mintick) + " TP1 " + str.tostring(entry + side * tpStep, format.mintick), alert.freq_once_per_bar_close)
+
+// ───── Key zones only: hide every zone that is weak, far away, or not one of the best few ─────
+f_zscan(array<box> arr, array<bool> big, array<bool> held, color c, array<box> zB, array<color> zC, array<float> zS, array<bool> zU) =>
+    if arr.size() > 0
+        for i = 0 to arr.size() - 1
+            b = arr.get(i)
+            top = box.get_top(b)
+            bot = box.get_bottom(b)
+            mid = (top + bot) / 2
+            bool conf = false
+            if keyPx.size() > 0
+                for L in keyPx
+                    if L >= bot - 1.5 and L <= top + 1.5
+                        conf := true
+            for L in array.from(wPoc, wVah, wVal)
+                if not na(L) and L >= bot - 1.5 and L <= top + 1.5
+                    conf := true
+            strong = big.get(i) or held.get(i)
+            near = math.abs(mid - close) <= keyRange or (close >= bot and close <= top)
+            zB.push(b)
+            zC.push(c)
+            zU.push(mid > close)
+            zS.push(strong and near ? (big.get(i) ? 30.0 : 0.0) + (held.get(i) ? 30.0 : 0.0) + (conf ? 25.0 : 0.0) - math.abs(mid - close) : -1000000.0)
+
+if barstate.islast and keyOnly
+    array<box> zB = array.new<box>()
+    array<color> zC = array.new<color>()
+    array<float> zS = array.new<float>()
+    array<bool> zU = array.new<bool>()
+    array<bool> zPk = array.new<bool>()
+    f_zscan(supply, supBig, supHeld, ORG, zB, zC, zS, zU)
+    f_zscan(demand, demBig, demHeld, ORG, zB, zC, zS, zU)
+    f_zscan(gapUp, upBig, upHeld, BLU, zB, zC, zS, zU)
+    f_zscan(gapDn, dnBig, dnHeld, BLU, zB, zC, zS, zU)
+    nZ = zB.size()
+    if nZ > 0
+        for i = 0 to nZ - 1
+            zPk.push(false)
+        for above in array.from(true, false)
+            for k = 1 to keyZn
+                int best = -1
+                float bestScore = -999999.0
+                for i = 0 to nZ - 1
+                    if zU.get(i) == above and not zPk.get(i) and zS.get(i) > bestScore
+                        best := i
+                        bestScore := zS.get(i)
+                if best >= 0
+                    zPk.set(best, true)
+        for i = 0 to nZ - 1
+            b = zB.get(i)
+            if zPk.get(i)
+                c = zC.get(i)
+                box.set_bgcolor(b, color.new(c, 62))
+                box.set_border_color(b, color.new(c, 15))
+                box.set_text_color(b, c)
+            else
+                box.set_bgcolor(b, na)
+                box.set_border_color(b, na)
+                box.set_text_color(b, na)
 
 var table t = table.new(position.bottom_right, 1, 3, bgcolor = color.new(color.white, 10), border_width = 1, border_color = color.gray, frame_width = 1, frame_color = color.gray)
 if barstate.islast and showSig

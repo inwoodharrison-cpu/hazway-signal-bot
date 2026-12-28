@@ -1,0 +1,540 @@
+//@version=6
+indicator("Hazway Pro Scalper v3", shorttitle="Hazway Scalper v3", overlay=true, max_lines_count=80, max_labels_count=300, max_boxes_count=50)
+
+// Trend scalper for XAUUSD 5m with two setups that share one trade engine:
+//   1) EMA pullback: a real trend leg, a pullback into the 21 EMA, then a close back through it or a wick rejection.
+//   2) FVG retest: price comes back into a fair value gap and closes back out of it, with the 50/200 EMA trend and ADX
+//      (modelled on the logic described for "XAUUSD 1H - FVG Buy/Sell Signals").
+// Stops sit behind the pullback / retest low (or ATR), inside 20-80 pip limits. Trades whose stop would be too wide are skipped.
+// Stats are in R after spread, checked candle by candle (stop first when both are hit in one candle).
+// Defaults chosen by switching each change on and off on GC1! 5m (Oct-Dec 2026): wick-rejection entries, the time stop,
+// the extension filter and the trailing runner all lowered results and are off by default. Same settings on FX_IDC:XAUUSD were only
+// slightly positive, so treat the edge as unproven until it holds on more history.
+
+// ===== Inputs =====
+gS = "Trend"
+fastLen   = input.int(21, "Fast EMA", minval=1, group=gS)
+slowLen   = input.int(55, "Slow EMA", minval=2, group=gS)
+minSep    = input.float(0.08, "Min EMA separation (ATR)", minval=0, step=0.01, group=gS)
+adxMin    = input.float(22, "Min ADX", minval=1, step=0.5, group=gS)
+useDi     = input.bool(true, "+DI / -DI must agree with the trade", group=gS)
+maxExt    = input.float(0, "Max distance from slow EMA (ATR, 0 = off)", minval=0, step=0.25, group=gS)
+maxPerLeg = input.int(1, "Max signals per direction per trend leg (0 = off)", minval=0, group=gS)
+coolBars  = input.int(8, "Bars between signals", minval=0, group=gS)
+
+gP = "Setup 1: EMA pullback"
+usePb     = input.bool(true, "Enable", group=gP)
+entryMode = input.string("Close back through EMA", "Entry type", options=["Close back through EMA", "Wick rejection", "Both"], group=gP)
+minLeg    = input.int(6, "Trend leg before pullback (closes beyond fast EMA)", minval=1, group=gP)
+pbBars    = input.int(6, "Pullback max length (bars)", minval=1, group=gP)
+rejPos    = input.float(0.6, "Wick rejection: close position in candle (0.5-1)", minval=0.5, maxval=1, step=0.05, group=gP)
+minBody   = input.float(0.15, "Min signal body (ATR)", minval=0, step=0.05, group=gP)
+
+gV = "Setup 2: FVG retest"
+useFvg    = input.bool(true, "Enable", group=gV)
+fvgMin    = input.float(5, "Min gap size (pips)", minval=0, step=1, group=gV)
+fvgDepth  = input.float(50, "Retest depth into gap (%)", minval=0, maxval=100, step=5, group=gV)
+fvgBuf    = input.float(2, "Close buffer beyond gap (pips)", minval=0, step=0.5, group=gV)
+fvgBody   = input.float(0.3, "Min signal body (ATR)", minval=0, step=0.05, group=gV)
+fvgExp    = input.int(48, "Gap expires after (bars)", minval=1, group=gV)
+fvgTrend  = input.bool(true, "Need 50 / 200 EMA trend", group=gV)
+fvgFilt   = input.bool(false, "Session / 1H / VWAP filters also apply", group=gV)
+
+gF = "Filters"
+useSess   = input.bool(true, "Only London / New York session", group=gF)
+sess      = input.session("0700-2000", "Session (UTC)", group=gF)
+useHtf    = input.bool(true, "Trade with the 1H trend (price vs 1H 50 EMA)", group=gF)
+useVwap   = input.bool(false, "Trade with VWAP side", group=gF)
+
+gT = "Trade"
+stopMode  = input.string("Pullback low / high", "Stop placement", options=["Pullback low / high", "ATR"], group=gT)
+stopBuf   = input.float(0.2, "Buffer beyond pullback low / high (ATR)", minval=0, step=0.05, group=gT)
+stopAtr   = input.float(1.2, "Stop (ATR, ATR mode)", minval=0.1, step=0.1, group=gT)
+maxSl     = input.float(80, "Max stop (pips)", minval=5, group=gT)
+minSl     = input.float(20, "Min stop (pips)", minval=1, group=gT)
+wideMode  = input.string("Skip trade", "If stop is wider than max", options=["Skip trade", "Cap at max"], group=gT)
+tpMode    = input.string("Single target", "Exit", options=["Single target", "TP1 half + trail runner"], group=gT)
+tp1R      = input.float(1.2, "TP1 (R)", minval=0.2, step=0.05, group=gT)
+trailMode = input.string("Fast EMA close", "Runner trail", options=["Fast EMA close", "ATR trail"], group=gT)
+trailAtr  = input.float(1.5, "ATR trail distance (ATR)", minval=0.2, step=0.1, group=gT)
+timeBars  = input.int(0, "Time stop (bars, 0 = off)", minval=0, group=gT)
+spreadP   = input.float(2.5, "Spread cost in stats (pips)", minval=0, step=0.5, group=gT)
+pip       = input.float(0.1, "Pip size", minval=0.00001, group=gT)
+
+gD = "Display"
+layout    = input.string("PC", "Layout", options=["PC", "Mobile", "Off"], group=gD)
+showCloud = input.bool(true, "Trend cloud", group=gD)
+showLvls  = input.bool(true, "Active trade levels", group=gD)
+showRes   = input.bool(true, "Result tags", group=gD)
+showSkip  = input.bool(true, "Mark skipped signals (stop too wide)", group=gD)
+
+gK = "Key levels & zones"
+showDay   = input.bool(true, "Previous day high / low / close", group=gK)
+showWeek  = input.bool(true, "Previous week high / low", group=gK)
+showAsia  = input.bool(true, "Asia range high / low", group=gK)
+asiaSess  = input.session("0000-0700", "Asia session (UTC)", group=gK)
+showRound = input.bool(true, "Round numbers", group=gK)
+roundStep = input.float(25, "Round number step", minval=0.1, group=gK)
+showFvgZ  = input.bool(true, "Active FVG zones", group=gK)
+showSD    = input.bool(true, "Supply / demand zones (swing highs / lows)", group=gK)
+sdLen     = input.int(10, "Swing strength (bars each side)", minval=2, group=gK)
+sdKeep    = input.int(3, "Zones kept per side", minval=1, maxval=10, group=gK)
+lvlBack   = input.int(60, "Level line length (bars back)", minval=5, group=gK)
+
+// ===== Core calculations =====
+emaF   = ta.ema(close, fastLen)
+emaS   = ta.ema(close, slowLen)
+ema50  = ta.ema(close, 50)
+ema200 = ta.ema(close, 200)
+atr    = ta.atr(14)
+[diP, diM, adx] = ta.dmi(14, 14)
+vwap   = ta.vwap(hlc3)
+inSess = not useSess or not na(time(timeframe.period, sess, "UTC"))
+
+// Higher-timeframe trend: price vs that timeframe's 50 EMA (last closed candle). Same rule for the filter and the panel.
+htfEma(string t) => request.security(syminfo.tickerid, t, ta.ema(close, 50)[1], lookahead=barmerge.lookahead_on)
+e15  = htfEma("15")
+e60  = htfEma("60")
+e240 = htfEma("240")
+t15  = close > e15 ? 1 : -1
+t60  = close > e60 ? 1 : -1
+t240 = close > e240 ? 1 : -1
+
+bull   = emaF > emaS and close > emaS
+bear   = emaF < emaS and close < emaS
+room   = math.abs(emaF - emaS) >= atr * minSep
+adxOk  = adx >= adxMin
+diL    = not useDi or diP > diM
+diS    = not useDi or diM > diP
+extOkL = maxExt == 0 or close - emaS <= maxExt * atr
+extOkS = maxExt == 0 or emaS - close <= maxExt * atr
+bodyOk = math.abs(close - open) >= atr * minBody
+rng    = high - low
+filtL  = inSess and (not useHtf or t60 == 1) and (not useVwap or close > vwap)
+filtS  = inSess and (not useHtf or t60 == -1) and (not useVwap or close < vwap)
+
+// ===== Trend leg signal count (resets when price closes back through the slow EMA) =====
+var int legSigL = 0
+var int legSigS = 0
+if close < emaS
+    legSigL := 0
+if close > emaS
+    legSigS := 0
+legOkL = maxPerLeg == 0 or legSigL < maxPerLeg
+legOkS = maxPerLeg == 0 or legSigS < maxPerLeg
+
+// ===== Setup 1: EMA pullback state =====
+// A pullback starts when price touches the fast EMA after at least minLeg closes beyond it.
+// It ends after pbBars bars, when price closes through the slow EMA, or when a trade is taken.
+var int   upRun  = 0
+var int   dnRun  = 0
+var bool  pbL    = false
+var bool  pbS    = false
+var int   pbBarL = na
+var int   pbBarS = na
+var float pbLow  = na
+var float pbHigh = na
+
+if pbL and (bar_index - pbBarL > pbBars or close < emaS)
+    pbL := false
+if pbL
+    pbLow := math.min(pbLow, low)
+else if low <= emaF and upRun >= minLeg
+    pbL := true
+    pbBarL := bar_index
+    pbLow := low
+
+if pbS and (bar_index - pbBarS > pbBars or close > emaS)
+    pbS := false
+if pbS
+    pbHigh := math.max(pbHigh, high)
+else if high >= emaF and dnRun >= minLeg
+    pbS := true
+    pbBarS := bar_index
+    pbHigh := high
+
+upRun := close > emaF ? upRun + 1 : 0
+dnRun := close < emaF ? dnRun + 1 : 0
+
+crossL = close > emaF and close[1] <= emaF[1]
+crossS = close < emaF and close[1] >= emaF[1]
+rejL   = low <= emaF and close > emaF and rng > 0 and (close - low) / rng >= rejPos
+rejS   = high >= emaF and close < emaF and rng > 0 and (high - close) / rng >= rejPos
+trigL  = entryMode == "Close back through EMA" ? crossL : entryMode == "Wick rejection" ? rejL : crossL or rejL
+trigS  = entryMode == "Close back through EMA" ? crossS : entryMode == "Wick rejection" ? rejS : crossS or rejS
+
+pbSigL = usePb and pbL and trigL and bull and room and adxOk and bodyOk and close > open and diL
+pbSigS = usePb and pbS and trigS and bear and room and adxOk and bodyOk and close < open and diS
+
+// ===== Setup 2: FVG retest state =====
+// Keeps the newest gap per direction. A gap is removed when it expires, gets filled (close beyond its far side) or is traded.
+var float fLTop  = na
+var float fLBot  = na
+var int   fLBar  = na
+var bool  fLHit  = false
+var float fLLow  = na
+var float fSTop  = na
+var float fSBot  = na
+var int   fSBar  = na
+var bool  fSHit  = false
+var float fSHigh = na
+
+if not na(fLTop) and (bar_index - fLBar > fvgExp or close < fLBot)
+    fLTop := na
+    fLHit := false
+if low > high[2] and (low - high[2]) / pip >= fvgMin
+    fLTop := low
+    fLBot := high[2]
+    fLBar := bar_index
+    fLHit := false
+    fLLow := na
+else if not na(fLTop)
+    if not fLHit and low <= fLTop - (fLTop - fLBot) * fvgDepth / 100
+        fLHit := true
+        fLLow := low
+    else if fLHit
+        fLLow := math.min(fLLow, low)
+
+if not na(fSBot) and (bar_index - fSBar > fvgExp or close > fSTop)
+    fSBot := na
+    fSHit := false
+if high < low[2] and (low[2] - high) / pip >= fvgMin
+    fSTop := low[2]
+    fSBot := high
+    fSBar := bar_index
+    fSHit := false
+    fSHigh := na
+else if not na(fSBot)
+    if not fSHit and high >= fSBot + (fSTop - fSBot) * fvgDepth / 100
+        fSHit := true
+        fSHigh := high
+    else if fSHit
+        fSHigh := math.max(fSHigh, high)
+
+fvgSigL = useFvg and not na(fLTop) and fLHit and close > fLTop + fvgBuf * pip and close > open and math.abs(close - open) >= atr * fvgBody and adxOk and diL and (not fvgTrend or ema50 > ema200)
+fvgSigS = useFvg and not na(fSBot) and fSHit and close < fSBot - fvgBuf * pip and close < open and math.abs(close - open) >= atr * fvgBody and adxOk and diS and (not fvgTrend or ema50 < ema200)
+
+// ===== Combine setups (1 = pullback, 2 = FVG) =====
+okPbL  = pbSigL and filtL
+okPbS  = pbSigS and filtS
+okFvgL = fvgSigL and (not fvgFilt or filtL)
+okFvgS = fvgSigS and (not fvgFilt or filtS)
+setupL = okPbL ? 1 : okFvgL ? 2 : 0
+setupS = okPbS ? 1 : okFvgS ? 2 : 0
+candL  = setupL != 0 and extOkL and legOkL
+candS  = setupS != 0 and extOkS and legOkS
+
+// Stop distance in pips: behind the pullback / retest extreme plus a buffer, or ATR based.
+stopPips(float extreme, int d) =>
+    float raw = stopMode == "Pullback low / high" and not na(extreme) ? (d == 1 ? close - (extreme - stopBuf * atr) : (extreme + stopBuf * atr) - close) / pip : atr * stopAtr / pip
+    math.max(raw, minSl)
+
+rpL = stopPips(setupL == 1 ? pbLow : fLLow, 1)
+rpS = stopPips(setupS == 1 ? pbHigh : fSHigh, -1)
+okL = rpL <= maxSl or wideMode == "Cap at max"
+okS = rpS <= maxSl or wideMode == "Cap at max"
+
+// ===== Trade engine (one trade at a time, entry at signal close) =====
+var int   tDir   = 0
+var int   tSetup = 0
+var int   tBar   = na
+var float tEntry = na
+var float tStop  = na
+var float tRisk  = na
+var float tT1    = na
+var float tTrail = na
+var bool  tHit1  = false
+var int   lastSig = na
+var int   nTr   = 0
+var int   nWin  = 0
+var float sumR  = 0.0
+var float peakR = 0.0
+var float maxDD = 0.0
+var int   nTr1  = 0
+var int   nWin1 = 0
+var float sumR1 = 0.0
+var int   nTr2  = 0
+var int   nWin2 = 0
+var float sumR2 = 0.0
+float closedR = na
+splitMode = tpMode != "Single target"
+atrTrail  = trailMode == "ATR trail"
+
+// Current protective stop: initial stop, then breakeven or the ATR trail once TP1 is hit.
+protStop() =>
+    float s = tStop
+    if tHit1
+        s := atrTrail and not na(tTrail) ? (tDir == 1 ? math.max(tEntry, tTrail) : math.min(tEntry, tTrail)) : tEntry
+    s
+
+if tDir != 0 and barstate.isconfirmed
+    curStop = protStop()
+    stopHit = tDir == 1 ? low <= curStop : high >= curStop
+    t1Hit = tDir == 1 ? high >= tT1 : low <= tT1
+    float r = na
+    string why = ""
+    if stopHit
+        exitR = (curStop - tEntry) * tDir / tRisk
+        r := tHit1 ? tp1R / 2 + exitR / 2 : exitR
+        why := tHit1 ? "RUN" : "SL"
+    else if not tHit1 and t1Hit
+        if not splitMode
+            r := tp1R
+            why := "TP"
+        else
+            tHit1 := true
+            tTrail := tDir == 1 ? high - trailAtr * atr : low + trailAtr * atr
+    else if tHit1
+        if not atrTrail and (tDir == 1 ? close < emaF : close > emaF)
+            r := tp1R / 2 + ((close - tEntry) * tDir / tRisk) / 2
+            why := "RUN"
+        else if atrTrail
+            tTrail := tDir == 1 ? math.max(tTrail, high - trailAtr * atr) : math.min(tTrail, low + trailAtr * atr)
+    else if timeBars > 0 and bar_index - tBar >= timeBars
+        r := (close - tEntry) * tDir / tRisk
+        why := "TIME"
+    if not na(r)
+        r -= spreadP * pip / tRisk
+        closedR := r
+        isWin = r > 0
+        nTr += 1
+        nWin += isWin ? 1 : 0
+        sumR += r
+        peakR := math.max(peakR, sumR)
+        maxDD := math.max(maxDD, peakR - sumR)
+        if tSetup == 1
+            nTr1 += 1
+            nWin1 += isWin ? 1 : 0
+            sumR1 += r
+        else
+            nTr2 += 1
+            nWin2 += isWin ? 1 : 0
+            sumR2 += r
+        if showRes
+            txt = why == "SL" ? "SL" : (r >= 0 ? "+" : "") + str.tostring(r, "#.##") + "R" + (why == "TIME" ? " T" : "")
+            col = r > 0.05 ? color.green : r > -0.5 ? color.gray : color.red
+            label.new(bar_index, tDir == 1 ? high : low, txt, style=tDir == 1 ? label.style_label_down : label.style_label_up, color=color.new(col, 20), textcolor=color.white, size=size.tiny)
+        tDir := 0
+
+ready = tDir == 0 and (na(lastSig) or bar_index - lastSig >= coolBars) and barstate.isconfirmed
+buy   = ready and candL and okL
+sell  = ready and candS and okS and not buy
+skipL = ready and candL and not okL
+skipS = ready and candS and not okS and not buy
+
+if buy or sell
+    d  = buy ? 1 : -1
+    st = buy ? setupL : setupS
+    rp = math.min(buy ? rpL : rpS, maxSl)
+    tDir := d
+    tSetup := st
+    tBar := bar_index
+    tEntry := close
+    tRisk := rp * pip
+    tStop := close - d * tRisk
+    tT1 := close + d * tp1R * tRisk
+    tTrail := na
+    tHit1 := false
+    lastSig := bar_index
+    if buy
+        legSigL += 1
+        if st == 1
+            pbL := false
+        else
+            fLTop := na
+            fLHit := false
+    else
+        legSigS += 1
+        if st == 1
+            pbS := false
+        else
+            fSBot := na
+            fSHit := false
+    alert((buy ? "BUY " : "SELL ") + (st == 2 ? "(FVG) " : "(pullback) ") + syminfo.ticker + " " + str.tostring(close, format.mintick) + " | SL " + str.tostring(tStop, format.mintick) + " | TP " + str.tostring(tT1, format.mintick), alert.freq_once_per_bar_close)
+
+// ===== Visuals =====
+pF = plot(showCloud ? emaF : na, "Fast EMA", color=color.new(color.white, 100), display=display.none)
+pS = plot(showCloud ? emaS : na, "Slow EMA", color=color.new(color.white, 100), display=display.none)
+fill(pF, pS, color=not showCloud ? na : bull ? color.new(color.teal, 85) : bear ? color.new(color.red, 85) : color.new(color.gray, 92), title="Trend cloud")
+plotshape(buy and setupL == 1, "BUY pullback", shape.labelup, location.belowbar, color.new(#089981, 0), text="BUY", textcolor=color.white, size=size.small)
+plotshape(buy and setupL == 2, "BUY FVG", shape.labelup, location.belowbar, color.new(#2962ff, 0), text="BUY FVG", textcolor=color.white, size=size.small)
+plotshape(sell and setupS == 1, "SELL pullback", shape.labeldown, location.abovebar, color.new(#f23645, 0), text="SELL", textcolor=color.white, size=size.small)
+plotshape(sell and setupS == 2, "SELL FVG", shape.labeldown, location.abovebar, color.new(#ff9800, 0), text="SELL FVG", textcolor=color.white, size=size.small)
+plotshape(showSkip and skipL, "Skipped BUY", shape.xcross, location.belowbar, color.new(color.gray, 30), size=size.tiny)
+plotshape(showSkip and skipS, "Skipped SELL", shape.xcross, location.abovebar, color.new(color.gray, 30), size=size.tiny)
+
+var line[]  lv = array.new_line()
+var label[] lb = array.new_label()
+if barstate.islast
+    while array.size(lv) > 0
+        line.delete(array.pop(lv))
+    while array.size(lb) > 0
+        label.delete(array.pop(lb))
+    if showLvls and tDir != 0
+        vals = array.from(tEntry, protStop(), tT1)
+        nms  = array.from("ENTRY", tHit1 ? "STOP (moved)" : "SL", tHit1 ? "TP1 ✓" : "TP1")
+        cls  = array.from(color.gray, color.red, color.green)
+        for i = 0 to 2
+            v = array.get(vals, i)
+            array.push(lv, line.new(lastSig, v, bar_index + 8, v, color=array.get(cls, i), style=i == 0 ? line.style_dashed : line.style_solid))
+            array.push(lb, label.new(bar_index + 8, v, array.get(nms, i) + " " + str.tostring(v, format.mintick), style=label.style_label_left, color=color.new(array.get(cls, i), 30), textcolor=color.white, size=size.tiny))
+
+// ===== Key levels & zones =====
+// Previous day / week levels (completed candles only, no repainting).
+[pdh, pdl, pdc] = request.security(syminfo.tickerid, "D", [high[1], low[1], close[1]], lookahead=barmerge.lookahead_on)
+[pwh, pwl] = request.security(syminfo.tickerid, "W", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+
+// Asia range: high / low of the last completed Asia session.
+inAsia = not na(time(timeframe.period, asiaSess, "UTC"))
+var float asH = na
+var float asL = na
+var float aH  = na
+var float aL  = na
+if inAsia and not inAsia[1]
+    asH := high
+    asL := low
+else if inAsia
+    asH := math.max(asH, high)
+    asL := math.min(asL, low)
+if not inAsia and inAsia[1]
+    aH := asH
+    aL := asL
+
+// Supply / demand zones from confirmed swing highs / lows (pivot candle's wick to its body).
+// A zone is removed once price closes through it.
+ph = ta.pivothigh(high, sdLen, sdLen)
+pl = ta.pivotlow(low, sdLen, sdLen)
+var array<float> supTop = array.new_float()
+var array<float> supBot = array.new_float()
+var array<int>   supBar = array.new_int()
+var array<float> demTop = array.new_float()
+var array<float> demBot = array.new_float()
+var array<int>   demBar = array.new_int()
+if not na(ph)
+    array.unshift(supTop, ph)
+    array.unshift(supBot, math.min(math.max(open[sdLen], close[sdLen]), ph - atr * 0.1))
+    array.unshift(supBar, bar_index - sdLen)
+    if array.size(supTop) > sdKeep
+        array.pop(supTop)
+        array.pop(supBot)
+        array.pop(supBar)
+if not na(pl)
+    array.unshift(demBot, pl)
+    array.unshift(demTop, math.max(math.min(open[sdLen], close[sdLen]), pl + atr * 0.1))
+    array.unshift(demBar, bar_index - sdLen)
+    if array.size(demBot) > sdKeep
+        array.pop(demTop)
+        array.pop(demBot)
+        array.pop(demBar)
+if array.size(supTop) > 0
+    for i = array.size(supTop) - 1 to 0
+        if close > array.get(supTop, i)
+            array.remove(supTop, i)
+            array.remove(supBot, i)
+            array.remove(supBar, i)
+if array.size(demBot) > 0
+    for i = array.size(demBot) - 1 to 0
+        if close < array.get(demBot, i)
+            array.remove(demTop, i)
+            array.remove(demBot, i)
+            array.remove(demBar, i)
+
+var line[]  kLines = array.new_line()
+var label[] kLbls  = array.new_label()
+var box[]   kBoxes = array.new_box()
+
+lvl(float y, string name, color c, string st) =>
+    if not na(y)
+        array.push(kLines, line.new(bar_index - lvlBack, y, bar_index + 12, y, color=c, width=1, style=st))
+        array.push(kLbls, label.new(bar_index + 12, y, name + " " + str.tostring(y, format.mintick), style=label.style_label_left, color=color.new(color.black, 100), textcolor=c, size=size.tiny))
+
+zone(int x1, float top, float bot, color c, string name) =>
+    array.push(kBoxes, box.new(x1, top, bar_index + 12, bot, border_color=color.new(c, 60), bgcolor=color.new(c, 85), text=name, text_size=size.tiny, text_color=color.new(c, 20), text_halign=text.align_right))
+
+if barstate.islast
+    while array.size(kLines) > 0
+        line.delete(array.pop(kLines))
+    while array.size(kLbls) > 0
+        label.delete(array.pop(kLbls))
+    while array.size(kBoxes) > 0
+        box.delete(array.pop(kBoxes))
+    if showDay
+        lvl(pdh, "PDH", color.orange, line.style_solid)
+        lvl(pdl, "PDL", color.orange, line.style_solid)
+        lvl(pdc, "PDC", color.gray, line.style_dotted)
+    if showWeek
+        lvl(pwh, "PWH", color.fuchsia, line.style_solid)
+        lvl(pwl, "PWL", color.fuchsia, line.style_solid)
+    if showAsia
+        lvl(aH, "Asia H", color.yellow, line.style_dashed)
+        lvl(aL, "Asia L", color.yellow, line.style_dashed)
+    if showRound
+        base = math.floor(close / roundStep) * roundStep
+        for k = -2 to 3
+            lvl(base + k * roundStep, "", color.new(color.gray, 40), line.style_dotted)
+    if showFvgZ
+        if not na(fLTop)
+            zone(fLBar, fLTop, fLBot, color.teal, "FVG")
+        if not na(fSBot)
+            zone(fSBar, fSTop, fSBot, color.red, "FVG")
+    if showSD and array.size(supTop) > 0
+        for i = 0 to array.size(supTop) - 1
+            zone(array.get(supBar, i), array.get(supTop, i), array.get(supBot, i), color.red, "Supply")
+    if showSD and array.size(demBot) > 0
+        for i = 0 to array.size(demBot) - 1
+            zone(array.get(demBar, i), array.get(demTop, i), array.get(demBot, i), color.green, "Demand")
+
+// ===== Panel =====
+arr(int d) => d == 1 ? "▲" : "▼"
+cl(int d) => d == 1 ? color.new(#089981, 20) : color.new(#f23645, 20)
+stat(int n, int w, float s) => n > 0 ? str.tostring(n) + " · " + str.tostring(100.0 * w / n, "#") + "% · " + (s >= 0 ? "+" : "") + str.tostring(s, "#.#") + "R" : "no trades"
+cur = bull ? 1 : bear ? -1 : 0
+winTxt = nTr > 0 ? str.tostring(100.0 * nWin / nTr, "#") + "%" : "-"
+rTxt = (sumR >= 0 ? "+" : "") + str.tostring(sumR, "#.#") + "R"
+longSide  = bull and (not useHtf or t60 == 1) and diL
+shortSide = bear and (not useHtf or t60 == -1) and diS
+look = not inSess ? "◆ WAIT · session closed" : not adxOk ? "◆ WAIT · ADX weak" : longSide ? "▲ Looking for BUYS" : shortSide ? "▼ Looking for SELLS" : "◆ WAIT"
+lookC = str.startswith(look, "▲") ? color.new(#089981, 5) : str.startswith(look, "▼") ? color.new(#f23645, 5) : color.new(color.gray, 20)
+tradeTxt = tDir == 0 ? "No trade" : (tDir == 1 ? "LONG " : "SHORT ") + (tSetup == 2 ? "FVG " : "") + str.tostring(tEntry, format.mintick) + (tHit1 ? "  TP1 ✓ runner" : "")
+
+var table pc  = table.new(position.top_right, 2, 11, bgcolor=color.new(#131722, 10), frame_color=color.new(color.gray, 60), frame_width=1, border_color=color.new(color.gray, 85), border_width=1)
+var table mob = table.new(position.bottom_center, 4, 2, frame_color=color.new(color.gray, 60), frame_width=1, border_color=color.new(color.black, 0), border_width=1)
+if barstate.islast
+    table.clear(pc, 0, 0, 1, 10)
+    table.clear(mob, 0, 0, 3, 1)
+    if layout == "PC"
+        table.cell(pc, 0, 0, look, bgcolor=lookC, text_color=color.white, text_size=size.normal)
+        table.merge_cells(pc, 0, 0, 1, 0)
+        table.cell(pc, 0, 1, "5m / 15m", text_color=color.gray, text_size=size.small, text_halign=text.align_left)
+        table.cell(pc, 1, 1, (cur == 0 ? "◆" : arr(cur)) + "  " + arr(t15), text_color=color.white, text_size=size.small)
+        table.cell(pc, 0, 2, "1H / 4H", text_color=color.gray, text_size=size.small, text_halign=text.align_left)
+        table.cell(pc, 1, 2, arr(t60) + "  " + arr(t240), text_color=color.white, text_size=size.small)
+        table.cell(pc, 0, 3, "ADX", text_color=color.gray, text_size=size.small, text_halign=text.align_left)
+        table.cell(pc, 1, 3, str.tostring(adx, "#") + (adxOk ? "  trending" : "  weak"), text_color=adxOk ? color.lime : color.orange, text_size=size.small)
+        table.cell(pc, 0, 4, "Session", text_color=color.gray, text_size=size.small, text_halign=text.align_left)
+        table.cell(pc, 1, 4, inSess ? "Open" : "Closed", text_color=inSess ? color.lime : color.orange, text_size=size.small)
+        table.cell(pc, 0, 5, "Trade", text_color=color.gray, text_size=size.small, text_halign=text.align_left)
+        table.cell(pc, 1, 5, tradeTxt, text_color=color.white, text_size=size.small)
+        table.cell(pc, 0, 6, "Trades / win", text_color=color.gray, text_size=size.small, text_halign=text.align_left)
+        table.cell(pc, 1, 6, str.tostring(nTr) + "  /  " + winTxt, text_color=color.white, text_size=size.small)
+        table.cell(pc, 0, 7, "Net (after spread)", text_color=color.gray, text_size=size.small, text_halign=text.align_left)
+        table.cell(pc, 1, 7, rTxt, text_color=sumR >= 0 ? color.lime : color.red, text_size=size.small)
+        table.cell(pc, 0, 8, "Max drawdown", text_color=color.gray, text_size=size.small, text_halign=text.align_left)
+        table.cell(pc, 1, 8, "-" + str.tostring(maxDD, "#.#") + "R", text_color=color.orange, text_size=size.small)
+        table.cell(pc, 0, 9, "Pullback setup", text_color=color.gray, text_size=size.small, text_halign=text.align_left)
+        table.cell(pc, 1, 9, stat(nTr1, nWin1, sumR1), text_color=sumR1 >= 0 ? color.lime : color.red, text_size=size.small)
+        table.cell(pc, 0, 10, "FVG setup", text_color=color.gray, text_size=size.small, text_halign=text.align_left)
+        table.cell(pc, 1, 10, stat(nTr2, nWin2, sumR2), text_color=sumR2 >= 0 ? color.lime : color.red, text_size=size.small)
+    if layout == "Mobile"
+        table.cell(mob, 0, 0, look + (tDir != 0 ? "  |  " + tradeTxt : ""), bgcolor=lookC, text_color=color.white, text_size=size.normal)
+        table.merge_cells(mob, 0, 0, 3, 0)
+        table.cell(mob, 0, 1, "15m " + arr(t15), bgcolor=cl(t15), text_color=color.white, text_size=size.small)
+        table.cell(mob, 1, 1, "1H " + arr(t60), bgcolor=cl(t60), text_color=color.white, text_size=size.small)
+        table.cell(mob, 2, 1, "4H " + arr(t240), bgcolor=cl(t240), text_color=color.white, text_size=size.small)
+        table.cell(mob, 3, 1, winTxt + " " + rTxt, bgcolor=color.new(#131722, 10), text_color=sumR >= 0 ? color.lime : color.red, text_size=size.small)
+
+// ===== Alerts =====
+alertcondition(buy, "Scalper v3 BUY", "Hazway Scalper v3 BUY {{ticker}} at {{close}}")
+alertcondition(sell, "Scalper v3 SELL", "Hazway Scalper v3 SELL {{ticker}} at {{close}}")
+alertcondition(buy or sell, "Scalper v3 any signal", "Hazway Scalper v3 signal {{ticker}} at {{close}}")
+alertcondition(not na(closedR), "Scalper v3 trade closed", "Hazway Scalper v3 trade closed {{ticker}}")
