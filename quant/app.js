@@ -81,8 +81,14 @@ async function drawCell(c) { const sym = c.sym, tf = c.tf, d = await series(sym,
 const refresh = () => { cells.forEach(c => drawCell(c)); };
 const syncDraws = () => { cells.forEach(c => { c.chart.draws = S.draws.filter(x => (x.sym || GOLD) === c.sym && (!x.quick || x.quick===c.tf) && (!x.studyTf || x.studyTf===c.tf)); c.chart.paint(); }); save('draws'); }, addDraws = q => { S.draws.push(...q.map(x => ({ id: uid(), sym: cell().sym, ...x }))); if (S.draws.length > 160) S.draws = S.draws.slice(-160); syncDraws(); }, delDraw = d => { S.draws = S.draws.filter(x => x !== d); cells.forEach(c => c.chart.sel = null); syncDraws(); paintPens(); };
 function setActive(i) { S.act = Math.max(0, Math.min(cells.length - 1, i)); cells.forEach((c, k) => c.el.classList.toggle('act', k === S.act)); if (cell()) $('#sym').value = cell().sym; paintTf(); paintPens(); }
-async function setTf(t,canContinue=()=>true) { const c = cell(), tf = typeof t === 'number' ? t : tfOf(t); if (tf === c.tf) return; await series(c.sym, tf); if(!canContinue())return; const mid = c.chart.d ? c.chart.d.t[Math.max(0, c.chart.range()[1])] : null; c.tf = tf; paintTf(); await drawCell(c); if (mid) c.chart.off = Math.min(6, -(c.chart.n - 1 - c.chart.idx(mid))); await Promise.all(c.scripts.map(id => rerun(S.scripts.find(s => s.id === id), c))); save('ui'); }
-async function setSym(sym,canContinue=()=>true) { const c = cell(); if (sym === c.sym) return; let tf = c.tf; await series(sym, tf); if(!canContinue())return; if (Rep.on) Rep.stop(); c.sym = sym; c.tf = tf; $('#sym').value = sym; paintTf(); c.chart.sel = null; await drawCell(c); save('ui'); Promise.all(c.scripts.map(id => rerun(S.scripts.find(s => s.id === id), c).catch(() => { }))).then(() => tab()); }
+async function setTf(t,canContinue=()=>true) { const c = cell(), tf = typeof t === 'number' ? t : tfOf(t); const request = c.navRequest = Symbol();
+  if (tf === c.tf) return;
+  await series(c.sym, tf);
+  if(c.navRequest!==request || !canContinue())return; const mid = c.chart.d ? c.chart.d.t[Math.max(0, c.chart.range()[1])] : null; c.tf = tf; paintTf(); await drawCell(c); if(c.navRequest!==request)return; if (mid) c.chart.off = Math.min(6, -(c.chart.n - 1 - c.chart.idx(mid))); await Promise.all(c.scripts.map(id => rerun(S.scripts.find(s => s.id === id), c))); save('ui'); }
+async function setSym(sym,canContinue=()=>true) { const c = cell(); const request = c.navRequest = Symbol();
+  if (sym === c.sym) return;
+  let tf = c.tf; await series(sym, tf);
+  if(c.navRequest!==request || !canContinue())return; if (Rep.on) Rep.stop(); c.sym = sym; c.tf = tf; $('#sym').value = sym; paintTf(); c.chart.sel = null; await drawCell(c); save('ui'); Promise.all(c.scripts.map(id => rerun(S.scripts.find(s => s.id === id), c).catch(() => { }))).then(() => tab()); }
 function setLayout(n) { $('#layout').value = n; while (cells.length < n) { const c = mkCell([15, 60, 240, 15][cells.length] || 15, cell().sym); drawCell(c); } while (cells.length > n) { const c = cells.pop(); c.chart.ro.disconnect(); c.el.remove(); } $('#cells').dataset.n = n; setActive(Math.min(S.act, n - 1)); save('ui'); }
 
 /* ── scripts ── */
