@@ -482,12 +482,43 @@ const TV = (() => {
     if (e.requestFullscreen) return void e.requestFullscreen().catch(() => toast('Full screen was blocked'));
     dlg('<h2>Make HazView its own app</h2><p class="note">On an iPhone: open this page in Safari, tap Share, then Add to Home Screen. It opens full screen with its own icon.</p><form><div class="row"><button class="go">OK</button></div></form>', () => { });
   }
+  function goldReview(d, when) {
+    const review = d.querySelector('#goldReview');
+    if (!review) return;
+    const output = review.querySelector('div');
+    let pending = false;
+    review.ontoggle = async () => {
+      if (!review.open || pending) return;
+      pending = true;
+      output.textContent = 'Loading recorded decisions…';
+      try {
+        const r = await fetch('/api/scanner/gold-review', {cache:'no-store'});
+        if (!r.ok) throw Error(r.status === 401 ? 'Sign in to see the scanner review.' : 'Scanner review unavailable.');
+        const data = await r.json();
+        if (!Array.isArray(data.observations) || !Array.isArray(data.entries)) throw Error('Scanner review unavailable.');
+        const entries = data.entries.map(x => ({at:x.t, label:'Paper entry', detail:x.text}));
+        const skips = data.observations.map(x => ({at:x.at, label:'Skipped · '+x.side+' · '+x.setup, detail:x.reason || 'No reason recorded'}));
+        const records = entries.concat(skips).sort((a,b)=>b.at-a.at);
+        output.replaceChildren();
+        if (!records.length) output.textContent = 'No recorded gold decisions available.';
+        for (const item of records) {
+          const row = document.createElement('p'), time = document.createElement('small');
+          time.textContent = when(item.at)+' · '+item.label;
+          row.append(time, document.createElement('br'), document.createTextNode(item.detail));
+          output.append(row);
+        }
+      } catch (e) {
+        output.textContent = e.message === 'Sign in to see the scanner review.' ? e.message : 'Scanner review unavailable. Reopen to retry.';
+      } finally { pending = false; }
+    };
+  }
   function botDlg() {
     const c = cell(), sym = c.sym, rows = BOT[sym] || [], b = BOOK[sym], when = t => new Date(t * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
     const px = v => v == null ? '·' : (+v).toFixed(c.chart.dg);
     const line = t => { const open = t.status === 'OPEN', r = open ? c.chart.liveR(t) : t.auto_r;
       return `<button class="irow trow" data-t="${t.opened}"><span>${t.side === 'BUY' ? 'Long' : 'Short'} · ${esc(t.setup)}</span><b class="${tone(r)}">${r == null ? esc(t.status) : `${cash(r, sym)} (${r > 0 ? '+' : ''}${r.toFixed(2)}R)`}</b><small>${open ? 'Open since' : ''} ${when(t.opened)}${open ? '' : ` to ${when(t.closed_at)}`}</small><small>${t.entry == null ? 'Sign in to see the prices' : `Entry ${px(t.entry)} · Stop ${px(open && t.trail_stop != null ? t.trail_stop : t.sl)} · ${t.tp1 == null ? 'Trailing exit, no fixed target' : `Target ${px(t.tp1)}`}`}</small></button>`; };
-    const d = panel('Trade log', `<p class="note">Every trade Hazway Auto has taken on ${MK[sym].name}. These are paper trades, not real money. Tap one to see it on the chart.</p>${b ? `<p class="note">${b.closed} closed, ${b.wins} won. Total <b class="${tone(b.total_r)}">${cash(b.total_r, sym)}</b></p>` : ''}<div class="row"><button class="go" id="botTg">${P.bot === false ? 'Show on chart' : 'Hide from chart'}</button></div>` + (rows.length ? rows.slice(0, 100).map(line).join('') : '<p class="note">No bot trades on this market yet. They appear here as soon as it takes one.</p>'));
+    const d = panel('Trade log', `<p class="note">Every trade Hazway Auto has taken on ${MK[sym].name}. These are paper trades, not real money. Tap one to see it on the chart.</p>${b ? `<p class="note">${b.closed} closed, ${b.wins} won. Total <b class="${tone(b.total_r)}">${cash(b.total_r, sym)}</b></p>` : ''}<div class="row"><button class="go" id="botTg">${P.bot === false ? 'Show on chart' : 'Hide from chart'}</button></div>${sym==='XAUUSD' ? '<details id="goldReview"><summary class="sec" style="line-height:44px;cursor:pointer;margin:12px 0">Why the scanner entered or skipped</summary><small>Recent paper entry notes and rejected setups only. Times are London time. Some entries have no recorded confirmations.</small><div aria-live="polite"></div></details>' : ''}` + (rows.length ? rows.slice(0, 100).map(line).join('') : '<p class="note">No bot trades on this market yet. They appear here as soon as it takes one.</p>'));
+    goldReview(d, when);
     $('#botTg').onclick = () => { d.close(); botShow(P.bot === false); };
     d.querySelectorAll('[data-t]').forEach(x => x.onclick = () => { d.close(); botShow(true); goTo(+x.dataset.t).catch(e => toast(e.message)); });
   }

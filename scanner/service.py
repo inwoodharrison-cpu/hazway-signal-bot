@@ -1201,6 +1201,10 @@ def install(S):
     def scanner_gold_review(request: Request):
         if not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
         return JSONResponse({"health":getattr(sc, "gold_health", sc.gold_status),
+                             "entries": B.rows(S.db, """SELECT t,text FROM scanner_log
+                                  WHERE kind='paper' AND (text LIKE 'XAUUSD BUY opened on paper:%'
+                                                       OR text LIKE 'XAUUSD SELL opened on paper:%')
+                                  ORDER BY t DESC LIMIT 100"""),
                              "observations": B.rows(S.db, "SELECT * FROM gold_review ORDER BY at DESC LIMIT 100")},
                             headers=no_store)
 
