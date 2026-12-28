@@ -232,13 +232,13 @@ const Voice = (() => {
     // any local drawing/navigation shortcut can consume only its first clause.
     if(Jarvis.splitCommands?.(text)?.length>1){
       const plan=await Jarvis.planCompound(text,{fast:fastClause,context:chartContext()});
-      if(!on||epoch!==callEpoch)return {text:'',chart:false};
+      if(!on||epoch!==callEpoch||document.hidden)return {text:'',chart:false};
       if(plan?.error)return {text:plan.error,chart:false};
-      if(plan)action=()=>Jarvis.executeCompound(plan,{runFast:typedFast});
+      if(plan)action=()=>Jarvis.executeCompound(plan,{runFast:typedFast,canContinue:()=>on&&epoch===callEpoch&&!document.hidden});
     }else if(allowed(text)){
       if(Jarvis.classifyClause){
         const p=Jarvis.classifyClause(text,{fast:fastClause});
-        if(p)action=()=>Jarvis.executeCompound({plans:[p]},{runFast:typedFast});
+        if(p)action=()=>Jarvis.executeCompound({plans:[p]},{runFast:typedFast,canContinue:()=>on&&epoch===callEpoch&&!document.hidden});
       }else {
         const steps=Jarvis.parse?.(text);
         if(window.TVBasicPriority?.(text)&&Jarvis.performVoiceCommands)action=()=>Jarvis.performVoiceCommands([text]);
@@ -248,8 +248,8 @@ const Voice = (() => {
       }
       if(!action&&Jarvis.translatePlan){
         const plan=await Jarvis.translatePlan(text,{fast:fastClause,context:chartContext()});
-        if(!on||epoch!==callEpoch)return {text:'',chart:false};
-        if(plan){if(Jarvis.classifyClause){const mapped=plan.map(t=>Jarvis.classifyClause(t,{fast:fastClause}));if(mapped.every(Boolean))action=()=>Jarvis.executeCompound({plans:mapped},{runFast:typedFast});}else action=()=>Jarvis.performVoiceCommands(plan);}
+        if(!on||epoch!==callEpoch||document.hidden)return {text:'',chart:false};
+        if(plan){if(Jarvis.classifyClause){const mapped=plan.map(t=>Jarvis.classifyClause(t,{fast:fastClause}));if(mapped.every(Boolean))action=()=>Jarvis.executeCompound({plans:mapped},{runFast:typedFast,canContinue:()=>on&&epoch===callEpoch&&!document.hidden});}else action=()=>Jarvis.performVoiceCommands(plan);}
       }
     }
     if(action){
@@ -260,14 +260,15 @@ const Voice = (() => {
       saveChat(ch);paintChat();paintDock();return {text:msg.text,chart:true};
     }
     for(let i=0;AI.busy&&i<180&&on&&epoch===callEpoch;i++)await wait(500);
-    if(!on||epoch!==callEpoch)return {text:'',chart:false};
+    if(!on||epoch!==callEpoch||document.hidden)return {text:'',chart:false};
     if(AI.busy)return {text:'Chat is still busy. Please try again.',chart:false};
     const msg=await AI.send(text,[],'',{status:()=>{}});
     return {text:msg?.err||msg?.text||'See chat.',chart:false};
   }
   async function finalTurn(text){
     text=String(text||'').trim();
-    if(!on||!text)return;
+    if(!on||!text||document.hidden)return;
+    if(/^(?:please )?(?:hang up|end (?:the )?call|stop listening)[.!? ]*$/i.test(text)){close();return;}
     if(processing){
       // Only the persistent-mic chart path permits barge-in; keep separate
       // user turns in order without duplicating actions or transcribing TTS.
@@ -282,7 +283,18 @@ const Voice = (() => {
       if(!on||epoch!==callEpoch)return;
       quick=!!(persistentCall&&result.chart);
       show('did',result.text);
-      if(!quick){acceptNext=false;if(persistentCall)C?.pause(true);show('cstate','Replying');if(result.text&&result.text!=='Listening')await T?.speak(result.text.replace(/[*_#`]/g,'').slice(0,800));}
+      if(!quick){
+        // Never cut off an instruction begun while Jarvis was thinking.
+        // A follow-up takes priority over reading the preceding answer aloud.
+        if(persistentCall&&C?.hasPending){
+          for(let i=0;i<100&&on&&epoch===callEpoch&&!pendingTurns.length&&C.hasPending();i++)await wait(50);
+        }
+        if(!on||epoch!==callEpoch)return;
+        if(!pendingTurns.length&&!(persistentCall&&C?.hasPending?.())){
+          acceptNext=false;if(persistentCall)C?.pause(true);show('cstate','Replying');
+          if(result.text&&result.text!=='Listening')await T?.speak(result.text.replace(/[*_#`]/g,'').slice(0,800));
+        }
+      }
     }catch(e){if(on&&epoch===callEpoch)show('did',e.message)}
     finally{
       if(epoch===callEpoch){
@@ -348,7 +360,7 @@ const Voice = (() => {
     document.addEventListener('keydown',e=>{if(on&&e.key==='Escape')interrupt()});
     $('#bothNow').onclick=()=>{T?.stop();typedPlan('long and short',[1,-1]).then(r=>{if(on)show('did',r);else toast(r.split('\n').slice(1,3).join(' · '))}).catch(e=>toast(e.message))};
     const choice=$('#vchoice');
-    function refreshVoices(){choice.length=3;for(const v of window.speechSynthesis?.getVoices()||[])if(/^en/i.test(v.lang))choice.add(new Option(v.name,v.voiceURI));choice.value=localStorage.hqVoiceV3??'studio'}
+    function refreshVoices(){choice.length=4;for(const v of window.speechSynthesis?.getVoices()||[])if(/^en/i.test(v.lang))choice.add(new Option(v.name,v.voiceURI));choice.value=localStorage.hqVoiceV3??'studio'}
     refreshVoices();window.speechSynthesis?.addEventListener('voiceschanged',refreshVoices);
     choice.onchange=()=>{localStorage.hqVoiceV3=choice.value;T?.stop()};
     // iOS keyboard mic fallback: send one completed phrase after silence.
@@ -377,7 +389,8 @@ const Voice = (() => {
       C.onFinal(({text,quality})=>{if(on&&persistentCall){if(quality&&$('#voiceQualityText'))show('voiceQualityText',quality.path+' · '+quality.recogniser+' · '+quality.seconds+'s · mic peak '+Math.round(quality.peak*100)+'%');finalTurn(text)}});
       C.onState(({state,reason})=>{
         if(!on||!persistentCall)return;
-        if(state==='listening')show('cstate',processing?'Updating chart · listening':'Listening');
+        if(state==='recovering')show('cstate','Reconnecting voice service…');
+        else if(state==='listening')show('cstate',processing?'Updating chart · listening':'Listening');
         else if(state==='transcribing')show('cstate',processing?'Updating · understanding next':'Understanding · listening');
         else if(state==='busy')show('did','Several voice instructions are queued.');
         else if(state==='unclear'){show('did','I could not hear that clearly enough. Still listening.');const q=C.quality?.();if(q&&$('#voiceQualityText'))show('voiceQualityText',q.path+' · '+(q.recogniser||'Whisper')+' · '+(q.seconds||0)+'s · mic peak '+Math.round((q.peak||0)*100)+'%');}
@@ -389,7 +402,7 @@ const Voice = (() => {
       });
       document.addEventListener('visibilitychange',()=>{
         if(!on||!persistentCall)return;
-        if(document.hidden){C.pause();clearTimeout(restart)}
+        if(document.hidden){C.pause();pendingTurns=[];T?.stop();clearTimeout(restart)}
         else if(!processing&&!keyboardFallback)resume();
       });
     }

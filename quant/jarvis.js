@@ -397,13 +397,14 @@ const Jarvis = (() => {
     }
     return {plans};
   }
-  async function executeCompound(plan,{runFast,basic=window.TVBasic}={}) {
+  async function executeCompound(plan,{runFast,basic=window.TVBasic,canContinue=()=>true}={}) {
     if(!plan||plan.error||!plan.plans?.length)throw new Error(plan?.error||'No chart actions were understood.');
     const flat=plan.plans.flatMap(p=>p.type==='batch'?p.plans:[p]);
     if(flat.some(p=>!p||fenced(wording(p.text))||p.type==='basic'&&!basic?.(p.text,true)||p.type==='fast'&&!runFast||!['steps','basic','fast'].includes(p.type)))
       throw new Error('One or more chart actions are unavailable. No chart changes were made.');
     const results=[];
     for(const p of flat){
+      if(!canContinue()){results.push('Call ended or paused. Remaining actions were not run.');break;}
       try{
         let result;
         if(p.type==='steps'){const r=await perform(p.steps);result=r?[r.head,...r.lines].join('\n'):null}

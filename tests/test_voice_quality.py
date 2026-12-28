@@ -24,6 +24,14 @@ class Quality(unittest.TestCase):
         self.assertEqual(V.select(candidate("five minute chart",-.2),candidate("5 minute chart",-.2,V.SECONDARY))["agreement"],"agreed")
         self.assertEqual(V.select(candidate("garbled noise", -1.3,quality="unclear"),candidate("Remove my indicator",-.3,V.SECONDARY))["agreement"],"recovered")
 
+    def test_opposites_are_not_silently_overwritten(self):
+        for a,b in [("mark the bullish order block","mark the bearish order block"),
+                    ("draw a line above the high","draw a line below the high"),
+                    ("zoom in","zoom out"),
+                    ("show the supply zone","show the demand zone")]:
+            with self.subTest(a=a):
+                self.assertEqual(V.select(candidate(a,-.2),candidate(b,-.15,V.SECONDARY))["discarded"],"unclear")
+
     def test_independent_provider_decodes_same_real_pcm(self):
         root=Path(__file__).resolve().parent/"fixtures"/"voice"
         with gzip.open(root/"clear.wav.gz","rb") as f:sound=f.read()

@@ -56,6 +56,7 @@ jobs:
       - run: node tests/hazview_pine_correctness.js
       - run: node tests/hazview_jarvis_hands_free.js
       - run: node tests/hazview_persistent_call.js
+      - run: node tests/hazview_neural_voice.js
       - run: node tests/hazview_jarvis_paraphrases.js
       - run: node tests/hazview_jarvis_chains.js
       - run: node tests/hazview_feed_accuracy.js
@@ -65,6 +66,7 @@ jobs:
       - run: python tests/hazview_visual_layout.py
       - run: python tests/hazview_open_positions.py
       - run: python tests/hazview_call_flow_browser.py
+      - run: python tests/hazview_call_recovery_browser.py
       - run: python tests/hazview_jarvis_batch_browser.py
       - run: python tests/hazview_voice_understanding.py
       - run: python tests/hazview_real_audio_browser.py

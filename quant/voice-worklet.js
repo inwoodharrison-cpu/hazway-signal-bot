@@ -3,12 +3,12 @@
 import './voice-dsp.js';
 class HazwayVoiceProcessor extends AudioWorkletProcessor {
   constructor(){
-    super();this.on=false;this.generation=0;this.frame=new Float32Array(Math.max(128,Math.round(sampleRate/50)));this.used=0;this.frames=0;
+    super();this.on=false;this.generation=0;this.frame=new Float32Array(Math.max(128,Math.round(sampleRate/50)));this.used=0;this.frames=0;this.speaking=false;
     this.det=globalThis.HazVoiceDSP.detector(sampleRate,samples=>{
       if(this.on)this.port.postMessage({type:'utterance',samples,rate:sampleRate,generation:this.generation},[samples.buffer]);
     });
     this.port.onmessage=({data})=>{
-      if(data?.type==='capture'){this.on=!!data.enabled;this.generation=data.generation;this.used=0;this.det.clear()}
+      if(data?.type==='capture'){this.on=!!data.enabled;this.generation=data.generation;this.used=0;this.speaking=false;this.det.clear()}
     };
   }
   process(inputs,outputs){
@@ -20,7 +20,7 @@ class HazwayVoiceProcessor extends AudioWorkletProcessor {
     for(let i=0;i<input.length;){
       const n=Math.min(input.length-i,this.frame.length-this.used);
       this.frame.set(input.subarray(i,i+n),this.used);i+=n;this.used+=n;
-      if(this.used===this.frame.length){this.det.push(this.frame);this.used=0}
+      if(this.used===this.frame.length){this.det.push(this.frame);this.used=0;const now=this.det.active();if(now!==this.speaking){this.speaking=now;this.port.postMessage({type:"speech",active:now,generation:this.generation})}}
     }
     return true;
   }

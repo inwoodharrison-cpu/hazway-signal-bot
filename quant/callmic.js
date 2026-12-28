@@ -11,10 +11,10 @@ const HazCallMic = (() => {
     return !!(env.navigator?.mediaDevices?.getUserMedia&&(env.AudioContext||env.webkitAudioContext));
   }
   function create(env=window){
-    let stream=null,ctx=null,src=null,proc=null,gain=null,det=null,enabled=false,running=false,epoch=0,abort=null,capture=0,path="none",lastQuality=null,watchdog=null,lastHeartbeat=0;const pendingAudio=[];
+    let stream=null,ctx=null,src=null,proc=null,gain=null,det=null,enabled=false,running=false,epoch=0,abort=null,capture=0,path="none",lastQuality=null,watchdog=null,lastHeartbeat=0,speaking=false;const pendingAudio=[];
     const cb={},state=(s,why)=>cb.state?.({state:s,reason:why});
     const clear=()=>det?.clear();
-    const setCapture=v=>{capture++;if(proc?.port){lastHeartbeat=Date.now();proc.port.postMessage({type:'capture',enabled:v,generation:capture});}else clear();};
+    const setCapture=v=>{capture++;speaking=false;if(proc?.port){lastHeartbeat=Date.now();proc.port.postMessage({type:'capture',enabled:v,generation:capture});}else clear();};
     function stopWatchdog(){if(watchdog!==null){clearInterval(watchdog);watchdog=null}}
     function useLegacy(session){
       if(!ctx||!running||session!==epoch)return;
@@ -22,11 +22,14 @@ const HazCallMic = (() => {
       stopWatchdog();
       proc=ctx.createScriptProcessor(2048,1,1);path='legacy-capture';
       det=DSP.detector(ctx.sampleRate,samples=>{const b=DSP.encode(samples,ctx.sampleRate);submit(b.buffer,session,b.stats)});
-      proc.onaudioprocess=e=>{if(running&&enabled&&session===epoch)det.push(e.inputBuffer.getChannelData(0))};
+      proc.onaudioprocess=e=>{if(running&&enabled&&session===epoch){det.push(e.inputBuffer.getChannelData(0));speaking=det.active()}};
       src.connect(proc);proc.connect(gain);
     }
     const setTrack=v=>stream?.getAudioTracks().forEach(t=>{t.enabled=v});
-    function pause(keepDevice=false){enabled=false;setCapture(false);if(!keepDevice)setTrack(false)}
+    function pause(keepDevice=false){
+      enabled=false;setCapture(false);
+      if(!keepDevice){setTrack(false);pendingAudio.length=0;const old=abort;abort=null;old?.abort();}
+    }
     function cleanup(){pause();stopWatchdog();pendingAudio.length=0;if(abort){abort.abort();abort=null}try{proc?.disconnect();src?.disconnect();gain?.disconnect()}catch{};stream?.getTracks().forEach(t=>t.stop());stream=null;proc=null;src=null;gain=null;det=null;const old=ctx;ctx=null;old?.close?.().catch(()=>{});}
     // Keep recording while transcription is in flight. Completed utterances
     // are sent FIFO, one request at a time, so a follow-up is not lost in
@@ -41,18 +44,31 @@ const HazCallMic = (() => {
       const {buffer,session,quality}=pendingAudio.shift();
       if(session!==epoch)return;
       state('transcribing');const ctl=abort=new AbortController();
+      // A lost network response must not swallow a spoken instruction. Retry
+      // the same audio once on transient failures, never dispatch twice.
+      const live=()=>running&&enabled&&session===epoch&&abort===ctl&&!ctl.signal.aborted;
+      const timeout=setTimeout(()=>{if(live()){pause();state('retry','timeout')}},16000);
       try{
-        const response=await env.fetch('/api/scanner/ask/voice',{method:'POST',credentials:'same-origin',
-          headers:{'Content-Type':'audio/wav','X-Hazway-Request':'1','X-Hazway-Voice-Quality':'2'},body:buffer,signal:ctl.signal});
-        const j=response.ok?await response.json():{};
-        if(!running||session!==epoch||ctl.signal.aborted)return;
-        const text=typeof j.text==='string'?j.text.trim():'';
-        if(j.ok&&text){lastQuality={...quality,path,recogniser:j.recogniser||'Whisper'};cb.final?.({text,quality:lastQuality});}
-        else if(j.ok&&j.discarded){lastQuality={...quality,path,recogniser:j.recogniser||'Whisper',discarded:j.discarded};if(j.discarded==='unclear')state('unclear','speech_unclear');}
-        else {pause();pendingAudio.length=0;state('retry',response.status===401?'sign_in':j.why||'broken');}
-      }catch(e){if(running&&session===epoch&&!ctl.signal.aborted){pause();pendingAudio.length=0;state('retry','network')}}
-      finally{if(abort===ctl){abort=null;if(running&&session===epoch&&enabled){if(pendingAudio.length)drain();else state('listening')}}}
+        let response,j;
+        for(let attempt=0;attempt<2&&live();attempt++){
+          try{
+            response=await env.fetch('/api/scanner/ask/voice',{method:'POST',credentials:'same-origin',
+              headers:{'Content-Type':'audio/wav','X-Hazway-Request':'1','X-Hazway-Voice-Quality':'2'},body:buffer,signal:ctl.signal});
+            if(!live())return;
+            j=await response.json().catch(()=>({}));
+            if(response.status<500&&j.why!=='broken'||response.ok&&j.ok)break;
+          }catch(e){if(!live())return;if(attempt===1)throw e;}
+          if(attempt===0){state('recovering','network');await new Promise(r=>setTimeout(r,300))}
+        }
+        if(!live())return;
+        const text=typeof j?.text==='string'?j.text.trim():'';
+        if(j?.ok&&text){lastQuality={...quality,path,recogniser:j.recogniser||'Whisper',agreement:j.agreement||'single'};cb.final?.({text,quality:lastQuality});}
+        else if(j?.ok&&j.discarded){lastQuality={...quality,path,recogniser:j.recogniser||'Whisper',discarded:j.discarded};if(j.discarded==='unclear')state('unclear','speech_unclear');}
+        else {pause();state('retry',response?.status===401?'sign_in':j?.why||'broken');}
+      }catch(e){if(live()){pause();state('retry','network')}}
+      finally{clearTimeout(timeout);if(abort===ctl){abort=null;if(running&&session===epoch&&enabled){if(pendingAudio.length)drain();else state('listening')}}}
     }
+
     async function startCall(){
       if(running)return resume();
       if(!supported(env))throw Object.assign(Error('This browser has no persistent mic'),{code:'unsupported'});
@@ -78,6 +94,7 @@ const HazCallMic = (() => {
             path='audio-worklet';
             proc.port.onmessage=({data})=>{
               if(!running||!enabled||session!==epoch||data?.generation!==capture)return;
+              if(data.type==='speech'){speaking=!!data.active;return;}
               if(data.type==='heartbeat'){lastHeartbeat=Date.now();return;}
               if(data.type!=='utterance')return;
               const b=DSP.encode(data.samples,data.rate);submit(b.buffer,session,b.stats);
@@ -105,7 +122,7 @@ const HazCallMic = (() => {
       drain();return true;
     }
     async function stop(){running=false;epoch++;cleanup();state('idle','stopped');}
-    return {startCall,resume,pause,stop,onFinal:f=>cb.final=f,onState:f=>cb.state=f,active:()=>running,quality:()=>lastQuality?{...lastQuality}: {path}};
+    return {startCall,resume,pause,stop,onFinal:f=>cb.final=f,onState:f=>cb.state=f,active:()=>running,hasPending:()=>speaking||!!abort||pendingAudio.length>0,quality:()=>lastQuality?{...lastQuality}: {path}};
   }
   return {supported,create,detector,wav};
 })();
