@@ -157,7 +157,7 @@ const Jarvis = (() => {
   async function candles(tf) {
     const c = cell(), want = tf || c.tf, d = await series(c.sym, want);
     let n = d.t.length;
-    if (Rep.on) { const now = (await series(c.sym, c.tf)).t[nOf(c.tf, await series(c.sym, c.tf)) - 1] + c.tf * 60; while (n && d.t[n - 1] + want * 60 > now + 1) n--; n = Math.min(d.t.length, n + 1); }
+    if (Rep.on) { const base=want===c.tf?d:await series(c.sym,c.tf), now = base.t[nOf(c.tf,base) - 1] + c.tf * 60; while (n && d.t[n - 1] + want * 60 > now + 1) n--; n = Math.min(d.t.length, n + 1); }
     return { c, tf: want, d: n === d.t.length ? d : { t: d.t.slice(0, n), o: d.o.slice(0, n), h: d.h.slice(0, n), l: d.l.slice(0, n), c: d.c.slice(0, n), ...(Array.isArray(d.complete)?{complete:d.complete.slice(0,n).map((v,i)=>v&&i<n-1)}:{}) } };
   }
   const mine = (sym, tag) => Draw.list(sym).filter(s => s.by === 'jv' && (!tag || tag.includes(s.tag)));
@@ -181,8 +181,14 @@ const Jarvis = (() => {
   /* The zones on one or several timeframes, joined up. The candle data that each came from is returned too. */
   async function survey(kinds, each, tfs) {
     const sets = [], data = {};
-    for (const tf of tfs) {
-      let x; try { x = await candles(tf); } catch { continue; }
+    // Start independent requests together. Keep the requested timeframe
+    // order for zone ranking, irrespective of response order.
+    const origin=cell(), symbol=origin.sym, frame=origin.tf;
+    const batches=await Promise.all([...new Set(tfs)].map(tf=>candles(tf).catch(()=>null)));
+    if(cell()!==origin || origin.sym!==symbol || origin.tf!==frame)throw Error('Chart changed during analysis.');
+    for (const x of batches) {
+      if(!x)continue;
+      const tf=x.tf;
       if (Marks.confirmedEnd(x.d) < 59) continue;
       data[tf] = x.d;
       sets.push({ tf, zones: Marks.best(x.d, kinds, Math.max(each, 3)), d: x.d });
@@ -331,7 +337,7 @@ const Jarvis = (() => {
   /* Each time a candle closes: rework the marks, and take away any exact line or zone that has been closed through. */
   let tending = false;
   async function tend() {
-    if (tending || document.hidden) return; tending = true;
+    if (tending || document.hidden || !cell()) return; tending = true;
     try {
       const sym = cell().sym, live = LIVE[sym]; if (!Draw.list(sym).some(s => s.by === 'jv') && !live?.step) return;
       const tf = Math.min(...(live?.step?.tfs || [cell().tf])), { d } = await candles(tf), end = Marks.confirmedEnd(d);if(end<0)return;
