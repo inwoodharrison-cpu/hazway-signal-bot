@@ -11,7 +11,7 @@ const HazCallMic = (() => {
     return !!(env.navigator?.mediaDevices?.getUserMedia&&(env.AudioContext||env.webkitAudioContext));
   }
   function create(env=window){
-    let stream=null,ctx=null,src=null,proc=null,gain=null,det=null,enabled=false,running=false,epoch=0,abort=null,capture=0,path="none",lastQuality=null,watchdog=null,lastHeartbeat=0,speaking=false,reduceNoise=true,replyId=null,clipReplyId=null,echoCancellation=true;const pendingAudio=[];
+    let retryMs=60000,stream=null,ctx=null,src=null,proc=null,gain=null,det=null,enabled=false,running=false,epoch=0,abort=null,capture=0,path="none",lastQuality=null,watchdog=null,lastHeartbeat=0,speaking=false,reduceNoise=true,replyId=null,clipReplyId=null,echoCancellation=true;const pendingAudio=[];
     const cb={},state=(s,why)=>cb.state?.({state:s,reason:why});
     const clear=()=>det?.clear();
     const setCapture=v=>{capture++;speaking=false;clipReplyId=null;if(proc?.port){lastHeartbeat=Date.now();proc.port.postMessage({type:'capture',enabled:v,generation:capture});}else clear();};
@@ -69,7 +69,7 @@ const HazCallMic = (() => {
         const text=typeof j?.text==='string'?j.text.trim():'';
         if(j?.ok&&text){lastQuality={...quality,path,recogniser:j.recogniser||'Whisper',agreement:j.agreement||'single'};cb.final?.({text,quality:lastQuality});}
         else if(j?.ok&&j.discarded){lastQuality={...quality,path,recogniser:j.recogniser||'Whisper',discarded:j.discarded};if(j.discarded==='unclear')state('unclear','speech_unclear');}
-        else {pause();state('retry',response?.status===401?'sign_in':j?.why||'broken');}
+        else {pause();retryMs=j?.why==='full'&&j.wait?Math.max(3000,Math.min(60000,j.wait*1000)):60000;state('retry',response?.status===401?'sign_in':j?.why||'broken');}
       }catch(e){if(live()){pause();state('retry','network')}}
       finally{clearTimeout(timeout);if(abort===ctl){abort=null;if(running&&session===epoch&&enabled){if(pendingAudio.length)drain();else state('listening')}}}
     }
@@ -134,7 +134,7 @@ const HazCallMic = (() => {
       drain();return true;
     }
     async function stop(){running=false;epoch++;cleanup();state('idle','stopped');}
-    return {startCall,resume,pause,stop,onFinal:f=>cb.final=f,onState:f=>cb.state=f,onSpeech:f=>cb.speech=f,setReplying:id=>{replyId=id},canInterrupt:()=>echoCancellation,active:()=>running,hasPending:()=>speaking||!!abort||pendingAudio.length>0,setNoiseReduction:v=>{reduceNoise=!!v},quality:()=>lastQuality?{...lastQuality}: {path}};
+    return {retryMs:()=>retryMs,startCall,resume,pause,stop,onFinal:f=>cb.final=f,onState:f=>cb.state=f,onSpeech:f=>cb.speech=f,setReplying:id=>{replyId=id},canInterrupt:()=>echoCancellation,active:()=>running,hasPending:()=>speaking||!!abort||pendingAudio.length>0,setNoiseReduction:v=>{reduceNoise=!!v},quality:()=>lastQuality?{...lastQuality}: {path}};
   }
   return {supported,create,detector,wav};
 })();
