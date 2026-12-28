@@ -271,13 +271,13 @@ const Voice = (() => {
       prepareNext(epoch);
       const ch=chat(),msg={id:uid(),role:'a',text:'Updating chart…',steps:[],cards:[]};
       ch.msgs.push({id:uid(),role:'u',text},msg);paintChat();
-      try{msg.text=await action()||'Chart updated.';if(current()&&!/^Stopped at|^No chart changes/.test(msg.text))previousChartRequest=text.slice(0,300);}catch(e){msg.text='That did not work: '+e.message}
+      try{msg.text=await action()||'Chart updated.';if(!/^Stopped at|^No chart changes|did not work|^Nothing/.test(msg.text))lastDone=Date.now();if(current()&&!/^Stopped at|^No chart changes/.test(msg.text))previousChartRequest=text.slice(0,300);}catch(e){msg.text='That did not work: '+e.message}
       saveChat(ch);paintChat();paintDock();return {text:msg.text,chart:true};
     }
     // An explicit action that could not be translated gets a factual on-screen
     // status, not a spoken chatbot answer promising an unperformed change.
     if(allowed(text)&&/^(?:(?:please|right|now) )?(?:(?:can|could|would|will) you )?(?:draw|mark|plot|highlight|clear|remove|hide|add|switch|change|go to|open|close|zoom|enable|disable|lock|unlock|select|use)\b/i.test(text)){
-      return {text:'No chart change was made. That action could not be matched to a chart control.',chart:true};
+      return {text:Date.now()-lastDone<20000?'I did not catch that last bit as a separate command, so I changed nothing. What I just did is still on the chart.':'No chart change was made. That action could not be matched to a chart control.',chart:true};
     }
     for(let i=0;AI.busy&&i<180&&current();i++)await wait(500);
     if(!current())return {text:'',chart:true};
@@ -414,7 +414,7 @@ const Voice = (() => {
     const send=document.querySelector('#send');if(send)send.addEventListener('click',()=>{if(boxOn)boxStop()},true);
     boxSay()?.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&boxOn)boxStop()},true);
   }
-  let nativeFails=0;
+  let nativeFails=0,lastDone=0;
   const browserEars=()=>!!D&&localStorage.hqEars!=='clips'&&!/iPhone|iPad|iPod/.test(navigator.userAgent||'')&&nativeFails<2;
   async function open(){
     if(on)return;on=true;const epoch=++callEpoch;processing=false;acceptNext=false;pendingTurns=[];spokenReplyId=null;spokenReplies.clear();previousChartRequest='';starting=false;done=new Set();used=0;keyboardFallback=false;

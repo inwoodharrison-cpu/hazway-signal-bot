@@ -187,7 +187,7 @@ if(Recognition){
     for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];turn.words[i]={text:r[0].transcript,final:r.isFinal}}
     turn.words.length=e.results.length;
     cb.partial?.({text:turn.words.map(x=>x?.text||'').join(' ').trim()});
-    clearTimeout(turn.silence);turn.silence=setTimeout(()=>seal(turn),1300);
+    clearTimeout(turn.silence);turn.silence=setTimeout(()=>seal(turn),1900);   // a short breath mid-sentence must not split one request into two
    };
    rec.onstart=()=>{if(active===turn)cb.state?.({state:'listening'})};
    rec.onspeechend=()=>seal(turn);
