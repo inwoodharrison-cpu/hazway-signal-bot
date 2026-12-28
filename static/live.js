@@ -153,7 +153,7 @@
   function exitText(t) {
     const p = t.exit_plan;
     if(t.kind !== "paper" || !p) return "";
-    const plan = p.mode === "trailing" ? "No fixed TP · trailing stop" + (p.trail_distance ? " " + fmtPx(p.trail_distance, t.digits) + " price units behind best" : "") :
+    const plan = p.mode === "partials" ? (p.partial?.targets||[]).map(x=>Math.round(x.fraction*100)+"% at +"+x.r+"R ("+fmtPx(x.price,t.digits)+(x.filled?", filled":"")+")").join(" · ")+" · "+(p.partial?.be_after_tp1?"BE floor after TP1 + trailing stop":"original trailing stop retained")+" · "+Math.round((p.partial?.remaining??1)*100)+"% remaining · "+(p.partial?.realized_r??0).toFixed(2)+"R realized" : p.mode === "trailing" ? "No fixed TP · trailing stop" + (p.trail_distance ? " " + fmtPx(p.trail_distance, t.digits) + " price units behind best" : "") :
       p.mode === "time_or_rule" ? "No fixed TP · stop or rule exit" : "Fixed TP " + fmtPx(t.tp, t.digits);
     return (p.manual ? "Owner override · " : "") + plan + " · Current stop " + fmtPx(t.sl, t.digits) + (p.close_by ? " · Exit deadline " + new Date(p.close_by*1000).toLocaleString("en-GB",{timeZone:"Europe/London", day:"numeric", month:"short",hour:"2-digit",minute:"2-digit"}) + " UK" : "");
   }
@@ -201,7 +201,7 @@
       <footer class="ltF">
         <span>${esc(t.setup || t.bot || "")}</span>
         <span>${t.risk != null ? t.risk + "% risk" : ""}${t.lots ? " · " + t.lots + " lots" : ""}</span>
-        ${t.kind==="paper" && t.sym==="XAUUSD" && /^p\d+$/.test(t.k) && t.exit_plan ? `<button type="button" class="btn" data-paper-action="target">Set paper TP</button><button type="button" class="btn" data-paper-action="close">Close paper trade</button>` : ""}
+        ${t.kind==="paper" && t.sym==="XAUUSD" && /^p\d+$/.test(t.k) && t.exit_plan ? `${t.exit_plan.mode!=="partials" ? `<button type="button" class="btn" data-paper-action="target">Set paper TP</button>${t.setup==="Gold H4 pullback"&&t.side==="SELL"&&t.exit_plan.mode==="trailing"?'<button type="button" class="btn" data-paper-action="partials">Enable 40/40/20 paper exits</button><button type="button" class="btn" data-paper-action="partials_be">40/40/20 + BE after TP1</button>':""}`:""}<button type="button" class="btn" data-paper-action="close">Close paper trade</button>` : ""}
         <button type="button" class="btn" data-livechart="${esc(t.sym)}">Open chart</button>
       </footer>
     </article>`;
@@ -253,7 +253,7 @@
     }
 
     function keysOf() {
-      return (snap.prices_private ? "private|" : "owner|") + (snap.trades || []).map((t) => t.k).join("|") + "|" + (expanded ? "1" : "0");
+      return (snap.prices_private ? "private|" : "owner|") + (snap.trades || []).map((t) => t.k).join("|") + "|" + (snap.trades||[]).map(t=>t.exit_plan?.mode||"").join("|") + "|" + (expanded ? "1" : "0");
     }
 
     function patchCard(el, t, now) {
@@ -358,10 +358,11 @@
           if(value===null)return;
           data.target=Number(value); if(!Number.isFinite(data.target)||data.target<=0){alert("Enter a valid target price.");return;}
           if(!confirm("Set PAPER take profit to "+data.target+"? No real orders will be changed."))return;
+        } else if(action==="partials"||action==="partials_be") { if(!confirm("Enable PAPER ONLY: 40% at +1R, 40% at +2R and 20% at +3R, with "+(action==="partials_be"?"break-even protection after TP1 plus the existing trailing stop":"existing trailing stop") +"? Only future executable quotes count."))return;
         } else if(!confirm("Close this PAPER position at the current OANDA exit quote? No real order will be sent."))return;
         t.disabled=true;
         fetch("/api/scanner/paper-action",{method:"POST",headers:{"Content-Type":"application/json","X-Hazway-Request":"1"},body:JSON.stringify(data)})
-          .then(async r=>{const j=await r.json();if(!r.ok)throw Error(j.detail||"Paper action refused");alert(action==="target"?"Paper target saved":"Paper trade closed");await pull();})
+          .then(async r=>{const j=await r.json();if(!r.ok)throw Error(j.detail||"Paper action refused");alert(action==="target"?"Paper target saved":(action==="partials"||action==="partials_be")?"Paper partial exits enabled":"Paper trade closed");await pull();})
           .catch(err=>alert(err.message)).finally(()=>{t.disabled=false;});
         return;
       }

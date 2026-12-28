@@ -1181,7 +1181,7 @@ def install(S):
             trade_id=data["trade_id"]
             if type(trade_id) is not int or trade_id<1: raise ValueError("Invalid paper trade")
             action=data.get("action")
-            if action not in ("target","close") or data.get("confirm") is not True: raise ValueError("Explicit paper confirmation required")
+            if action not in ("target","close","partials","partials_be") or data.get("confirm") is not True: raise ValueError("Explicit paper confirmation required")
             target=float(data["target"]) if action=="target" else None
             with sc.paper_lock:
                 result=B.manual_paper(S.db,sc.src.markets,time.time(),trade_id,action,target)
