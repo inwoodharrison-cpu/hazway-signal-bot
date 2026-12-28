@@ -133,4 +133,5 @@ if(Recognition){
   async stop(){const turn=active;if(!turn)return;turn.discard=true;seal(turn);await turn.done}
  };
 }
+if(window.HazCallMic?.supported())localServices.callMic=window.HazCallMic.create();
 window.hazLocal={use:key=>localServices[key]};

@@ -103,7 +103,9 @@ const Voice = (() => {
     c.chart.pz=1;c.chart.po=0;mark(q.map(x=>({...x,studyTf:tf})));
     return q.map(x=>x.text).join(' · ');
   }
+  const allowed=text=>typeof Jarvis==="undefined"||!Jarvis.actionAllowed||Jarvis.actionAllowed(text);
   async function typedFast(text){
+    if(!allowed(text))return "No chart changes made.";
     if(chartRequest(text))return special(text,chartRequest(text));
     const sides=positionIntent(text),commands=parse(text).cmds;
     if(sides.length)return typedPlan(text,sides);
@@ -111,7 +113,7 @@ const Voice = (() => {
     return commands.map(c=>c.say).join(' · ');
   }
   function fast(text){
-    return !!chartRequest(text)||!extended(text)&&(positionIntent(text).length||parse(text).cmds.some(c=>['find','fib','ind','level','zoom','latest','tf','sym'].includes(c.kind)));
+    return allowed(text)&&(!!chartRequest(text)||!extended(text)&&(positionIntent(text).length||parse(text).cmds.some(c=>['find','fib','ind','level','zoom','latest','tf','sym'].includes(c.kind))));
   }
   function interrupt(){
     generation++;background?.ctl?.abort();background=null;
@@ -185,12 +187,12 @@ const Voice = (() => {
     for(const c of parse(text).cmds)if(['sym','tf'].includes(c.kind))await run(c);
     return quickPlan(sides,generation,true);
   }
-  let processing=false,starting=false,restart=null,callEpoch=0,chatMic=false,chatDraft='',keyboardFallback=false;
+  let processing=false,starting=false,restart=null,callEpoch=0,chatMic=false,chatDraft='',keyboardFallback=false,C=null,persistentCall=false;
   const wait = ms => new Promise(resolve=>setTimeout(resolve,ms));
-  function resume(epoch=callEpoch){
+  function resume(epoch=callEpoch,delay=350){
     clearTimeout(restart);
-    if(!on||epoch!==callEpoch||processing||starting)return;
-    restart=setTimeout(()=>{if(on&&epoch===callEpoch&&!processing)listen()},350);
+    if(!on||epoch!==callEpoch||processing||starting||document.hidden)return;
+    restart=setTimeout(()=>{if(on&&epoch===callEpoch&&!processing&&!document.hidden)listen()},delay);
   }
   async function dispatchTurn(text,epoch){
     text=text.trim().replace(/\balong and (?:a )?short\b/ig,'a long and short').replace(/\b(fibber nachi|fibb|phib)\b/ig,'fib');
@@ -198,14 +200,15 @@ const Voice = (() => {
     if(/^(?:hey |please )?(?:stop(?: speaking| talking| now)?|quiet|wait|hold on|cancel|shush|interrupt|shut up)[.!?, ]*$/i.test(text)){interrupt();return 'Listening';}
     // Use the existing typed Jarvis command and chat paths. Do not execute
     // provisional speech or bypass the existing trading/confirmation gates.
-    const steps=window.Jarvis?.parse?.(text) || (typeof Jarvis!=='undefined'?Jarvis.parse(text):null);
+    const canAct=allowed(text);
+    const steps=canAct?(window.Jarvis?.parse?.(text) || (typeof Jarvis!=='undefined'?Jarvis.parse(text):null)):null;
     let action=null;
-    if(positionIntent(text).length||chartRequest(text)) action=()=>typedFast(text);
+    if(canAct&&(positionIntent(text).length||chartRequest(text))) action=()=>typedFast(text);
     else if(steps&&typeof Jarvis!=='undefined') action=async()=>{const r=await Jarvis.perform(steps);return [r.head,...r.lines].join('\n')};
     else if(fast(text)) action=()=>typedFast(text);
-    else if(window.TVBasic?.(text,true)&&Jarvis.performVoiceCommands)action=()=>Jarvis.performVoiceCommands([text]);
-    else if(window.TVCmd&&TVCmd(text,true)) action=async()=>{TVCmd(text);await Jarvis.whenIdle?.();return 'Chart command requested. Check the chart.'};
-    else if(typeof Jarvis!=='undefined'&&Jarvis.translatePlan){
+    else if(canAct&&window.TVBasic?.(text,true)&&Jarvis.performVoiceCommands)action=()=>Jarvis.performVoiceCommands([text]);
+    else if(canAct&&window.TVCmd&&TVCmd(text,true)) action=async()=>{TVCmd(text);await Jarvis.whenIdle?.();return 'Chart command requested. Check the chart.'};
+    else if(canAct&&typeof Jarvis!=='undefined'&&Jarvis.translatePlan){
       const plan=await Jarvis.translatePlan(text);
       if(!on||epoch!==callEpoch)return '';
       if(plan)action=()=>Jarvis.performVoiceCommands(plan);
@@ -227,6 +230,7 @@ const Voice = (() => {
     text=String(text||'').trim();
     if(!on||processing||!text)return;
     const epoch=callEpoch;processing=true;clearTimeout(restart);clearTimeout(idle);
+    if(persistentCall)C?.pause();
     $('#ctext').value='';show('heard',text);show('cstate','Working');show('did','Working…');
     try{
       const result=await dispatchTurn(text,epoch);
@@ -234,29 +238,54 @@ const Voice = (() => {
       show('did',result);show('cstate','Replying');
       if(result&&result!=='Listening')await T?.speak(result.slice(0,260));
     }catch(e){if(on&&epoch===callEpoch)show('did',e.message)}
-    finally{if(epoch===callEpoch){processing=false;if(on){if(D&&!keyboardFallback){show('cstate','Starting');resume(epoch)}else typed('Use your keyboard mic')}}}
+    finally{if(epoch===callEpoch){processing=false;if(on){if((persistentCall||D)&&!keyboardFallback){show('cstate','Listening again…');resume(epoch)}else typed('Use your keyboard mic')}}}
   }
   async function listen(){
-    if(!D||!on||processing||starting)return false;
+    if(!on||processing||starting||document.hidden||(!persistentCall&&!D))return false;
     starting=true;keyboardFallback=false;const epoch=callEpoch;
-    try{await D.start();if(on&&callEpoch===epoch){show('cstate','Listening');$('#call').classList.remove('off');$('#ctext').hidden=true}}
-    catch(e){if(on&&epoch===callEpoch)typed(e.code==='not_granted'?'The microphone was not allowed':'The microphone did not start. Tap to retry.')}
+    try{
+      const ok=persistentCall?await C.resume():await D.start();
+      if(ok===false)throw Object.assign(Error('Microphone interrupted'),{code:'interrupted'});
+      if(on&&callEpoch===epoch){show('cstate','Listening');$('#call').classList.remove('off');$('#ctext').hidden=true}
+    }catch(e){if(on&&epoch===callEpoch)typed(e.code==='not_granted'?'The microphone was not allowed':'Microphone interrupted. Tap to retry.')}
     finally{if(epoch===callEpoch)starting=false}
     return true;
   }
   function typed(why){keyboardFallback=true;$('#call').classList.add('off');show('cstate',why);$('#ctext').hidden=false;}
+  async function startPersistent(epoch){
+    persistentCall=true;starting=true;keyboardFallback=false;$('#ctext').hidden=true;show('cstate','Connecting microphone');
+    try{
+      const ok=await C.startCall();
+      if(!on||epoch!==callEpoch)return;
+      if(!ok)throw Error('Microphone interrupted');
+      show('cstate','Listening');$('#call').classList.remove('off');
+    }catch(e){
+      if(!on||epoch!==callEpoch)return;
+      persistentCall=false;
+      // If permission was explicitly refused, do not surprise the user with
+      // another microphone prompt. Older browsers can still use native speech.
+      if(e.name==='NotAllowedError'||e.name==='PermissionDeniedError')typed('Microphone permission denied. Tap to retry.');
+      else if(D){starting=false;listen()}else typed('Microphone unavailable. Tap to retry.');
+    }finally{if(epoch===callEpoch)starting=false}
+  }
   async function open(){
-    if(on)return;on=true;const epoch=++callEpoch;processing=false;starting=false;done=new Set();used=0;
+    if(on)return;on=true;const epoch=++callEpoch;processing=false;starting=false;done=new Set();used=0;keyboardFallback=false;
     $('#call').hidden=false;$('#callBtn').textContent='On call';$('#ctext').value='';last=[];
-    show('heard','');show('did','Say a market, a timeframe or what to draw');preload(cell().tf);if(innerWidth<861)view('chart');
-    if(chatMic){chatMic=false;await D?.stop().catch(()=>{})}
+    const mic=$('#mic');if(mic){mic.setAttribute?.('aria-label','End Jarvis call');mic.classList.add('on')}
+    show('heard','');show('did','Speak naturally. I will reply, then listen again.');preload(cell().tf);if(innerWidth<861)view('chart');
+    if(chatMic){chatMic=false;D?.stop().catch(()=>{})}
     if(!on||epoch!==callEpoch)return;
+    // Calling from either microphone button opens the same session. Request
+    // the persistent mic on the original tap, never after the spoken reply.
+    if(C){startPersistent(epoch);return;}
+    persistentCall=false;
     if(D){$('#ctext').hidden=true;show('cstate','Starting');listen()}else typed('Use your keyboard mic');
   }
   function close(){
     on=false;callEpoch++;processing=false;starting=false;clearTimeout(restart);clearTimeout(idle);
     interrupt();$('#vstop').hidden=false;$('#call').hidden=true;$('#callBtn').textContent='Call';
-    D?.stop().catch(()=>{});T?.stop().catch(()=>{});$('#ctext').blur();
+    const mic=$('#mic');if(mic){mic.setAttribute?.('aria-label','Start Jarvis call');mic.classList.remove('on')}
+    C?.stop().catch(()=>{});D?.stop().catch(()=>{});T?.stop().catch(()=>{});persistentCall=false;$('#ctext').blur();
   }
   async function boot(){
     $('#callBtn').onclick=()=>on?close():open();$('#cend').onclick=close;$('#vstop').onclick=()=>{interrupt();T?.stop().catch(()=>{})};
@@ -270,24 +299,48 @@ const Voice = (() => {
     $('#ctext').oninput=()=>{clearTimeout(idle);idle=setTimeout(()=>{const t=$('#ctext').value.trim();if(t)finalTurn(t)},1400)};
     $('#ctext').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();clearTimeout(idle);finalTurn($('#ctext').value)}};
     try{T=await window.hazLocal?.use('tts')||null}catch{}
-    try{D=await window.hazLocal?.use('dictation')||null}catch{}if(!D)return;
-    const mic=$('#mic');mic.hidden=false;
-    D.onPartial(({text})=>{if(on&&!processing)show('heard',text);else if(chatMic){$('#say').value=chatDraft+text;grow()}});
-    D.onFinal(({text})=>{
-      if(on){finalTurn(text);return}
-      if(!chatMic)return;chatMic=false;
-      $('#say').value=chatDraft+text;grow();submit();
-    });
-    D.onState(({state,reason})=>{
-      wasDictating=state==='listening';mic.classList.toggle('on',wasDictating&&!on);
-      if(!on){if(state==='idle')chatMic=false;return}
-      if(state==='idle'&&!processing){
-        if(reason==='ended')resume();
-        else if(reason!=='stopped')typed(reason==='not_granted'?'The microphone was not allowed':'Microphone paused. Tap to retry.');
-      }
-    });
-    $('#cstate').onclick=()=>{if($('#call').classList.contains('off'))listen()};
-    mic.onclick=()=>{if(on)return;if(chatMic){chatMic=false;D.stop();return}chatMic=true;chatDraft=$('#say').value?$('#say').value.trimEnd()+' ':'';D.start().catch(e=>{chatMic=false;if(e.code==='not_granted')mic.hidden=true})};
+    try{D=await window.hazLocal?.use('dictation')||null}catch{}
+    try{const p=await window.hazLocal?.use('callMic');if(typeof p?.startCall==='function')C=p}catch{}
+    if(!D&&!C){$('#ctext').hidden=false;return}
+    const mic=$('#mic');mic.hidden=false;mic.setAttribute?.('aria-label','Start Jarvis call');
+    // The microphone in the chat composer also starts a flowing call instead
+    // of one-off dictation; this was the other path requiring repeated taps.
+    mic.onclick=()=>on?close():open();
+    if(D){
+      D.onPartial(({text})=>{if(on&&!persistentCall&&!processing)show('heard',text)});
+      D.onFinal(({text})=>{if(on&&!persistentCall)finalTurn(text)});
+      D.onState(({state,reason})=>{
+        wasDictating=state==='listening';if(!on||persistentCall)return;
+        if(state==='idle'&&!processing){
+          if(reason==='ended')resume();
+          else if(reason!=='stopped')typed(reason==='not_granted'?'The microphone was not allowed':'Microphone paused. Tap to retry.');
+        }
+      });
+    }
+    if(C){
+      C.onFinal(({text})=>{if(on&&persistentCall)finalTurn(text)});
+      C.onState(({state,reason})=>{
+        if(!on||!persistentCall)return;
+        if(state==='listening')show('cstate','Listening');
+        else if(state==='transcribing')show('cstate','Understanding…');
+        else if(state==='retry'){
+          if(['sign_in','key','off'].includes(reason)){typed('Voice transcription unavailable. Sign in or use the keyboard.');return}
+          show('cstate',reason==='full'?'Voice service rate limited. Retrying in a minute.':'Retrying microphone…');
+          resume(callEpoch,reason==='full'?60000:1800);
+        }else if(state==='ended')typed('Microphone interrupted by the device. Tap to reconnect.');
+      });
+      document.addEventListener('visibilitychange',()=>{
+        if(!on||!persistentCall)return;
+        if(document.hidden){C.pause();clearTimeout(restart)}
+        else if(!processing&&!keyboardFallback)resume();
+      });
+    }
+    $('#cstate').onclick=()=>{
+      if(!$('#call').classList.contains('off'))return;
+      if(C){C.stop().catch(()=>{});startPersistent(callEpoch)}
+      else listen();
+    };
+
   }
   return {boot,open,close,parse,hear,typedPlan,fast,typedFast,finalTurn};
 })();
