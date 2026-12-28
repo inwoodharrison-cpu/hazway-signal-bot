@@ -186,7 +186,7 @@ const TV = (() => {
       redrawBusy=false;if(redrawPending.size&&!redrawFrame)redrawFrame=requestAnimationFrame(flushRedraw);
     }
   }
-  async function live(targets=cells) {
+  async function live(targets=cells,signal) {
     if (document.hidden || Rep.on) return;
     const done = new Set();
     for (const c of targets) {
@@ -204,12 +204,16 @@ const TV = (() => {
       // Re-fetch a recent overlap, not just the last streamed tick. This
       // repairs late official closes and their corrected OHLC/volume.
       const synced = SYNC[k] ?? d.t[d.t.length - 1], since=Math.max(0,synced-res*120);
-      const r = await fetch(`live?sym=${sym}&res=${res}&since=${synced}&overlap=2`); if (!r.ok || Rep.on) continue;
+      const r = await fetch(`live?sym=${sym}&res=${res}&since=${synced}&overlap=2`,{signal,cache:"no-store"}); if (!r.ok || Rep.on) continue;
       let rows = (await r.json()).rows || [];
       if (rows.length >= 500 && rows[0][0] > since) {
-        const all = await fetch(`data/${sym === GOLD && res < 60 ? 'xau' + res : sym + '_' + res}.csv`); if (!all.ok||Rep.on) continue;
-        const f = await csvData(all); rows = f.t.map((t, i) => HZFeed.F.map(k=>f[k][i])).filter(x => x[0] >= since);
+        const all = await fetch(`data/${sym === GOLD && res < 60 ? 'xau' + res : sym + '_' + res}.csv`,{signal,cache:"no-store"}); if (!all.ok||Rep.on) continue;
+        const f = await csvData(all);
+        rows=[];
+        for(let i=f.t.length-1;i>=0 && f.t[i]>=since;i--)rows.push(HZFeed.F.map(k=>f[k][i]));
+        rows.reverse();
       }
+      if(signal?.aborted || document.hidden || Rep.on)return;
       const out=HZFeed.reconcile(d,rows,OBS[k]);
       if(rows.length)SYNC[k]=Math.max(SYNC[k]??0,rows[rows.length-1][0]);
       if(out.changed){dropCache(sym);queueRedraw(sym,out.completed||out.inserted);}
@@ -222,6 +226,16 @@ const TV = (() => {
   drawCell = async function (c) {
     const sym=c.sym, tf=c.tf;
     await baseDraw(c);
+    if (!c.hvMark && c.chart?.el && document.querySelector('#brand svg')) {
+      const mark=document.querySelector('#brand svg').cloneNode(true);
+      mark.removeAttribute('id');
+      mark.setAttribute('aria-hidden','true');
+      mark.setAttribute('focusable','false');
+      mark.setAttribute('viewBox','0 0 32 32');
+      Object.assign(mark.style,{position:'absolute',left:'10px',bottom:'34px',width:'28px',height:'28px',pointerEvents:'none',opacity:'.78',userSelect:'none'});
+      c.chart.el.append(mark);
+      c.hvMark=mark;
+    }
     if (sym!==c.sym || tf!==c.tf) return;
     const type = typeOf(), ch = c.chart;
     if (Types.RECAST.includes(type)) { const d = await series(sym, tf); if(sym!==c.sym || tf!==c.tf || type!==typeOf())return; ch.setData(Types.transform(d, type, P.box?.[c.sym]), c.tf); ch.end = null; ch.scripts = []; ch.paint(); legend(c, null); }
@@ -424,6 +438,73 @@ const TV = (() => {
   }
 
   /* ── watchlist ── */
+  function markets(){
+    const dlgEl=panel('Markets',`<input class="f2" id="hvFind" type="search" aria-label="Search markets" placeholder="Search symbol or market" style="width:100%">
+      <p class="note">OANDA · Change from prior daily close · 5m times in UTC. DXY is calculated.</p>
+      <div id="hvList" style="max-height:60dvh;overflow:auto;font-variant-numeric:tabular-nums"></div>
+      <p id="hvEmpty" hidden>No matching markets</p>`);
+    const list=$('#hvList'), search=$('#hvFind'), liveQuotes={}, sockets=[];
+    const icons={XAUUSD:'Au',XAGUSD:'Ag',EURUSD:'🇪🇺',GBPUSD:'🇬🇧',USDJPY:'🇯🇵',BTCUSD:'₿',ETHUSD:'Ξ',DXY:'$',USOIL:'Oil',GER40:'40',UK100:'100',NAS100:'NQ',SPX500:'500',US30:'30',US2000:'2K'};
+    const keys=NAMES().filter(k=>!MK[k].spreadOf && Object.hasOwn(icons,k));
+    const rows=keys.map(k=>{
+      const b=h('button','',`<span style="display:grid;place-items:center;border-radius:50%;width:32px;height:32px;background:${k==='XAUUSD'?'#996600':k==='BTCUSD'?'#b95300':'#2447a5'};color:white">${icons[k]}</span>
+        <span style="flex:1;text-align:left"><strong>${esc(k)}</strong><br><small>${esc(MK[k].name)}</small></span>
+        <span style="text-align:right"><strong></strong><br><small></small><br><small></small></span>`);
+      b.style.cssText='width:100%;display:flex;align-items:center;gap:9px;background:transparent;color:inherit;border:0;border-bottom:1px solid var(--ln);padding:8px 1px;cursor:pointer;font-size:14px';
+      b.onclick=()=>{dlgEl.close();openMarket(k);};
+      list.append(b);
+      return {k,b,fields:b.lastElementChild.querySelectorAll('strong,small')};
+    });
+    search.oninput=()=>{
+      const term=search.value.toLowerCase().replace(/[ /]/g,'');
+      let count=0;
+      for(const {k,b} of rows){
+        const match=(k+MK[k].name).toLowerCase().replace(/ /g,'').includes(term);
+        b.style.display=match?'flex':'none';if(match)count++;
+      }
+      $('#hvEmpty').hidden=!!count;
+    };
+    const paint=()=>{
+      const now=Date.now()/1000;
+      for(const {k,fields:[value,delta,status]} of rows){
+        const q=quotes[k], tick=liveQuotes[k], live=tick && now-tick.timestamp<=15 && tick.timestamp<=now+2;
+        const px=live?tick.price:q?.price, valid=Number.isFinite(px)&&px>0;
+        const fmt=n=>n.toLocaleString('en-GB',{minimumFractionDigits:MK[k].dg,maximumFractionDigits:MK[k].dg});
+        value.textContent=valid?fmt(px):'—';
+        const diff=valid && q?.prev>0?px-q.prev:null;
+        const sign=diff>0?'+':'';
+        delta.textContent=diff==null?'':sign+fmt(diff)+'  '+sign+(100*diff/q.prev).toFixed(2)+'%';
+        delta.style.color=!diff?'inherit':diff>0?'#079c80':'#e04755';
+        status.textContent=live?'Live':valid&&Number.isFinite(q.time)?(now-q.time>360?'Stale · ':'5m · ')+new Date(q.time*1000).toISOString().slice(5,16).replace('T',' '):'Unavailable';
+      }
+    };
+    function disconnect(){for(const s of sockets.splice(0))s.close();}
+    function connect(){
+      disconnect();
+      if(document.hidden || !dlgEl.open || !list.isConnected)return;
+      pollQuotes().catch(()=>{});
+      const symbols=keys.filter(k=>k!=='DXY');
+      for(let i=0;i<symbols.length;i+=8){
+        const batch=symbols.slice(i,i+8);
+        const socket=new EventSource('/api/live-stream?syms='+batch.join(','));
+        sockets.push(socket);
+        socket.onmessage=e=>{
+          try{
+            const q=JSON.parse(e.data);
+            if(batch.includes(q.sym)&&q.source==='OANDA'&&Number.isFinite(q.price)&&q.price>0&&Number.isFinite(q.timestamp)&&q.timestamp<=Date.now()/1000+2&&q.timestamp>=(liveQuotes[q.sym]?.timestamp||0))liveQuotes[q.sym]=q;
+          }catch{}
+        };
+      }
+    }
+    const timer=setInterval(()=>{
+      if(!list.isConnected||!dlgEl.open){stop();return;}
+      if(!document.hidden)paint();
+    },500);
+    function stop(){disconnect();clearInterval(timer);document.removeEventListener('visibilitychange',connect);dlgEl.removeEventListener('close',stop);}
+    dlgEl.addEventListener('close',stop);
+    document.addEventListener('visibilitychange',connect);
+    paint();connect();
+  }
   function watchlist() {
     const el = $('#wl'); if (!el || el.hidden) return;
     el.querySelector('tbody').innerHTML = NAMES().filter(k => !MK[k].spreadOf).map(k => { const q = quotes[k], ch = q?.prev ? (q.price / q.prev - 1) * 100 : null; return `<tr data-s="${k}" tabindex="0" class="${cell()?.sym === k ? 'on' : ''}"><td>${MK[k].name}</td><td>${q ? q.price.toFixed(MK[k].dg) : '…'}</td><td class="${sgn(ch)}">${ch == null ? '' : (ch > 0 ? '+' : '') + ch.toFixed(2) + '%'}</td></tr>`; }).join('');
@@ -447,7 +528,10 @@ const TV = (() => {
 
   /* ── theme, bottom panel, toolbars ── */
   const THEMES = { dark: { bg: '#000000', grid: '#151515', ink: '#d1d4dc', mute: '#787b86', up: '#089981', dn: '#f23645', gold: '#2962ff', line: '#242424', me: '#2962ff', ai: '#ab47bc' }, light: { bg: '#ffffff', grid: '#eef0f4', ink: '#131722', mute: '#6a6d78', up: '#2962ff', dn: '#131722', gold: '#2962ff', line: '#e0e3eb', me: '#2962ff', ai: '#8e24aa' } };
-  function theme(name) { P.theme = THEMES[name] ? name : 'dark'; saveP(); document.documentElement.dataset.theme = P.theme; applyColours(); }
+  const nextMode=()=>P.theme==='dark'?'light':'dark';
+  const toggleMode=()=>theme(nextMode());
+  function theme(name) { P.theme = THEMES[name] ? name : 'dark'; saveP(); document.documentElement.dataset.theme = P.theme; applyColours();
+  }
   /* ── candle and background colours, as the person picked them ── */
   const BASE_O = { ...O }; const lum = hex => { const n = parseInt(hex.slice(1, 7), 16); return (.299 * (n >> 16) + .587 * (n >> 8 & 255) + .114 * (n & 255)) / 255; };
   function applyColours() {
@@ -478,10 +562,11 @@ const TV = (() => {
   const mk = (icon, label, fn, id, cls = '') => { const b = h('button', 'hb ' + cls, ic(icon) + (label ? `<span>${label}</span>` : '')); if (id) b.id = id; b.title = b.ariaLabel = label || id; if (fn) b.onclick = fn; return b; };
   const sep = () => h('i', 'sep');
   const moreItems = () => [
+    ...(innerWidth>=861 ? [[P.theme==='dark'?'Light mode':'Dark mode',toggleMode],['Markets',markets]] : []),
     ['Trading coach', () => Coach.open()], ['Lot size calculator', () => Coach.open('lots')],
     ['Pine editor', () => Editor.open()], ['Full screen', fullScreen],
     innerWidth < 1081 ? ['Bot trades', botDlg] : null, innerWidth < 861 ? ['Alerts', alertsDlg] : null, innerWidth < 1081 ? ['Screener', screener] : null, innerWidth < 861 ? ['Layouts', layouts] : null, innerWidth < 861 ? ['Replay', () => $('#replayBtn').click()] : null, innerWidth < 861 ? ['Watchlist', () => toggleWatch()] : null, ['Gold call markers', markersDlg], ['Visible range stats', rangeStats], ['Load older history', historyMenu],
-    ['Chart settings', () => Pro.settings()], ['Save a picture of the chart', () => Pro.snapshot()], [P.volume ? 'Hide volume' : 'Show volume', () => { P.volume = !P.volume; saveP(); cells.forEach(c => c.chart.paint()); }], ['Volume profile: visible range', () => setVp('visible')], ['Volume profile: each day', () => setVp('session')], ['Time price opportunity (TPO)', () => setVp('tpo')], P.vp ? ['Turn profile off', () => setVp('')] : null, [P.patterns ? 'Turn chart patterns off' : 'Auto chart patterns', () => { P.patterns = !P.patterns; saveP(); cells.forEach(c => c.chart.paint()); }], ...More.items(), ['Spread chart', compare], ['Back to Hazway Auto', () => { location.href = '/scanner'; }], ['Download chart data', () => exportData().catch(x => toast(x.message))], ['Long and short levels', () => $('#bothNow').click()], [P.theme === 'dark' ? 'Light theme' : 'Dark theme', () => theme(P.theme === 'dark' ? 'light' : 'dark')], [(innerWidth < 861 ? document.body.dataset.v !== 'tray' : document.body.classList.contains('notray')) ? 'Show Pine editor and tester' : 'Hide Pine editor and tester', () => openTray()], ['Testing settings', () => $('#setBtn').click()], ['Full screen', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()]];
+    ['Chart settings', () => Pro.settings()], ['Save a picture of the chart', () => Pro.snapshot()], [P.volume ? 'Hide volume' : 'Show volume', () => { P.volume = !P.volume; saveP(); cells.forEach(c => c.chart.paint()); }], ['Volume profile: visible range', () => setVp('visible')], ['Volume profile: each day', () => setVp('session')], ['Time price opportunity (TPO)', () => setVp('tpo')], P.vp ? ['Turn profile off', () => setVp('')] : null, [P.patterns ? 'Turn chart patterns off' : 'Auto chart patterns', () => { P.patterns = !P.patterns; saveP(); cells.forEach(c => c.chart.paint()); }], ...More.items(), ['Spread chart', compare], ['Back to Hazway Auto', () => { location.href = '/scanner'; }], ['Download chart data', () => exportData().catch(x => toast(x.message))], ['Long and short levels', () => $('#bothNow').click()], [(innerWidth < 861 ? document.body.dataset.v !== 'tray' : document.body.classList.contains('notray')) ? 'Show Pine editor and tester' : 'Hide Pine editor and tester', () => openTray()], ['Testing settings', () => $('#setBtn').click()], ['Full screen', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()]];
   const chartTypeDlg = () => Pro.settings('symbol');
   function symbolSearch(first) {
     const d = panel('Symbol search', '<input id="symq" placeholder="Market or command, for example bot trades" aria-label="Search markets and commands" autocomplete="off"><div id="symr"></div>');
@@ -513,6 +598,7 @@ const TV = (() => {
     buckets.get('Chart').unshift(['Chart type', chartTypeDlg]);
     buckets.get('Workspace').push(['About HazView', () => $('#brand').click()]);
     const menu = () => pop(anchor, [
+      [P.theme==='dark'?'Light mode':'Dark mode',toggleMode], ['Markets',markets],
       ['Trading coach',()=>Coach.open()], ['Lot size calculator',()=>Coach.open('lots')], ['Bot trades',botDlg], ['Gold call markers',markersDlg], ['Alerts',alertsDlg], ['Talk to Jarvis',()=>$('#callBtn').click()],
       ...Array.from(buckets, ([title,items]) => [title+' ›', () => pop(anchor, [
         ['‹ Back',menu], ...items.filter(([name])=>!['Trading coach','Lot size calculator','Bot trades','Alerts'].includes(name))
@@ -524,6 +610,9 @@ const TV = (() => {
     const top = $('#top'), tools = $('#top .tools');
     $('#ctype').innerHTML = Types.LIST.map(([v, n]) => `<option value="${v}">${n}</option>`).join(''); $('#ctype').value = typeOf(); $('#ctype').onchange = e => chartType(e.target.value);
     $('#layout').hidden = true; $('#showChat').style.display = 'none'; $('#sym').hidden = true;
+    const logo=document.querySelector('#brand svg');
+    logo?.querySelector('rect')?.setAttribute('fill','#171b22');
+    document.querySelectorAll('#brand svg, #boot svg, #hvAway svg').forEach(svg=>svg.querySelectorAll('path').forEach((p,i)=>p.setAttribute('fill',i ? THEMES.light.up : '#fff')));
     const symb = mk('search', 'XAUUSD', () => symbolSearch(), 'symBtn'); $('#brand').after(symb, sep());
     $('#tfs').after(mk('chev', '', intervals, 'moreTf'), sep(), mk('candles', '', chartTypeDlg, 'typeBtn'), mk('fx', 'Indicators', indicators, 'indBtn'), mk('compare', 'Compare', () => More.compare(), 'cmpBtn', 'desk'), mk('alert', 'Alert', alertsDlg, 'alBtn', 'desk'), mk('code', 'Pine editor', () => Editor.open(), 'peBtn', 'desk'), mk('replay', 'Replay', () => $('#replayBtn').click(), 'rpBtn', 'desk'), mk('layout', 'Layout', layouts, 'layBtn', 'desk'), mk('pencil', 'Draw', () => { const show = document.body.dataset.v !== 'chart' || !document.body.classList.contains('drawing'); view('chart'); document.body.classList.toggle('drawing', show); $('#penBtn').setAttribute('aria-pressed', String(show)); }, 'penBtn', 'phone'));
     tools.prepend(mk('bot', 'Bot trades', botDlg, 'botBtn', 'desk'), mk('hist', 'History', historyMenu, 'histBtn', 'desk'), mk('scan', 'Screener', screener, 'scanBtn', 'desk'), mk('list', '', () => toggleWatch(), 'wlBtn', 'desk'));
@@ -661,6 +750,36 @@ const TV = (() => {
     // packets and exact duplicates are discarded instead.
     if(!Number.isFinite(at)||at>Date.now()/1000+2)return false;
     return onTick(sym,price,at,source);
+  }
+  // A suspended tab can retain an open-looking socket and a stalled REST read.
+  let activeRead=null, resumeTimer=0, lastResume=-Infinity;
+  async function pollHistory(){
+    if(document.hidden || Rep.on || activeRead)return;
+    const read=activeRead=new AbortController();
+    const timeout=setTimeout(()=>read.abort(),20000);
+    try { await live(cells,read.signal); }
+    catch(e){ if(!read.signal.aborted)console.warn('live',e.message); }
+    finally { clearTimeout(timeout); if(activeRead===read)activeRead=null; }
+  }
+  function suspendFeed(){
+    clearTimeout(resumeTimer);
+    activeRead?.abort(); activeRead=null;
+    es?.close(); es=null; watching='';
+    lastResume=-Infinity;
+  }
+  function resumeFeed(){
+    if(document.hidden){suspendFeed();return;}
+    const now=performance.now();
+    if(now-lastResume<400)return;
+    suspendFeed(); lastResume=now;
+    if(Rep.on)return;
+    for(const c of cells)delete pushed[c.sym];
+    stream();
+    pollHistory();
+    tickLoop();
+    // The first response may precede the provider's final candle.
+    resumeTimer=setTimeout(pollHistory,1500);
+    for(const sym of new Set(cells.map(c=>c.sym)))queueRedraw(sym);
   }
   function stream(){
     const syms=document.hidden||Rep.on?'':[...new Set(cells.map(c=>c.sym).filter(s=>!MK[s].spreadOf))].sort().join(',');
@@ -1105,7 +1224,7 @@ const TV = (() => {
   setTimeout(() => document.querySelector('#boot')?.remove(), 25000);
   /* links from the bot site, such as /quant#screener, open that panel straight away */
   function openFromLink() {
-    const go = { coach:()=>Coach.open(), lots:()=>Coach.open('lots'), journal:()=>Coach.open('journal'), practice:()=>Coach.open('practice'), screener, alerts: alertsDlg, bot: botDlg, markers: markersDlg, layouts, indicators, compare: () => More.compare(), settings: () => Pro.settings() }[location.hash.slice(1)];
+    const go = { markets, coach:()=>Coach.open(), lots:()=>Coach.open('lots'), journal:()=>Coach.open('journal'), practice:()=>Coach.open('practice'), screener, alerts: alertsDlg, bot: botDlg, markers: markersDlg, layouts, indicators, compare: () => More.compare(), settings: () => Pro.settings() }[location.hash.slice(1)];
     if (!go) return; history.replaceState(null, '', location.pathname + location.search); go();
     if (go === screener) $('#sm')?.click();
   }
@@ -1115,9 +1234,13 @@ const TV = (() => {
     header(); toolbar(); theme(P.theme); document.body.classList.add('notray');
     if (innerWidth >= 861) { S.set.nochat = true; document.body.classList.add('nochat'); } else view('chart');
     const code = $('#tabs'); code?.addEventListener('click', () => openTray(true));
-    setInterval(tickLoop, 500); stream(); setInterval(stream, 2000); document.addEventListener('visibilitychange', stream); Pro.init(); More.init(); applyColours(); document.querySelector('#boot')?.remove(); setTimeout(openFromLink, 800); addEventListener('hashchange', openFromLink); pollBot().catch(() => { }); setInterval(() => pollBot().catch(() => { }), 5000); setInterval(()=>pollMarkers().catch(()=>{}),2000); setTimeout(() => pollBot().catch(() => { }), 2500);
+    setInterval(tickLoop, 500); stream(); setInterval(stream, 2000); document.addEventListener('visibilitychange',resumeFeed);
+    window.addEventListener('pagehide',suspendFeed);
+    window.addEventListener('pageshow',event=>{if(event.persisted)resumeFeed();});
+    window.addEventListener('online',resumeFeed);
+    Pro.init(); More.init(); applyColours(); document.querySelector('#boot')?.remove(); setTimeout(openFromLink, 800); addEventListener('hashchange', openFromLink); pollBot().catch(() => { }); setInterval(() => pollBot().catch(() => { }), 5000); setInterval(()=>pollMarkers().catch(()=>{}),2000); setTimeout(() => pollBot().catch(() => { }), 2500);
     pollQuotes(); setInterval(() => pollQuotes().catch(() => { }), 15000);
-    let busy = false; setInterval(async () => { if (busy) return; busy = true; try { await live(); } catch (e) { console.warn('live', e.message); } busy = false; }, 5000);
+    setInterval(pollHistory,5000);
   }
   async function refreshAnalysis(sym, tfs) {
     if (Rep.on || MK[sym].spreadOf) return;
