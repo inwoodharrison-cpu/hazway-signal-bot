@@ -137,11 +137,47 @@ const TV = (() => {
     $('#inew').onclick = () => { d.close(); Editor.create('indicator'); };
     $('#ipaste').onclick = () => { const p = panel('Paste Pine Script', `<p class="note">Open your script in TradingView's Pine Editor, select all, copy, and paste it here.</p><textarea class="f2" id="pp" rows="12" style="width:100%;font-family:monospace" aria-label="Pine Script"></textarea><div class="row" style="margin-top:10px"><button class="go" id="padd">Add to chart</button></div>`); $('#padd').onclick = () => { const code = $('#pp').value.trim(); if (!code) return; p.close(); const s = newScript(/(?:indicator|strategy)\s*\(\s*["']([^"']+)/.exec(code)?.[1] || 'Imported script', code); attach(s).catch(e => { toast(e.message); S.tab = 'code'; openTray(true); tab('code'); }); }; };
   }
+  const defaultPins = ['1m','5m','15m','1h','4h','1D'];
+  const validTf = n => typeof n === 'string' && /^[1-9]\d{0,5}[TsmhDWM]$/.test(n);
+  function pins() {
+    const list = Array.isArray(P.pins) ? [...new Set(P.pins.filter(validTf))].slice(0,6) : [];
+    return list.length ? list : [...defaultPins];
+  }
   function intervals() {
-    const btn = (n, m) => `<button class="sec" data-tf="${n}">${n}</button>`;
-    const d = panel('Timeframe', `<h3>Ticks</h3><div class="row">${['1T', '10T', '100T', '1000T'].map(btn).join('')}</div><h3>Seconds</h3><div class="row">${['1s', '5s', '10s', '15s', '30s'].map(btn).join('')}</div><h3>Minutes, hours and longer</h3><div class="row">${['1m', '2m', '3m', '5m', '10m', '15m', '30m', '45m', '1h', '2h', '3h', '4h', '1D', '1W', '1M'].map(btn).join('')}</div><h3>Your own</h3><div class="row"><input class="f2" id="cn" type="number" min="1" value="7" style="width:90px" aria-label="Number"><select class="f2" id="cu" aria-label="Unit"><option value="s">seconds</option><option value="m" selected>minutes</option><option value="h">hours</option><option value="D">days</option></select><button class="go" id="cgo">Use it</button></div><p class="note">Tick and second charts cover the last hour of live prices.</p>`);
-    d.querySelectorAll('[data-tf]').forEach(b => b.onclick = () => { d.close(); pickTf(b.dataset.tf); });
-    $('#cgo').onclick = () => { const n = Math.max(1, Math.floor(+$('#cn').value || 1)), u = $('#cu').value; d.close(); pickTf(n + u); };
+    const groups = [
+      ['Minutes','1m 2m 3m 5m 10m 15m 30m 45m'], ['Hours','1h 2h 3h 4h'],
+      ['Longer','1D 1W 1M'], ['Ticks','1T 10T 100T 1000T'], ['Seconds','1s 5s 10s 15s 30s']
+    ];
+    const known = groups.flatMap(g => g[1].split(' '));
+    const extra = [...new Set([...pins(), ...P.custom, ...TFS.map(t=>t[0])])].filter(n=>validTf(n) && !known.includes(n));
+    const row = ([label,names]) => '<h3>'+label+'</h3><div class="tfGrid">'+names.split(' ').map(n =>
+      '<button class="sec" data-tf="'+n+'">'+(n==='1D'?'D':n)+'</button>').join('')+'</div>';
+    const d = panel('Timeframe','<section id="tfMenu"><button class="q" id="editPins">Edit favourites</button><small id="pinHelp" aria-live="polite"></small>'+
+      groups.slice(0,3).map(row).join('')+
+      '<details><summary>Ticks &amp; seconds</summary>'+groups.slice(3).map(row).join('')+
+      '<p class="note">Tick and second charts cover the last hour of live prices.</p></details>'+
+      '<details><summary>Custom interval</summary><div class="row"><input class="f2" id="cn" type="number" min="1" max="999999" required value="7" style="width:82px" aria-label="Number"><select class="f2" id="cu" aria-label="Unit"><option value="s">seconds</option><option value="m" selected>minutes</option><option value="h">hours</option><option value="D">days</option></select><button class="go" id="cgo">Use it</button></div></details>'+
+      (extra.length ? row(['Custom',extra.join(' ')]) : '')+'</section>');
+    let edit = false;
+    const refresh = () => {
+      $('#editPins').textContent = edit ? 'Done' : 'Edit favourites';
+      $('#pinHelp').textContent = edit ? 'Tap to pin or unpin · '+pins().length+'/6' : '';
+      d.querySelectorAll('[data-tf]').forEach(b => {
+        const n = b.dataset.tf;
+        b.setAttribute('aria-pressed', String(edit ? pins().includes(n) : cell().tf === defineTf(n)));
+        b.onclick = () => {
+          if (!edit) { d.close(); pickTf(n); return; }
+          const next = pins(), i = next.indexOf(n);
+          if (i < 0 && next.length >= 6) { $('#pinHelp').textContent = 'Unpin an interval first'; return; }
+          if (i >= 0 && next.length === 1) { $('#pinHelp').textContent = 'Keep one favourite'; return; }
+          if (i < 0) next.push(n); else next.splice(i,1);
+          P.pins = next; saveP(); paintTf(); refresh();
+        };
+      });
+    };
+    $('#editPins').onclick = () => { edit = !edit; refresh(); };
+    refresh();
+    $('#cgo').onclick = () => { if (!$('#cn').reportValidity()) return; const n = +$('#cn').value, u = $('#cu').value; d.close(); pickTf(n + u); };
   }
   function defineTf(name) {
     const hit = TFS.find(t => t[0] === name); if (hit) return hit[1];
@@ -497,6 +533,7 @@ const TV = (() => {
     if (go === screener) $('#sm')?.click();
   }
   async function start() {
+    pins().forEach(defineTf);
     P.custom.forEach(n => { try { defineTf(n); } catch { } });
     header(); toolbar(); theme(P.theme); document.body.classList.add('notray');
     if (innerWidth >= 861) { S.set.nochat = true; document.body.classList.add('nochat'); } else view('chart');
@@ -505,7 +542,7 @@ const TV = (() => {
     pollQuotes(); setInterval(() => pollQuotes().catch(() => { }), 15000);
     let busy = false; setInterval(async () => { if (busy) return; busy = true; try { await live(); } catch (e) { console.warn('live', e.message); } busy = false; }, 5000);
   }
-  return { ui: { goTf, P, saveP, apply: () => applyColours(), theme, typeOf, chartType, PRESETS, search: symbolSearch, ring, goTo, alerts: alertsDlg }, start, ensureBack, setRange, goTo, onTick, botApply, volume, command, theme, addIndicator, P, findPatterns, bins, openTray };
+  return { pins, ui: { goTf, P, saveP, apply: () => applyColours(), theme, typeOf, chartType, PRESETS, search: symbolSearch, ring, goTo, alerts: alertsDlg }, start, ensureBack, setRange, goTo, onTick, botApply, volume, command, theme, addIndicator, P, findPatterns, bins, openTray };
 })();
 window.TV = TV;
 
