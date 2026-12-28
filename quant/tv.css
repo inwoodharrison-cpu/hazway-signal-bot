@@ -447,3 +447,36 @@ body :is(.hb,.q,.sec,.irow,.symrow,#tfs button,#foot button,#wl td){font-family:
 #mob .build-badge{order:99;align-self:center;padding:0 6px 0 4px;max-width:94px;text-align:right}
 #foot .build-badge{margin-left:7px}
 @media(max-width:860px){#mob button{min-width:0;padding-inline:3px}#foot .build-badge{display:none}}
+
+/* Jarvis call controls: on phones, a single, non-overlapping strip sits
+   below the chart. The details are a deliberate, bounded popover. */
+#call .ch{gap:7px;min-width:0}
+#call .ch i{flex:none;width:8px;height:8px}
+#cstate{flex:1;min-width:0;text-align:left;font-size:12px;font-weight:650;color:var(--hv-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:36px}
+#callExpand{display:grid;place-items:center;width:36px;padding:0;flex:none}
+#callExpand svg{width:19px;height:19px;transition:transform .15s}
+#call[data-expanded=true] #callExpand svg{transform:rotate(180deg)}
+#vstop,#cend{flex:none;padding-inline:9px;font-size:12px;font-weight:650}
+#cend{background:#c13746;color:white;border-color:transparent}
+#cend:hover{background:#dc4554}
+#callDetails{margin-top:8px;min-width:0}
+.call-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;font-size:13px;color:var(--hv-strong)}
+.call-heading span{font-size:11px;color:var(--hv-secondary)}
+#callDetails #vchoice{display:block;width:100%;height:40px;border:1px solid var(--hv-edge);background:var(--hv-surface);margin:0!important}
+#callDetails #heard{font-size:12px;line-height:1.45;max-height:4.35em;overflow:auto}
+#callDetails #did{font-size:13px;line-height:1.4;font-weight:500;max-height:124px;overflow:auto;overflow-wrap:anywhere}
+#callDetails #voiceQuality{font-size:12px;color:var(--hv-secondary);padding-top:6px}
+#callDetails #voiceQuality summary{min-height:34px;line-height:34px;cursor:pointer}
+#callDetails #voiceQuality label{min-height:36px}
+@media(max-width:860px),(max-width:1000px) and (pointer:coarse){
+ #call{position:relative;inset:auto;z-index:15;flex:0 0 48px;width:100%;height:48px;padding:0 8px;margin:0;border:none;border-top:1px solid var(--hv-edge);border-radius:0;box-shadow:none;background:var(--hv-chrome)}
+ #call .ch{height:47px;gap:6px}
+ #call .ch #cstate{height:44px;min-height:44px}
+ #call .ch button:not(#cstate){height:44px;min-height:44px}
+ #callExpand{width:44px;min-width:44px;border:0}
+ #vstop{min-width:66px;padding:0 6px}
+ #cend{min-width:44px;height:44px;padding:0 8px}
+ #callDetails{position:absolute;bottom:calc(100% + 6px);left:6px;right:6px;margin:0;padding:10px 12px;max-height:min(42dvh,320px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--hv-edge);border-radius:12px;background:var(--hv-chrome);box-shadow:0 8px 30px #0009;z-index:16}
+ #call.off #callDetails{max-height:min(48dvh,370px)}
+}
+@media(max-width:360px){#call{padding-inline:5px}#call .ch{gap:4px}#cstate{font-size:11px}#call .ch i{width:7px;height:7px}}

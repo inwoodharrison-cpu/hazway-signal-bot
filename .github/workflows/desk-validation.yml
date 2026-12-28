@@ -69,6 +69,7 @@ jobs:
       - run: python tests/hazview_visual_layout.py
       - run: python tests/hazview_open_positions.py
       - run: python tests/hazview_call_flow_browser.py
+      - run: python tests/hazview_compact_call_browser.py
       - run: python tests/hazview_call_recovery_browser.py
       - run: python tests/hazview_barge_in_browser.py
       - run: python tests/hazview_workspace_voice_browser.py

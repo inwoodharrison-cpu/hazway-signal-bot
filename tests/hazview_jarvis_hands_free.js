@@ -15,7 +15,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
  await d.start();result('cancelled',true);await d.stop();assert.deepEqual(events,['draw fib']);
  await d.start();result('draw trendline',true);active.onspeechend();assert.deepEqual(events,['draw fib','draw trendline']);timers.clear();
  let state={},sent=[],starts=0,speakDone;const nodes=new Map();
- const $=id=>{if(!nodes.has(id))nodes.set(id,{value:'',hidden:false,textContent:'',classList:{add(){},remove(){},contains(){return false},toggle(){}},blur(){},add(){}});return nodes.get(id)};
+ const $=id=>{if(!nodes.has(id))nodes.set(id,{dataset:{},value:'',hidden:false,textContent:'',classList:{add(){},remove(){},contains(){return false},toggle(){}},blur(){},add(){}});return nodes.get(id)};
  const D={onPartial:f=>state.partial=f,onFinal:f=>state.final=f,onState:f=>state.state=f,async start(){starts++;state.state({state:'listening'})},async stop(){state.state({state:'idle',reason:'stopped'})}};
  const T={speak:()=>new Promise(r=>speakDone=r),async stop(){speakDone?.()}};
  const window={hazLocal:{use:k=>k==='tts'?T:D}},document={addEventListener(){}};
