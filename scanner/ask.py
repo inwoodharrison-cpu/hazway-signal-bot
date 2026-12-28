@@ -14,10 +14,10 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import history, ask_knowledge, voice_recognise
+from . import history, ask_knowledge, voice_recognise, model_probe
 
 URL = "https://api.groq.com/openai/v1/chat/completions"
-MODELS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b")     # each has its own free daily allowance, so the next takes over when one is used up
+MODELS = model_probe.MODELS     # each has its own free daily allowance, so the next takes over when one is used up
 ROUNDS, CLIP = 3, 6000
 HEAR = "https://api.groq.com/openai/v1/audio/transcriptions"
 EARS = "whisper-large-v3"
@@ -197,19 +197,25 @@ def transcript_quality(payload):
 
 
 class Asker:
-    def __init__(self, sc, url=URL, ears=HEAR): self.sc, self.url, self.ears, self.rest, self.busy = sc, url, ears, {}, False
+    def __init__(self, sc, url=URL, ears=HEAR): self.sc, self.url, self.ears, self.rest, self.busy = sc, url, ears, {}, False; self.chart_busy=False
 
     async def _call(self, client, msgs, tools):
         """One request, on the first model with allowance left. Returns the message, or raises Full / BadKey / Broken."""
         seen = "full"
-        for m in ([os.environ["GROQ_MODEL"]] if os.getenv("GROQ_MODEL") else MODELS):
+        kind = "chart" if msgs and msgs[0].get("content")==CHART_RULES else "conversation"
+        ordered = model_probe.order(kind) if not os.getenv("GROQ_MODEL") else (os.environ["GROQ_MODEL"],)
+        for m in ordered:
             if self.rest.get(m, 0) > time.time(): continue
-            body = {"model": m, "messages": msgs, "temperature": .2, "max_completion_tokens": 1100, **({"tools": TOOLS, "tool_choice": "auto"} if tools else {}), **({"reasoning_effort": "low", "include_reasoning": False} if "gpt-oss" in m else {"reasoning_format": "hidden"})}
+            body = model_probe.request_body(m, msgs, TOOLS if tools else None, kind)
             try: r = await client.post(self.url, json=body, headers={"Authorization": "Bearer " + os.getenv("GROQ_API_KEY", "").strip()})
             except httpx.HTTPError: seen = "broken"; continue
             if r.status_code == 200:
-                try: return r.json()["choices"][0]["message"]
-                except (ValueError, KeyError, IndexError, TypeError): seen = "broken"; continue
+                try:
+                    choice=r.json()["choices"][0]; msg=choice["message"]
+                    if choice.get("finish_reason")=="length" or not (clean(msg.get("content")) or msg.get("tool_calls")):
+                        seen="broken"; continue
+                    return {**msg,"_hazview_model":m}
+                except (ValueError, KeyError, IndexError, TypeError, AttributeError): seen = "broken"; continue
             if r.status_code in (401, 403): raise RuntimeError("key")
             if r.status_code == 429:
                 try: wait = float(r.headers.get("retry-after", 60))
@@ -254,7 +260,7 @@ class Asker:
                     for c in calls[:3]:
                         got = await asyncio.to_thread(self.look, c, v); given += " " + got; msgs.append({"role": "tool", "tool_call_id": c.get("id"), "name": (c.get("function") or {}).get("name"), "content": got})
             text = clean(m.get("content"))
-            return {"ok": True, "text": text, "check": unmatched(text, given)[:6]} if text else {"ok": False, "why": "broken"}
+            return {"ok": True, "text": text, "check": unmatched(text, given)[:6], "model":m.get("_hazview_model")} if text else {"ok": False, "why": "broken"}
         except RuntimeError as e: return {"ok": False, "why": str(e)}
         finally: self.busy = False
 
@@ -281,7 +287,7 @@ class Asker:
         """Turn a loosely worded chart request into the page's own commands. Sends only the words."""
         request = str(request or "").strip()[:1200]
         if not ready(): return {"ok": False, "why": "off"}
-        if self.busy: return {"ok": False, "why": "busy"}
+        if self.chart_busy: return {"ok": False, "why": "busy"}
         if not request: return {"ok": False, "why": "broken"}
         context = context if isinstance(context, dict) else {}
         chart_context = {
@@ -290,15 +296,16 @@ class Asker:
             "attached_indicators": [str(x)[:90] for x in context.get("indicators", [])[:12]] if isinstance(context.get("indicators"), list) else [],
             "previous_chart_request": str(context.get("previous", ""))[:300],
         }
-        self.busy = True
+        self.chart_busy = True
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=8)) as client:
-                out = clean((await self._call(client, [{"role": "system", "content": CHART_RULES},
-                    {"role": "user", "content": json.dumps({"transcript": request, "chart_context": chart_context}, ensure_ascii=False)}], False)).get("content"))
+                message = await self._call(client, [{"role": "system", "content": CHART_RULES},
+                    {"role": "user", "content": json.dumps({"transcript": request, "chart_context": chart_context}, ensure_ascii=False)}], False)
+                out = clean(message.get("content"))
             lines = [x.strip(" -*.").lower() for x in out.splitlines() if x.strip(" -*.")]
-            return {"ok": True, "commands": lines if len(lines) <= 12 and "none" not in lines else []}
+            return {"ok": True, "commands": lines if len(lines) <= 12 and "none" not in lines else [], "model":message.get("_hazview_model")}
         except RuntimeError as e: return {"ok": False, "why": str(e)}
-        finally: self.busy = False
+        finally: self.chart_busy = False
 
     async def hear(self, sound, kind, quality_mode=False):
         """A short recording into words, on the same free Groq key. The sound is passed straight on and never stored."""

@@ -15,6 +15,7 @@ CASES={
     "clear":("clear the chart and remove my indicator",("clear","chart","remove","indicator")),
     "bias":("are we looking bullish or bearish on the five minute chart",("bullish","bearish","minute","chart")),
     "noisy_isolated":("clear the chart and remove my indicator",("clear","chart","remove","indicator")),
+    "noisy_dsp":("clear the chart and remove my indicator",("clear","chart","remove","indicator")),
     "draw":("draw support and resistance and then switch to gold",("draw","support","resistance","gold")),
 }
 REPORT={"state":"not_run","synthetic_only":True}
@@ -31,7 +32,7 @@ def wer(reference,heard):
 async def run():
     global REPORT
     # CI/local servers don't burn provider quota. Railway starts one canary
-    # for this deployed process, after startup, with a bounded four-clip corpus.
+    # for this deployed process, after startup, with a bounded five-clip corpus.
     if not os.getenv("RAILWAY_DEPLOYMENT_ID") or not ask.ready():return
     if REPORT["state"]!="not_run":return
     REPORT={"state":"running","synthetic_only":True,"cases":[]}
