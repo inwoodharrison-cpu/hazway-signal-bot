@@ -297,3 +297,4 @@ body :is(.hb,.q,.sec,.irow,.symrow,#tfs button,#foot button,#wl td){font-family:
  #pop button{min-height:44px;font-size:14px}
  #tools button{min-width:44px;height:44px}
 }
+.setf{gap:8px}.setf #setReset{margin-right:auto}

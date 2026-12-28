@@ -67,12 +67,21 @@ const Pro = (() => {
       <h3>Yours</h3><div class="chips">${userLooks().map((l, i) => `<span class="mine"><button class="sec look" data-mine="${i}"><i style="background:${l.colors.up || K.up}"></i><i style="background:${l.colors.dn || K.dn}"></i>${esc(l.name)}</button><button data-del="${i}" aria-label="Delete ${esc(l.name)}" title="Delete">×</button></span>`).join('') || '<p class="note">Save the way your chart looks now and get it back in one tap.</p>'}</div>
       <div class="hexr"><input id="lookName" maxlength="30" placeholder="Name this look" aria-label="Name this look"><button class="go" id="lookSave">Save</button></div>`;
   }
+  /* Changes show on the chart straight away and are kept only with Save. Cancel, or closing the window, puts it back. */
+  let before = null;
+  function takeBack() {
+    if (!before) return; const P = U().P, was = before; before = null;
+    P.colors = was.colors; P.opt = was.opt; P.volume = was.volume; cells.forEach((c, i) => { c.chart.log = was.log[i]; });
+    U().theme(was.theme); $('#ctype').value = was.type; U().chartType(was.type); cells.forEach(c => drawCell(c));
+  }
   function settings(tab) {
     if (tab) tabNow = tab;
-    dlg(`<div class="tvh"><h2>Chart settings</h2><button class="sec" id="tvx">Done</button></div><div class="set"><nav>${TABS.map(([k, n]) => `<button data-tab="${k}" aria-selected="${k === tabNow}">${n}</button>`).join('')}</nav><div class="pane">${body()}</div></div><div class="setf"><button class="sec" id="setReset">Reset to default</button></div>`);
+    const P0 = U().P; before ||= { colors: { ...P0.colors }, opt: { ...P0.opt }, volume: P0.volume, theme: P0.theme, type: U().typeOf(), log: cells.map(c => c.chart.log) };
+    dlg(`<div class="tvh"><h2>Chart settings</h2><button class="sec" id="tvx">Cancel</button></div><div class="set"><nav>${TABS.map(([k, n]) => `<button data-tab="${k}" aria-selected="${k === tabNow}">${n}</button>`).join('')}</nav><div class="pane">${body()}</div></div><div class="setf"><button class="sec" id="setReset">Reset to default</button><button class="go" id="setSave">Save</button></div>`, null, takeBack);
     const d = $('#dlg'), again = () => { const y = $1('.pane', d).scrollTop; settings(); $1('.pane', $('#dlg')).scrollTop = y; };
     d.classList.add('wide'); d.addEventListener('close', () => d.classList.remove('wide'), { once: true });
     $1('#tvx', d).onclick = () => d.close();
+    $1('#setSave', d).onclick = () => { before = null; U().saveP(); d.close(); toast('Saved'); };
     all('[data-tab]', d).forEach(b => b.onclick = () => settings(b.dataset.tab));
     all('[data-c]', d).forEach(b => b.onclick = () => pick(colourNow(b.dataset.c).slice(0, 9).match(/^#[0-9a-f]{6}([0-9a-f]{2})?$/i)?.[0] || '#2a2d34', v => { colour(b.dataset.c, v); b.firstElementChild.style.background = v; }, b.title));
     all('[data-o]', d).forEach(i => i.onchange = () => { const k = i.dataset.o, on = i.checked; if (k === 'log') { cells.forEach(c => { c.chart.log = on; c.chart.paint(); }); return; } if (k === 'volume') { U().P.volume = on; return save(); } opt(k, on); cells.forEach(c => drawCell(c)); });

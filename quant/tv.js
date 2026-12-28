@@ -7,11 +7,11 @@ const TV = (() => {
   const NAMES = () => Object.keys(MK);
 
   /* ── prices: one store per market and base size, updated in place ── */
-  const RAW = {}, PENDING = {}, ticksRaw = {};
+  const RAW = {}, PENDING = {}, ticksRaw = {}, SYNC = {};
   const parse = tx => { const d = { t: [], o: [], h: [], l: [], c: [], v: [] }; for (const L of tx.split('\n').slice(1)) { const q = L.split(','); if (q.length < 5) continue; d.t.push(+q[0]); d.o.push(+q[1]); d.h.push(+q[2]); d.l.push(+q[3]); d.c.push(+q[4]); d.v.push(+q[5] || 0); } return d; };
   async function raw(sym, res) {
     const k = sym + ':' + res; if (RAW[k]) return RAW[k];
-    return PENDING[k] ||= (async () => { try { const r = await fetch(`data/${sym === GOLD && res < 60 ? 'xau' + res : sym + '_' + res}.csv`); if (!r.ok) throw new Error(`Prices for ${MK[sym].name} did not load. Try again in a moment.`); return RAW[k] = parse(await r.text()); } finally { delete PENDING[k]; } })();
+    return PENDING[k] ||= (async () => { try { const r = await fetch(`data/${sym === GOLD && res < 60 ? 'xau' + res : sym + '_' + res}.csv`); if (!r.ok) throw new Error(`Prices for ${MK[sym].name} did not load. Try again in a moment.`); const d = parse(await r.text()); SYNC[k] = d.t[d.t.length - 1]; return RAW[k] = d; } finally { delete PENDING[k]; } })();
   }
   const resOf = tf => tf >= 1440 ? 1440 : tf % 60 === 0 ? 60 : tf % 15 === 0 ? 15 : tf % 5 === 0 ? 5 : 1;
   function aggregate(b, tf) { const r = HQ.aggregate(b, tf); let from = 0; r.v = r.last.map(last => { let s = 0; for (; from <= last; from++) s += b.v?.[from] || 0; return s; }); return r; }
@@ -41,12 +41,23 @@ const TV = (() => {
       if (MK[c.sym].spreadOf) continue;
       if (special(c.tf)) { const n = (ticksRaw[c.sym] || []).length; await ticks(c.sym); if (ticksRaw[c.sym].length !== n) { delete cacheS[c.sym + ':' + c.tf]; changed = true; } continue; }
       const res = resOf(c.tf), k = c.sym + ':' + res, d = RAW[k]; if (done.has(k) || !d?.t.length) continue; done.add(k);
-      const r = await fetch(`live?sym=${c.sym}&res=${res}&since=${d.t[d.t.length - 1]}`); if (!r.ok) continue;
-      for (const [t, o, hi, lo, cl, v] of (await r.json()).rows) {
-        let i = d.t.length - 1; if (t < d.t[i]) continue;
-        if (t > d.t[i]) { i++; grew = true; } else if (d.c[i] === cl && d.h[i] === hi && d.l[i] === lo) continue;
+      /* ask from the last candle the server gave, not the last one on screen: a live price can add the current candle
+         before the ones missed while the app was shut or hidden have arrived */
+      let since = SYNC[k] ?? d.t[d.t.length - 1];
+      const r = await fetch(`live?sym=${c.sym}&res=${res}&since=${since}`); if (!r.ok) continue;
+      let rows = (await r.json()).rows;
+      if (rows.length >= 500 && rows[0][0] > since) {           // away longer than one answer covers: take the whole file
+        const all = await fetch(`data/${c.sym === GOLD && res < 60 ? 'xau' + res : c.sym + '_' + res}.csv`); if (!all.ok) continue;
+        const f = parse(await all.text()); rows = f.t.map((t, i) => [t, f.o[i], f.h[i], f.l[i], f.c[i], f.v[i]]).filter(x => x[0] >= since);
+      }
+      for (const [t, o, hi, lo, cl, v] of rows) {
+        let i = d.t.length - 1; while (i >= 0 && d.t[i] > t) i--;
+        if (i < 0) continue;
+        if (d.t[i] !== t) { i++; for (const key of ['t', 'o', 'h', 'l', 'c', 'v']) d[key].splice(i, 0, 0); grew = true; }
+        else if (d.c[i] === cl && d.h[i] === hi && d.l[i] === lo) continue;
         d.t[i] = t; d.o[i] = o; d.h[i] = hi; d.l[i] = lo; d.c[i] = cl; d.v[i] = v; changed = true;
       }
+      if (rows.length) SYNC[k] = Math.max(since, rows[rows.length - 1][0]);
       if (changed) for (const key in cacheS) if (key.startsWith(c.sym + ':')) delete cacheS[key];
     }
     if (!changed) return;
