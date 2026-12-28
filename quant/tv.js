@@ -537,7 +537,7 @@ const TV = (() => {
   }
 
   /* ── theme, bottom panel, toolbars ── */
-  const THEMES = { dark: { bg: '#000000', grid: '#151515', ink: '#d1d4dc', mute: '#787b86', up: '#089981', dn: '#f23645', gold: '#2962ff', line: '#242424', me: '#2962ff', ai: '#ab47bc' }, light: { bg: '#ffffff', grid: '#eef0f4', ink: '#131722', mute: '#6a6d78', up: '#2962ff', dn: '#131722', gold: '#2962ff', line: '#e0e3eb', me: '#2962ff', ai: '#8e24aa' } };
+  const THEMES = { dark: { bg: '#000000', grid: '#151515', ink: '#d1d4dc', mute: '#787b86', up: '#089981', dn: '#f23645', cu: '#2962ff', cd: '#000000', wu: '#2962ff', bu: '#2962ff', wd: '#b2b5be', bd: '#b2b5be', gold: '#2962ff', line: '#242424', me: '#2962ff', ai: '#ab47bc' }, light: { bg: '#ffffff', grid: '#eef0f4', ink: '#131722', mute: '#6a6d78', up: '#2962ff', dn: '#131722', gold: '#2962ff', line: '#e0e3eb', me: '#2962ff', ai: '#8e24aa' } };
   const nextMode=()=>P.theme==='dark'?'light':'dark';
   const toggleMode=()=>theme(nextMode());
   function theme(name) { P.theme = THEMES[name] ? name : 'dark'; saveP(); document.documentElement.dataset.theme = P.theme; applyColours();
@@ -547,7 +547,9 @@ const TV = (() => {
   function applyColours() {
     const own = Object.fromEntries(Object.entries(P.colors || {}).filter(([, v]) => /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(v)));
     Object.assign(O, BASE_O, P.opt || {}); if (P.grid === false) O.gridV = O.gridH = false;
-    Object.assign(K, { wu: null, wd: null, bu: null, bd: null, bg2: null, cross: null, gridV: null, gridH: null }, THEMES[P.theme], own);
+    Object.assign(K, { cu: null, cd: null, wu: null, wd: null, bu: null, bd: null, bg2: null, cross: null, gridV: null, gridH: null }, THEMES[P.theme], own);
+    // Candles default to blue and black (black ones get a light outline so they show on a black chart). Colours you pick replace them.
+    if (own.up) { K.cu = own.up; K.wu = K.bu = null; } if (own.dn) { K.cd = own.dn; K.wd = K.bd = null; }
     if (own.bg) Object.assign(K, lum(own.bg) > .55 ? { ink: '#131722', mute: '#5c606b', grid: own.grid || '#00000014' } : { ink: '#d6d8de', mute: '#8b8f9a', grid: own.grid || '#ffffff12' });
     cells.forEach(c => c.chart.paint());
   }
