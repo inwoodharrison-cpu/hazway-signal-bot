@@ -179,10 +179,47 @@ def note(db, kind, text, now=None):
 
 
 # ── paper trades ──────────────────────────────────────────────
+def paper_entry_block(con, sym, now):
+    """Shared paper-entry guard; caller holds the SQLite write lock when committing a fill."""
+    tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('settings','scanner_paper','signals')")}
+    if "settings" in tables:
+        settings = dict(con.execute("SELECT k,v FROM settings WHERE k IN ('go_live','scanner_paused','scanner_gold_mode')").fetchall())
+        try:
+            state = json.loads(settings.get("go_live", "{}"))
+            if not isinstance(state, dict): return "risk state unavailable"
+            if state.get("killed"): return "kill switch is on"
+            if float(state.get("weekly_until") or 0) > now: return "weekly stop reached"
+        except (TypeError, ValueError): return "risk state unavailable"
+        if settings.get("scanner_paused") == "1": return "scanner is paused"
+        if settings.get("scanner_gold_mode") == "1" and sym != "XAUUSD": return "Gold mode is on"
+    R = rules()
+    if "scanner_paper" in tables:
+        per = PAPER_BALANCE * R["risk_pct"] / 100
+        closed_r, open_r = con.execute("SELECT COALESCE(SUM(CASE WHEN status!='OPEN' THEN r END),0), COALESCE(SUM(CASE WHEN status='OPEN' THEN live_r END),0) FROM scanner_paper").fetchone()
+        equity = PAPER_BALANCE + (closed_r + open_r) * per
+        day = london(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        for cut, limit, label in ((day, R["daily_stop_pct"], "daily"), (week_start(now), R["weekly_stop_pct"], "weekly")):
+            prior = con.execute("SELECT COALESCE(SUM(r),0) FROM scanner_paper WHERE status!='OPEN' AND closed<?", (cut,)).fetchone()[0]
+            base = PAPER_BALANCE + prior * per
+            if not math.isfinite(equity) or not math.isfinite(base) or base <= 0: return "paper risk state unavailable"
+            if (equity - base) / base * 100 <= -limit: return f"paper {label} stop reached"
+    if sym == "XAUUSD":
+        count = 0
+        if "scanner_paper" in tables:
+            count += con.execute("SELECT COUNT(*) FROM scanner_paper WHERE status='OPEN' AND sym='XAUUSD'").fetchone()[0]
+        if "signals" in tables:
+            count += con.execute("SELECT COUNT(*) FROM signals WHERE status IN ('OPEN','TP1') AND UPPER(REPLACE(symbol,'/','')) IN ('XAUUSD','GOLD')").fetchone()[0]
+        if count >= GOLD_MAX_OPEN: return "a gold trade is already open"
+    return None
+
+
 def open_paper(db, card, now):
-    """Every idea that passes the code checks is papered, whether or not the owner would have taken it: that is the evidence."""
+    """Record a checked OANDA paper entry, only while the shared risk and exposure gates are clear."""
+    if card.get("source") != "oanda": return False
     p = card["plan"]
     with db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        if paper_entry_block(con, card["sym"], now): return False
         if con.execute("SELECT 1 FROM scanner_paper WHERE sym=? AND side=? AND setup=? AND (status='OPEN' OR closed>?)", (card["sym"], card["side"], p["tag"], now - 4 * 3600)).fetchone():
             return False
         close_by = cap_close_by(p.get("close_by") or (now + PAPER_MAX_AGE), now, card.get("always_open"), card["sym"])
