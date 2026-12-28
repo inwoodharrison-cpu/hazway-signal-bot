@@ -138,7 +138,7 @@ const Draw = (() => {
     x.fillStyle = 'rgba(8,153,129,.22)'; x.fillRect(o.x1, Math.min(o.ye, o.yt), w, Math.abs(o.yt - o.ye));
     x.fillStyle = 'rgba(242,54,69,.22)'; x.fillRect(o.x1, Math.min(o.ye, o.ys), w, Math.abs(o.ys - o.ye));
     x.strokeStyle = '#787b86'; x.lineWidth = 1; x.beginPath(); x.moveTo(o.x1, Math.round(o.ye) + .5); x.lineTo(o.x2, Math.round(o.ye) + .5); x.stroke();
-    const pill = (text, y, fill) => { const tw = x.measureText(text).width + 16, l = Math.max(2, Math.min(cx - tw / 2, (o.w || 1e9) - tw - 2)); x.fillStyle = fill; x.beginPath(); x.roundRect(l, y - 10, tw, 20, 4); x.fill(); x.fillStyle = '#fff'; x.fillText(text, l + tw / 2, y + .5); };
+    const pill = (text, y, fill) => { const tw = x.measureText(text).width + 16, l = o.pin ? o.x1 + 4 : Math.max(2, Math.min(cx - tw / 2, (o.w || 1e9) - tw - 2)); x.fillStyle = fill; x.beginPath(); x.roundRect(l, y - 10, tw, 20, 4); x.fill(); x.fillStyle = '#fff'; x.fillText(text, l + tw / 2, y + .5); };
     if (o.sel !== false) { pill(o.top, o.yt + (up ? -12 : 12) - (Math.abs(o.yt - o.ye) < 16 ? (o.ys > o.ye ? 14 : -14) : 0), '#089981'); pill(o.bottom, o.ys + (up ? 12 : -12), '#f23645'); }
     pill(o.mid, o.ye, o.midFill || '#434651');
     x.restore();
