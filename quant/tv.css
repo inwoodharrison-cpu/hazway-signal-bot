@@ -533,6 +533,18 @@ body :is(#brand b,#dlg h2,.tvh h2) {
   #mob button::before{content:"";height:19px;width:19px;background:currentColor;mask:var(--nav-icon) no-repeat center/contain;-webkit-mask:var(--nav-icon) no-repeat center/contain}
   #mob button[data-v=chart]{--nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 2v4m0 11v5M3 6h6v11H3zM17 2v7m0 10v3M14 9h6v10h-6z'/%3E%3C/svg%3E")}
   #mob button[data-v=chat]{--nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1M12 19v3'/%3E%3C/svg%3E")}
-  #mob button[data-v=tray]{--nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 3v18h18M7 15l4-5 4 2 6-8M16 4h5v5'/%3E%3C/svg%3E")}
-  #mob button#mobWl{--nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h12m-12 6h12M3 18h12M19 6h2m-2 6h2m-2 6h2'/%3E%3C/svg%3E")}
+  #mob button#hvHistory{--nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2'/%3E%3C/svg%3E")}
+  #mob button#hvMarkets{--nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h12m-12 6h12M3 18h12M19 6h2m-2 6h2m-2 6h2'/%3E%3C/svg%3E")}
+}
+
+  #mob button#hvSettings{--nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8zM13 15h4v4h-4z'/%3E%3C/svg%3E")}
+@media(max-width:860px){
+  #mob .build-badge{font-size:9px;padding:0 2px;max-width:46px}
+  #mob button{min-width:44px;font-size:clamp(10px,2.85vw,12px)}
+}
+@media(min-width:1100px){
+  #wl {width:242px;flex:none}
+  #wl tr[data-s] {cursor:pointer}
+  #wl tr[data-s]:hover {background:var(--hv-surface)}
+  #tools {padding-top:6px}
 }
