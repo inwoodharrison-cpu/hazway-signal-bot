@@ -40,6 +40,34 @@ let completion=d.t.map((_,i)=>i!==4&&i!==11);
 assert.deepEqual(values(run('a=request.security(syminfo.tickerid,"5",close)\nplot(a)',{confirmed:completion})),
   [null,null,null,null,null,null,null,null,null,109,109,109]);
 
+// Known user functions can safely return an explicit historical tuple, as
+// in the shipped Hazway SDP Levels and V7. Reject uncertain return shapes.
+const safe = 'f()=>\n    x=close\n    [x[1],high[1]]\n[a,b]=request.security(syminfo.tickerid,"5",f(),lookahead=barmerge.lookahead_on)\nplot(a)';
+assert.deepEqual(values(run(safe)), [null,null,null,null,null,104,104,104,104,104,109,109]);
+for (const body of ['[close[0],high[1]]','[close[1],high]','close > open ? close[1] : close[2]','close','ta.sma(close,3)']) {
+  const tuple=body.startsWith('[');
+  const script='f()=>'+body+'\n'+(tuple?'[a,b]':'a')+'=request.security(syminfo.tickerid,"5",f(),lookahead=barmerge.lookahead_on)\nplot(a)';
+  assert.throws(()=>run(script),/Unsafe request.security/);
+}
+assert.throws(()=>run('f()=>close[1]\ng()=>f()\na=request.security(syminfo.tickerid,"5",g(),lookahead=barmerge.lookahead_on)\nplot(a)'),/Unsafe request.security/);
+for (const tf of [1,5]) {
+  // Deterministic oscillating/impulse OHLC: no private price history in tests.
+  const bars={t:[],o:[],h:[],l:[],c:[]};
+  for(let i=0;i<2000;i++){
+    const o=2000+Math.sin(i/18)*20+Math.sin(i/7)*5+(i%120<30?i%120*2:60-(i%120-30)*2/3);
+    const c=o+(i%11<5?3:-3);
+    bars.t.push(1704067200+i*60*tf);bars.o.push(o);bars.c.push(c);
+    bars.h.push(Math.max(o,c)+1);bars.l.push(Math.min(o,c)-1);
+  }
+  for (const file of ['sdp-levels.txt','sdp-v7.txt']) {
+    const src=fs.readFileSync('quant/lib/'+file,'utf8');
+    const out=HQ.run(src,bars,tf,{sym:'XAUUSD',confirmed:bars.t.map(()=>true)});
+    assert.equal(out.meta.kind,'indicator',file+' '+tf);
+    assert.ok(out.objs.some(o=>o.kind==='box'),file+' '+tf+' no zones');
+    assert.ok(out.objs.some(o=>o.kind==='line'),file+' '+tf+' no levels');
+    if(file==='sdp-v7.txt') assert.ok(out.plots.length>0);
+  }
+}
 // Exercise the actual TV function in an isolated context, including reload.
 const src=fs.readFileSync('quant/tv.js','utf8');
 const fn=src.slice(src.indexOf('  function scriptAlerts('),src.indexOf('  function alertsDlg('));

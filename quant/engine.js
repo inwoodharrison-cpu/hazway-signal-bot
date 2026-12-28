@@ -434,8 +434,14 @@ function compile(src) {
     const expr = n.named.expression || n.args[2];
     // Only a literal positive offset on every expression can prove that
     // lookahead_on does not expose the current HTF candle's future close.
-    const offsets = x => x && x.k === 'hist' && x.n.k === 'lit' && Number.isInteger(x.n.v) && x.n.v > 0 ? [x.n.v] :
-      x && x.k === 'list' && x.items.length && x.items.every(y => offsets(y).length) ? x.items.flatMap(offsets) : [];
+    const literalOffsets = x => x && x.k === 'hist' && x.n.k === 'lit' && Number.isInteger(x.n.v) && x.n.v > 0 ? [x.n.v] :
+      x && x.k === 'list' && x.items.length && x.items.every(y => literalOffsets(y).length) ? x.items.flatMap(literalOffsets) : [];
+    // A named user function may explicitly return such a value or tuple.
+    // Inspect only its terminal expression: do not recursively expand other
+    // calls or infer history through branches, arguments or dynamic offsets.
+    // This bounded proof cannot chase recursive function definitions.
+    const terminal = expr?.k === 'call' && expr.f.k === 'id' && !find(expr.f.name) ? funcs[expr.f.name]?.returnExpr : null;
+    const safeOffsets = literalOffsets(terminal || expr);
     const nested = x => x && typeof x === 'object' && (x.k === 'call' && path(x.f) === 'request.security' ||
       Object.values(x).some(v => typeof v === 'object' && nested(v)));
     if (nested(expr)) E(n, 'Nested request.security calls are not supported here; the script was not run');
@@ -464,8 +470,8 @@ function compile(src) {
         else {
           const on = a[4] ? a[4](c, f) === 'barmerge.lookahead_on' : false;
           const gaps = a[3] ? a[3](c, f) === 'barmerge.gaps_on' : false;
-          if (tf > c.tf && on && !offsets(expr).length) throw new PineError('Unsafe request.security lookahead_on: every expression must use a positive literal history offset, such as close[1]. The script was not run to avoid future leakage.', n.line);
-          s = c.sec[key] = { tf, on, gaps, offsets: on ? offsets(expr) : [] };
+          if (tf > c.tf && on && !safeOffsets.length) throw new PineError('Unsafe request.security lookahead_on: every expression must use a positive literal history offset, such as close[1]. The script was not run to avoid future leakage.', n.line);
+          s = c.sec[key] = { tf, on, gaps, offsets: on ? safeOffsets : [] };
           if (tf > c.tf) s.run = c.higher(tf);
         }
       }
@@ -485,7 +491,7 @@ function compile(src) {
       case 'tuple': { const v = ex(n.init), ds = n.names.map(x => declare(x)), ss = ds.map(setv); return guard(n, (c, f) => { const x = v(c, f); if (!Array.isArray(x)) { if (isNa(x)) { ss.forEach(s => s(c, f, NaN)); return; } throw new PineError('The right side does not give a list of values'); } ss.forEach((s, i) => s(c, f, x[i])); return x; }); }
       case 'set': { const v = ex(n.val); if (n.to.k === 'id') { const d = find(n.to.name); if (!d) E(n, `"${n.to.name}" has not been defined. Use = the first time and := after that`); const set = setv(d); return (c, f) => { const x = v(c, f); set(c, f, x); return x; }; } const o = ex(n.to.o), k = n.to.name; return guard(n, (c, f) => { const t = o(c, f); if (isNa(t)) throw new PineError(`"${k}" was set on something empty (na)`); return t[k] = v(c, f); }); }
       case 'type': types[n.name] = n.fields.map(x => ({ name: x.name, def: x.def && ex(x.def) })); return () => { }; case 'enum': enums[n.name] = n.fields; return () => { };
-      case 'func': { if (fnc) E(n, 'A function cannot be defined inside another one'); const fn = { name: n.name, vars: [], params: null, run: null }; const defs = n.params.map(x => x.def && ex(x.def)); fnc = fn; push(); fn.params = n.params.map((x, i) => ({ name: x.name, def: defs[i], d: declare(x.name) })); fn.run = blk(n.body, true); pop(); fnc = null; if (n.method) methods[n.name] = fn; funcs[n.name] = fn; return () => { }; }
+      case 'func': { if (fnc) E(n, 'A function cannot be defined inside another one'); const tail = n.body[n.body.length - 1]; const fn = { name: n.name, vars: [], params: null, run: null, returnExpr: tail?.k === 'expr' ? tail.e : null }; const defs = n.params.map(x => x.def && ex(x.def)); fnc = fn; push(); fn.params = n.params.map((x, i) => ({ name: x.name, def: defs[i], d: declare(x.name) })); fn.run = blk(n.body, true); pop(); fnc = null; if (n.method) methods[n.name] = fn; funcs[n.name] = fn; return () => { }; }
     }
     return ex(n);
   }
