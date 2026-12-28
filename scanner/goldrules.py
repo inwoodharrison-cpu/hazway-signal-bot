@@ -175,9 +175,39 @@ def signals(bars, now, london, price=None):
     return out
 
 
-RETEST = 0.25                      # price must first come back this far towards the stop (as a share of the risk)
+NEAR, FAR = 0.15, 0.9              # a level worth waiting for sits this far back towards the stop, as a share of the risk
 RETEST_WAIT = 12 * 3600            # and then turn again on a 15-minute candle within this long, or the signal is dropped
 AS_TESTED = ("range", "smc")       # these place their own entry: a stop order at a level, and a gap retest
+
+
+def _zone(bars, tf, bar, side, risk, m15):
+    """The first place price can retest before entry: the near edge of an unfilled fair value gap left by the move
+    (15-minute or 1-hour), or the level the signal candle closed through. (price, what it is), or None."""
+    closed_at, e0, found = bar[0] + TF[tf], bar[4], []
+    for minutes, rows in ((15, m15), (60, bars.get(60) or [])):
+        seen = [r for r in rows if r[0] + TF[minutes] <= closed_at][-26:]
+        for n in range(2, len(seen)):
+            a, b, after = seen[n - 2], seen[n], seen[n + 1:]
+            if side < 0 and a[3] > b[2] and b[2] > e0 and max((x[2] for x in after), default=b[2]) < a[3]:
+                found.append((b[2], "fair value gap"))
+            if side > 0 and a[2] < b[3] and b[3] < e0 and min((x[3] for x in after), default=b[3]) > a[2]:
+                found.append((b[3], "fair value gap"))
+    before = [r for r in bars.get(tf) or [] if r[0] < bar[0]]
+    if before:
+        level = before[-1][3] if side < 0 else before[-1][2]
+        if side * (e0 - level) > 0:
+            found.append((level, "broken level"))
+    good = [z for z in found if NEAR * risk <= side * (e0 - z[0]) < FAR * risk]
+    return min(good, key=lambda z: side * (e0 - z[0])) if good else None
+
+
+def _agrees(bars, at, side):
+    """The 4-hour and daily candles closed by then are both on the trade's side of their 20 average."""
+    for tf in (240, 1440):
+        c = np.array([r[4] for r in bars.get(tf) or [] if r[0] + TF[tf] <= at][-200:], float)
+        if len(c) < 30 or (c[-1] - ema(c, 20)[-1]) * side <= 0:
+            return False
+    return True
 
 
 def _setups(bars, now, london):
@@ -198,7 +228,11 @@ def _setups(bars, now, london):
             if bar is None:
                 continue
             side, start = 1 if g["side"] == "BUY" else -1, g["bar"] + TF[RULES[g["rule"]]["tf"]]
-            level, pulled, fill, dead = bar[4] - side * RETEST * g["risk"], False, None, False
+            zone = _zone(bars, RULES[g["rule"]]["tf"], bar, side, g["risk"], m15)
+            if not zone:
+                continue                                                             # nothing to retest: not chased
+            level, pulled, fill, dead = zone[0], False, None, False
+            g = {**g, "zone": zone[0], "zone_why": zone[1]}
             stop = bar[4] - side * g["risk"]
             for i in range(1, len(m15)):
                 t, o, h, l, c = m15[i][:5]
@@ -217,11 +251,12 @@ def _setups(bars, now, london):
 
 def entries(bars, now, london, price=None):
     """What may be traded right now. A rule's signal is not chased: price has to retest and be rejected first.
-    Tested on OANDA gold, Nov 2021 to Dec 2026, core rules, one trade at a time: +96R this way against +68R at market."""
+    The retest is of a fair value gap or the broken level. Tested on OANDA gold, Nov 2021 to Dec 2026, core rules, one
+    trade at a time: +98R this way against +68R at market."""
     out = [g for g in signals(bars, now, london, price) if RULES[g["rule"]]["kind"] in AS_TESTED]
     for g, fill in _setups(bars, now, london):
         if fill and 0 <= now - (fill[0][0] + TF[15]) <= FRESH:
-            out.append({**g, "stop": fill[1]})
+            out.append({**g, "stop": fill[1], "agree": _agrees(bars, fill[0][0] + TF[15], 1 if g["side"] == "BUY" else -1)})
     return out
 
 
@@ -252,7 +287,8 @@ def watch(bars, now, prices=True, london=None):
     if london:
         for g, fill in _setups(bars, now, london):
             if not fill:
-                out[g["rule"]] = f"{'Buy' if g['side'] == 'BUY' else 'Sell'} signal seen: waiting for a retest and rejection before entering"
+                where = f"{g['zone']:,.2f} ({g['zone_why']})" if prices else f"the {g['zone_why']}"
+                out[g["rule"]] = f"{'Buy' if g['side'] == 'BUY' else 'Sell'} signal seen: waiting for a retest of {where} and a rejection"
     return out
 
 

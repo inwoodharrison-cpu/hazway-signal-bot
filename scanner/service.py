@@ -67,6 +67,12 @@ def session(now):
     return {"open": ldn or ny, "label": "LONDON + NEW YORK" if ldn and ny else "LONDON" if ldn else "NEW YORK" if ny else "OUT OF HOURS"}
 
 
+def gold_session(now):
+    """Gold mode: gold trades from Sunday evening to Friday, Asia included, so say what is true for gold."""
+    ses = session(now); on = bool(G.opening(now))
+    return {"open": on, "label": ("GOLD OPEN · " + (ses["label"] if ses["open"] else "ASIA")) if on else "GOLD CLOSED"}
+
+
 def session_allows(m, now):
     """OANDA FX, metals, indices, energy, bonds and gold keep London/New York hours. Kraken crypto trades all week."""
     return bool(m is not None and (getattr(m, "always_open", False) or session(now)["open"]))
@@ -332,6 +338,7 @@ class Scanner:
                 self.mids[sym] = hist[-6:]
         fresh = []
         for c in sorted(cards, key=lambda c: (("gold", "lab", "signal-bot", "scanner").index(c["origin"]), -c["strength"])):
+            if c["sym"] == G.SYM and c["origin"] != "signal-bot": B.cap_gold(c["plan"], c["side"])
             m = ms.get(c["sym"])
             if m:
                 sizing.apply(c, m, self.mids.get(c["sym"]), bridge, S.db, ctx["rules"], paper_now, now)
@@ -355,9 +362,9 @@ class Scanner:
             if gold_only and c["origin"] == "scanner":
                 self.gold_status["decision"] = v["why"]
             if (c["sym"] == G.SYM and c["origin"] != "signal-bot" and c.get("checked")
-                    and any(t["sym"] == G.SYM and t.get("setup") != c["plan"].get("tag") for t in ctx["paper_open"])
+                    and sum(t["sym"] == G.SYM and t.get("setup") != c["plan"].get("tag") for t in ctx["paper_open"]) >= B.GOLD_MAX_OPEN
                     and not any(i["sym"] == G.SYM and i["side"] == c["side"] for i in ctx["active"])):
-                c.pop("checked"); v = {"pass": False, "gate": 4, "why": "already in a gold trade"}   # one at a time, so no stacked alerts
+                c.pop("checked"); v = {"pass": False, "gate": 4, "why": "a gold trade is already open"}   # no stacked alerts
             c["verdict"] = v
             if c.get("origin") == "lab" and v.get("why") and str(v.get("why")).startswith("Lab trial paused"):
                 key = ("lab-pause", c["plan"].get("tag"))
@@ -372,7 +379,7 @@ class Scanner:
                     v["why"] = "gold opened on paper only"
                     self.gold_status["last_action"] = "paper open"
                 ctx["paper_open"].append({"sym": c["sym"], "side": c["side"], "setup": c["plan"].get("tag")})
-                B.note(S.db, "paper", f"{c['sym']} {c['side']} opened on paper: {c['plan']['tag']}", now)
+                B.note(S.db, "paper", f"{c['sym']} {c['side']} opened on paper: {c['plan']['tag']}" + (f" (strong: {', '.join(c['plan']['confirm'])})" if c["plan"].get("confirm") else ""), now)
                 events.append((f"Paper OPEN {c['sym']} {c['side']}", c["plan"]["tag"]))
             elif gold_only and c.get("checked"):
                 v["why"] = "paper cooldown or duplicate"
@@ -475,13 +482,30 @@ class Scanner:
                 continue                                             # the same entry and stop as another rule is one trade, not two
             p = {"side": g["side"], "tag": rule["tag"], "ready": True, "wait": None, "held": True, "level": e, "entry": e,
                  "stop": e - s * g["risk"], "target": e + s * g["risk"] * g["rr"], "rr": g["rr"], "atr": a or g["risk"], "problem": None,
-                 "target_why": "trailing stop" if g["trail"] else "no target: time or trend exit" if trader else "3 times the risk", "trail": g["trail"], "exit": "tested",
+                 "target_why": "trailing stop" if g["trail"] else "no target: time or trend exit" if trader else "3 times the risk", "trail": g["trail"], "exit": "tested", "confirm": [],
                  "close_by": g.get("until") or (now + rule["seconds"] if kind == "third" else B.cap_close_by(now + rule["seconds"], now, False, "XAUUSD"))}
             weekend = B.weekend_entry_block(now, False, "XAUUSD")
             held = "market closed" if not quote_live(q, now, live_age) else None if trader else weekend or self.news.block(m.currencies, now)
+            p["confirm"] = self.gold_confirm(ms, g)
             out.append({"sym": "XAUUSD", "side": g["side"], "rank": 0, "strength": 80 if g["core"] else 70, "plan": p, "origin": "gold", "strategy": g["rule"], "strategy_ok": True,
                         "passed": g["core"], "five_year": {"ok": True} if g["core"] else {"ok": False, "why": ("new rule" if own else "daily-set rule") + ": paper and demo only"}, "source": m.source, "spread": sp, "spread_atr": sp / g["risk"] if sp is not None else None,
                         "held": held, "verify": None, "live": quote_live(q, now, live_age), "always_open": trader, "paper_only": kind == "third", "ref": f"{g['rule']}:{g['bar']}"})
+        return out
+
+    def gold_confirm(self, ms, g):
+        """What else agrees with a gold entry: higher timeframes, and a market that moves against gold sitting at a level."""
+        out = ["higher timeframes agree"] if g.get("agree") else []
+        s = 1 if g["side"] == "BUY" else -1
+        for sym in ("USDJPY", "USDCHF"):
+            m = ms.get(sym); rows = (m.bars.get(60) or [])[-48:] if m else []
+            r = E.correlation(self.rets[G.SYM], self.rets[sym]) if G.SYM in self.rets and sym in self.rets else None
+            if len(rows) < 24 or r is None or r > -.3: continue          # only while it really is moving against gold
+            d = -s                                                        # gold up means this one should be turning down
+            turn = (rows[-1][4] - rows[-1][1]) * d > 0
+            span = sum(x[2] - x[3] for x in rows[-14:]) / 14
+            at = min(x[3] for x in rows) if d > 0 else max(x[2] for x in rows)
+            near = min(x[3] for x in rows[-4:]) if d > 0 else max(x[2] for x in rows[-4:])
+            if turn and abs(near - at) <= span: out.append(f"{sym} {'bouncing off support' if d > 0 else 'turning down from resistance'}")
         return out
 
     def gold_view(self, private, now, rl):
@@ -666,7 +690,7 @@ class Scanner:
         ask = (not taken) and (not self.auto)
         tail = "\n\nAuto is on, so it's gone to MT5." if taken else ("\n\nAuto is on. It goes to MT5 as soon as the account and the checks allow it." if self.auto else " Good for 30 minutes.")
         text = (f"{'🟢' if i['side'] == 'BUY' else '🔴'} <b>{i['sym']} {i['side']}</b> · {i['score']:.0f}/100\n{html.escape(p['tag'].title())}{win}{learned}\n\nEntry {p['entry']:.{d}f}\nStop {p['stop']:.{d}f}\n" + ("No fixed target: it runs until its stop or exit rule closes it" if B.open_ended(p) else f"Target {p['target']:.{d}f}  (1:{p['rr']:g})") + "\n\n"
-                + ("Demo only, this setup hasn't proven itself on paper yet." if i["kind"] == "demo" else "Cleared for your live account.") + tail)
+                + (f"Also agrees: {html.escape(', '.join(p['confirm']))}. Stronger signal.\n" if p.get("confirm") else "") + ("Demo only, this setup hasn't proven itself on paper yet." if i["kind"] == "demo" else "Cleared for your live account.") + tail)
         markup = {"inline_keyboard": [[{"text": "✅ Yes, take it", "callback_data": f"sc:y:{iid}"}, {"text": "Skip", "callback_data": f"sc:n:{iid}"}]]} if ask else {"inline_keyboard": []}
         try:
             ok = await self.private(text, hold=False, reply_markup=markup)
@@ -900,7 +924,7 @@ class Scanner:
         verdicts = [{"s": c["sym"], "side": c["side"], "origin": c["origin"], "gate": c["verdict"]["gate"], "pass": c["verdict"]["pass"], "why": public(c["verdict"])["why"]} for c in s["cards"] + s["rest"]]
         rl = B.rules()
         base.update({
-            "ts": s["now"], "ms": round(s["ms"], 1), "session": s["session"], "news": {"ok": self.news.ok, "next": self.news.next(now)},
+            "ts": s["now"], "ms": round(s["ms"], 1), "session": gold_session(s["now"]) if self.gold_mode else s["session"], "news": {"ok": self.news.ok, "next": self.news.next(now)},
             "count": {"total": len(ms), "scored": len(sc), "bull": sum(x["raw"] >= 50 for x in sc.values()), "bear": sum(x["raw"] < 50 for x in sc.values()), "live": sum(bool(m.quote and quote_live(m.quote, now, LIVE_AGE)) for m in ms.values())},
             "groups": [{"name": g, "score": round(sum(sc[x]["raw"] for x in s["groups"][g]) / len(s["groups"][g])), "n": len(s["groups"][g]), "path": [round(v, 2) for v in thin(s["avg"][g])]} for g in U.GROUPS if g in s["groups"]],
             "markets": [{"s": x, "g": ms[x].group, "raw": round(sc[x]["raw"], 1), "path": [round(v, 2) for v in thin(s["paths"][x])], "hr": round(s["paths"][x][-1] - s["paths"][x][-5], 2), "regime": desk.regime(sc[x], s["paths"][x]), "feed": desk.feed_kind(ms[x], now, LIVE_AGE)} for x in R["order"]],

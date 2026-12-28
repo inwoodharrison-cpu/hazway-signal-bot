@@ -128,7 +128,7 @@ def init(db):
             score REAL, entry REAL, stop REAL, target REAL, rr REAL, level REAL, spread REAL, source TEXT, origin TEXT, close_by REAL, status TEXT DEFAULT 'OPEN',
             closed REAL, exit REAL, r REAL, last_bar INTEGER, live_r REAL)""")
         if "lined" not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute("ALTER TABLE scanner_paper ADD COLUMN lined INTEGER")
-        for col in ("trail", "best"):                                    # trailing stop: distance, and the best price seen
+        for col in ("trail", "best", "lock"):                                    # trailing stop: distance, and the best price seen
             if col not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute(f"ALTER TABLE scanner_paper ADD COLUMN {col} REAL")
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS scanner_paper_one ON scanner_paper(sym,side,setup) WHERE status='OPEN'")
         con.execute("""CREATE TABLE IF NOT EXISTS scanner_ideas(id TEXT PRIMARY KEY, created REAL, expires REAL, origin TEXT, sym TEXT, side TEXT,
@@ -189,12 +189,34 @@ def open_paper(db, card, now):
         cur = con.execute("INSERT OR IGNORE INTO scanner_paper(opened,sym,side,setup,score,entry,stop,target,rr,level,spread,source,origin,close_by,last_bar,lined,live_r) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
                           (now, card["sym"], card["side"], p["tag"], card["strength"], p["entry"], p["stop"], p["target"], p["rr"], p["level"], card["spread"], card["source"], card["origin"], close_by, int(now), card.get("lined")))
         if cur.rowcount == 1 and p.get("trail"): con.execute("UPDATE scanner_paper SET trail=?,best=? WHERE id=?", (p["trail"], p["entry"], cur.lastrowid))
+        if cur.rowcount == 1 and p.get("lock"): con.execute("UPDATE scanner_paper SET lock=?,best=? WHERE id=?", (p["lock"], p["entry"], cur.lastrowid))
         return cur.rowcount == 1
+
+
+# The owner's gold exits (28 Dec 2026). A gold pip is $0.10.
+GOLD_MAX_OPEN = 1          # gold trades open at once (the owner said one, at most two)
+GOLD_CAP = 35.0            # the target is never further than 350 pips
+GOLD_LOCK = 8.0            # once a trade is 80 pips up...
+GOLD_BEHIND = 3.0          # ...the stop follows 30 pips behind the best price
+# Tested on five years of gold the cap and lock made +3R over 712 trades, against +98R for each rule's own exits (one trade at a time),
+# so they stay off until the owner says to switch them on.
+GOLD_OWNER_EXITS = False
+
+
+def cap_gold(p, side):
+    """Put the owner's target cap and profit lock on a gold plan."""
+    if not GOLD_OWNER_EXITS or p.get("lock"): return p
+    s = 1 if side == "BUY" else -1; risk = abs(p["entry"] - p["stop"])
+    if not risk: return p
+    far = min(abs(p["target"] - p["entry"]), GOLD_CAP)
+    p.update(target=p["entry"] + s * far, rr=far / risk, lock=GOLD_BEHIND, target_why="capped at 350 pips; stop follows 30 pips behind after 80")
+    return p
 
 
 def open_ended(t):
     """True when a trade has no real profit target: it leaves on a trailing stop, a time or a trend change. The far price
     such a trade carries (10 or 20 times the risk) is only there because an MT5 order wants one, so it is never shown."""
+    if t.get("lock"): return False                              # capped, so the target is real
     return bool(t.get("trail")) or float(t.get("rr") or 0) >= 10
 
 
@@ -216,10 +238,11 @@ def reset_paper_once(db):
 
 def stop_now(t):
     """Where a paper trade's stop sits now: the planned stop, or closer once a trailing stop has followed price."""
-    if not t.get("trail") or t.get("best") is None: return t["stop"]
-    s = 1 if t["side"] == "BUY" else -1
-    moved = t["best"] - s * t["trail"]
-    return max(t["stop"], moved) if s > 0 else min(t["stop"], moved)
+    if t.get("best") is None: return t["stop"]
+    s = 1 if t["side"] == "BUY" else -1; stop = t["stop"]; tighter = max if s > 0 else min
+    if t.get("trail"): stop = tighter(stop, t["best"] - s * t["trail"])
+    if t.get("lock") and s * (t["best"] - t["entry"]) >= GOLD_LOCK: stop = tighter(stop, t["best"] - s * t["lock"])
+    return stop
 
 
 def paper_step(t, bars15, quote, now):
@@ -238,7 +261,7 @@ def paper_step(t, bars15, quote, now):
 
     def follow(price):                                             # moves t["best"]; track_paper saves it
         nonlocal stop
-        if not t.get("trail"): return
+        if not t.get("trail") and not t.get("lock"): return
         t["best"] = price if t.get("best") is None else (max(t["best"], price) if s > 0 else min(t["best"], price))
         stop = stop_now(t)
 
@@ -601,6 +624,7 @@ def take_orders(db, now, ctx, recheck=lambda idea: None):
         others = [a for a in ctx["active"] if a["id"] != i["id"]]
         why = None
         if i["account"] != account_of(b): why = "MT5 account changed since approval"
+        elif i["plan"].get("lock"): why = "MT5 cannot run the 30 pip trail yet"
         elif i["plan"].get("exit") and not b.get("trail"): why = "update the MT5 connector to v1.27 first"
         elif not b.get("hedging", True): why = "this MT5 account nets trades together, a hedging account is needed"
         elif not b.get("demo") and (i["kind"] != "live" or not R["live"] or (i["decided_by"] == "auto" and not R["auto_live"])): why = "real account is not cleared for this"
