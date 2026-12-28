@@ -1,0 +1,130 @@
+"""Bounded read-only lookup tools for the owner's HazView trading conversation.
+
+Only existing, authorised scanner data and a curated index of repository
+modules are exposed. No arbitrary filesystem reads, credentials, order actions,
+or configuration changes. All results distinguish research from account P&L.
+"""
+import datetime as dt
+import math
+import re
+import time
+from pathlib import Path
+
+from . import book, chart, gold_guard, gold_score_research, jarvis_brain
+
+ROOT = Path(__file__).resolve().parent.parent
+MODULES = {
+    "quant/local.js": "Voice and web chat transport; captures displayed public candle context.",
+    "quant/callmic.js": "Continuous microphone capture, speech detection and transcription queue.",
+    "quant/voice.js": "Call lifecycle, ordered chart commands and conversation.",
+    "quant/jarvis.js": "Chart command interpretation, market structure drawings and analysis.",
+    "quant/tv.js": "Chart controls, indicators, feed reconciliation, scanner overlays and positions.",
+    "quant/marks.js": "Closed-candle market structure, zones, liquidity and Fibonacci.",
+    "quant/quick.js": "Chart-based hypothetical setup boxes; not live trade execution.",
+    "scanner/service.py": "Scanner state, owner API, schedule, gold strategies and paper management.",
+    "scanner/ask.py": "Grounded conversation and read-only tools using the configured AI.",
+    "scanner/ask_knowledge.py": "Read-only chart, research, strategy, agent and project knowledge tools.",
+    "scanner/goldrules.py": "Gold entry strategy definitions and validation.",
+    "scanner/gold_guard.py": "Gold entry safety and shadow research observation records.",
+    "scanner/gold_score_research.py": "Comparison of score-blocked and score-passed shadow candidates.",
+    "scanner/sdp_entry_research.py": "Supply/demand entry timing, zone and stop variants.",
+    "scanner/live_zone_watch.py": "Live zone reaction observation and research markers.",
+    "scanner/liquidity_entry.py": "Liquidity sweep and reclaim validation.",
+    "scanner/labrun.py": "Historical strategy testing and forward paper evidence.",
+    "scanner/book.py": "Paper ledger, risk gates, partial exits and trade evidence.",
+    "scanner/chart.py": "Scanner candles, levels, zones and gold macro/news context.",
+    "scanner/desk.py": "Agent and risk telemetry, exposure and feed status.",
+    "scanner/jarvis_brain.py": "Scanner Jarvis Q&A and existing chart/repository knowledge.",
+    "scanner/sources.py": "Market data adapters and freshness checks.",
+    "scanner/history.py": "Backtest, paper and broker history read views.",
+    "scanner/hazview_markers.py": "Research and scanner chart marker projection.",
+    "scanner/chart_positions.py": "Read-only paper and fresh broker position display.",
+    "oanda_data.py": "OANDA candle and streaming quote acquisition.",
+    "go_live.py": "Readiness and safety gates.",
+    "server.py": "Application routes and integration of Hazway services.",
+}
+
+def project(query):
+    needle = str(query or "").lower()[:120]
+    terms = re.findall(r"[a-z0-9]+", needle)
+    found = [(p, a) for p, a in MODULES.items() if (ROOT / p).is_file()]
+    ranked = sorted(found, key=lambda x: -sum(t in (" ".join(x)).lower() for t in terms))
+    return {"scope": "Curated deployed repository module index, not raw source or secret/config access.",
+            "modules": [{"file": p, "role": a} for p, a in ranked[:8]],
+            "pages": ["/scanner", "/quant", "/city"], "real_order_permission": "none"}
+
+def strategy(v, name):
+    rows = (v.get("lab") or {}).get("strategies") or []
+    term = str(name or "").lower()[:80]
+    selected = [r for r in rows if not term or term in (str(r.get("name")) + " " + str(r.get("group"))).lower()]
+    return {"source": "strategy lab historical and separate forward paper evidence",
+            "matches": len(selected), "trials": (v.get("lab") or {}).get("trials"),
+            "strategies": [{k:r.get(k) for k in ("name","group","tf","exit","status","about","held","train","unseen","paper","edge","beats","passed","proven")} for r in selected[:4]],
+            "note": "Backtest and unseen history are simulations; paper evidence is not live profit."}
+
+def gold_research(sc, a, v):
+    scope = a.get("topic") or "overview"
+    db = sc.S.db
+    if scope == "score":
+        return {"source":"shadow research", **gold_score_research.view(db, (v.get("rules") or {}).get("proof_trades",30))}
+    if scope == "partials":
+        return {"source":"versioned paper results", **book.gold_partial_results(db)}
+    if scope == "rejections":
+        rows = book.rows(db, "SELECT at,candle,setup,side,reason,status,r FROM gold_review ORDER BY at DESC LIMIT 8")
+        return {"source":"gold setup rejection and subsequent hypothetical observation", "observations":rows}
+    if scope == "entry":
+        data = gold_guard.entry_research_view(db); term=str(a.get("variant") or "").lower()[:80]
+        rows=[{"variant_stop_target":k,**r} for k,r in data["variants"].items() if (not term or term in k.lower()) and r["observed"]]
+        rows.sort(key=lambda r:(-r["closed"],-r["observed"],r["variant_stop_target"]))
+        return {"source":data["mode"],"observed_variants":len(rows),"variants":rows[:8],"note":"Sorted by closed sample size, not winner selection; overlapping candidates are not account P&L."}
+    g=v.get("gold") or {}
+    return {"source":"scanner gold rules and paper statistics","core": (g.get("core") or [])[:6],"entry_research":g.get("entry_research"),"score_research":g.get("score_research"),"market_closed":g.get("shut")}
+
+def technical(sc, a, now=None):
+    now = now or time.time()
+    sym = re.sub(r"[^A-Z0-9]", "", str(a.get("market") or "XAUUSD").upper())[:12]
+    m = sc.src.markets.get(sym)
+    try: tf=int(a.get("timeframe") or 60)
+    except (ValueError, TypeError): tf=60
+    if tf not in (1,5,15,30,60,240,1440):return {"error":"Unsupported scanner timeframe"}
+    if not m:return {"error":"Market not in scanner"}
+    bars = chart.bars_for(m,tf,now)
+    # Tool queries do not assume a forming candle is closed.
+    rows = [b for b in bars if len(b)>=5 and b[0]+tf*60<=now and all(isinstance(x,(int,float)) and math.isfinite(x) for x in b[:5])]
+    if not rows:return {"error":"Scanner has no confirmed bars for that timeframe; use the displayed HazView chart when supplied."}
+    exact = a.get("bar_utc")
+    if exact:
+        try:
+            t=dt.datetime.fromisoformat(str(exact).replace("Z","+00:00"))
+            if t.tzinfo is None:return {"error":"Supply an explicit UTC offset for the candle time"}
+            ts=t.timestamp()
+        except (ValueError,TypeError,OverflowError):return {"error":"Invalid candle time"}
+        row=next((r for r in reversed(rows) if r[0]==ts),None)
+        return {"market":sym,"timeframe_minutes":tf,"source":"confirmed scanner bars","bar_t_open_high_low_close":list(row[:5]) if row else None}
+    q=m.quote or {}; analysis=jarvis_brain.analyze_bars(rows[-160:])
+    def rounded(x):
+        if isinstance(x,float):return round(x, sc.digits(sym)+1)
+        if isinstance(x,list):return [rounded(z) for z in x]
+        return x
+    return {"market":sym,"timeframe_minutes":tf,"source":"scanner confirmed candles, not necessarily currently displayed chart",
+            "last_bar_t_open_high_low_close":list(rows[-1][:5]),"last_closed_at":rows[-1][0]+tf*60,
+            "technical":{k:rounded(x) for k,x in (analysis or {}).items()},
+            "key_levels":chart.levels(m.bars.get(1440) or [],now),
+            "quote_is_live":chart.quote_live(q,now),"quote_timestamp":q.get("ts")}
+
+def lookup(sc,name,a,v):
+    if name=="project_knowledge":return project(a.get("query"))
+    if name=="strategy_evidence":return strategy(v,a.get("strategy"))
+    if name=="gold_research":return gold_research(sc,a,v)
+    if name=="chart_technical":return technical(sc,a)
+    if name=="gold_drivers":
+        d=chart.gold(sc,time.time())
+        return {"source":"existing scanner news and macro collection, check timestamps","drivers":d.get("drivers"),"news_at":d.get("news_at"),"headlines":[{k:x.get(k) for k in ("title","at")} for x in (d.get("news") or [])[:5]],"events":(d.get("events") or [])[:5]}
+    if name=="desk_status":
+        area=a.get("area")
+        if area=="agents":return {"agents":v.get("agents"),"roster":(sc.desk_health() or [])[:12]}
+        if area=="risk":return {"paper_risk":v.get("risk"),"rules":v.get("rules"),"kill":v.get("kill"),"note":"No changes made"}
+        if area=="positions":
+            return {"paper_open":(v.get("paper_open") or [])[:6],"mt5_reported":bool((v.get("mt5") or {}).get("live")),"note":"Paper positions are simulated; fresh MT5 detail is separate in the scanner."}
+        return {"ready":v.get("ready"),"feed":v.get("feed"),"scan_timestamp":v.get("ts"),"session":v.get("session"),"news":v.get("news"),"anomalies":(v.get("anomalies") or [])[:5],"gold_mode":v.get("gold_mode")}
+    return {"error":"no such tool"}

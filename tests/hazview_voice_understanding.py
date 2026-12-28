@@ -20,6 +20,10 @@ def run(b):
         {"ok":True,"text":"what is the last displayed candle close?"},
         {"ok":True,"text":"why is that relevant?"},
         {"ok":True,"text":"we looking bullish or bearish"},
+        {"ok":True,"text":"switch to line chart"},
+        {"ok":True,"text":"zoom in"},
+        {"ok":True,"text":"hide watchlist"},
+        {"ok":True,"text":"hide watchlist"},
     ]
     uploads=[]; requests=[]; conversation=[]
     def configure(pg):
@@ -100,6 +104,17 @@ def run(b):
     expect(page.locator("#cstate")).to_have_text("Listening",timeout=15000)
     assert page.evaluate("!S.draws.some(x=>x.paperBox)")
     assert page.evaluate("window.__micStarts===1")
+    say()
+    page.wait_for_function("TV.P.types.main==='line'&&cell().chart.type==='line'")
+    expect(page.locator("#cstate")).to_have_text("Listening",timeout=15000)
+    width=page.evaluate("cell().chart.w")
+    say()
+    page.wait_for_function("(w)=>cell().chart.w>w",arg=width)
+    expect(page.locator("#cstate")).to_have_text("Listening",timeout=15000)
+    say();say()
+    page.wait_for_function("TV.P.watch===false")
+    expect(page.locator("#cstate")).to_have_text("Listening",timeout=15000)
+    assert page.evaluate("TV.P.watch===false")
     assert not errors,errors
     page.close()
     print("PASS reported mishearing, spelling repair, context-aware follow-up, uncertain speech/silence ignored, liquidity not position, negation preserved, actual answer field, contextual conversation, chart bias from confirmed candles")

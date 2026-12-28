@@ -924,7 +924,10 @@ const TV = (() => {
     if (/^(open |show )?(the |my )?(pine |script )?(editor|scripts?)$/.test(q)) return go(() => Editor.open());
     if ((m = /^(?:new|create|make)(?: an?| a new)? (indicator|strategy)$/.exec(q))) return go(() => Editor.create(m[1]));
     if (/^(go )?full ?screen$/.test(q)) return go(fullScreen);
-    if ((m = /^(?:add|show|put on) (?:the )?(.+?)(?: indicator)?$/.exec(q))) { const alias = { rsi: 'b-rsi', macd: 'b-macd', 'bollinger': 'b-bb', 'bollinger bands': 'b-bb', 'ema': 'b-emas', 'emas': 'b-emas', 'supertrend': 'b-st', 'super trend': 'b-st', ichimoku: 'b-ichi', atr: 'b-atr', stochastic: 'b-stoch', 'sdp': 'b-sdp', 'sdp levels': 'b-sdp', 'key levels indicator': 'b-sdp', 'online boss': 'b-sdp', 'xau map': 'b-map', 'support and resistance': 'b-swing', 'fair value gaps': 'b-fvg', sessions: 'b-sess', 'pivot points': 'b-pivots' }, id = alias[m[1]]; if (id) return go(() => addIndicator(INDICATORS.find(i => i.id === id)).catch(e => toast(e.message))); }
+    if ((m = /^(?:add|show|put on) (?:the )?(.+?)(?: indicator)?$/.exec(q))) { const alias = { rsi: 'b-rsi', macd: 'b-macd', 'bollinger': 'b-bb', 'bollinger bands': 'b-bb', 'ema': 'b-emas', 'emas': 'b-emas', 'supertrend': 'b-st', 'super trend': 'b-st', ichimoku: 'b-ichi', atr: 'b-atr', stochastic: 'b-stoch', 'sdp': 'b-sdp', 'sdp levels': 'b-sdp', 'key levels indicator': 'b-sdp', 'online boss': 'b-sdp', 'xau map': 'b-map', 'support and resistance': 'b-swing', 'fair value gaps': 'b-fvg', sessions: 'b-sess', 'pivot points': 'b-pivots' }, id = alias[m[1]]; if (id) return go(() => addIndicator(INDICATORS.find(i => i.id === id))); const name=m[1].replace(/ indicator$/,'').trim(),saved=S.scripts.filter(s=>String(s.name).toLowerCase()===name);if(saved.length===1)return go(()=>attach(saved[0]));if(/^(?:my indicator|my study|my hazway indicator)$/.test(name)){const mine=S.scripts.find(s=>s.lib==='b-sdp'||/hazway|sdp/i.test(s.name));if(mine)return go(()=>attach(mine));} }
+    if (/^(?:add|show|put on) my (?:indicator|study)$/.test(q)){const mine=S.scripts.find(s=>s.lib==='b-sdp'||/hazway|sdp/i.test(s.name));if(mine)return go(()=>attach(mine));}
+    if (/^(?:undo|undo (?:that|last drawing|the last drawing))$/.test(q))return go(()=>Draw.undo());
+    if (/^redo(?: last drawing)?$/.test(q))return go(()=>Draw.redo());
     if (/^(remove|clear|delete) (all )?(the |my )?drawings$/.test(q)) return go(() => { Draw.clear(cell().sym); toast('Drawings removed. Undo brings them back.'); });
     if (/^(open |show )?(the )?indicators$/.test(q)) return go(indicators);
     if (/^(open |show )?(the )?alerts?$/.test(q)) return go(alertsDlg);
@@ -939,7 +942,7 @@ const TV = (() => {
     if (/^(show |find )?(chart )?patterns$/.test(q)) return go(() => { P.patterns = true; saveP(); cells.forEach(c => c.chart.paint()); });
     if (/^(start )?(bar )?replay$/.test(q)) return go(() => { if (!Rep.on) Rep.start(); });
     if (/^(stop|end) replay$/.test(q)) return go(() => { if (Rep.on) Rep.stop(); });
-    if (/^(show |hide |toggle )?(the )?watch ?list$/.test(q)) return go(() => toggleWatch());
+    if (/^(show |hide |toggle )?(the )?watch ?list$/.test(q)) return go(() => toggleWatch(q.startsWith('show ')?true:q.startsWith('hide ')?false:undefined));
     return false;
   }
   window.TVBasic=command;window.TVBasicPriority=basicPriority;
