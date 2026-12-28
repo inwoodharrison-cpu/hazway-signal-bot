@@ -18,7 +18,7 @@ bool sellSignal = false
 bool hitFirst = false
 bool hitSecond = false
 bool stopHit = false
-if timeframe.isminutes and timeframe.multiplier == 15 and barstate.isconfirmed
+if barstate.isconfirmed   // HazView copy: every timeframe
     if direction != 0
         favorable = direction == 1 ? high-entryPrice : entryPrice-low
         adverse = direction == 1 ? entryPrice-low : high-entryPrice
@@ -38,7 +38,7 @@ if timeframe.isminutes and timeframe.multiplier == 15 and barstate.isconfirmed
         direction := buySignal ? 1 : -1
         entryPrice := close
         partialTaken := false
-plot(timeframe.isminutes and timeframe.multiplier==15 ? mid50 : na,"Pullback EMA",color=color.new(color.orange,30))
+plot(mid50,"Pullback EMA",color=color.new(color.orange,30))
 plotshape(buySignal,"Pullback buy",shape.labelup,location.belowbar,color.blue,text="PB BUY",textcolor=color.white,size=size.small)
 plotshape(sellSignal,"Pullback sell",shape.labeldown,location.abovebar,color.red,text="PB SELL",textcolor=color.white,size=size.small)
 plot(direction!=0 ? entryPrice : na,"Entry",color.gray,style=plot.style_linebr)

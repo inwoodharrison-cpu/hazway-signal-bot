@@ -10,7 +10,7 @@ const INDICATORS = (() => {
     { id: 'b-conf', group: 'Hazway', name: 'Hazway Confluence', about: 'Your own indicator, final version (v5)', file: 'lib/hazway-confluence.txt' },
     { id: 'b-zsdp', group: 'Hazway', name: 'Hazway Zones + SDP', about: 'Your own indicator: zones, sweeps and flips with SDP', file: 'lib/hazway-zones-sdp.txt' },
     { id: 'b-keylv', group: 'Hazway', name: 'Hazway Key Levels Live', about: 'Your own indicator, final version (v24)', file: 'lib/hazway-key-levels.txt' },
-    { id: 'b-gpro', group: 'Hazway', name: 'Hazway Gold Pro', about: 'Your own indicator. Runs on the 5 minute chart only', file: 'lib/hazway-gold-pro.txt' },
+    { id: 'b-gpro', group: 'Hazway', name: 'Hazway Gold Pro', about: 'Your own indicator. Runs on every timeframe; its rules were tuned on 5 minute gold', file: 'lib/hazway-gold-pro.txt' },
     { id: 'b-scalp', group: 'Hazway', name: 'Hazway Pro Scalper', about: 'Your own indicator, final version (v3)', file: 'lib/hazway-pro-scalper.txt' },
     { id: 'b-fusion', group: 'Hazway', name: 'Hazway Fusion', about: 'Your own indicator, final version (backtest audit build)', file: 'lib/hazway-fusion.txt' },
     { id: 'b-pull', group: 'Hazway', name: 'Hazway 15m Trend Pullback', about: 'Your own indicator', file: 'lib/hazway-trend-pullback.txt' },

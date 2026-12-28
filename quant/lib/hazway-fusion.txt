@@ -114,7 +114,7 @@ gSignal = "Fusion signals"
 ageLimit = input.int(6, "Bars to confirm a level reaction", minval=1, maxval=25, group=gSignal)
 structure = input.int(3, "Prior bars for structure break", minval=2, maxval=20, group=gSignal)
 minVotes = input.int(3, "Minimum confirmations (out of 5)", minval=3, maxval=5, group=gSignal)
-allowedTF = input.bool(true, "Signals on 5m and 15m only", group=gSignal)
+allowedTF = input.bool(false, "Signals on 5m and 15m only", group=gSignal)
 showTrend = input.bool(false, "Show 21/55 EMA cloud", group=gSignal)
 showStats = input.bool(false, "Show TP1 outcome counts", group=gSignal)
 testStart = input.time(0, "Count signals from", group=gSignal)

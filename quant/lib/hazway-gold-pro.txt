@@ -31,8 +31,8 @@ gold  = input.color(#C9A45C, "Accent", group = gV)
 green = input.color(#4FC38A, "Profit", group = gV)
 red   = input.color(#E06C64, "Risk", group = gV)
 
-if timeframe.period != "5" and barstate.islast
-    runtime.error("Hazway Gold Pro runs on the 5 minute chart. Switch the chart to 5m.")
+// HazView copy: runs on every timeframe (the original stopped itself off the 5 minute chart).
+// Its rules were tuned on 5 minute gold, so 5m is still where the results are best proven.
 
 type Trade
     int      strat

@@ -613,3 +613,20 @@ html[data-theme=light] body:has(#call:not([hidden])) #mob button[data-v=chat] {c
 @media(hover:hover) and (min-width:861px){
   #cells .leg .sc:not(:hover):not(:focus-within) button.li:not([data-a=smenu]) {opacity:0}
 }
+
+/* watchlist: lifted off the chart, with round logos */
+#wl{background:var(--hv-surface);border-left:1px solid var(--hv-edge);box-shadow:-10px 0 28px rgba(0,0,0,.35)}
+#wl h3,#wl th{background:var(--hv-surface)}
+#wl td{border-bottom:1px solid var(--hv-edge)}
+#wl tr[data-s]:hover{background:var(--hv-edge)}
+#wl tr.on{background:var(--hv-edge);box-shadow:inset 3px 0 #2962ff}
+#wl td:first-child{max-width:none;overflow:visible}
+#wl .wm{display:flex;align-items:center;gap:10px}
+#wl .wn{display:flex;flex-direction:column;line-height:1.2;min-width:0}
+#wl .wn b{font-weight:600;color:var(--hv-strong);overflow:hidden;text-overflow:ellipsis}
+#wl .wn small{font-size:11px;color:var(--hv-secondary);letter-spacing:.02em}
+#wl .lgw{display:inline-flex;flex:none;width:34px;justify-content:flex-start}
+#wl .lg{box-sizing:border-box;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:700 10px/1 system-ui,sans-serif;font-style:normal;box-shadow:0 0 0 2px var(--hv-surface)}
+#wl .lg+.lg{margin-left:-9px;transform:translateY(4px)}
+#wl .lgw:has(.lg+.lg) .lg:first-child{transform:translateY(-3px)}
+@media(max-width:860px){#wl{box-shadow:none}}
