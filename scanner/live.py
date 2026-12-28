@@ -218,4 +218,8 @@ def snapshot(sc, private, now=None, role=None):
         pnl = today_r * per + float_cash
         account = {"c": "GBP", "bal": paper.get("equity"), "balance": paper.get("balance"), "equity": paper.get("equity"),
                    "day": pnl, "open": float_cash, "tag": "paper", "tone": balance_tone(pnl), "src": "paper"}
-    return {"ts": now, "account": account, "trades": trades, "n": len(trades)}
+    if not private:
+        for trade in trades:
+            for field in ("entry", "sl", "tp", "tp2", "be", "now", "path"):
+                trade.pop(field, None)
+    return {"ts": now, "account": account, "trades": trades, "n": len(trades), "prices_private": not private}

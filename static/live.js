@@ -147,7 +147,7 @@
       const day = (D.today_r || 0) * per + openR * per;
       account = { c: "GBP", bal: paper.equity, balance: paper.balance, equity: paper.equity, day, open: openR * per, tag: "paper", tone: balanceTone(day), src: "paper" };
     }
-    return { ts: D.ts, account, trades, n: trades.length };
+    return { ts: D.ts, account, trades, n: trades.length, prices_private: !D.private };
   }
 
   function cardHtml(t, now) {
@@ -201,6 +201,7 @@
   function stageHtml(snap, open, now) {
     const n = (snap.trades || []).length;
     if (!n) return "";
+    if (snap.prices_private) return `<div class="ltBar"><div><b>Live trades</b><span>${n} open</span></div></div><p class="empty">Trade prices are available to the signed-in owner.</p>`;
     return `<div class="ltBar"><div><b>Live trades</b><span>${n} open</span></div><button type="button" class="btn" data-ltog aria-expanded="${open ? "true" : "false"}">${open ? "Collapse" : "Expand"}</button></div>
       <div class="ltStack"${open ? "" : " hidden"}>${snap.trades.map((t) => cardHtml(t, now)).join("")}</div>`;
   }
@@ -243,7 +244,7 @@
     }
 
     function keysOf() {
-      return (snap.trades || []).map((t) => t.k).join("|") + "|" + (expanded ? "1" : "0");
+      return (snap.prices_private ? "private|" : "owner|") + (snap.trades || []).map((t) => t.k).join("|") + "|" + (expanded ? "1" : "0");
     }
 
     function patchCard(el, t, now) {

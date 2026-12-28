@@ -75,7 +75,7 @@ class Snapshot(unittest.TestCase):
                                "plan": {"tag": "PULLBACK", "entry": 100.0, "stop": 98.0, "target": 106.0, "rr": 3.0, "level": 99.0}}, NOW)
         with self.db() as con:
             con.execute("UPDATE scanner_paper SET live_r=? WHERE status='OPEN'", (0.65,))
-        snap = LV.snapshot(self.scanner(101.3), False, NOW)
+        snap = LV.snapshot(self.scanner(101.3), True, NOW)
         self.assertEqual(snap["n"], 1)
         t = snap["trades"][0]
         self.assertEqual((t["src"], t["sym"], t["side"], t["tf"]), ("PAPER", "EURUSD", "BUY", "H1"))
@@ -94,6 +94,12 @@ class Snapshot(unittest.TestCase):
                      "symbols": {"EURUSD": {"bid": 101.3, "ask": 101.32}}}
         public = LV.snapshot(sc, False, NOW)
         self.assertEqual(public["trades"][0]["src"], "PAPER")
+        for role in ("public", "collab"):
+            view = LV.snapshot(sc, False, NOW, role)
+            self.assertTrue(view["prices_private"])
+            self.assertEqual(view["n"], 1)
+            for field in ("entry", "sl", "tp", "tp2", "be", "now", "path"):
+                self.assertNotIn(field, view["trades"][0])
         owned = LV.snapshot(sc, True, NOW, "owner")
         self.assertEqual(owned["n"], 1)
         self.assertEqual(owned["trades"][0]["src"], "AUTO")

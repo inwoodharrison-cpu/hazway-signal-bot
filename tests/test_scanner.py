@@ -629,6 +629,18 @@ class Service(Base):
         for k in ("ideas", "mt5", "recent", "audit", "memory", "alert_prefs"): self.assertNotIn(k, pub)
         self.assertIn("risk", pub); self.assertIn("alerts", pub); self.assertIn("confidence", pub["longs"][0] if pub["longs"] else {"confidence": 1})
         json.dumps(prv, allow_nan=False)
+    def test_open_paper_prices_are_owner_only(self):
+        self.sc.compute(NOW, self.news)
+        B.open_paper(self.db, self.card(), NOW)
+        owner = self.sc.view(True, now=NOW)
+        self.assertTrue(owner["paper_open"])
+        self.assertIn("px", owner["paper_open"][0])
+        for role in ("public", "collab"):
+            state = self.sc.view(False, now=NOW, role=role)
+            self.assertTrue(state["paper_open"])
+            self.assertNotIn("px", state["paper_open"][0])
+            self.assertTrue(state["live"]["prices_private"])
+            self.assertNotIn("entry", state["live"]["trades"][0])
     def test_feed_status_stream_versus_poll_from_mocked_quotes(self):
         ms = list(self.sc.src.markets.values())
         self.sc.src.mode = "oanda"
@@ -906,6 +918,7 @@ class Service(Base):
         from scanner import history as HI
         c = self.client(); get = lambda q: c.get("/api/scanner/history?source=" + q); b = get("backtest").json()
         self.assertEqual(len(b["trades"]), len(HI.seed()["trades"])); self.assertGreater(len(b["trades"]), 100); self.assertIn("on trial", b["note"]); self.assertEqual((get("paper").status_code, get("mt5").status_code, get("x").status_code), (401, 401, 400))
+        self.assertTrue(all(t[5:7] == [None, None] for t in b["trades"]))
         with self.db() as con: con.execute("INSERT INTO scanner_paper(opened,sym,side,setup,entry,exit,r,status,closed) VALUES(1,'EURUSD','SELL','X',1.1,1.0,-9,'STOP',2),(2,'EURUSD','SELL','X',1.1,1.0,1.5,'TARGET',3)")
         c.cookies.set("ok", "1"); HI.FRESH, keep = 2, HI.FRESH; self.addCleanup(setattr, HI, "FRESH", keep); self.assertEqual(get("paper").json()["trades"], [[2, 3, "EURUSD", -1, "X", 1.1, 1.0, 1.5, "TARGET"]]); self.assertEqual(get("mt5").json()["trades"], [])
         t = 1784700000; d = lambda k, e, at, buy, n, r=0: {"t": str(k), "p": "7", "e": e, "at": at + 10800, "s": "XAUUSD", "b": buy, "v": .1, "x": 2000 + k, "n": n, "m": 20270101, "r": r, "c": ""}
