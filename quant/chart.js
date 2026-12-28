@@ -347,10 +347,12 @@ class Chart {
         this.paint(); return;
       }
       const hit = this.sc && p.x < this.pw && this.hit(p.x, p.y);
+      // With a finger, dragging the chart must never carry a level or line with it: a line only moves once it is selected (tap it first), then drag it.
+      const grab = hit && (e.pointerType === 'mouse' || this.sel === hit);
       this.sel = hit || null;
-      if (hit) this.mv = { s: hit, o: { ...hit }, i: this.iOf(p.x), p: this.price(p.y) };
+      if (grab) this.mv = { s: hit, o: { ...hit }, i: this.iOf(p.x), p: this.price(p.y) };
       this.on.select?.(this.sel);
-      if (e.pointerType !== 'mouse' && !hit && p.x < this.pw) {
+      if (e.pointerType !== 'mouse' && !grab && p.x < this.pw) {
         this.setHover(null);
         this.panMotion = { x:p.x, at:performance.now(), v:0 };
         // A tap inspects one candle; a deliberate hold then drags the
