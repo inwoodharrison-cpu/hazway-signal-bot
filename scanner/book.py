@@ -594,8 +594,8 @@ def signal_proof(S, need):
 
 def gold_partial_results(db):
     """Versioned paper results, never reused as old strategy proof."""
-    rs=rows(db,"SELECT status,r,live_r,partial_realized FROM scanner_paper WHERE partial_profile=?",(GOLD_PARTIAL_PROFILE,))
-    return {"profile":GOLD_PARTIAL_PROFILE, **stats([t["r"] for t in rs if t["status"]!="OPEN" and t["r"] is not None]), "open":sum(t["status"]=="OPEN" for t in rs), "open_r":round(sum(t["live_r"] or 0 for t in rs if t["status"]=="OPEN"),3)}
+    rs=rows(db,"SELECT id,opened,status,r,live_r,partial_realized,partial_tiers FROM scanner_paper WHERE partial_profile=?",(GOLD_PARTIAL_PROFILE,))
+    return {"profile":GOLD_PARTIAL_PROFILE, **stats([t["r"] for t in rs if t["status"]!="OPEN" and t["r"] is not None]), "open":sum(t["status"]=="OPEN" for t in rs), "open_r":round(sum(t["live_r"] or 0 for t in rs if t["status"]=="OPEN"),3), "open_tiers":sum(t["partial_tiers"] or 0 for t in rs if t["status"]=="OPEN"), "migrated_open":any(t["id"]==GOLD_CURRENT_PAPER_ID and abs(t["opened"]-GOLD_CURRENT_PAPER_OPENED)<.001 and t["status"]=="OPEN" for t in rs)}
 
 
 def paper_account(db, risk_pct):

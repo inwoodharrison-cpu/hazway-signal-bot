@@ -13,7 +13,7 @@ from . import goldrules as R
 VARIANTS=("sdp_zone_flip","sdp_zone_next_close","sdp_zone_sweep_structure",
           "sdp_purple_flip","sdp_purple_next_close","sdp_purple_sweep_structure",
           "sdp_nested_m5_reclaim","sdp_nested_m5_next_close")
-LIVE_VARIANTS=tuple(f"sdp_live_{color}_m{tf}_reclaim" for color in ("orange","blue","purple") for tf in (1,5))
+LIVE_VARIANTS=tuple(f"sdp_live_{color}_m{tf}_{kind}" for color in ("orange","blue","purple") for tf in (1,5) for kind in ("reclaim","sweep"))
 VARIANTS+=LIVE_VARIANTS
 RULE="hazway-sdp-levels-zones"
 TF=600

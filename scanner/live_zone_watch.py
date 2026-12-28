@@ -7,7 +7,7 @@ The observed timestamp is stored separately from confirmation/quote timestamps.
 from collections import defaultdict
 from types import SimpleNamespace
 
-from . import book as B, gold_guard as G, goldrules as R, sdp_entry_research as SDP
+from . import book as B, gold_guard as G, goldrules as R, sdp_entry_research as SDP, liquidity_entry as L
 
 TOUCH=.5
 TTL=600
@@ -63,16 +63,16 @@ def active_zones(bars,now):
     return zones
 
 
-def candidate(w,row,tf,quote,now,atr):
+def candidate(w,row,tf,quote,now,atr,sweep=None):
     """Return a forward-observed shadow entry only at a fresh completed
     reclaim, with an executable next-candle quote near the confirmation."""
     t,o,h,l,c=row[:5];closed=t+tf*60
     s=1 if w["side"]=="BUY" else -1
     top,bottom=w["top"],w["bottom"];edge=top if s>0 else bottom
-    extreme=l if s>0 else h
+    extreme=(sweep["low"] if s>0 else sweep["high"]) if sweep else l if s>0 else h
     # The exact touch must have been observed before the close, in this
     # candle, and the zone must have been known before the candle began.
-    if not (w["born"]<=t and w["opened"]<closed<=now and 0<=now-closed<=LAG):
+    if not (w["born"]<=(sweep["time"] if sweep else t) and w["opened"]<((sweep["time"]+tf*60) if sweep else closed) and closed<=now and 0<=now-closed<=LAG):
         return None
     if not (s*(edge-extreme)>=-TOUCH and s*(c-edge)>0 and s*(c-o)>0):
         return None
@@ -83,7 +83,7 @@ def candidate(w,row,tf,quote,now,atr):
     exit_quote=bid if s>0 else ask
     spread=ask-bid
     # Stops outside the far edge and wick, not inside a full zone test.
-    anchor=min(bottom,l) if s>0 else max(top,h)
+    anchor=min(bottom,l,extreme) if s>0 else max(top,h,extreme)
     buffer=max(.5,.15*atr,1.5*spread)
     required=s*(entry-anchor)+buffer
     risk=max(6.,required)
@@ -93,7 +93,7 @@ def candidate(w,row,tf,quote,now,atr):
     if s*(exit_quote-stop)<=0 or abs(entry-c)>.25*risk:
         return None
     return dict(rule=SDP.RULE,bar=-int(w["id"]),side=w["side"],
-                variant=f"sdp_live_{w['color']}_m{tf}_reclaim",
+                variant=f"sdp_live_{w['color']}_m{tf}_"+("sweep" if sweep else "reclaim"),
                 setup_at=w["opened"],confirmation_at=closed,confirmation_price=c,
                 zone=edge,zone_far=bottom if s>0 else top,invalidation=anchor,
                 atr10=atr,structural_stop=stop,risk=risk,rr=2.,trail=0.,hold=12*3600)
@@ -148,7 +148,11 @@ class Watch:
                 hist=[r for r in bars.get(tf,[]) if r[0]+tf*60<=now]
                 if len(hist)<15:continue
                 _,_,h,l,c=R._cols(hist[-30:])
-                g=candidate(w,hist[-1],tf,quote,now,float(R.atr(h,l,c)[-1]))
+                hold,sweep=L.state(hist,w["side"],now,tf)
+                if hold:
+                    with self.db() as con:con.execute("UPDATE gold_zone_watch SET reason=? WHERE id=? AND status='WATCH'",(hold,w["id"]))
+                    continue
+                g=candidate(w,hist[-1],tf,quote,now,float(R.atr(h,l,c)[-1]),sweep)
                 if not g:continue
                 # Guard against breakout/news/session etc. in the caller;
                 # observe_entry_candidates writes only the isolated ledger.
