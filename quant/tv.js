@@ -7,11 +7,11 @@ const TV = (() => {
   const NAMES = () => Object.keys(MK);
 
   /* ── prices: one store per market and base size, updated in place ── */
-  const RAW = {}, PENDING = {}, ticksRaw = {};
+  const RAW = {}, PENDING = {}, ticksRaw = {}, SYNC = {};
   const parse = tx => { const d = { t: [], o: [], h: [], l: [], c: [], v: [] }; for (const L of tx.split('\n').slice(1)) { const q = L.split(','); if (q.length < 5) continue; d.t.push(+q[0]); d.o.push(+q[1]); d.h.push(+q[2]); d.l.push(+q[3]); d.c.push(+q[4]); d.v.push(+q[5] || 0); } return d; };
   async function raw(sym, res) {
     const k = sym + ':' + res; if (RAW[k]) return RAW[k];
-    return PENDING[k] ||= (async () => { try { const r = await fetch(`data/${sym === GOLD && res < 60 ? 'xau' + res : sym + '_' + res}.csv`); if (!r.ok) throw new Error(`Prices for ${MK[sym].name} did not load. Try again in a moment.`); return RAW[k] = parse(await r.text()); } finally { delete PENDING[k]; } })();
+    return PENDING[k] ||= (async () => { try { const r = await fetch(`data/${sym === GOLD && res < 60 ? 'xau' + res : sym + '_' + res}.csv`); if (!r.ok) throw new Error(`Prices for ${MK[sym].name} did not load. Try again in a moment.`); const d = parse(await r.text()); SYNC[k] = d.t[d.t.length - 1]; return RAW[k] = d; } finally { delete PENDING[k]; } })();
   }
   const resOf = tf => tf >= 1440 ? 1440 : tf % 60 === 0 ? 60 : tf % 15 === 0 ? 15 : tf % 5 === 0 ? 5 : 1;
   function aggregate(b, tf) { const r = HQ.aggregate(b, tf); let from = 0; r.v = r.last.map(last => { let s = 0; for (; from <= last; from++) s += b.v?.[from] || 0; return s; }); return r; }
@@ -41,12 +41,23 @@ const TV = (() => {
       if (MK[c.sym].spreadOf) continue;
       if (special(c.tf)) { const n = (ticksRaw[c.sym] || []).length; await ticks(c.sym); if (ticksRaw[c.sym].length !== n) { delete cacheS[c.sym + ':' + c.tf]; changed = true; } continue; }
       const res = resOf(c.tf), k = c.sym + ':' + res, d = RAW[k]; if (done.has(k) || !d?.t.length) continue; done.add(k);
-      const r = await fetch(`live?sym=${c.sym}&res=${res}&since=${d.t[d.t.length - 1]}`); if (!r.ok) continue;
-      for (const [t, o, hi, lo, cl, v] of (await r.json()).rows) {
-        let i = d.t.length - 1; if (t < d.t[i]) continue;
-        if (t > d.t[i]) { i++; grew = true; } else if (d.c[i] === cl && d.h[i] === hi && d.l[i] === lo) continue;
+      /* ask from the last candle the server gave, not the last one on screen: a live price can add the current candle
+         before the ones missed while the app was shut or hidden have arrived */
+      let since = SYNC[k] ?? d.t[d.t.length - 1];
+      const r = await fetch(`live?sym=${c.sym}&res=${res}&since=${since}`); if (!r.ok) continue;
+      let rows = (await r.json()).rows;
+      if (rows.length >= 500 && rows[0][0] > since) {           // away longer than one answer covers: take the whole file
+        const all = await fetch(`data/${c.sym === GOLD && res < 60 ? 'xau' + res : c.sym + '_' + res}.csv`); if (!all.ok) continue;
+        const f = parse(await all.text()); rows = f.t.map((t, i) => [t, f.o[i], f.h[i], f.l[i], f.c[i], f.v[i]]).filter(x => x[0] >= since);
+      }
+      for (const [t, o, hi, lo, cl, v] of rows) {
+        let i = d.t.length - 1; while (i >= 0 && d.t[i] > t) i--;
+        if (i < 0) continue;
+        if (d.t[i] !== t) { i++; for (const key of ['t', 'o', 'h', 'l', 'c', 'v']) d[key].splice(i, 0, 0); grew = true; }
+        else if (d.c[i] === cl && d.h[i] === hi && d.l[i] === lo) continue;
         d.t[i] = t; d.o[i] = o; d.h[i] = hi; d.l[i] = lo; d.c[i] = cl; d.v[i] = v; changed = true;
       }
+      if (rows.length) SYNC[k] = Math.max(since, rows[rows.length - 1][0]);
       if (changed) for (const key in cacheS) if (key.startsWith(c.sym + ':')) delete cacheS[key];
     }
     if (!changed) return;
@@ -318,25 +329,54 @@ const TV = (() => {
     $('#symq').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#symr button')?.click(); } };
     $('#symq').oninput = paint; if (typeof first === 'string') $('#symq').value = first; paint(); if (innerWidth >= 861) $('#symq').focus();
   }
+  function mobileActions(anchor) {
+    const buckets = new Map(['Chart','Analysis','History & replay','Workspace'].map(title => [title, []]));
+    const seen = new Set();
+    for (const item of moreItems().filter(Boolean)) {
+      const name = item[0];
+      if (name === 'Full screen' && seen.has(name)) continue;
+      seen.add(name);
+      const group = /history|replay|testing|tester/i.test(name) ? 'History & replay'
+        : /theme|layout|chart settings|full screen|picture/i.test(name) ? 'Chart'
+        : /volume|profile|patterns|spread chart|opportunity|levels|screener/i.test(name) ? 'Analysis' : 'Workspace';
+      buckets.get(group).push(item);
+    }
+    buckets.get('Chart').unshift(['Chart type', chartTypeDlg]);
+    buckets.get('Workspace').push(['About HazView', () => $('#brand').click()]);
+    const menu = () => pop(anchor, [
+      ['Bot trades',botDlg], ['Alerts',alertsDlg], ['Talk to Jarvis',()=>$('#callBtn').click()],
+      ...Array.from(buckets, ([title,items]) => [title+' ›', () => pop(anchor, [
+        ['‹ Back',menu], ...items.filter(([name])=>!['Bot trades','Alerts'].includes(name))
+      ])])
+    ]);
+    menu();
+  }
   function header() {
     const top = $('#top'), tools = $('#top .tools');
     $('#ctype').innerHTML = Types.LIST.map(([v, n]) => `<option value="${v}">${n}</option>`).join(''); $('#ctype').value = typeOf(); $('#ctype').onchange = e => chartType(e.target.value);
     $('#layout').hidden = true; $('#showChat').style.display = 'none'; $('#sym').hidden = true;
     const symb = mk('search', 'XAUUSD', () => symbolSearch(), 'symBtn'); $('#brand').after(symb, sep());
-    $('#tfs').after(mk('chev', '', intervals, 'moreTf'), sep(), mk('candles', '', chartTypeDlg, 'typeBtn'), mk('fx', 'Indicators', indicators, 'indBtn'), mk('compare', 'Compare', () => More.compare(), 'cmpBtn', 'desk'), mk('alert', 'Alert', alertsDlg, 'alBtn', 'desk'), mk('code', 'Pine editor', () => Editor.open(), 'peBtn', 'desk'), mk('replay', 'Replay', () => $('#replayBtn').click(), 'rpBtn', 'desk'), mk('layout', 'Layout', layouts, 'layBtn', 'desk'), mk('pencil', '', () => document.body.classList.toggle('drawing'), 'penBtn', 'phone'));
+    $('#tfs').after(mk('chev', '', intervals, 'moreTf'), sep(), mk('candles', '', chartTypeDlg, 'typeBtn'), mk('fx', 'Indicators', indicators, 'indBtn'), mk('compare', 'Compare', () => More.compare(), 'cmpBtn', 'desk'), mk('alert', 'Alert', alertsDlg, 'alBtn', 'desk'), mk('code', 'Pine editor', () => Editor.open(), 'peBtn', 'desk'), mk('replay', 'Replay', () => $('#replayBtn').click(), 'rpBtn', 'desk'), mk('layout', 'Layout', layouts, 'layBtn', 'desk'), mk('pencil', 'Draw', () => document.body.classList.toggle('drawing'), 'penBtn', 'phone'));
     tools.prepend(mk('bot', 'Bot trades', botDlg, 'botBtn', 'desk'), mk('hist', 'History', historyMenu, 'histBtn', 'desk'), mk('scan', 'Screener', screener, 'scanBtn', 'desk'), mk('list', '', () => toggleWatch(), 'wlBtn', 'desk'));
     $('#callBtn').innerHTML = ic('mic'); $('#callBtn').className = 'hb'; $('#callBtn').title = 'Talk to Jarvis'; $('#callBtn').ariaLabel = 'Talk to Jarvis';
-    tools.append(mk('full', '', () => fullScreen(), 'fsBtn', 'desk'), mk('camera', '', () => Pro.snapshot(), 'shotBtn', 'desk'), mk('cog', '', () => Pro.settings(), 'cfgBtn', 'desk'), $('#callBtn'), mk('more', '', e => { e.stopPropagation(); pop(e.currentTarget, moreItems()); }, 'dotBtn'), mk('home', 'Hazway Auto', () => { location.href = '/scanner'; }, 'homeBtn', 'desk'), mk('spark', 'Jarvis', () => quantChat(), 'quantBtn', 'desk accent'));
+    tools.append(mk('full', '', () => fullScreen(), 'fsBtn', 'desk'), mk('camera', '', () => Pro.snapshot(), 'shotBtn', 'desk'), mk('cog', '', () => Pro.settings(), 'cfgBtn', 'desk'), $('#callBtn'), mk('more', 'More', e => { e.stopPropagation(); if (innerWidth < 861) mobileActions(e.currentTarget); else pop(e.currentTarget, moreItems()); }, 'dotBtn'), mk('home', 'Hazway Auto', () => { location.href = '/scanner'; }, 'homeBtn', 'desk'), mk('spark', 'Jarvis', () => quantChat(), 'quantBtn', 'desk accent'));
     ['#replayBtn', '#setBtn', '#dataBtn', '#bothNow'].forEach(q => $(q).style.display = 'none');
     const wl = h('aside', '', '<h3>Watchlist</h3><table><thead><tr><th>Symbol</th><th>Last</th><th>Chg%</th></tr></thead><tbody></tbody></table>'); wl.id = 'wl'; wl.hidden = !P.watch || innerWidth < 1100; $('#work').append(wl);
     const foot = h('footer', '', RANGES.map(([k]) => `<button data-r="${k}">${k}</button>`).join('') + '<button id="goDate">Go to date</button><span class="grow"></span><span id="hstat" role="status"></span><span id="lstat"><i></i><b>Connecting</b></span><time id="clock"></time>'); foot.id = 'foot'; $('#desk').append(foot);
     foot.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { foot.querySelectorAll('[data-r]').forEach(x => x.setAttribute('aria-pressed', x === b)); setRange(b.dataset.r).catch(e => toast(e.message)); });
     document.fonts?.load('12px HV').then(() => cells.forEach(c => c.chart.paint())).catch(() => { });
+    const rangeButton = h('button','phone','Range ⌄');
+    rangeButton.id = 'mobileRange';
+    rangeButton.onclick = e => {
+      e.stopPropagation();
+      pop(rangeButton, Array.from(foot.querySelectorAll('[data-r]'), b => [b.textContent, () => b.click()]));
+    };
+    foot.prepend(rangeButton);
     $('#goDate').onclick = () => { const d = panel('Go to date', '<input id="gd" type="date" min="2003-05-05" aria-label="Date"><div class="row"><button class="go" id="gdgo">Go</button></div>'); $('#gdgo').onclick = () => { const t = Date.parse($('#gd').value) / 1000; if (!t) return; d.close(); goTo(t).catch(e => toast(e.message)); }; };
     const nav = $('#mob'); if (nav && !$('#mobWl')) { const chat = nav.querySelector('[data-v=chat]'); if (chat) chat.textContent = 'Jarvis'; const w = h('button', '', 'Watchlist'); w.id = 'mobWl'; w.onclick = () => toggleWatch(); nav.append(w); }
     const TIPS = { symBtn: 'Change market', moreTf: 'More timeframes', typeBtn: 'Candles, colours and chart type', indBtn: 'Add an indicator', alBtn: 'Set a price alert', rpBtn: 'Replay the past', layBtn: 'Split into more charts', penBtn: 'Drawing tools', botBtn: 'Show what your bot traded', histBtn: 'Load older history', scanBtn: 'Scan all markets', wlBtn: 'Show or hide the watchlist', dotBtn: 'More', quantBtn: 'Ask Jarvis', shotBtn: 'Save a picture of the chart', cfgBtn: 'Chart settings' };
     for (const [id, tip] of Object.entries(TIPS)) { const b = $('#' + id); if (b) { b.title = tip; b.ariaLabel = tip; } }
-    setInterval(() => { const s = cell()?.sym; if (s) { symb.querySelector('span').textContent = s; } $('#clock').textContent = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/London' }) + ' UK'; const fresh = Date.now() - lastTick < 15000, st = $('#lstat'); st.classList.toggle('on', fresh); st.querySelector('b').textContent = fresh ? 'Live ticks' : 'No new ticks'; }, 500);
+    setInterval(() => { const s = cell()?.sym; if (s && symb.querySelector('span').textContent !== s) symb.querySelector('span').textContent = s; $('#clock').textContent = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/London' }) + ' UK'; const fresh = Date.now() - lastTick < 15000, st = $('#lstat'); st.classList.toggle('on', fresh); const label = fresh ? 'Live ticks' : 'No new ticks'; if (st.querySelector('b').textContent !== label) st.querySelector('b').textContent = label; }, 500);
   }
 
   /* ── long history: fetched in blocks, oldest added in front of what is loaded ── */

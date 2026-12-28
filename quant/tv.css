@@ -278,3 +278,23 @@ body :is(.hb,.q,.sec,.irow,.symrow,#tfs button,#foot button,#wl td){font-family:
 #cells .leg .hvInterval{font-weight:500;color:var(--ink);opacity:.88}
 #cells .leg .sc{font-size:12.5px;margin-top:1px}
 #cells .leg .sc button.li{filter:drop-shadow(0 0 1px var(--bg))}
+
+#top #dotBtn span{display:none}
+@media(max-width:860px){
+ #top #brand,#top #typeBtn,#top #callBtn,#top :is(#indBtn,#penBtn,#dotBtn) svg,#foot button[data-r]{display:none}
+ #top #penBtn{order:1}
+ #top #indBtn{order:2}
+ #top .tools{order:3;flex:0 0 auto}
+ #top #symBtn{flex:1;overflow:hidden;justify-content:flex-start}
+ #top #symBtn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ #top :is(#indBtn,#penBtn,#dotBtn) span{display:inline}
+ #top :is(#symBtn,#indBtn,#penBtn,#dotBtn){height:44px;padding-inline:clamp(6px,2vw,14px);font-size:14px}
+ body.drawing #top #penBtn{color:white;background:#2962ff}
+ #foot{height:44px;overflow:hidden}
+ #foot #mobileRange,#foot #goDate{display:inline-flex;align-items:center;height:44px;font-size:13px}
+ #foot #hstat{overflow:hidden;text-overflow:ellipsis;min-width:0}
+ #foot #lstat{margin-left:auto;flex:none}
+ #pop button{min-height:44px;font-size:14px}
+ #tools button{min-width:44px;height:44px}
+}
+.setf{gap:8px}.setf #setReset{margin-right:auto}
