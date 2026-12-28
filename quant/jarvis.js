@@ -21,7 +21,7 @@ const Jarvis = (() => {
       .replace(/^(?:quant|jarvis)[, ]*/,'')
       .replace(/^please\s+/,'')
       .replace(/^(?:(?:can|could|will|would) you(?: please)?|i(?:'d| would) like you to|i want you to|would you mind)\s+/,'')
-      .replace(/^(?:please|now|and|then)\s+/,'').replace(/\s+please[.!?]*$/,'')
+      .replace(/^(?:please|right|now|and|then)\s+/,'').replace(/\s+please[.!?]*$/,'')
       .replace(/\b(fibber nachi|fibb|phib|fibonachi|fibonacci retracement)\b/g,'fibonacci')
       .replace(/\b(order blocs?|order block zones?)\b/g,'order blocks')
       .replace(/\b(fair-value gaps?|value gaps?)\b/g,'fair value gaps')
@@ -334,15 +334,96 @@ const Jarvis = (() => {
     return queue;
   }
 
-  /* One request can hold several ("add rsi and go to 1 hour"). Each part must be understood, or none run. */
-  function handle(text, dry, basic) {
+  // Split explicit clauses before the single-command parser. Preserve prices
+  // (2,350), zone endpoints ("2350 and 2360"), and coupled drawing terms
+  // ("support and resistance", "long and short", "supply and demand").
+  function splitCommands(input) {
+    const q=String(input||'').trim().replace(/^(?:right|okay|ok)[, ]+(?=\w)/i,'');
+    const verb='(?:please\\s+)?(?:draw|mark|plot|highlight|show|hide|clear|remove|delete|add|put|switch|change|go|move|take|bring|open|close|use|set|find|analyse|analyze|zoom|do|redo|run|pull|make|create|turn|select|sketch|outline|map|annotate|point|look|reset|buy|sell|enter|place|execute|submit|cancel|modify)';
+    const separator=new RegExp('(?:\\s*[;\\n]+\\s*|\\s*(?:,\\s*)?\\b(?:and\\s+then|then|after that)\\b[,:]?\\s+|\\s+and\\s+(?='+verb+'\\b)|,\\s+(?='+verb+'\\b))','ig');
+    return q.split(separator).map(p=>p.trim()).filter(Boolean);
+  }
+  function localClause(text,basic,fast) {
+    if(fenced(wording(text)))return null;
+    // Explicit TV UI actions take precedence for clear/remove indicator and
+    // chart-only controls; a generic mark parser must not swallow them.
+    if(/^(?:clear|remove|delete|hide|turn off)\b/i.test(wording(text))&&basic?.(text,true))return {type:'basic',text};
+    if(fast?.(text))return {type:'fast',text};
+    const steps=parse(text);
+    if(steps)return {type:'steps',text,steps};
+    if(basic?.(text,true))return {type:'basic',text};
+    return null;
+  }
+  async function planCompound(text,{fast,basic=window.TVBasic}={}) {
+    const parts=splitCommands(text);
+    if(parts.length<2)return null;
+    if(parts.length>12)return {error:'Too many chart actions in one request. Limit is 12.',plans:[]};
+    if(parts.some(p=>fenced(wording(p))))return {error:'That includes a non-chart or order instruction. No chart changes were made.',plans:[]};
+    const plans=parts.map(p=>localClause(p,basic,fast)),unknown=[];
+    for(let i=0;i<plans.length;i++)if(!plans[i])unknown.push(i);
+    if(unknown.length){
+      // Ask once for all unresolved clauses, never re-translate or duplicate
+      // already-understood actions. Only accept a clear ordered mapping.
+      const phrases=unknown.map(i=>parts[i]).join(' then ');
+      if(phrases.length>400)return {error:'The unresolved actions are too long to translate safely. No chart changes were made.',plans:[]};
+      const translated=await translatePlan(phrases);
+      if(!translated?.length||(unknown.length>1&&translated.length!==unknown.length))
+        return {error:'I could not safely understand every chart action: '+unknown.map(i=>parts[i]).join('; ')+'. No chart changes were made.',plans:[]};
+      const mapped=translated.map(p=>localClause(p,basic,fast));
+      if(mapped.some(p=>!p))return {error:'I could not safely translate every chart action. No chart changes were made.',plans:[]};
+      if(unknown.length===1)plans[unknown[0]]={type:'batch',text:parts[unknown[0]],plans:mapped};
+      else unknown.forEach((i,k)=>plans[i]=mapped[k]);
+    }
+    return {plans};
+  }
+  async function executeCompound(plan,{runFast,basic=window.TVBasic}={}) {
+    if(!plan||plan.error||!plan.plans?.length)throw new Error(plan?.error||'No chart actions were understood.');
+    const flat=plan.plans.flatMap(p=>p.type==='batch'?p.plans:[p]);
+    if(flat.some(p=>!p||fenced(wording(p.text))||p.type==='basic'&&!basic?.(p.text,true)||p.type==='fast'&&!runFast||!['steps','basic','fast'].includes(p.type)))
+      throw new Error('One or more chart actions are unavailable. No chart changes were made.');
+    const results=[];
+    for(const p of flat){
+      try{
+        let result;
+        if(p.type==='steps'){const r=await perform(p.steps);result=r?[r.head,...r.lines].join('\n'):null}
+        else if(p.type==='fast')result=await runFast(p.text);
+        else{
+          const ok=await basic(p.text,false,true);
+          if(!ok)throw new Error('Chart did not accept the action.');
+          result=/^(?:draw|use)\b/i.test(p.text)?'Drawing tool selected; specify its points or tap the chart.':'Chart action: '+p.text;
+        }
+        results.push(result||('Chart action: '+p.text));
+      }catch(e){
+        results.push('Stopped at "'+p.text+'": '+e.message+'. Remaining actions were not run.');
+        break;
+      }
+    }
+    return results.join('\n');
+  }
+  function queueCompound(text,plan,basic){
+    queue=queue.then(async()=>{
+      try{
+        const result=await executeCompound(plan,{basic});card({head:'Chart actions',lines:result.split('\n')});
+        const ch=chat();ch.msgs.push({id:uid(),role:'u',text},{id:uid(),role:'a',text:result,steps:[],cards:[]});
+        saveChat(ch);paintChat();
+      }catch(e){card({head:'That did not work',lines:[e.message]})}
+    });
+  }
+
+  /* Typed and voice paths validate the entire chain before any mutation. */
+  function handle(text,dry,basic) {
+    const parts=splitCommands(text);
+    if(parts.length>1){
+      if(parts.length>12)return false;
+      const plans=parts.map(p=>localClause(p,basic));
+      if(plans.some(p=>!p))return false;
+      if(!dry)queueCompound(text,{plans},basic);
+      return true;
+    }
     if(fenced(wording(text)))return false;
-    const whole = parse(text);
-    if (whole) { if (!dry) run(text, whole); return true; }
-    if (basic(text, true)) return dry ? true : basic(text);
-    const parts = String(text).split(/\s*(?:,|\band then\b|\bthen\b|\band\b)\s+/i).filter(Boolean);
-    if (parts.length < 2 || !parts.every(p => parse(p) || basic(p, true))) return false;
-    if (!dry) for (const p of parts) { const s = parse(p); if (s) run(p, s); else queue = queue.then(() => basic(p)); }
+    const p=localClause(text,basic);
+    if(!p)return false;
+    if(!dry){if(p.type==='steps')run(text,p.steps);else return basic(text)}
     return true;
   }
 
@@ -361,24 +442,17 @@ const Jarvis = (() => {
     } catch { return null; }
   }
   async function translate(text) {
+    if(splitCommands(text).length>1){const p=await planCompound(text);if(!p||p.error)return false;queueCompound(text,p,window.TVBasic);return true;}
     const good=await translatePlan(text);if(!good)return false;
     for(const c of good)handle(c,false,window.TVBasic);
     return true;
   }
   async function performVoiceCommands(commands) {
-    if(!Array.isArray(commands)||!commands.length||!commands.every(c=>!fenced(wording(c))&&(parse(c)||window.TVBasic?.(c,true))))throw new Error('One or more chart actions were not understood.');
-    const result=[];
-    for(const c of commands){
-      const steps=parse(c);
-      if(steps){const r=await perform(steps);if(r)result.push([r.head,...r.lines].join('\n'));}
-      else {
-        const ok=await window.TVBasic(c,false,true);
-        if(!ok)throw new Error('Chart did not accept: '+c);
-        result.push(/^(draw|use)\b/i.test(c)?'Drawing tool selected. To place it, specify its points or tap the chart.':'Chart action: '+c);
-      }
-    }
-    return result.join('\n');
+    if(!Array.isArray(commands)||!commands.length||commands.length>12)throw new Error('One or more chart actions were not understood.');
+    const plans=commands.map(c=>localClause(c,window.TVBasic));
+    if(plans.some(p=>!p))throw new Error('One or more chart actions were not understood.');
+    return executeCompound({plans});
   }
 
-  return { actionAllowed: text=>!fenced(wording(text)), translatePlan, performVoiceCommands, whenIdle: () => queue, stop: sym => { delete LIVE[sym]; keep(); }, parse, handle, translate, mark, analyse, decide, perform, tend, live: () => LIVE };
+  return { splitCommands, classifyClause:(text,{basic=window.TVBasic,fast}={})=>localClause(text,basic,fast), planCompound, executeCompound, actionAllowed: text=>!fenced(wording(text)), translatePlan, performVoiceCommands, whenIdle: () => queue, stop: sym => { delete LIVE[sym]; keep(); }, parse, handle, translate, mark, analyse, decide, perform, tend, live: () => LIVE };
 })();
