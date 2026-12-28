@@ -233,7 +233,7 @@ class Gates(Base):
         self.assertEqual(B.rules()["risk_pct"], 1)
         os.environ["SCANNER_RISK_PCT"] = "0.5"; self.assertEqual(B.rules()["risk_pct"], .5)
         os.environ.update(SCANNER_RISK_PCT="25", SCANNER_DAILY_STOP_PCT="90", SCANNER_MAX_OPEN="99", SCANNER_PROOF_TRADES="1")
-        r = B.rules(); self.assertEqual((r["risk_pct"], r["daily_stop_pct"], r["weekly_stop_pct"], r["max_open"], r["proof_trades"]), (1, 2, 5, 4, 30))
+        r = B.rules(); self.assertEqual((r["risk_pct"], r["daily_stop_pct"], r["weekly_stop_pct"], r["max_open"], r["proof_trades"]), (1, 2, 5, 2, 30))
         os.environ["SCANNER_RISK_PCT"] = "nan"; self.assertEqual(B.rules()["risk_pct"], 1)
         os.environ["SCANNER_RISK_PCT"] = "1.0"; self.assertEqual(B.rules()["risk_pct"], 1)
 
