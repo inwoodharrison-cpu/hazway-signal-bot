@@ -130,9 +130,11 @@ def init(db):
         if "lined" not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute("ALTER TABLE scanner_paper ADD COLUMN lined INTEGER")
         if "entry_ref" not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute("ALTER TABLE scanner_paper ADD COLUMN entry_ref TEXT")
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS gold_paper_entry_ref ON scanner_paper(entry_ref) WHERE origin='gold' AND entry_ref IS NOT NULL")
-        for col in ("trail", "best", "lock", "manual_target", "manual_at"):                                    # trailing stop: distance, and the best price seen
+        for col in ("trail", "best", "lock", "manual_target", "manual_at", "partial_at", "partial_tiers", "partial_realized", "partial_be"):                                    # trailing stop: distance, and the best price seen
             if col not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute(f"ALTER TABLE scanner_paper ADD COLUMN {col} REAL")
+        if "partial_profile" not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute("ALTER TABLE scanner_paper ADD COLUMN partial_profile TEXT")
         con.execute("CREATE TABLE IF NOT EXISTS scanner_paper_manual(id INTEGER PRIMARY KEY, trade_id INTEGER, at REAL, action TEXT, target REAL, price REAL, r REAL)")
+        con.execute("CREATE TABLE IF NOT EXISTS scanner_paper_partial(trade_id INTEGER,tier INTEGER,at REAL,price REAL,quote REAL,fraction REAL,r REAL,PRIMARY KEY(trade_id,tier))")
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS scanner_paper_one ON scanner_paper(sym,side,setup) WHERE status='OPEN'")
         con.execute("""CREATE TABLE IF NOT EXISTS scanner_ideas(id TEXT PRIMARY KEY, created REAL, expires REAL, origin TEXT, sym TEXT, side TEXT,
             setup TEXT, score REAL, plan TEXT, kind TEXT, state TEXT, reason TEXT, decided REAL, decided_by TEXT, sent REAL, ticket TEXT, fill TEXT, ref TEXT, account TEXT)""")
@@ -246,6 +248,9 @@ def open_paper(db, card, now):
                           (now, card["sym"], card["side"], p["tag"], card["strength"], p["entry"], p["stop"], p["target"], p["rr"], p["level"], card["spread"], card["source"], card["origin"], close_by, int(now), card.get("lined"), card.get("ref") if card["origin"]=="gold" else None))
         if cur.rowcount == 1 and p.get("trail"): con.execute("UPDATE scanner_paper SET trail=?,best=? WHERE id=?", (p["trail"], p["entry"], cur.lastrowid))
         if cur.rowcount == 1 and p.get("lock"): con.execute("UPDATE scanner_paper SET lock=?,best=? WHERE id=?", (p["lock"], p["entry"], cur.lastrowid))
+        if cur.rowcount == 1 and card["sym"]=="XAUUSD" and card["origin"]=="gold":
+            con.execute("UPDATE scanner_paper SET partial_at=?,partial_tiers=0,partial_realized=0,partial_be=1,partial_profile=?,manual_at=? WHERE id=?",(now,GOLD_PARTIAL_PROFILE,now,cur.lastrowid))
+            con.execute("INSERT INTO scanner_paper_manual(trade_id,at,action,price) VALUES(?,?,?,?)",(cur.lastrowid,now,"gold_default_partials_be",entry))
         return cur.rowcount == 1
 
 
@@ -272,10 +277,28 @@ def cap_gold(p, side):
 def open_ended(t):
     """True when a trade has no real profit target: it leaves on a trailing stop, a time or a trend change. The far price
     such a trade carries (10 or 20 times the risk) is only there because an MT5 order wants one, so it is never shown."""
+    if t.get("partial_at") is not None: return True
     if t.get("manual_target") is not None: return False
     if t.get("lock"): return False                              # capped, so the target is real
     return bool(t.get("trail")) or float(t.get("rr") or 0) >= 10
 
+
+PARTIAL_FRACTIONS=(.4,.4,.2)
+GOLD_PARTIAL_PROFILE="gold-40-40-20-be-v1"
+GOLD_CURRENT_PAPER_ID=6
+GOLD_CURRENT_PAPER_OPENED=1798421465.1483557
+
+def partial_info(t):
+    count=int(t.get("partial_tiers") or 0)
+    s=1 if t["side"]=="BUY" else -1
+    risk=abs(t["entry"]-t["stop"])
+    return {"tiers":count,"remaining":round(1-sum(PARTIAL_FRACTIONS[:count]),8),
+            "realized_r":t.get("partial_realized") or 0,
+            "targets":[{"r":i+1,"fraction":f,"price":t["entry"]+s*risk*(i+1),"filled":i<count} for i,f in enumerate(PARTIAL_FRACTIONS)]}
+
+def weighted_r(t, raw):
+    info=partial_info(t)
+    return info["realized_r"] + info["remaining"]*raw
 
 def target_now(t):
     return t["manual_target"] if t.get("manual_target") is not None else t["target"]
@@ -284,10 +307,11 @@ def target_now(t):
 def exit_plan(t):
     """Describe the stored paper exit settings without changing their behavior."""
     trail = t.get("trail") or 0
-    mode = "fixed" if not open_ended(t) else ("trailing" if trail else "time_or_rule")
+    mode = "partials" if t.get("partial_at") is not None else "fixed" if not open_ended(t) else ("trailing" if trail else "time_or_rule")
     return {"mode": mode, "trail_distance": trail or None,
             "close_by": t.get("close_by") or t["opened"] + PAPER_MAX_AGE,
-            "profit_lock": t.get("lock") or None, "manual": t.get("manual_at") is not None}
+            "profit_lock": t.get("lock") or None, "manual": t.get("manual_at") is not None,
+            "partial": {**partial_info(t),"be_after_tp1":bool(t.get("partial_be")),"profile":t.get("partial_profile") or "owner-override"} if t.get("partial_at") is not None else None}
 
 
 PAPER_RESET_KEY = "paper_reset_20261228"
@@ -308,8 +332,9 @@ def reset_paper_once(db):
 
 def stop_now(t):
     """Where a paper trade's stop sits now: the planned stop, or closer once a trailing stop has followed price."""
-    if t.get("best") is None: return t["stop"]
     s = 1 if t["side"] == "BUY" else -1; stop = t["stop"]; tighter = max if s > 0 else min
+    if t.get("partial_be") and (t.get("partial_tiers") or 0)>=1: stop=tighter(stop,t["entry"])
+    if t.get("best") is None: return stop
     if t.get("trail"): stop = tighter(stop, t["best"] - s * t["trail"])
     if t.get("lock") and s * (t["best"] - t["entry"]) >= GOLD_LOCK: stop = tighter(stop, t["best"] - s * t["lock"])
     return stop
@@ -337,6 +362,7 @@ def paper_step(t, bars15, quote, now):
 
     for b in bars15:
         target = target_now(t) if t.get("manual_at") is None or b[0] >= t["manual_at"] else t["target"]
+        if t.get("partial_at") is not None and b[0]>=t["partial_at"]: target=s*math.inf
         if b[0] < last or b[0] < t["opened"]: continue
         o, worst, best = b[1] - s * half, (b[3] if s > 0 else b[2]) - s * half, (b[2] if s > 0 else b[3]) - s * half
         if b[0] >= deadline:
@@ -353,7 +379,7 @@ def paper_step(t, bars15, quote, now):
         follow(best); last = b[0] + 900
     live = t["live_r"]
     if quote_live(quote, now):
-        target = target_now(t)
+        target = s*math.inf if t.get("partial_at") is not None else target_now(t)
         px = quote["bid"] if s > 0 else quote["ask"]; live = r_at(px)
         if s * (px - stop) <= 0: return "STOP", px, live, last, live
         if s * (px - target) >= 0: return "TARGET", target, r_at(target), last, r_at(target)
@@ -367,13 +393,75 @@ def track_paper(db, markets, now):
     for t in rows(db, "SELECT * FROM scanner_paper WHERE status='OPEN'"):
         m = markets.get(t["sym"])
         if not m or m.source != t["source"]: continue          # never settle a trade on another provider's prices
+        if t.get("partial_at") is not None:
+            done=track_partial(db,t["id"],m,now)
+            if done: closed.append(done)
+            continue
         st, px, r, last, live = paper_step(t, m.bars.get(15) or [], m.quote, now)
         with db() as con:
             if st == "OPEN": con.execute("UPDATE scanner_paper SET last_bar=?,live_r=?,best=? WHERE id=? AND status='OPEN'", (last, live, t.get("best"), t["id"]))
             else:
                 con.execute("UPDATE scanner_paper SET status=?,exit=?,r=?,closed=?,last_bar=?,live_r=? WHERE id=? AND status='OPEN'", (st, px, r, now, last, r, t["id"]))
                 closed.append({**t, "status": st, "r": r})
+        if st=="OPEN" and is_current_gold_paper(t):
+            # User explicitly authorized this exact current paper trade. Retry
+            # on a fresh mark if the feed is unavailable; never backfill tiers.
+            try: manual_paper(db, markets, now, t["id"], "partials_be_migration")
+            except ValueError: pass
     return closed
+
+
+def track_partial(db, trade_id, market, now):
+    """Trade-specific, committed tranches; only fresh executable quotes fill TP.
+    Completed bars may still close the existing stop/time rule first. A gap
+    through a tier fills at the tier limit, never the better quote.
+    """
+    with db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        cur=con.execute("SELECT * FROM scanner_paper WHERE id=? AND status='OPEN' AND partial_at IS NOT NULL",(trade_id,))
+        row=cur.fetchone()
+        if not row: return None
+        t=dict(zip([d[0] for d in cur.description],row))
+        if market.source!=t["source"]: return None
+        q=market.quote
+        info=partial_info(t)
+        realized, count, remaining=info["realized_r"],info["tiers"],info["remaining"]
+        raw=(t["live_r"]-realized)/remaining if t["live_r"] is not None and remaining else 0
+        # paper_step tracks best in its input; use a single mutable trial.
+        trial={**t,"live_r":raw}
+        qok=quote_live(q,now,15) and q.get("ask") and q["ask"]>=q["bid"] and -2<=now-float(q["ts"])<=15 and q["ts"]>t["partial_at"]
+        st,px,r,last,live=paper_step(trial,market.bars.get(15) or [],q if qok else None,now)
+        if st!="OPEN":
+            total=realized+remaining*r
+            con.execute("UPDATE scanner_paper SET status=?,exit=?,closed=?,r=?,live_r=?,last_bar=? WHERE id=? AND status='OPEN'",(st,px,now,total,total,last,trade_id))
+            return {**t,"status":st,"r":total}
+        s=1 if t["side"]=="BUY" else -1
+        risk=abs(t["entry"]-t["stop"])
+        if qok and risk>0:
+            price=q["bid"] if s>0 else q["ask"]
+            while count<3 and s*(price-t["entry"])/risk>=count+1:
+                tier=count+1
+                part=PARTIAL_FRACTIONS[count]
+                fill=t["entry"]+s*risk*tier
+                realized+=part*tier
+                con.execute("INSERT INTO scanner_paper_partial(trade_id,tier,at,price,quote,fraction,r) VALUES(?,?,?,?,?,?,?)",(trade_id,tier,now,fill,price,part,part*tier))
+                count+=1
+                # Do not replay the mixed-time candle after a real-time tranche.
+                last=max(last,math.ceil(now/900)*900)
+            if count==3:
+                con.execute("UPDATE scanner_paper SET partial_tiers=3,partial_realized=?,status='TARGET',exit=?,closed=?,r=?,live_r=?,last_bar=? WHERE id=? AND status='OPEN'",(realized,t["entry"]+s*3*risk,now,realized,realized,last,trade_id))
+                return {**t,"status":"TARGET","r":realized}
+        weighted=realized+round(1-sum(PARTIAL_FRACTIONS[:count]),8)*live
+        con.execute("UPDATE scanner_paper SET partial_tiers=?,partial_realized=?,last_bar=?,live_r=?,best=? WHERE id=? AND status='OPEN'",(count,realized,last,weighted,trial.get("best"),trade_id))
+        return None
+
+
+def is_current_gold_paper(t):
+    return (t.get("id")==GOLD_CURRENT_PAPER_ID and t.get("sym")=="XAUUSD"
+            and t.get("source")=="oanda" and t.get("origin")=="gold"
+            and t.get("side")=="SELL" and t.get("setup")=="Gold H4 pullback"
+            and t.get("status")=="OPEN" and abs((t.get("opened") or 0)-GOLD_CURRENT_PAPER_OPENED)<.001
+            and t.get("manual_target") is None and t.get("partial_at") is None)
 
 
 def manual_paper(db, markets, now, trade_id, action, target=None):
@@ -391,14 +479,22 @@ def manual_paper(db, markets, now, trade_id, action, target=None):
         px=float(q["bid"] if s>0 else q["ask"])
         risk=abs(t["entry"]-t["stop"])
         if not math.isfinite(px) or px<=0 or risk<=0: raise ValueError("Invalid quote or risk")
-        if action=="target":
+        if action in ("partials","partials_be","partials_be_migration"):
+            if action=="partials_be_migration" and not is_current_gold_paper(t): raise ValueError("Current paper trade identity changed")
+            if t.get("setup")!="Gold H4 pullback" or t["side"]!="SELL" or not t.get("trail"): raise ValueError("This plan is for the open H4 pullback paper SELL only")
+            if t.get("manual_target") is not None or t.get("partial_at") is not None: raise ValueError("An exit override is already set")
+            if s*(px-stop_now(t))<=0 or now >= (t.get("close_by") or t["opened"]+PAPER_MAX_AGE): raise ValueError("Trade exit already due")
+            con.execute("UPDATE scanner_paper SET partial_at=?,partial_tiers=0,partial_realized=0,partial_be=?,partial_profile=?,manual_at=?,last_bar=? WHERE id=? AND status='OPEN'",(now,int(action in ("partials_be","partials_be_migration")),GOLD_PARTIAL_PROFILE if action=="partials_be_migration" else "owner-override",now,max(t.get("last_bar") or 0,math.ceil(now/900)*900),trade_id))
+            r=None
+        elif action=="target":
+            if t.get("partial_at") is not None: raise ValueError("Partial plan already active")
             if t.get("manual_target") is not None: raise ValueError("A manual target was already set for this trade")
             if target is None or not math.isfinite(target) or target<=0 or s*(target-px)<=0 or s*(target-t["entry"])<=0:
                 raise ValueError("Target must be beyond the live exit quote and entry on the profit side")
             con.execute("UPDATE scanner_paper SET manual_target=?,manual_at=? WHERE id=? AND status='OPEN'",(target,now,trade_id))
             r=None
         elif action=="close":
-            r=s*(px-t["entry"])/risk
+            r=weighted_r(t,s*(px-t["entry"])/risk)
             con.execute("UPDATE scanner_paper SET manual_at=COALESCE(manual_at,?),status='MANUAL',exit=?,closed=?,r=?,live_r=? WHERE id=? AND status='OPEN'",(now,px,now,r,r,trade_id))
         else: raise ValueError("Unknown paper action")
         con.execute("INSERT INTO scanner_paper_manual(trade_id,at,action,target,price,r) VALUES(?,?,?,?,?,?)",(trade_id,now,action,target,px,r))
@@ -496,18 +592,25 @@ def signal_proof(S, need):
     return {k: judge(v, need) for k, v in by.items()}
 
 
+def gold_partial_results(db):
+    """Versioned paper results, never reused as old strategy proof."""
+    rs=rows(db,"SELECT status,r,live_r,partial_realized FROM scanner_paper WHERE partial_profile=?",(GOLD_PARTIAL_PROFILE,))
+    return {"profile":GOLD_PARTIAL_PROFILE, **stats([t["r"] for t in rs if t["status"]!="OPEN" and t["r"] is not None]), "open":sum(t["status"]=="OPEN" for t in rs), "open_r":round(sum(t["live_r"] or 0 for t in rs if t["status"]=="OPEN"),3)}
+
+
 def paper_account(db, risk_pct):
     rs = rows(db, "SELECT closed,r FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL ORDER BY closed")
     per = PAPER_BALANCE * risk_pct / 100
     cum, curve = 0.0, [0.0]
     for t in rs: cum += t["r"]; curve.append(round(cum, 2))
-    marks = rows(db, "SELECT live_r FROM scanner_paper WHERE status='OPEN'")
+    marks = rows(db, "SELECT live_r,partial_realized FROM scanner_paper WHERE status='OPEN'")
+    realized_open=sum(t["partial_realized"] or 0 for t in marks)
     floating = sum(t["live_r"] or 0 for t in marks)
     if marks: curve.append(round(cum + floating, 2))
     peak = dd = 0.0
     for x in curve: peak = max(peak, x); dd = max(dd, peak - x)
     current = peak - (curve[-1] if curve else 0.0)
-    return {**stats([t["r"] for t in rs]), "open_r": round(floating, 3), "equity": round(PAPER_BALANCE + (cum + floating) * per, 2), "start": PAPER_BALANCE, "balance": round(PAPER_BALANCE + cum * per, 2), "per_r": per, "max_dd_r": round(dd, 2), "current_dd_r": round(current, 2), "curve": curve[-120:]}
+    return {**stats([t["r"] for t in rs]), "open_r": round(floating, 3), "equity": round(PAPER_BALANCE + (cum + floating) * per, 2), "start": PAPER_BALANCE, "balance": round(PAPER_BALANCE + (cum+realized_open) * per, 2), "open_realized_r": round(realized_open,3), "remaining_float_r": round(floating-realized_open,3), "per_r": per, "max_dd_r": round(dd, 2), "current_dd_r": round(current, 2), "curve": curve[-120:]}
 
 
 # ── gates ─────────────────────────────────────────────────────
