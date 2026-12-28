@@ -170,17 +170,19 @@ class Chart {
     const d=this.d, x=this.x, kinds={paper:'PAPER',signal:'SIGNAL',research:'RESEARCH',skipped:'SKIP',research_replay:'REPLAY',zone_watch:'WATCH',zone_entry:'LIVE TEST'};
     const span=this.tf*60, groups=new Map(), min=d.t[a], max=d.t[b]+span;
     for(const m of this.callMarkers||[]) {
-      if(m.opened<min||m.opened>=max) continue;
-      const i=Math.min(b,this.idx(m.opened));
-      if(i<a||i>=this.n||m.opened<d.t[i]||m.opened>=d.t[i]+span) continue;
-      const key=i+':'+m.kind+':'+m.side+':'+(m.zone_color||'');
+      const at=m.plot_at??m.opened;
+      if(at<min||at>=max) continue;
+      const i=Math.min(b,this.idx(at));
+      if(i<a||i>=this.n||at<d.t[i]||at>=d.t[i]+span) continue;
+      const key=i+':'+m.kind+':'+m.side+':'+(m.watch_id||m.zone_color||'')+':'+(m.confirmation_at||'');
       if(groups.has(key)) { groups.get(key).count+=(m.count||1); continue; }
       groups.set(key,{...m,i,count:m.count||1});
     }
     x.save(); x.font='bold 10px HV,sans-serif'; x.textBaseline='middle'; x.textAlign='center';
     const occupied=new Map();
     for(const m of [...groups.values()].sort((a,b)=>(a.kind==='paper'?0:a.kind==='signal'?1:2)-(b.kind==='paper'?0:b.kind==='signal'?1:2))) {
-      const X=this.xOf(m.i), rawY=this.y(m.entry), Y=Math.max(3,Math.min(this.sc.top+this.sc.h-3,rawY)), offScale=Y!==rawY;
+      const X=this.xOf(m.i), rawY=this.y(m.plot_price??m.entry), Y=Math.max(3,Math.min(this.sc.top+this.sc.h-3,rawY)), offScale=Y!==rawY;
+      if(offScale&&(m.kind==='zone_watch'||m.kind==='zone_entry'))continue; // price is outside this viewport, not a chart-edge reaction
       const buy=m.side==='BUY', zoneColours={orange:'#ffab50',blue:'#698dfd',purple:'#a88aff'}, clr=m.zone_color?zoneColours[m.zone_color]||K.ai:m.kind==='paper'?(buy?K.up:K.dn):m.kind==='signal'?K.me:m.kind==='skipped'?K.gold:K.ai;
       const key=m.i+':'+m.side, n=occupied.get(key)||0; occupied.set(key,n+1);
       const label=kinds[m.kind]+' '+m.side+(m.count>1?' ×'+m.count:'')+(offScale?' ↕':'');
