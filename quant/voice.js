@@ -282,7 +282,7 @@ const Voice = (() => {
       if(!on||epoch!==callEpoch)return;
       quick=!!(persistentCall&&result.chart);
       show('did',result.text);
-      if(!quick){acceptNext=false;if(persistentCall)C?.pause();show('cstate','Replying');if(result.text&&result.text!=='Listening')await T?.speak(result.text.replace(/[*_#`]/g,'').slice(0,800));}
+      if(!quick){acceptNext=false;if(persistentCall)C?.pause(true);show('cstate','Replying');if(result.text&&result.text!=='Listening')await T?.speak(result.text.replace(/[*_#`]/g,'').slice(0,800));}
     }catch(e){if(on&&epoch===callEpoch)show('did',e.message)}
     finally{
       if(epoch===callEpoch){
@@ -290,7 +290,7 @@ const Voice = (() => {
         if(on){
           const next=pendingTurns.shift();
           if(next){finalTurn(next);}
-          else if((persistentCall||D)&&!keyboardFallback){show('cstate','Listening again…');resume(epoch,quick?0:350);}
+          else if((persistentCall||D)&&!keyboardFallback){show('cstate','Listening again…');resume(epoch,quick?0:persistentCall?120:350);}
           else typed('Use your keyboard mic');
         }
       }
@@ -374,13 +374,13 @@ const Voice = (() => {
       });
     }
     if(C){
-      C.onFinal(({text})=>{if(on&&persistentCall)finalTurn(text)});
+      C.onFinal(({text,quality})=>{if(on&&persistentCall){if(quality&&$('#voiceQualityText'))show('voiceQualityText',quality.path+' · '+quality.recogniser+' · '+quality.seconds+'s · mic peak '+Math.round(quality.peak*100)+'%');finalTurn(text)}});
       C.onState(({state,reason})=>{
         if(!on||!persistentCall)return;
         if(state==='listening')show('cstate',processing?'Updating chart · listening':'Listening');
         else if(state==='transcribing')show('cstate',processing?'Updating · understanding next':'Understanding · listening');
         else if(state==='busy')show('did','Several voice instructions are queued.');
-        else if(state==='unclear')show('did','That phrase was unclear. No action taken. Still listening.');
+        else if(state==='unclear'){show('did','I could not hear that clearly enough. Still listening.');const q=C.quality?.();if(q&&$('#voiceQualityText'))show('voiceQualityText',q.path+' · '+(q.recogniser||'Whisper')+' · '+(q.seconds||0)+'s · mic peak '+Math.round((q.peak||0)*100)+'%');}
         else if(state==='retry'){
           if(['sign_in','key','off'].includes(reason)){typed('Voice transcription unavailable. Sign in or use the keyboard.');return}
           show('cstate',reason==='full'?'Voice service rate limited. Retrying in a minute.':'Retrying microphone…');

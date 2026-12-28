@@ -10,7 +10,7 @@ def run(b):
     page=b.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
     page.add_init_script(INIT)
     heard=[
-        {"ok":True,"text":"see you in trial"},
+        {"ok":True,"text":"clear the chart","agreement":"context_recovered","recogniser":"whisper-large-v3-turbo"},
         {"ok":True,"text":"put the R S eye on"},
         {"ok":True,"text":"","discarded":"unclear","heard":"clear chart"},
         {"ok":True,"text":"","discarded":"silence"},
@@ -58,7 +58,7 @@ def run(b):
     page.wait_for_function("cell().scripts.some(id=>S.scripts.some(s=>s.id===id&&/relative strength index/i.test(s.name)))")
     expect(page.locator("#cstate")).to_have_text("Listening")
     say()
-    expect(page.locator("#did")).to_contain_text("No action taken")
+    expect(page.locator("#did")).to_contain_text("could not hear that clearly enough")
     assert page.evaluate("cell().scripts.length===1")
     expect(page.locator("#cstate")).to_have_text("Listening")
     say()

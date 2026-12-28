@@ -18,7 +18,7 @@ jobs:
       - run: pip install 'pywebpush>=2.0,<3' python-dotenv fastapi 'python-multipart>=0.0.9' httpx numpy pandas numba 'edge-tts>=6.1,<8'
       - run: python -m unittest test_spot_stream test_broker_feed test_telegram_recovery test_spot_evidence test_broker_access test_agent_market_data test_market_feed test_hazway_push test_city_scanner_chart test_asia_paper test_paper_lineup test_city_trade_events test_threshold_study test_market_reopen
       - run: python -m unittest tests.test_go_live tests.test_paper_to_live
-      - run: python -m unittest tests.test_scanner tests.test_brain_still tests.test_desk tests.test_board_flow tests.test_jarvis tests.test_voice_understanding tests.test_ask_knowledge
+      - run: python -m unittest tests.test_scanner tests.test_brain_still tests.test_desk tests.test_board_flow tests.test_jarvis tests.test_voice_understanding tests.test_ask_knowledge tests.test_voice_quality
       - name: Check City module syntax
         run: |
           python - <<'PY'
@@ -67,3 +67,4 @@ jobs:
       - run: python tests/hazview_call_flow_browser.py
       - run: python tests/hazview_jarvis_batch_browser.py
       - run: python tests/hazview_voice_understanding.py
+      - run: python tests/hazview_real_audio_browser.py

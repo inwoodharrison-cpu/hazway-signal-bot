@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import history, ask_knowledge
+from . import history, ask_knowledge, voice_recognise
 
 URL = "https://api.groq.com/openai/v1/chat/completions"
 MODELS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b")     # each has its own free daily allowance, so the next takes over when one is used up
@@ -24,7 +24,7 @@ EARS = "whisper-large-v3"
 EARS_FALLBACK = "whisper-large-v3-turbo"
 # Vocabulary, not a suggested utterance: avoid feeding a list of command phrases as speech.
 VOICE_CONTEXT = "British English conversation in HazView with Jarvis about a trading chart. Names: Hazway, XAUUSD, Nasdaq, Fibonacci, RSI, MACD, VWAP, SDP, FVG, MT5."
-SOUND = {"audio/webm": "webm", "audio/mp4": "mp4", "audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/wav": "wav"}
+SOUND = {"audio/flac": "flac", "audio/webm": "webm", "audio/mp4": "mp4", "audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/wav": "wav"}
 UK = ZoneInfo("Europe/London")
 WHAT = {"backtest": "SIMULATED backtest, not real trades", "paper": "paper trades with pretend money, live since 25 December 2026", "mt5": "the owner's MT5 account"}
 
@@ -300,11 +300,13 @@ class Asker:
         except RuntimeError as e: return {"ok": False, "why": str(e)}
         finally: self.busy = False
 
-    async def hear(self, sound, kind):
+    async def hear(self, sound, kind, quality_mode=False):
         """A short recording into words, on the same free Groq key. The sound is passed straight on and never stored."""
         kind = str(kind or "").split(";")[0].strip().lower()
         if not ready(): return {"ok": False, "why": "off"}
         if kind not in SOUND or len(sound) < 800: return {"ok": False, "why": "broken"}
+        if quality_mode:
+            return await voice_recognise.recognise(self,sound,kind,os.getenv("GROQ_API_KEY","").strip(),SOUND[kind],VOICE_CONTEXT)
         # Prefer the more accurate full Whisper model. A separately rate-limited
         # turbo model is a fallback, not an unbounded retry of the same audio.
         problem = "full"
