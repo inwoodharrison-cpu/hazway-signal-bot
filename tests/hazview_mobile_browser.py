@@ -51,6 +51,9 @@ def fixture(route):
     if target.is_dir():
         target /= "index.html"
     if target.is_file() and target.resolve().is_relative_to(ROOT / "quant"):
+        if target.name=="index.html":
+            html=target.read_text().replace('data-build="dev" title="Build dev">V1.dev</span>', 'data-build="abcdef0" title="Build abcdef0">V1.223</span>')
+            return route.fulfill(content_type="text/html",body=html)
         return route.fulfill(content_type=mimetypes.guess_type(target)[0] or "application/octet-stream", body=target.read_bytes())
     route.fulfill(status=404, body="not found")
 
@@ -81,6 +84,18 @@ def mobile(browser, width):
         expect(button).to_be_visible()
         box = button.bounding_box()
         assert box["height"] >= 44 and box["x"] >= 0 and box["x"] + box["width"] <= width + .5, (selector, box)
+    badge=page.locator("#buildVersion")
+    expect(badge).to_be_visible()
+    expect(badge).to_have_text("V1.223")
+    bb=badge.bounding_box()
+    assert bb["x"]>=0 and bb["x"]+bb["width"]<=width+.5,bb
+    for nav_button in page.locator("#mob button").all():
+        bounds=nav_button.bounding_box()
+        assert bounds["width"]>=44 and bounds["x"]+bounds["width"]<=bb["x"]+.5, bounds
+    page.locator("#mob [data-v=chat]").click()
+    expect(badge).to_be_visible()
+    page.locator("#mob [data-v=chart]").click()
+    expect(badge).to_be_visible()
     # First tap really opens the initially hidden Watchlist, and selecting a market returns to the chart.
     page.locator("#mobWl").click()
     expect(page.locator("#wl")).to_be_visible()

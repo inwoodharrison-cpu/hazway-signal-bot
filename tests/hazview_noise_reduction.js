@@ -1,0 +1,30 @@
+// Synthetic steady fan, engine hum, hiss and spoken fixture; no real user audio.
+const fs=require('node:fs'),zlib=require('node:zlib'),assert=require('node:assert/strict');
+const D=require('../quant/voice-dsp.js');
+const wav=zlib.gunzipSync(fs.readFileSync(__dirname+'/fixtures/voice/clear.wav.gz'));
+const src=new Float32Array((wav.length-44)/2);
+for(let i=0;i<src.length;i++)src[i]=wav.readInt16LE(44+i*2)/32768;
+const rate=16000,lead=rate,tail=rate,clean=new Float32Array(lead+src.length+tail);clean.set(src,lead);
+let seed=3751,low=0;
+const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296*2-1};
+const noisy=Float32Array.from(clean,(x,i)=>{low=.96*low+.04*rand();return x+.023*Math.sin(2*Math.PI*117*i/rate)+.013*Math.sin(2*Math.PI*234*i/rate)+.019*rand()+.042*low});
+const rms=(x,start=0,end=x.length)=>Math.sqrt(x.slice(start,end).reduce((p,v)=>p+v*v,0)/(end-start));
+const cleanResult=D.isolate(clean);assert.equal(cleanResult.applied,false);
+const r=D.isolate(noisy);assert.equal(r.applied,true);
+const before=rms(noisy,rate/4,rate*.75),after=rms(r.samples,rate/4,rate*.75);
+assert.ok(after/before<.65,[before,after]);
+const speechStart=lead,speechEnd=lead+src.length;
+const beforeError=rms(Float32Array.from(noisy,(v,i)=>v-clean[i]),speechStart,speechEnd),afterError=rms(Float32Array.from(r.samples,(v,i)=>v-clean[i]),speechStart,speechEnd);
+assert.ok(afterError<beforeError,[beforeError,afterError]);
+// Preserve actual speech energy, rather than simply muting everything.
+const cleanRms=rms(clean,speechStart,speechEnd),outRms=rms(r.samples,speechStart,speechEnd);
+assert.ok(outRms>cleanRms*.7,[outRms,cleanRms]);
+assert.equal(D.encode(noisy,rate,{reduceNoise:false}).stats.noise_reduced,false);
+const encoded=D.encode(noisy,rate);assert.equal(encoded.stats.noise_reduced,true);
+const clips=[],det=D.detector(rate,x=>clips.push(x));
+for(let i=0;i<noisy.length;i+=320)det.push(noisy.subarray(i,i+320));
+for(let i=0;i<rate;i+=320)det.push(noisy.subarray(0,320));
+assert.ok(clips.some(c=>c.length/rate>=2.4&&c.length/rate<7),clips.map(c=>c.length/rate));
+if(process.env.HAZVIEW_NOISY_WAV)fs.writeFileSync(process.env.HAZVIEW_NOISY_WAV,Buffer.from(D.encode(noisy,rate,{reduceNoise:false}).buffer));
+if(process.env.HAZVIEW_DENOISED_WAV)fs.writeFileSync(process.env.HAZVIEW_DENOISED_WAV,Buffer.from(D.encode(noisy,rate).buffer));
+console.log('PASS: stationary background RMS reduced by '+Math.round(100*(1-after/before))+'%; speech-region error '+beforeError.toFixed(4)+' → '+afterError.toFixed(4)+'; clean bypass, voice preserved, noisy utterance detected');

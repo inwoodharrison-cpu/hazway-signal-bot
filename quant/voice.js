@@ -187,7 +187,17 @@ const Voice = (() => {
     for(const c of parse(text).cmds)if(['sym','tf'].includes(c.kind))await run(c);
     return quickPlan(sides,generation,true);
   }
-  let processing=false,starting=false,restart=null,callEpoch=0,chatMic=false,chatDraft='',keyboardFallback=false,C=null,persistentCall=false,acceptNext=false,pendingTurns=[],previousChartRequest='';
+  let processing=false,starting=false,restart=null,callEpoch=0,chatMic=false,chatDraft='',keyboardFallback=false,C=null,persistentCall=false,acceptNext=false,pendingTurns=[],previousChartRequest='',spokenReplyId=null,replyCounter=0;const spokenReplies=new Map();
+  // A live microphone must not execute words spoken by Jarvis itself.
+  // Match only overlapped audio to the actual spoken reply, never discard
+  // an ordinary later turn simply because it refers to the same chart.
+  function replyEcho(text,reply){
+    const norm=t=>String(t||'').toLowerCase().replace(/[^a-z0-9' ]/g,' ').replace(/\s+/g,' ').trim();
+    const heard=norm(text),said=norm(reply);if(!heard||!said)return false;
+    if((' '+said+' ').includes(' '+heard+' '))return true;
+    const words=heard.split(' '),ref=new Set(said.split(' '));
+    return words.length>=4&&words.filter(x=>ref.has(x)).length/words.length>=.85;
+  }
   function chartContext(){
     const c=cell();
     return {market:c.sym,timeframe:c.tf,indicators:(c.scripts||[]).map(id=>S.scripts.find(s=>s.id===id)?.name).filter(Boolean).slice(0,12),previous:previousChartRequest};
@@ -291,8 +301,15 @@ const Voice = (() => {
         }
         if(!on||epoch!==callEpoch)return;
         if(!pendingTurns.length&&!(persistentCall&&C?.hasPending?.())){
-          acceptNext=false;if(persistentCall)C?.pause(true);show('cstate','Replying');
-          if(result.text&&result.text!=='Listening')await T?.speak(result.text.replace(/[*_#`]/g,'').slice(0,800));
+          const reply=result.text?.replace(/[*_#`]/g,'').slice(0,800);
+          const interruptible=!!(persistentCall&&C?.canInterrupt?.()&&reply&&reply!=='Listening');
+          acceptNext=interruptible;
+          if(persistentCall&&!interruptible)C?.pause(true);
+          const replyId=interruptible?++replyCounter:null;
+          if(interruptible){spokenReplyId=replyId;spokenReplies.set(replyId,reply);while(spokenReplies.size>6)spokenReplies.delete(spokenReplies.keys().next().value);C.setReplying(replyId)}
+          show('cstate',interruptible?'Replying · listening':'Replying');
+          try{if(reply&&reply!=='Listening')await T?.speak(reply)}
+          finally{if(epoch===callEpoch&&spokenReplyId===replyId){spokenReplyId=null;C?.setReplying?.(null)}}
         }
       }
     }catch(e){if(on&&epoch===callEpoch)show('did',e.message)}
@@ -337,7 +354,7 @@ const Voice = (() => {
     }finally{if(epoch===callEpoch)starting=false}
   }
   async function open(){
-    if(on)return;on=true;const epoch=++callEpoch;processing=false;acceptNext=false;pendingTurns=[];previousChartRequest='';starting=false;done=new Set();used=0;keyboardFallback=false;
+    if(on)return;on=true;const epoch=++callEpoch;processing=false;acceptNext=false;pendingTurns=[];spokenReplyId=null;spokenReplies.clear();previousChartRequest='';starting=false;done=new Set();used=0;keyboardFallback=false;
     $('#call').hidden=false;$('#callBtn').textContent='On call';$('#ctext').value='';last=[];
     const mic=$('#mic');if(mic){mic.setAttribute?.('aria-label','End Jarvis call');mic.classList.add('on')}
     show('heard','');show('did','Speak naturally. I will reply, then listen again.');preload(cell().tf);if(innerWidth<861)view('chart');
@@ -350,7 +367,7 @@ const Voice = (() => {
     if(D){$('#ctext').hidden=true;show('cstate','Starting');listen()}else typed('Use your keyboard mic');
   }
   function close(){
-    on=false;callEpoch++;processing=false;acceptNext=false;pendingTurns=[];starting=false;clearTimeout(restart);clearTimeout(idle);
+    on=false;callEpoch++;processing=false;acceptNext=false;pendingTurns=[];spokenReplyId=null;spokenReplies.clear();C?.setReplying?.(null);starting=false;clearTimeout(restart);clearTimeout(idle);
     interrupt();$('#vstop').hidden=false;$('#call').hidden=true;$('#callBtn').textContent='Call';
     const mic=$('#mic');if(mic){mic.setAttribute?.('aria-label','Start Jarvis call');mic.classList.remove('on')}
     C?.stop().catch(()=>{});D?.stop().catch(()=>{});T?.stop().catch(()=>{});persistentCall=false;$('#ctext').blur();
@@ -386,14 +403,26 @@ const Voice = (() => {
       });
     }
     if(C){
-      C.onFinal(({text,quality})=>{if(on&&persistentCall){if(quality&&$('#voiceQualityText'))show('voiceQualityText',quality.path+' · '+quality.recogniser+' · '+quality.seconds+'s · mic peak '+Math.round(quality.peak*100)+'%');finalTurn(text)}});
+      const nr=$('#voiceNoiseReduction');if(nr){nr.checked=localStorage.hqNoiseReduction!=='off';C.setNoiseReduction?.(nr.checked);nr.onchange=()=>{localStorage.hqNoiseReduction=nr.checked?'on':'off';C.setNoiseReduction?.(nr.checked)}}
+      C.onSpeech?.(({replyId})=>{
+        if(on&&persistentCall&&replyId!==null&&replyId===spokenReplyId){
+          // The track has native echo cancellation. Stop the output as soon
+          // as incoming speech begins, while preserving the whole utterance.
+          T?.stop();show('cstate','Listening · interrupted reply');
+        }
+      });
+      C.onFinal(({text,quality})=>{if(on&&persistentCall){
+        if(quality?.replyId!=null&&replyEcho(text,spokenReplies.get(quality.replyId))){
+          show('did','Listening for your next instruction.');return;
+        }
+if(quality&&$('#voiceQualityText'))show('voiceQualityText',quality.path+' · '+quality.recogniser+' · '+quality.seconds+'s · mic peak '+Math.round(quality.peak*100)+'%'+(quality.noise_reduced?' · noise reduced':''));finalTurn(text)}});
       C.onState(({state,reason})=>{
         if(!on||!persistentCall)return;
         if(state==='recovering')show('cstate','Reconnecting voice service…');
-        else if(state==='listening')show('cstate',processing?'Updating chart · listening':'Listening');
+        else if(state==='listening')show('cstate',spokenReplyId!=null?'Replying · listening':processing?'Updating chart · listening':'Listening');
         else if(state==='transcribing')show('cstate',processing?'Updating · understanding next':'Understanding · listening');
         else if(state==='busy')show('did','Several voice instructions are queued.');
-        else if(state==='unclear'){show('did','I could not hear that clearly enough. Still listening.');const q=C.quality?.();if(q&&$('#voiceQualityText'))show('voiceQualityText',q.path+' · '+(q.recogniser||'Whisper')+' · '+(q.seconds||0)+'s · mic peak '+Math.round((q.peak||0)*100)+'%');}
+        else if(state==='unclear'){show('did','I could not hear that clearly enough. Still listening.');const q=C.quality?.();if(q&&$('#voiceQualityText'))show('voiceQualityText',q.path+' · '+(q.recogniser||'Whisper')+' · '+(q.seconds||0)+'s · mic peak '+Math.round((q.peak||0)*100)+'%'+(q.noise_reduced?' · noise reduced':''));}
         else if(state==='retry'){
           if(['sign_in','key','off'].includes(reason)){typed('Voice transcription unavailable. Sign in or use the keyboard.');return}
           show('cstate',reason==='full'?'Voice service rate limited. Retrying in a minute.':'Retrying microphone…');
@@ -402,7 +431,7 @@ const Voice = (() => {
       });
       document.addEventListener('visibilitychange',()=>{
         if(!on||!persistentCall)return;
-        if(document.hidden){C.pause();pendingTurns=[];T?.stop();clearTimeout(restart)}
+        if(document.hidden){C.pause();pendingTurns=[];spokenReplyId=null;C.setReplying?.(null);T?.stop();clearTimeout(restart)}
         else if(!processing&&!keyboardFallback)resume();
       });
     }

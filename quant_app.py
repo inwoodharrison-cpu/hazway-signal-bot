@@ -283,6 +283,32 @@ def asset(path):
     return f if f.is_file() else None
 
 
+def build_version():
+    """Identify the actual loaded deployment, not whatever happens to be live later."""
+    sha = os.getenv("RAILWAY_GIT_COMMIT_SHA", "").strip().lower()
+    build = sha[:7] if re.fullmatch(r"[0-9a-f]{7,64}", sha) else "dev"
+    # Squash merges include (#PR) in the first line; use that monotonic
+    # release number when present. For other deploys the commit is unique.
+    message = os.getenv("RAILWAY_GIT_COMMIT_MESSAGE", "").splitlines()
+    pr = re.search(r"\(#([0-9]{1,8})\)\s*$", message[0]) if message else None
+    version = "V1." + (pr.group(1) if pr and build != "dev" else build)
+    return version, build
+
+
+def quant_html():
+    version, build = build_version()
+    html = (HERE / "index.html").read_text(encoding="utf-8")
+    html = html.replace('data-build="dev" title="Build dev">V1.dev</span>',
+                        f'data-build="{build}" title="Build {build}">{version}</span>')
+    # A new document requests fresh scripts and styles from the same build.
+    # The embedded version never changes under a still-open app.
+    html = re.sub(r'((?:src|href)="[A-Za-z0-9._-]+\.(?:js|css))"',
+                  lambda m: m.group(1) + "?v=" + build + '"', html)
+    return Response(html, media_type="text/html", headers={
+        "Cache-Control": "no-store", "X-HazView-Version": version,
+        "X-HazView-Build": build, "X-Content-Type-Options": "nosniff"})
+
+
 def install(app, allowed=None):
     """allowed(request) -> may this viewer see prices? (None: yes, for local tests.)"""
     if os.getenv("RAILWAY_ENVIRONMENT"):
@@ -315,7 +341,7 @@ def install(app, allowed=None):
     def quant_page(request: Request):
         if allowed is not None and not allowed(request):
             return RedirectResponse("/broker-access?next=quant", status_code=303)
-        return FileResponse(HERE / "index.html", headers=fresh, media_type="text/html")
+        return quant_html()
 
     @app.get("/quant/data/{name}.csv")
     def quant_prices(request: Request, name: str):
@@ -355,4 +381,6 @@ def install(app, allowed=None):
         f = asset(path)
         if not f:
             raise HTTPException(404, "Not found")
+        if path == "index.html":
+            return quant_html()
         return FileResponse(f, headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
