@@ -269,7 +269,7 @@ class Chart {
       const i=this.idx(t.opened),j=this.idx(t.closed_at);if(j<a||i>b||i>=this.n||(this.end!=null&&j>=this.n))continue;
       const buy=t.side==='BUY',x1=this.xOf(i),x2=Math.max(x1+36,this.xOf(j)),r=t.auto_r,rt=r==null?'':(r>0?'+':'')+(+r).toFixed(2)+'R';
       const risk=Math.abs(t.entry-t.sl)||1, full=t===newest, reach=t.tp1??(t.entry+(buy?1:-1)*Math.max(0,(r||0)*risk));
-      Draw.position(this.x,{x1,x2,ye:this.y(t.entry),ys:this.y(t.sl),yt:this.y(reach),w:this.pw,sel:full,
+      Draw.position(this.x,{x1,x2,ye:this.y(t.entry),ys:this.y(t.sl),yt:this.y(reach),w:this.pw,sel:false,pin:true,   // finished paper trades: shaded box and one result label that stays with the trade, no Target/Stop pills sliding about
         top:t.tp1==null?'Closed result':`Target: ${f(t.tp1)}`,bottom:`Stop: ${f(t.sl)}`,
         mid:full?`Closed ${buy?'long':'short'} ${f(t.entry)} ${rt}`:`${buy?'L':'S'} ${rt}`,midFill:r>0?'#089981':r<0?'#f23645':'#434651'});
     }
