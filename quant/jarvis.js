@@ -21,7 +21,6 @@ const Jarvis = (() => {
     return String(input||'').trim()
       .replace(/^(?:(?:hey|hi)[, ]+jarvis[, ]*)?(?:right|okay|ok|yeah|so|um|er|uh)[, ]+(?=\S)/i,'')
       .replace(/^(?:no[, ]+)?(?:i (?:actually )?(?:said|meant)|what i meant (?:was|is))[, ]+/i,'')
-      .replace(/^(?:see you in trial|see you in the trial)[.!? ]*$/i,'clear the chart')
       .replace(/\b(?:fibber nachi|fibb|phib|fibonachi|fibbonacci|fib a nachi)\b/ig,'Fibonacci')
       .replace(/\b(?:f[ .-]+v[ .-]+g|eff vee gee)\b/ig,'FVG')
       .replace(/\b(?:r[ .-]+s[ .-]+[iI]|r s eye|are ess eye)\b/ig,'RSI')

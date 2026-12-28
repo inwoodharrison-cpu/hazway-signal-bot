@@ -18,7 +18,7 @@ const parse=p=>Jarvis.parse(p);
   assert.equal(parse(q),null,q);if(q!=='please remove the last drawing')assert.equal(Jarvis.actionAllowed(q),false,q)
  }
  await Jarvis.perform(parse('take me to gold on five-minute chart'));assert.equal(c.tf,5);assert.equal(c.sym,'XAUUSD');
- assert.equal(Jarvis.speechText('see you in trial'),'clear the chart');
+ assert.equal(Jarvis.speechText('see you in trial'),'see you in trial'); // acoustic second decode must recover it, never force a clear
  assert.equal(Jarvis.speechText('put the R S eye on'),'add RSI');
  assert.equal(Jarvis.speechText('take my study off the graph'),'remove my indicator');
  assert.equal(Jarvis.speechText('get rid of everything except the candles'),'clear the chart');

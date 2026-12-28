@@ -21,7 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 
 from . import goldrules, sdp_entry_research, gold_score_research, live_zone_watch, liquidity_entry
 from . import alerts, gold_guard as G
-from . import ask
+from . import ask, voice_probe
 from . import jarvis
 from . import jarvis_brain
 from . import book as B
@@ -1228,6 +1228,11 @@ def install(S):
         role = scanner_role(request)
         return JSONResponse(sc.view(role == "owner", role=role), headers=no_store)
 
+    @app.get("/api/scanner/voice-check")
+    def scanner_voice_check():
+        # Fixed synthetic canary report, not a public transcription endpoint.
+        return JSONResponse(voice_probe.REPORT, headers=no_store)
+
     @app.get("/api/scanner/live")
     def scanner_live(request: Request):
         role = scanner_role(request)
@@ -1363,7 +1368,7 @@ def install(S):
         async for part in request.stream():
             sound += part
             if len(sound) > 1_500_000: raise HTTPException(413, "Too long")
-        return JSONResponse(await asker.hear(bytes(sound), request.headers.get("content-type")), headers=no_store)
+        return JSONResponse(await asker.hear(bytes(sound), request.headers.get("content-type"), quality_mode=request.headers.get("x-hazway-voice-quality")=="2"), headers=no_store)
 
     @app.post("/api/scanner/alert")
     async def scanner_alert(request: Request):
@@ -1515,4 +1520,5 @@ def install(S):
             app.state.scanner_mark_task = asyncio.create_task(sc.mark_loop())
             app.state.scanner_zone_task = asyncio.create_task(sc.zone_loop())
         app.state.jarvis_tts_task = asyncio.create_task(jarvis.prewarm())
+        app.state.voice_probe_task = asyncio.create_task(voice_probe.run())
     return sc
