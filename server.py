@@ -2045,13 +2045,33 @@ def chart_trades_api(request: Request, sym: str = "XAUUSD"):
     """Hazway Auto's paper trades for one market, for HazView. Prices of an open trade are for the owner only."""
     import mainframe
     keys = ("id", "side", "status", "setup", "entry", "sl", "tp1", "opened", "closed_at", "auto_r", "live_r", "trail_stop")
-    rows = [{k: r.get(k) for k in keys} for r in mainframe.trades(sys.modules[__name__], broker_authorized(request)) if r["symbol"] == sym][:200]
+    private = broker_authorized(request)
+    rows = [{k: r.get(k) for k in keys} for r in mainframe.trades(sys.modules[__name__], private) if r["symbol"] == sym][:200]
+    if not private:
+        for row in rows:
+            for k in ("entry", "sl", "tp1", "trail_stop"):
+                row[k] = None
     from scanner import book as B, history as H
     done = B.rows(db, "SELECT closed,r FROM scanner_paper WHERE sym=? AND status!='OPEN' AND r IS NOT NULL AND opened>=?", (sym, H.FRESH))
     midnight = dt.datetime.now(B.UK).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     book = {"per": round(B.PAPER_BALANCE * B.rules()["risk_pct"] / 100, 2), "total_r": round(sum(t["r"] for t in done), 3), "today_r": round(sum(t["r"] for t in done if t["closed"] >= midnight), 3),
             "closed": len(done), "wins": sum(t["r"] > 0 for t in done)}
     return JSONResponse({"trades": rows, "book": book}, headers={"Cache-Control": "no-store", "Vary": "Cookie"})
+
+@app.get("/api/chart-markers")
+def chart_markers_api(request: Request, sym: str = "XAUUSD", since: float = 0):
+    """Private historical and forward gold markers; never executes any trades."""
+    if not broker_authorized(request):
+        return JSONResponse({"detail": "Sign in first"}, status_code=401,
+                            headers={"Cache-Control": "no-store", "Vary": "Cookie"})
+    from scanner.hazview_markers import projection
+    if not __import__("math").isfinite(since) or since < 0:
+        return JSONResponse({"detail": "Invalid start time"}, status_code=400,
+                            headers={"Cache-Control": "no-store", "Vary": "Cookie"})
+    return JSONResponse({"markers": projection(db, since) if sym == "XAUUSD" else [],
+                         "note": "Recorded entries only; research and rejected observations are hypothetical, not fills."},
+                        headers={"Cache-Control": "no-store", "Vary": "Cookie"})
+
 
 @app.get("/api/state")
 def state_api(request: Request, book: str = "auto"):

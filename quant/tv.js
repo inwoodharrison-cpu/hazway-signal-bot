@@ -311,7 +311,7 @@ const TV = (() => {
   const sep = () => h('i', 'sep');
   const moreItems = () => [
     ['Pine editor', () => Editor.open()], ['Full screen', fullScreen],
-    innerWidth < 1081 ? ['Bot trades', botDlg] : null, innerWidth < 861 ? ['Alerts', alertsDlg] : null, innerWidth < 1081 ? ['Screener', screener] : null, innerWidth < 861 ? ['Layouts', layouts] : null, innerWidth < 861 ? ['Replay', () => $('#replayBtn').click()] : null, innerWidth < 861 ? ['Watchlist', () => toggleWatch()] : null, ['Load older history', historyMenu],
+    innerWidth < 1081 ? ['Bot trades', botDlg] : null, innerWidth < 861 ? ['Alerts', alertsDlg] : null, innerWidth < 1081 ? ['Screener', screener] : null, innerWidth < 861 ? ['Layouts', layouts] : null, innerWidth < 861 ? ['Replay', () => $('#replayBtn').click()] : null, innerWidth < 861 ? ['Watchlist', () => toggleWatch()] : null, ['Gold call markers', markersDlg], ['Load older history', historyMenu],
     ['Chart settings', () => Pro.settings()], ['Save a picture of the chart', () => Pro.snapshot()], [P.volume ? 'Hide volume' : 'Show volume', () => { P.volume = !P.volume; saveP(); cells.forEach(c => c.chart.paint()); }], ['Volume profile: visible range', () => setVp('visible')], ['Volume profile: each day', () => setVp('session')], ['Time price opportunity (TPO)', () => setVp('tpo')], P.vp ? ['Turn profile off', () => setVp('')] : null, [P.patterns ? 'Turn chart patterns off' : 'Auto chart patterns', () => { P.patterns = !P.patterns; saveP(); cells.forEach(c => c.chart.paint()); }], ...More.items(), ['Spread chart', compare], ['Back to Hazway Auto', () => { location.href = '/scanner'; }], ['Download chart data', () => exportData().catch(x => toast(x.message))], ['Long and short levels', () => $('#bothNow').click()], [P.theme === 'dark' ? 'Light theme' : 'Dark theme', () => theme(P.theme === 'dark' ? 'light' : 'dark')], [(innerWidth < 861 ? document.body.dataset.v !== 'tray' : document.body.classList.contains('notray')) ? 'Show Pine editor and tester' : 'Hide Pine editor and tester', () => openTray()], ['Testing settings', () => $('#setBtn').click()], ['Full screen', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()]];
   const chartTypeDlg = () => Pro.settings('symbol');
   function symbolSearch(first) {
@@ -344,7 +344,7 @@ const TV = (() => {
     buckets.get('Chart').unshift(['Chart type', chartTypeDlg]);
     buckets.get('Workspace').push(['About HazView', () => $('#brand').click()]);
     const menu = () => pop(anchor, [
-      ['Bot trades',botDlg], ['Alerts',alertsDlg], ['Talk to Jarvis',()=>$('#callBtn').click()],
+      ['Bot trades',botDlg], ['Gold call markers',markersDlg], ['Alerts',alertsDlg], ['Talk to Jarvis',()=>$('#callBtn').click()],
       ...Array.from(buckets, ([title,items]) => [title+' ›', () => pop(anchor, [
         ['‹ Back',menu], ...items.filter(([name])=>!['Bot trades','Alerts'].includes(name))
       ])])
@@ -485,11 +485,83 @@ const TV = (() => {
 
   /* ── Hazway Auto's own paper trades on the chart ── */
   const BOT = {}, BOOK = {};
+  let MARKERS = [], REPLAY_MARKERS = [], markerState = 'loading', markerBusy = false, lastMarkers = 0;
+  const markerLabel = {paper:'PAPER',signal:'SIGNAL',research:'RESEARCH',skipped:'SKIP',research_replay:'REPLAY'};
+  const markerShown = m => m.kind === 'paper' || m.kind === 'signal' ? P.bot !== false :
+    m.kind === 'skipped' ? P.skippedMarks === true : P.researchMarks !== false;
+  function markerPaint() { for (const c of cells) { botApply(c); c.chart.paint(); } }
+  async function pollMarkers(force = false) {
+    if (document.hidden || markerBusy || (!force && Date.now()-lastMarkers < 15000) || !cells.some(c => c.sym==='XAUUSD')) return;
+    markerBusy = true;
+    try {
+      const since = markerState === 'ready' && !force ? Date.now()/1000 - 7*86400 : 0;
+      const r = await fetch('/api/chart-markers?sym=XAUUSD&since='+since,{cache:'no-store'});
+      if (r.status === 401) { MARKERS = []; REPLAY_MARKERS = []; markerState = 'signedout'; }
+      else if (r.ok) {
+        const data = await r.json();
+        if (!Array.isArray(data.markers)) throw Error('Bad marker data');
+        MARKERS = [...MARKERS.filter(m => m.opened < since), ...data.markers];
+        MARKERS.sort((a,b)=>b.opened-a.opened);
+        markerState = 'ready';
+      } else throw Error('Markers unavailable');
+      markerPaint();
+    } catch (_) { markerState = 'unavailable'; }
+    finally { markerBusy = false; lastMarkers = Date.now(); }
+  }
+  function markerRows() { return [...MARKERS,...REPLAY_MARKERS].sort((a,b)=>b.opened-a.opened); }
+  async function markersDlg() {
+    const c = cell();
+    if (c.sym !== 'XAUUSD') { toast('Gold call markers are available on XAUUSD'); return; }
+    const d = panel('Gold call markers', '<p class="note">PAPER = recorded paper trade. SIGNAL = recorded gold call. RESEARCH = hypothetical live test. REPLAY = imported historical simulation. SKIP = rejected setup, not a missed fill. None are real-money fills.</p><div class="row"><button id="markPaper"></button><button id="markResearch"></button><button id="markSkip"></button></div><p class="note" id="markerStatus"></p><div class="row"><label class="note">Import private historical replay <input type="file" id="markerImport" accept=".json,application/json"></label><button id="markClear">Clear replay</button></div><div id="markerRows"></div><button class="go" id="markMore">Load more entries</button>');
+    let page = 100;
+    const render = () => {
+      if (!d.open || !d.querySelector('#markerRows')) return;
+      const q = id => d.querySelector(id);
+      q('#markPaper').textContent = 'Paper & signals: '+(P.bot===false?'Off':'On');
+      q('#markResearch').textContent = 'Research & replay: '+(P.researchMarks===false?'Off':'On');
+      q('#markSkip').textContent = 'Rejected: '+(P.skippedMarks===true?'On':'Off');
+      q('#markerImport').disabled = markerState !== 'ready';
+      const rows = markerRows(), visible = rows.filter(markerShown);
+      q('#markerStatus').textContent = markerState==='signedout' ? 'Sign in to view private entry prices.' : markerState==='unavailable' ? 'Server markers unavailable; showing any last loaded records.' : markerState==='loading' ? 'Loading recorded entries…' : MARKERS.length+' recorded markers · '+REPLAY_MARKERS.length+' imported simulations. No unrecorded calls reconstructed. Import stays in this tab only.';
+      q('#markerRows').replaceChildren();
+      for (const m of visible.slice(0,page)) {
+        const b = document.createElement('button'); b.className='irow trow'; b.type='button';
+        const title = document.createElement('span'), time = document.createElement('small'), detail = document.createElement('small');
+        title.textContent = markerLabel[m.kind]+' '+m.side+' · '+m.setup+(m.count>1?' ('+m.count+' variants)':'');
+        time.textContent = new Date(m.opened*1000).toLocaleString('en-GB',{timeZone:'Europe/London'})+' · '+m.status;
+        detail.textContent = 'Entry '+m.entry.toFixed(c.chart.dg)+(m.stop!=null?' · Stop '+m.stop.toFixed(c.chart.dg):'')+(m.target!=null?' · Target '+m.target.toFixed(c.chart.dg):'')+(m.archived?' · Archived':'')+(m.reason?' · '+m.reason:'');
+        b.append(title,time,detail); b.onclick=()=>{ d.close(); goTo(m.opened).then(()=>{if(c.chart.d.t[0]>m.opened) toast('Recorded entry predates available chart candles');}).catch(e=>toast(e.message)); }; q('#markerRows').append(b);
+      }
+      q('#markMore').hidden = visible.length<=page;
+    };
+    d.querySelector('#markPaper').onclick=()=>{P.bot=P.bot===false;saveP();markerPaint();render();};
+    d.querySelector('#markResearch').onclick=()=>{P.researchMarks=P.researchMarks===false;saveP();markerPaint();render();};
+    d.querySelector('#markSkip').onclick=()=>{P.skippedMarks=P.skippedMarks!==true;saveP();markerPaint();render();};
+    d.querySelector('#markMore').onclick=()=>{page+=100;render();};
+    d.querySelector('#markClear').onclick=()=>{REPLAY_MARKERS=[];markerPaint();render();};
+    d.querySelector('#markerImport').onchange=async e=>{
+      try {
+        const file=e.target.files[0]; if (!file || markerState!=='ready') return;
+        if (file.size>5*1024*1024) throw Error('Replay file is too large');
+        const data=JSON.parse(await file.text());
+        if(data.schema!=='hazway-research-replay-v1'||data.symbol!=='XAUUSD'||!Array.isArray(data.trades)||data.trades.length>10000) throw Error('Not a Hazway gold replay file');
+        const ids=new Set();
+        const parsed=data.trades.map(m=>{
+          if(typeof m.id!=='string'||ids.has(m.id)||m.sym!=='XAUUSD'||!['BUY','SELL'].includes(m.side)||!Number.isFinite(m.opened)||m.opened<=0||m.opened>Date.now()/1000||!Number.isFinite(m.entry)||m.entry<=0) throw Error('Invalid replay entry');
+          ids.add(m.id);
+          return {id:'replay:'+m.id,kind:'research_replay',side:m.side,opened:m.opened,entry:m.entry,stop:Number.isFinite(m.sl)?m.sl:null,target:Number.isFinite(m.tp1)?m.tp1:null,setup:String(m.setup||m.variant||'Historical simulation'),status:Number.isFinite(m.result_r)?m.result_r.toFixed(2)+'R simulated':'Simulated',count:1};
+        });
+        if(markerState!=='ready') return;
+        REPLAY_MARKERS=parsed; P.researchMarks=true;saveP();markerPaint();render();
+      } catch(err) { toast(err.message); } finally { e.target.value=''; }
+    };
+    render(); await pollMarkers(true); render();
+  }
   function botApply(c) {
-    const rows = P.bot === false ? [] : BOT[c.sym] || []; c.chart.bot = rows;
+    const rows = P.bot === false ? [] : BOT[c.sym] || []; c.chart.bot = rows; c.chart.callMarkers = c.sym==='XAUUSD' ? markerRows().filter(markerShown) : [];
   }
   async function pollBot() {
-    if (document.hidden) return; let changed = false;
+    if (document.hidden) return; pollMarkers(); let changed = false;
     for (const sym of new Set(cells.map(c => c.sym))) { const r = await fetch(`/api/chart-trades?sym=${sym}`).catch(() => null); if (!r?.ok) continue; const got = await r.json(), rows = got.trades; if (got.book) BOOK[sym] = got.book; const was = JSON.stringify(BOT[sym] || []); if (JSON.stringify(rows) !== was) { BOT[sym] = rows; changed = true; } }
     if (changed) for (const c of cells) await drawCell(c);
   }
@@ -599,7 +671,7 @@ const TV = (() => {
   setTimeout(() => document.querySelector('#boot')?.remove(), 25000);
   /* links from the bot site, such as /quant#screener, open that panel straight away */
   function openFromLink() {
-    const go = { screener, alerts: alertsDlg, bot: botDlg, layouts, indicators, compare: () => More.compare(), settings: () => Pro.settings() }[location.hash.slice(1)];
+    const go = { screener, alerts: alertsDlg, bot: botDlg, markers: markersDlg, layouts, indicators, compare: () => More.compare(), settings: () => Pro.settings() }[location.hash.slice(1)];
     if (!go) return; history.replaceState(null, '', location.pathname + location.search); go();
     if (go === screener) $('#sm')?.click();
   }

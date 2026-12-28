@@ -1,0 +1,62 @@
+import sqlite3
+import tempfile
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
+from fastapi.testclient import TestClient
+from scanner.hazview_markers import projection
+
+class HistoricalMarkers(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        path=Path(self.tmp.name)/'db'
+        @contextmanager
+        def db():
+            with sqlite3.connect(path) as con:
+                yield con
+        self.db=db
+        with db() as con:
+            con.executescript("""
+            CREATE TABLE scanner_paper(sym, side, opened, entry, sl, tp1, setup, status);
+            INSERT INTO scanner_paper VALUES('XAUUSD','BUY',100,2500,2495,2510,'actual','OPEN');
+            INSERT INTO scanner_paper VALUES('EURUSD','BUY',100,1,0.9,1.1,'other','OPEN');
+            INSERT INTO scanner_paper VALUES('XAUUSD','SELL',90,NULL,2501,2490,'invalid','OPEN');
+            CREATE TABLE scanner_paper_before_20261228 AS SELECT * FROM scanner_paper WHERE 0;
+            INSERT INTO scanner_paper_before_20261228 VALUES('XAUUSD','SELL',50,2499,2505,2490,'archive','OPEN');
+            CREATE TABLE signals_before_20261217(symbol,side,received,entry,sl,tp1,setup,status);
+            INSERT INTO signals_before_20261217 VALUES('XAUUSD','BUY','1970-01-01T00:01:15Z',2501,2495,2510,'signal','OPEN');
+            CREATE TABLE gold_entry_research(variant,side,opened,entry,stop,target,status);
+            INSERT INTO gold_entry_research VALUES('close','BUY',110,2502,2495,2510,'OPEN');
+            INSERT INTO gold_entry_research VALUES('retest','BUY',110,2502,2496,2514,'LOSS');
+            CREATE TABLE gold_score_research(setup,side,cohort,opened,entry,stop,target,status);
+            INSERT INTO gold_score_research VALUES('score','SELL','score_blocked',120,2500,2507,2490,'WIN');
+            CREATE TABLE gold_review(setup,side,reason,at,entry,stop,target,status);
+            INSERT INTO gold_review VALUES('review','SELL','spread',130,2500,2507,2490,'WIN');
+            """)
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_projection_all_sources_and_variants(self):
+        rows=projection(self.db)
+        self.assertEqual([r['kind'] for r in rows],['skipped','research','research','paper','signal','paper'])
+        self.assertEqual(rows[2]['count'],2)
+        self.assertIsNone(rows[2]['stop'])
+        self.assertEqual(rows[-1]['status'],'ARCHIVED (was open)')
+        self.assertEqual(rows[1]['reason'],'Score blocked')
+        self.assertEqual(len(projection(self.db,100)),4)
+
+    def test_owner_only(self):
+        import server
+        with patch.object(server,'db',self.db),patch.object(server,'broker_authorized',return_value=False):
+            r=TestClient(server.app).get('/api/chart-markers')
+            self.assertEqual(r.status_code,401)
+            self.assertNotIn('2500',r.text)
+        with patch.object(server,'db',self.db),patch.object(server,'broker_authorized',return_value=True):
+            c=TestClient(server.app)
+            r=c.get('/api/chart-markers')
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.headers['cache-control'],'no-store')
+            self.assertEqual(len(r.json()['markers']),6)
+            self.assertEqual(c.get('/api/chart-markers?sym=EURUSD').json()['markers'],[])
+            self.assertEqual(c.get('/api/chart-markers?since=-1').status_code,400)
