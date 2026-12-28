@@ -434,3 +434,10 @@ body :is(.hb,.q,.sec,.irow,.symrow,#tfs button,#foot button,#wl td){font-family:
 @media(prefers-reduced-motion:reduce) {
  #top .hb:active,#top #tfs button:active,#foot button:active,#tools button:active {transform:none}
 }
+
+/* Current positions stay distinct from historical research and closed trades. */
+#botPl:has(.open-position){max-width:min(560px,calc(100% - 78px));display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 12px;border-color:var(--hv-edge);text-align:left;background:var(--hv-overlay)}
+#botPl .open-position,#botPl .open-result{white-space:nowrap}
+#botPl .open-levels{font-size:11px;color:var(--hv-secondary);grid-column:1/-1;white-space:normal}
+#botPl:has(.open-position) .log{grid-column:1/-1;font-size:11px}
+@media(max-width:520px){#botPl:has(.open-position){gap:3px 5px;max-width:calc(100% - 70px);padding:6px 8px}#botPl .open-levels{font-size:10px}#botPl .open-position,#botPl .open-result{font-size:10px}}

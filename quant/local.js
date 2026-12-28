@@ -71,24 +71,66 @@ const localServices={sample:localChat,downloads:{async save({filename,data}){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }}};
 const recordings=[new Audio('yes.wav'),new Audio('none.wav')];
+let finishSpeech=null;
 localServices.tts={async speak(t){
+ await this.stop();
  const id=localStorage.hqVoiceV3??'studio';if(id==='off')return;
- if(id==='studio'||!window.speechSynthesis){
-  const clip=recordings[Number(t.startsWith('No '))];clip.currentTime=0;await clip.play().catch(()=>{});return;
- }
- const u=new SpeechSynthesisUtterance(t);
-const voices=speechSynthesis.getVoices().filter(v=>/^en/i.test(v.lang));
-const score=v=>(/natural|neural|premium|enhanced/i.test(v.name)?5:0)+(/en[-_]GB/i.test(v.lang)?4:0);
-const v=voices.find(v=>v.voiceURI===id)||voices.sort((a,b)=>score(b)-score(a))[0];
-if(v)u.voice=v;u.lang=v?.lang||'en-GB';u.rate=1.04;u.pitch=.98;
-speechSynthesis.cancel();speechSynthesis.speak(u)},async stop(){recordings.forEach(a=>a.pause());window.speechSynthesis?.cancel()}};
+ await new Promise(resolve=>{
+  let timer, clip=null, u=null;
+  const finish=()=>{clearTimeout(timer);if(clip){clip.onended=null;clip.onerror=null}if(u){u.onend=null;u.onerror=null}if(finishSpeech===finish)finishSpeech=null;resolve()};
+  finishSpeech=finish;
+  if(!window.speechSynthesis){
+   clip=recordings[Number(t.startsWith('No '))];clip.currentTime=0;clip.onended=finish;clip.onerror=finish;
+   timer=setTimeout(()=>{clip.pause();finish()},12000);
+   Promise.resolve(clip.play()).catch(finish);return;
+  }
+  u=new SpeechSynthesisUtterance(t);
+  const voices=speechSynthesis.getVoices().filter(v=>/^en/i.test(v.lang));
+  const score=v=>(/natural|neural|premium|enhanced/i.test(v.name)?5:0)+(/en[-_]GB/i.test(v.lang)?4:0);
+  const v=voices.find(v=>v.voiceURI===id)||voices.sort((a,b)=>score(b)-score(a))[0];
+  if(v)u.voice=v;u.lang=v?.lang||'en-GB';u.rate=1.04;u.pitch=.98;
+  u.onend=finish;u.onerror=finish;timer=setTimeout(()=>{speechSynthesis.cancel();finish()},Math.max(12000,t.length*130));
+  speechSynthesis.speak(u);
+ });
+},async stop(){recordings.forEach(a=>a.pause());window.speechSynthesis?.cancel();finishSpeech?.()}};
 const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(Recognition){
- const rec=new Recognition(),cb={};rec.lang='en-GB';rec.interimResults=rec.continuous=true;
- let stopped=false;
- rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];cb[r.isFinal?'final':'partial']?.({text:r[0].transcript})}};
- rec.onstart=()=>cb.state?.({state:'listening'});
- rec.onend=()=>cb.state?.({state:'idle',reason:stopped?'stopped':'ended'});
- localServices.dictation={onPartial:f=>cb.partial=f,onFinal:f=>cb.final=f,onState:f=>cb.state=f,async start(){stopped=false;rec.start()},async stop(){stopped=true;rec.stop()}};
+ const cb={};let active=null;
+ function end(turn,reason){
+  if(active!==turn)return;
+  active=null;clearTimeout(turn.silence);clearTimeout(turn.limit);clearTimeout(turn.watchdog);
+  const text=turn.words.map(x=>x?.text||'').join(' ').replace(/\s+/g,' ').trim();
+  // Safari may end with a useful interim transcript but no final event.
+  // Do not submit if recognition failed or the user explicitly cancelled.
+  if(!turn.discard&&reason==='ended'&&text)cb.final?.({text});
+  cb.state?.({state:'idle',reason});turn.resolve();
+ }
+ function seal(turn){
+  if(active!==turn||turn.sealing)return;turn.sealing=true;clearTimeout(turn.silence);
+  try{turn.rec.stop()}catch{}
+  turn.watchdog=setTimeout(()=>{try{turn.rec.abort()}catch{}end(turn,turn.discard?'stopped':turn.error||'ended')},1800);
+ }
+ localServices.dictation={
+  onPartial:f=>cb.partial=f,onFinal:f=>cb.final=f,onState:f=>cb.state=f,
+  async start(){
+   if(active)throw Object.assign(Error('Microphone still active'),{code:'busy'});
+   const rec=new Recognition();rec.lang='en-GB';rec.interimResults=true;rec.continuous=false;
+   let resolve;const done=new Promise(r=>resolve=r);
+   const turn=active={rec,words:[],done,resolve,discard:false,sealing:false};
+   rec.onresult=e=>{
+    if(active!==turn||turn.discard)return;
+    for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];turn.words[i]={text:r[0].transcript,final:r.isFinal}}
+    turn.words.length=e.results.length;
+    cb.partial?.({text:turn.words.map(x=>x?.text||'').join(' ').trim()});
+    clearTimeout(turn.silence);turn.silence=setTimeout(()=>seal(turn),1300);
+   };
+   rec.onstart=()=>{if(active===turn)cb.state?.({state:'listening'})};
+   rec.onspeechend=()=>seal(turn);
+   rec.onerror=e=>{if(active!==turn)return;turn.error=e.error==='no-speech'?'ended':e.error==='not-allowed'||e.error==='service-not-allowed'?'not_granted':e.error||'error';seal(turn)};
+   rec.onend=()=>end(turn,turn.discard?'stopped':turn.error||'ended');
+   try{rec.start();turn.limit=setTimeout(()=>seal(turn),45000)}catch(e){turn.discard=true;end(turn,'error');throw e}
+  },
+  async stop(){const turn=active;if(!turn)return;turn.discard=true;seal(turn);await turn.done}
+ };
 }
 window.hazLocal={use:key=>localServices[key]};

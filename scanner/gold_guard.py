@@ -47,6 +47,10 @@ def init(db):
             trail REAL, best REAL, last_bar REAL, live_r REAL, status TEXT, r REAL,
             closed REAL, exit REAL, mae_r REAL DEFAULT 0, mfe_r REAL DEFAULT 0,
             PRIMARY KEY(rule,setup_bar,variant,stop_model,target_model))""")
+        cols={r[1] for r in con.execute("PRAGMA table_info(gold_entry_research)")}
+        for col in ("quote_at","quote_mid"):
+            if col not in cols:
+                con.execute(f"ALTER TABLE gold_entry_research ADD COLUMN {col} REAL")
 
 
 def observe(db, m, now):
@@ -241,6 +245,9 @@ def observe_entry_candidates(db, m, candidates, now):
     count = 0
     with db() as con:
         for g in candidates:
+            # A zone confirmation must precede an actual executable stream quote.
+            if g["variant"].startswith("sdp_live_") and not (g["confirmation_at"]<=q["ts"]<=now+2):
+                continue
             s = 1 if g["side"]=="BUY" else -1
             entry, stop = (q["ask"] if s>0 else q["bid"]), g["structural_stop"]
             risk = s*(entry-stop)
@@ -265,11 +272,11 @@ def observe_entry_candidates(db, m, candidates, now):
                     trail=g["trail"] if stop_model=="structural" else g["trail"]*new_risk/risk
                     cur = con.execute("""INSERT OR IGNORE INTO gold_entry_research
                         (rule,setup_bar,variant,stop_model,target_model,side,setup_at,confirmation_at,zone,zone_far,confirmation_price,
-                         opened,entry,stop,target,spread,close_by,trail,best,last_bar,live_r,status)
-                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'OPEN')""",
+                         opened,entry,stop,target,spread,close_by,trail,best,last_bar,quote_at,quote_mid,live_r,status)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'OPEN')""",
                         (g["rule"],g["bar"],g["variant"],stop_model,target_model,g["side"],g["setup_at"],g["confirmation_at"],
                          g["zone"],g.get("zone_far"),g["confirmation_price"],now,entry,entry-s*new_risk,target,spread,
-                         close_by,trail,entry,now))
+                         close_by,trail,entry,now,q["ts"],(q["bid"]+q["ask"])/2))
                     count += cur.rowcount
     return count
 

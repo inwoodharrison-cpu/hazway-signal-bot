@@ -339,7 +339,7 @@ const TV = (() => {
     if (!TFS.some(t => t[1] === mins)) defineTf(mins % 43200 === 0 ? mins / 43200 + 'M' : mins % 10080 === 0 ? mins / 10080 + 'W' : mins % 1440 === 0 ? mins / 1440 + 'D' : mins % 60 === 0 ? mins / 60 + 'h' : mins + 'm');
     paintTf(); await setTf(mins);
   }
-  function pickTf(name) { if (innerWidth < 861) view('chart'); const v = defineTf(name); if (!P.custom.includes(name)) { P.custom = [...P.custom, name].slice(-12); saveP(); } paintTf(); setTf(v).catch(e => toast(e.message)); }
+  function pickTf(name) { if (innerWidth < 861) view('chart'); const v = defineTf(name); if (!P.custom.includes(name)) { P.custom = [...P.custom, name].slice(-12); saveP(); } paintTf(); return setTf(v).catch(e => toast(e.message)); }
   function chartType(t) { if (innerWidth < 861) view('chart'); P.types.main = t; saveP(); $('#ctype').value = t; cells.forEach(c => { c.shown = null; drawCell(c); }); }
   function compare() {
     const opt = NAMES().filter(k => !MK[k].spreadOf).map(k => `<option value="${k}">${MK[k].name}</option>`).join('');
@@ -664,11 +664,11 @@ const TV = (() => {
   function setVp(v) { P.vp = v; saveP(); cells.forEach(c => c.chart.paint()); }
 
   /* ── Hazway Auto's own paper trades on the chart ── */
-  const BOT = {}, BOOK = {};
+  const BOT = {}, BOOK = {}, BROKER_POS = {}, BOT_CHECKED = {}; let botBusy=false;
   let MARKERS = [], REPLAY_MARKERS = [], SCANNER_ZONES = [], ZONES_AS_OF = null, ZONES_CHECKED_AT = null, markerState = 'loading', markerBusy = false, lastMarkers = 0, lastMarkerHistory = 0, markerListRefresh = null;
   const markerLabel = {paper:'PAPER',signal:'SIGNAL',research:'RESEARCH',skipped:'SKIP',research_replay:'REPLAY',zone_watch:'WATCH',zone_entry:'LIVE TEST'};
   const markerShown = m => m.kind === 'paper' || m.kind === 'signal' ? P.bot !== false :
-    m.kind === 'skipped' ? P.skippedMarks === true : (m.kind==='zone_watch'||m.kind==='zone_entry') ? P.liveZoneMarks !== false : P.researchMarks !== false;
+    m.kind === 'skipped' ? P.skippedMarks === true : (m.kind==='zone_watch'||m.kind==='zone_entry') ? P.liveZoneMarks !== false : m.kind==='research_replay' ? P.replayMarks !== false : P.algorithmResearchMarks === true;
   function markerPaint() { for (const c of cells) { botApply(c); c.chart.paint(); } }
   async function pollMarkers(force = false) {
     if (document.hidden || markerBusy || (!force && Date.now()-lastMarkers < 1900) || !cells.some(c => c.sym==='XAUUSD')) return;
@@ -696,7 +696,7 @@ const TV = (() => {
   async function markersDlg() {
     const c = cell();
     if (c.sym !== 'XAUUSD') { toast('Gold call markers are available on XAUUSD'); return; }
-    const d = panel('Gold call markers', '<p class="note">PAPER = recorded paper trade. SIGNAL = recorded gold call. WATCH = observed zone touch, not an entry. LIVE TEST = confirmed live zone paper research. RESEARCH = other hypothetical observations. REPLAY = imported historical simulation. None are real-money fills.</p><div class="row"><button id="markPaper"></button><button id="markZones"></button><button id="markExactZones"></button><button id="markResearch"></button><button id="markSkip"></button></div><p class="note" id="markerStatus"></p><p class="note" id="exactZoneStatus"></p><div class="row"><label class="note">Import private historical replay <input type="file" id="markerImport" accept=".json,application/json"></label><button id="markClear">Clear replay</button></div><div id="markerRows"></div><button class="go" id="markMore">Load more entries</button>');
+    const d = panel('Gold call markers', '<p class="note">PAPER = recorded paper trade. SIGNAL = recorded gold call. WATCH = observed zone touch, not an entry. LIVE TEST = confirmed live zone paper research. RESEARCH = algorithm diagnostics, not a verified live zone reaction (hidden by default). REPLAY = imported historical simulation. None are real-money fills.</p><div class="row"><button id="markPaper"></button><button id="markZones"></button><button id="markExactZones"></button><button id="markResearch"></button><button id="markReplay"></button><button id="markSkip"></button></div><p class="note" id="markerStatus"></p><p class="note" id="exactZoneStatus"></p><div class="row"><label class="note">Import private historical replay <input type="file" id="markerImport" accept=".json,application/json"></label><button id="markClear">Clear replay</button></div><div id="markerRows"></div><button class="go" id="markMore">Load more entries</button>');
     let page = 100;
     const render = () => {
       if (!d.open || !d.querySelector('#markerRows')) return;
@@ -705,7 +705,8 @@ const TV = (() => {
       q('#markExactZones').textContent='Exact scanner zones: '+(P.exactScannerZones===false?'Off':'On');
       q('#exactZoneStatus').textContent=ZONES_AS_OF===null?'No scanner zone snapshot available yet.':SCANNER_ZONES.length+' directional scanner levels · M5 orange / M15 blue / M10 weekly purple. Last scan '+new Date(ZONES_CHECKED_AT*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'})+' UK. '+(Date.now()/1000-ZONES_CHECKED_AT>30?'Stale/paused snapshot. ':'')+'Your Pine chart may differ by timeframe/settings.';
       q('#markZones').textContent = 'Live zones: '+(P.liveZoneMarks===false?'Off':'On');
-      q('#markResearch').textContent = 'Research & replay: '+(P.researchMarks===false?'Off':'On');
+      q('#markResearch').textContent = 'Algorithm diagnostics: '+(P.algorithmResearchMarks===true?'On':'Off');
+      q('#markReplay').textContent = 'Imported replay: '+(P.replayMarks===false?'Off':'On');
       q('#markSkip').textContent = 'Rejected: '+(P.skippedMarks===true?'On':'Off');
       q('#markerImport').disabled = markerState !== 'ready';
       const rows = markerRows(), visible = rows.filter(markerShown);
@@ -716,8 +717,8 @@ const TV = (() => {
         const title = document.createElement('span'), time = document.createElement('small'), detail = document.createElement('small');
         title.textContent = markerLabel[m.kind]+' '+m.side+' · '+m.setup+(m.count>1?' ('+m.count+' variants)':'');
         time.textContent = new Date(m.opened*1000).toLocaleString('en-GB',{timeZone:'Europe/London'})+' · '+m.status;
-        detail.textContent = (m.kind==='zone_watch'?'Observed touch ':'Entry ')+m.entry.toFixed(c.chart.dg)+(m.zone_color?' · '+m.zone_color+' zone':'')+(m.zone!=null?' · Edge '+m.zone.toFixed(c.chart.dg):'')+(m.latency_s!=null?' · Detected '+m.latency_s+'s after close':'')+(m.stop!=null?' · Stop '+m.stop.toFixed(c.chart.dg):'')+(m.target!=null?' · Target '+m.target.toFixed(c.chart.dg):'')+(m.archived?' · Archived':'')+(m.reason?' · '+m.reason:'');
-        b.append(title,time,detail); b.onclick=()=>{ d.close(); goTo(m.opened).then(()=>{if(c.chart.d.t[0]>m.opened) toast('Recorded entry predates available chart candles');}).catch(e=>toast(e.message)); }; q('#markerRows').append(b);
+        detail.textContent = (m.kind==='zone_watch'?'Observed touch ':'Entry ')+m.entry.toFixed(c.chart.dg)+(m.zone_color?' · '+m.zone_color+' zone':'')+(m.zone!=null?' · Zone '+Math.min(m.zone,m.zone_far).toFixed(c.chart.dg)+'–'+Math.max(m.zone,m.zone_far).toFixed(c.chart.dg):'')+(m.confirmation_at?' · Closed '+new Date(m.confirmation_at*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'}):'')+(m.confirmation_price!=null?' at '+m.confirmation_price.toFixed(c.chart.dg):'')+(m.kind==='zone_entry'?' · '+(m.quote_at?'Quote '+new Date(m.quote_at*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'}):'Older record: quote timestamp unavailable'):'')+(m.latency_s!=null?' · Detected '+m.latency_s+'s after close':'')+(m.stop!=null?' · Stop '+m.stop.toFixed(c.chart.dg):'')+(m.target!=null?' · Target '+m.target.toFixed(c.chart.dg):'')+(m.archived?' · Archived':'')+(m.reason?' · '+m.reason:'');
+        b.append(title,time,detail); b.onclick=()=>{ d.close(); goTo(m.plot_at||m.opened).then(()=>{if(c.chart.d.t[0]>m.opened) toast('Recorded entry predates available chart candles');}).catch(e=>toast(e.message)); }; q('#markerRows').append(b);
       }
       q('#markMore').hidden = visible.length<=page;
     };
@@ -725,7 +726,8 @@ const TV = (() => {
     d.querySelector('#markExactZones').onclick=()=>{P.exactScannerZones=P.exactScannerZones===false;saveP();markerPaint();render();};
     d.querySelector('#markZones').onclick=()=>{P.liveZoneMarks=P.liveZoneMarks===false;saveP();markerPaint();render();};
     d.querySelector('#markPaper').onclick=()=>{P.bot=P.bot===false;saveP();markerPaint();render();};
-    d.querySelector('#markResearch').onclick=()=>{P.researchMarks=P.researchMarks===false;saveP();markerPaint();render();};
+    d.querySelector('#markResearch').onclick=()=>{P.algorithmResearchMarks=P.algorithmResearchMarks!==true;saveP();markerPaint();render();};
+    d.querySelector('#markReplay').onclick=()=>{P.replayMarks=P.replayMarks===false;saveP();markerPaint();render();};
     d.querySelector('#markSkip').onclick=()=>{P.skippedMarks=P.skippedMarks!==true;saveP();markerPaint();render();};
     d.querySelector('#markMore').onclick=()=>{page+=100;render();};
     d.querySelector('#markClear').onclick=()=>{REPLAY_MARKERS=[];markerPaint();render();};
@@ -742,41 +744,60 @@ const TV = (() => {
           return {id:'replay:'+m.id,kind:'research_replay',side:m.side,opened:m.opened,entry:m.entry,stop:Number.isFinite(m.sl)?m.sl:null,target:Number.isFinite(m.tp1)?m.tp1:null,setup:String(m.setup||m.variant||'Historical simulation'),status:Number.isFinite(m.result_r)?m.result_r.toFixed(2)+'R simulated':'Simulated',count:1};
         });
         if(markerState!=='ready') return;
-        REPLAY_MARKERS=parsed; P.researchMarks=true;saveP();markerPaint();render();
+        REPLAY_MARKERS=parsed; P.replayMarks=true;saveP();markerPaint();render();
       } catch(err) { toast(err.message); } finally { e.target.value=''; }
     };
     render(); await pollMarkers(true); render();
   }
   function botApply(c) {
-    const rows = P.bot === false ? [] : BOT[c.sym] || []; c.chart.bot = rows; c.chart.callMarkers = c.sym==='XAUUSD' ? markerRows().filter(markerShown) : []; c.chart.scannerZones=c.sym==='XAUUSD'&&P.exactScannerZones!==false?SCANNER_ZONES:[]; c.chart.scannerZoneStale=ZONES_CHECKED_AT==null||Date.now()/1000-ZONES_CHECKED_AT>30;
+    const rows=(BOT[c.sym]||[]).filter(t=>t.status==="OPEN"||P.bot!==false); c.chart.bot=[...rows,...(Date.now()-(BOT_CHECKED[c.sym]||0)<=20000?(BROKER_POS[c.sym]?.positions||[]):[])]; c.chart.callMarkers = c.sym==='XAUUSD' ? markerRows().filter(markerShown) : []; c.chart.scannerZones=c.sym==='XAUUSD'&&P.exactScannerZones!==false?SCANNER_ZONES:[]; c.chart.scannerZoneStale=ZONES_CHECKED_AT==null||Date.now()/1000-ZONES_CHECKED_AT>30;
   }
   async function pollBot() {
-    if (document.hidden) return; pollMarkers(); let changed = false;
-    for (const sym of new Set(cells.map(c => c.sym))) { const r = await fetch(`/api/chart-trades?sym=${sym}`).catch(() => null); if (!r?.ok) continue; const got = await r.json(), rows = got.trades; if (got.book) BOOK[sym] = got.book; const was = JSON.stringify(BOT[sym] || []); if (JSON.stringify(rows) !== was) { BOT[sym] = rows; changed = true; } }
-    if (changed) for (const c of cells) await drawCell(c);
+    if (document.hidden||botBusy) return;
+    botBusy=true;pollMarkers();
+    try{
+      let changed=false;
+      for(const sym of new Set(cells.map(c=>c.sym))){
+        const r=await fetch('/api/chart-trades?sym='+encodeURIComponent(sym),{cache:'no-store'}).catch(()=>null);
+        if(!r?.ok)continue;
+        const got=await r.json(), rows=Array.isArray(got.trades)?got.trades:[];
+        if(got.book)BOOK[sym]=got.book;
+        const broker=got.broker||{state:'disconnected',positions:[]};
+        if(JSON.stringify([rows,broker])!==JSON.stringify([BOT[sym]||[],BROKER_POS[sym]||{}]))changed=true;
+        BOT[sym]=rows;BROKER_POS[sym]=broker;BOT_CHECKED[sym]=Date.now();
+      }
+      if(changed)for(const c of cells){botApply(c);c.chart.paint();}
+    }finally{botBusy=false;}
   }
-  /* paper money: one R is the amount the bot risks on a trade */
-  const cash = (r, sym) => { const v = r * (BOOK[sym]?.per || 0); return `${v > 0 ? '+' : v < 0 ? '−' : ''}£${Math.abs(v).toFixed(2)}`; };
-  const tone = r => r > 0 ? 'up' : r < 0 ? 'dn' : '';
-  function botPl() {
-    const c = cell(); if (!c) return; let el = $('#botPl');
-    const sym = c.sym, b = BOOK[sym], rows = BOT[sym] || [];
-    if (!b || P.bot === false) return void el?.remove();
-    if (!el) { el = document.createElement('button'); el.id = 'botPl'; el.type = 'button'; el.onclick = botDlg; $('#cells').append(el); }
-    const open = rows.filter(t => t.status === 'OPEN'), now = open.reduce((s, t) => s + (c.chart.liveR(t) ?? 0), 0);
-    const h = `<span>Paper P&amp;L</span><span>Open <b class="${tone(now)}">${open.length ? cash(now, sym) : '£0.00'}</b></span><span>Today <b class="${tone(b.today_r)}">${cash(b.today_r, sym)}</b></span><span>All <b class="${tone(b.total_r)}">${cash(b.total_r, sym)}</b></span><span class="log">Trade log</span>`;
-    if (el._h !== h) el.innerHTML = el._h = h;
+  const cash=(r,sym)=>{const v=r*(BOOK[sym]?.per||0);return `${v>0?'+':v<0?'−':''}£${Math.abs(v).toFixed(2)}`;};
+  const tone=r=>r>0?'up':r<0?'dn':'';
+  const openRows=sym=>[...(BOT[sym]||[]).filter(t=>t.status==='OPEN'),...(BROKER_POS[sym]?.positions||[])];
+  const mode=t=>t.kind==='mt5'?t.source:'PAPER';
+  const result=(t,sym)=>t.kind==='mt5'?(Number.isFinite(t.profit)?`${t.profit>0?'+':''}${t.profit.toFixed(2)} ${esc(t.currency||'')}`:'—'):(Number.isFinite(t.live_r)?`${cash(t.live_r,sym)} · ${t.live_r>=0?'+':''}${t.live_r.toFixed(2)}R`:'—');
+  const nextTarget=t=>t.exit_plan?.mode==='partials'?t.exit_plan.partial?.targets?.find(q=>!q.filled)?.price:t.tp1;
+  function botPl(){
+    const c=cell();if(!c)return;let el=$('#botPl');const sym=c.sym,b=BOOK[sym],open=openRows(sym);
+    if(!b&&!open.length)return void el?.remove();
+    if(!open.length&&P.bot===false)return void el?.remove();
+    if(Date.now()-(BOT_CHECKED[sym]||0)>20000&&c.chart.bot.some(t=>t.kind==="mt5")){botApply(c);c.chart.paint();}
+    if(!el){el=document.createElement('button');el.id='botPl';el.type='button';el.onclick=botDlg;$('#cells').append(el);}
+    const t=open.find(q=>q.kind==='mt5')||open[0], px=v=>Number.isFinite(v)?v.toFixed(c.chart.dg):'—', stale=Date.now()-(BOT_CHECKED[sym]||0)>20000;
+    const h=t?`<span class="open-position"><b>${esc(mode(t))} ${t.side}</b> · ${stale?'Last update stale':'OPEN'}${open.length>1?' · '+open.length+' positions':''}</span><span class="open-result"><b class="${tone(t.kind==='mt5'?t.profit:t.live_r)}">${result(t,sym)}</b></span><span class="open-levels">${t.entry==null?'Sign in for prices':`Entry ${px(t.entry)} · SL ${px(t.trail_stop??t.sl)} · Next TP ${px(nextTarget(t))}`}</span><span class="log">View position ›</span>`:`<span>Paper P&amp;L</span><span>Today <b class="${tone(b?.today_r)}">${cash(b?.today_r||0,sym)}</b></span><span>All <b class="${tone(b?.total_r)}">${cash(b?.total_r||0,sym)}</b></span><span class="log">Trade log</span>`;
+    if(el._h!==h)el.innerHTML=el._h=h;
   }
-  setInterval(botPl, 500);
-  const botShow = v => { P.bot = v; saveP(); cells.forEach(c => drawCell(c)); $('#botBtn')?.setAttribute('aria-pressed', v); };
-  /* "bot trades": turn them on, fetch the latest, and take the chart to the newest one */
-  async function showBot() {
-    botShow(true); await pollBot();
-    const sym = cell().sym, rows = BOT[sym] || [];
-    if (!rows.length) return toast(`Hazway Auto has no trades on ${MK[sym].name} yet`);
-    const last = rows.reduce((a, r) => r.opened > a.opened ? r : a);
-    await goTo(last.opened).catch(e => toast(e.message));
-    toast(`${rows.length} bot trade${rows.length === 1 ? '' : 's'} on the chart`);
+  setInterval(botPl,500);
+  const botShow=v=>{P.bot=v;saveP();cells.forEach(c=>{botApply(c);c.chart.paint();});$('#botBtn')?.setAttribute('aria-pressed',v);};
+  async function focusPosition(t){
+    if(Rep.on){toast('End replay to view the current position.');return;}
+    const c=cell();await drawCell(c);
+    c.chart.off=6;c.chart.pz=1;c.chart.po=0;c.chart.positionFocus=t.id;c.chart.paint();
+  }
+  async function showBot(){
+    botShow(true);await pollBot();
+    const sym=cell().sym,open=openRows(sym),rows=BOT[sym]||[];
+    if(open.length){await focusPosition(open.find(t=>t.kind==='mt5')||open[0]);return;}
+    if(!rows.length)return toast('No recorded bot positions on '+MK[sym].name);
+    await goTo(rows.reduce((a,r)=>r.opened>a.opened?r:a).opened).catch(e=>toast(e.message));
   }
   function fullScreen() {
     const d = document, e = d.documentElement;
@@ -814,22 +835,25 @@ const TV = (() => {
       } finally { pending = false; }
     };
   }
-  function botDlg() {
-    const c = cell(), sym = c.sym, rows = BOT[sym] || [], b = BOOK[sym], when = t => new Date(t * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
-    const px = v => v == null ? '·' : (+v).toFixed(c.chart.dg);
-    const line = t => { const open = t.status === 'OPEN', r = open ? c.chart.liveR(t) : t.auto_r;
-      return `<button class="irow trow" data-t="${t.opened}"><span>${t.side === 'BUY' ? 'Long' : 'Short'} · ${esc(t.setup)}</span><b class="${tone(r)}">${r == null ? esc(t.status) : `${cash(r, sym)} (${r > 0 ? '+' : ''}${r.toFixed(2)}R)`}</b><small>${open ? 'Open since' : ''} ${when(t.opened)}${open ? '' : ` to ${when(t.closed_at)}`}</small><small>${t.entry == null ? 'Sign in to see the prices' : `Entry ${px(t.entry)} · Stop ${px(open && t.trail_stop != null ? t.trail_stop : t.sl)} · ${t.tp1 == null ? (t.exit_plan?.mode==='partials'?('40/40/20 partial exits · '+Math.round(t.exit_plan.partial.remaining*100)+'% remaining · '+t.exit_plan.partial.realized_r.toFixed(2)+'R realized'):t.exit_plan?.mode==='time_or_rule'?'Rule/time exit, no fixed target':'Trailing stop, no fixed target') : `Target ${px(t.tp1)}`}`}</small></button>`; };
-    const d = panel('Trade log', `<p class="note">Every trade Hazway Auto has taken on ${MK[sym].name}. These are paper trades, not real money. Tap one to see it on the chart.</p>${b ? `<p class="note">${b.closed} closed, ${b.wins} won. Total <b class="${tone(b.total_r)}">${cash(b.total_r, sym)}</b></p>` : ''}<div class="row"><button class="go" id="botTg">${P.bot === false ? 'Show on chart' : 'Hide from chart'}</button></div>${sym==='XAUUSD' ? '<details id="goldReview"><summary class="sec" style="line-height:44px;cursor:pointer;margin:12px 0">Why the scanner entered or skipped</summary><small>Recent paper entry notes and rejected setups only. Times are London time. Some entries have no recorded confirmations.</small><div aria-live="polite"></div></details>' : ''}` + (rows.length ? rows.slice(0, 100).map(line).join('') : '<p class="note">No bot trades on this market yet. They appear here as soon as it takes one.</p>'));
-    goldReview(d, when);
-    $('#botTg').onclick = () => { d.close(); botShow(P.bot === false); };
-    d.querySelectorAll('[data-t]').forEach(x => x.onclick = () => { d.close(); botShow(true); goTo(+x.dataset.t).catch(e => toast(e.message)); });
+  function botDlg(){
+    const c=cell(),sym=c.sym,rows=BOT[sym]||[],open=openRows(sym),b=BOOK[sym],broker=BROKER_POS[sym];
+    const when=t=>Number.isFinite(t)?new Date(t*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Europe/London'}):'Not reported';
+    const px=v=>Number.isFinite(v)?v.toFixed(c.chart.dg):'—';
+    const active=(t,i)=>`<button class="irow trow" data-open="${i}"><span>${esc(mode(t))} · ${t.side} · ${esc(t.setup||'Position')}</span><b class="${tone(t.kind==='mt5'?t.profit:t.live_r)}">${result(t,sym)}</b><small>Opened ${when(t.opened)}${t.kind==='mt5'?' · '+t.lots+' lots':''}</small><small>${t.entry==null?'Sign in to see prices':`Entry ${px(t.entry)} · SL ${px(t.trail_stop??t.sl)}${t.exit_plan?.mode==='partials'? ' · '+t.exit_plan.partial.targets.map((q,j)=>'TP'+(j+1)+' '+px(q.price)+(q.filled?' ✓':'')).join(' · '):' · TP '+px(t.tp1)}`}</small><small>Tap to fit this position on the current chart</small></button>`;
+    const closed=t=>`<button class="irow trow" data-t="${t.opened}"><span>PAPER · ${t.side} · ${esc(t.setup)}</span><b class="${tone(t.auto_r)}">${Number.isFinite(t.auto_r)?cash(t.auto_r,sym):esc(t.status)}</b><small>${when(t.opened)} to ${when(t.closed_at)}</small><small>${t.entry==null?'Sign in to see prices':`Entry ${px(t.entry)} · Stop ${px(t.sl)} · Target ${px(t.tp1)}`}</small></button>`;
+    const note=broker?.state==='connected'?'MT5 connector connected (read-only display).':broker?.state==='private'?'Sign in to see MT5 positions.':'MT5 positions unavailable: connector not reporting a current snapshot.';
+    const d=panel('Positions & trade log',`<h3>Open positions</h3><p class="note">${note} Paper positions are simulated paper trades; MT5 positions are shown separately.</p>${open.length?open.map(active).join(''):'<p class="note">No reported open positions on this market.</p>'}<h3>Paper trade history</h3>${b?`<p class="note">${b.closed} closed, ${b.wins} won. Total <b class="${tone(b.total_r)}">${cash(b.total_r,sym)}</b></p>`:''}<div class="row"><button class="go" id="botTg">${P.bot===false?'Show closed history':'Hide closed history'}</button></div>${sym==='XAUUSD'?'<details id="goldReview"><summary class="sec" style="line-height:44px;cursor:pointer;margin:12px 0">Why the scanner entered or skipped</summary><small>Recent paper entry notes and rejected setups only. Times are London time.</small><div aria-live="polite"></div></details>':''}${rows.filter(t=>t.status!=='OPEN').slice(0,100).map(closed).join('')}`);
+    goldReview(d,when);
+    $('#botTg').onclick=()=>{d.close();botShow(P.bot===false);};
+    d.querySelectorAll('[data-open]').forEach(x=>x.onclick=()=>{d.close();focusPosition(open[+x.dataset.open]).catch(e=>toast(e.message));});
+    d.querySelectorAll('[data-t]').forEach(x=>x.onclick=()=>{d.close();botShow(true);goTo(+x.dataset.t).catch(e=>toast(e.message));});
   }
 
   /* ── spoken or typed commands: act straight away ── */
   const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, fifteen: 15, thirty: 30, forty: 45 };
-  function command(text, dry) {
+  function command(text, dry, waitForAction=false) {
     const q = text.toLowerCase().replace(/^(hey |ok |okay )?(quant|jarvis)[, ]*/, '').replace(/[.!?]+$/, '').trim(); if (!q || q.length > 70) return false;
-    const go = f => { if (!dry) f(); return true; }; let m;
+    const go=f=>{if(dry)return true;if(waitForAction)return Promise.resolve().then(f).then(()=>true);f();return true;};let m;
     if (/^(show |turn on |put (up |on )?|add )?(the |my )?(bot|hazway( auto)?) trades?( on( the)? chart)?$/.test(q)) return go(showBot);
     if (q === 'toggle bot trades') return go(() => P.bot === false || !Object.values(BOT).some(r => r.length) ? showBot() : botShow(false));
     if (/^(hide|remove|clear|turn off) (the |my )?(bot|hazway( auto)?) trades?$/.test(q)) return go(() => botShow(false));
@@ -843,7 +867,7 @@ const TV = (() => {
     if (/^(open |show )?(the )?alerts?$/.test(q)) return go(alertsDlg);
     if (/^(open |show |run )?(the )?screener$/.test(q)) return go(screener);
     if ((m = /^(?:set (?:an )?alert|alert me) (?:at |on )?([\d.,]+)$/.exec(q))) return go(() => { const v = +m[1].replace(/,/g, ''), c = cell(); alerts.push({ id: uid(), sym: c.sym, conds: [{ kind: 'cross', value: v }], on: true, label: 'crossed ' + v }); saveA(); toast(`Alert set at ${v}`); });
-    if ((m = /^(?:go to |switch to |change to |show )?(?:the )?(\d+|one|two|three|four|five|ten|fifteen|thirty|forty)[ -]?(tick|second|minute|min|hour|day)s?(?: chart)?$/.exec(q))) return go(() => { const n = WORDS[m[1]] || +m[1]; pickTf(n + { tick: 'T', second: 's', minute: 'm', min: 'm', hour: 'h', day: 'D' }[m[2]]); });
+    if ((m = /^(?:go to |switch to |change to |show )?(?:the )?(\d+|one|two|three|four|five|ten|fifteen|thirty|forty)[ -]?(tick|second|minute|min|hour|day)s?(?: chart)?$/.exec(q))) return go(() => { const n = WORDS[m[1]] || +m[1]; return pickTf(n + { tick: 'T', second: 's', minute: 'm', min: 'm', hour: 'h', day: 'D' }[m[2]]); });
     if ((m = /^(?:switch to |change to |go to |show )?(gold|silver|nasdaq|bitcoin|ethereum|dow|oil|dollar index|euro|pound)$/.exec(q))) return go(() => openMarket({ gold: 'XAUUSD', silver: 'XAGUSD', nasdaq: 'NAS100', bitcoin: 'BTCUSD', ethereum: 'ETHUSD', dow: 'US30', oil: 'USOIL', 'dollar index': 'DXY', euro: 'EURUSD', pound: 'GBPUSD' }[m[1]]));
     if ((m = /^(?:draw|use)(?: a| the)? (trend ?line|horizontal line|fib|fibonacci|rectangle|long position|short position)$/.exec(q))) return go(() => Draw.pick({ 'trend line': 'trend', trendline: 'trend', 'horizontal line': 'hline', fib: 'fib', fibonacci: 'fib', rectangle: 'rect', 'long position': 'long', 'short position': 'short' }[m[1]]));
     if (/^(light|white) (theme|mode|chart)$/.test(q)) return go(() => theme('light'));

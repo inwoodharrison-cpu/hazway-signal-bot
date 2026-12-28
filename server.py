@@ -2046,7 +2046,8 @@ def chart_trades_api(request: Request, sym: str = "XAUUSD"):
     import mainframe
     keys = ("id", "side", "status", "setup", "entry", "sl", "tp1", "opened", "closed_at", "auto_r", "live_r", "trail_stop", "exit_plan")
     private = broker_authorized(request)
-    rows = [{k: r.get(k) for k in keys} for r in mainframe.trades(sys.modules[__name__], private) if r["symbol"] == sym][:200]
+    market_rows = [r for r in mainframe.trades(sys.modules[__name__], private) if r["symbol"] == sym]
+    rows = [{k: r.get(k) for k in keys} for r in sorted(market_rows,key=lambda r:r["status"]!="OPEN")[:200]]
     if not private:
         for row in rows:
             for k in ("entry", "sl", "tp1", "trail_stop"):
@@ -2056,7 +2057,9 @@ def chart_trades_api(request: Request, sym: str = "XAUUSD"):
     midnight = dt.datetime.now(B.UK).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     book = {"per": round(B.PAPER_BALANCE * B.rules()["risk_pct"] / 100, 2), "total_r": round(sum(t["r"] for t in done), 3), "today_r": round(sum(t["r"] for t in done if t["closed"] >= midnight), 3),
             "closed": len(done), "wins": sum(t["r"] > 0 for t in done)}
-    return JSONResponse({"trades": rows, "book": book}, headers={"Cache-Control": "no-store", "Vary": "Cookie"})
+    from scanner import chart_positions
+    broker = chart_positions.snapshot(globals().get("SCANNER"), sym, _time.time(), private)
+    return JSONResponse({"trades": rows, "book": book, "positions_private": not private, "broker": broker}, headers={"Cache-Control": "no-store", "Vary": "Cookie"})
 
 @app.get("/api/chart-markers")
 def chart_markers_api(request: Request, sym: str = "XAUUSD", since: float = 0):
