@@ -3,7 +3,7 @@
 'use strict';
 const Jarvis = (() => {
   const UP = '#089981', DN = '#f23645', BLUE = '#2962ff', AMBER = '#ffb300';
-  const NAMES = { fvg: 'FVG', ob: 'order block', demand: 'demand', supply: 'supply', sr: 'support/resistance', liq: 'liquidity', level: 'key level' };
+  const NAMES = { fvg: 'FVG', ifvg:'inverse FVG', ob: 'order block', demand: 'demand', supply: 'supply', sr: 'support/resistance', liq: 'liquidity', level: 'key level' };
   const MARKETS = { gold: 'XAUUSD', xauusd: 'XAUUSD', silver: 'XAGUSD', nasdaq: 'NAS100', nas100: 'NAS100', 's&p': 'SPX500', spx: 'SPX500', dow: 'US30', us30: 'US30', dax: 'GER40', oil: 'USOIL', bitcoin: 'BTCUSD', btc: 'BTCUSD', ethereum: 'ETHUSD', euro: 'EURUSD', eurusd: 'EURUSD', pound: 'GBPUSD', gbpusd: 'GBPUSD', yen: 'USDJPY' };
   const NUM = String.raw`(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)`;
   const num = s => +s.replace(/,/g, '');
@@ -27,6 +27,8 @@ const Jarvis = (() => {
       .replace(/\b(?:m[ .-]+a[ .-]+c[ .-]+d|mac dee|mac d)\b/ig,'MACD')
       .replace(/\b(?:s[ .-]+d[ .-]+p|ess dee pee)\b/ig,'SDP')
       .replace(/\b(?:has way|haz way)\b/ig,'Hazway')
+      .replace(/\b(?:order ?blocs?|older blocks?|orderblock)s?\b/ig,'order blocks')
+      .replace(/\b(?:trend-line|trendline)s?\b/ig,'trend lines')
       .replace(/\b(?:supporting resistance|support in resistance)\b/ig,'support and resistance')
       .replace(/\b(?:supply in demand|supply and the man)\b/ig,'supply and demand')
       .replace(/\balong and (?:a )?short\b/ig,'a long and short')
@@ -61,6 +63,7 @@ const Jarvis = (() => {
       .replace(/[.!?]+$/,'').trim();
   }
   function fenced(q) {
+    if(/^(?:open|show|view) (?:the )?(?:position list|trade log|paper account|open positions|current positions)$/.test(q))return false;
     // Never extract a chart action from negated, informational, or broker
     // instructions. Chart analysis may describe an idea but cannot execute it.
     if (/\b(?:don't|do not|never|without|rather than|instead of)\s+(?:draw|mark|plot|clear|delete|remove|buy|sell|trade|place|execute|switch|change|add)\b/.test(q)) return true;
@@ -122,11 +125,18 @@ const Jarvis = (() => {
     const clearing = /\b(clear|remove|delete|hide|get rid of|take off|wipe)\b/.test(r);
     const kinds = [], add = k => kinds.includes(k) || kinds.push(k);
     let side = 0;
-    if (/\border ?blocks?\b|\bobs?\b/.test(r)) add('ob');
-    if (/\bfvgs?\b|\bfair value( gaps?)?\b|\bimbalances?\b/.test(r)) add('fvg');
+    if (/\border ?blocks?\b|\bobs?\b/.test(r)) {add('ob');if(/\bbullish\b/.test(r)&&!/\bbearish\b/.test(r))side=1;else if(/\bbearish\b/.test(r)&&!/\bbullish\b/.test(r))side=-1;}
+    if (/\b(?:ifvgs?|inverse fair value gaps?|inverted fair value gaps?)\b/.test(r))add('ifvg');
+    else if (/\bfvgs?\b|\bfair value( gaps?)?\b|\bimbalances?\b/.test(r)) add('fvg');
+    if (/\b(?:bos|breaks? of (?:market )?structure)\b/.test(r))add('bos');
+    if (/\b(?:choch|change of character|market structure shifts?|mss)\b/.test(r))add('choch');
+    if (/\b(?:market structure|price structure)\b/.test(r)&&!kinds.some(k=>k==='bos'||k==='choch')){add('bos');add('choch')}
+    if (/\b(?:higher highs?|higher lows?|lower highs?|lower lows?|swing (?:highs?|lows?|points?)|hh hl|lh ll)\b/.test(r))add('swings');
+    if (/\b(?:premium and discount|premium discount|equilibrium|dealing range)\b/.test(r))add('equilibrium');
+    if (/\b(?:liquidity sweeps?|stop hunts?|swept liquidity|liquidity grabs?)\b/.test(r))add('sweep');
     if (/\bsupply\b|\bdemand\b/.test(r)) { add('sd'); if (!/\bdemand\b/.test(r)) side = -1; else if (!/\bsupply\b/.test(r)) side = 1; }
     if (/\bsupport\b|\bresistance\b|\bs ?(&|and|\/) ?r\b|\bsr\b/.test(r)) { add('sr'); if (!/\bresistance\b|&|\br\b/.test(r)) side = 1; else if (!/\bsupport\b|&|\bs\b/.test(r)) side = -1; }
-    if (/\bliquidity\b|\bequal (highs?|lows?)\b|\bstop hunts?\b/.test(r)) add('liq');
+    if (!kinds.includes('sweep')&&/\bliquidity\b|\bequal (highs?|lows?)\b/.test(r)) add('liq');
     if (/\bkey levels?\b|\b(previous|prior|yesterday'?s?) (day|high|low)|\bpd[hl]\b|\basian? (range|session|high|low)|\bsession levels?\b|\bweekly (high|low)/.test(r)) add('session');
     if (/\btrend ?lines?\b/.test(r)) add('trend');
     if (/\bfib(s|onacci)?\b/.test(r)) add('fib');
@@ -137,7 +147,7 @@ const Jarvis = (() => {
     if (clearing && (kinds.length || jargon.test(r)) && !/\bindicators?\b|\bmy drawings\b|\balerts?\b|bot|\bprofile\b|watch ?list/.test(r)) return [...steps, { do: 'clear', kinds: /everything|all|zones?|mark/.test(r) || !kinds.length ? null : kinds }];
     if (kinds.length && !clearing && (/\b(mark|draw|show|find|add|put|plot|give|highlight|where|get|label)\b/.test(r) || r.split(' ').length <= 6)) {
       const n = /\b(?:top |best |strongest )?(\d) (?:strongest |best )?(?:zones?|order|fvg|support|demand|supply)/.exec(r);
-      const step = { do: 'mark', kinds, side, tfs, also: /\b(also|as well|too|keep|add)\b/.test(r), each: n ? +n[1] : /\ball\b|\bevery\b/.test(r) ? 8 : kinds.length > 1 || tfs ? 3 : 2 };
+      const step = { do: 'mark', kinds, side, tfs, also: /\b(also|as well|too|keep|add)\b/.test(r), near:/\b(?:nearest|closest)\b/.test(r), each: n ? +n[1] : /\ball\b|\bevery\b/.test(r) ? 8 : kinds.length > 1 || tfs ? 3 : 2 };
       return [...steps, step];
     }
     return null;
@@ -148,7 +158,7 @@ const Jarvis = (() => {
     const c = cell(), want = tf || c.tf, d = await series(c.sym, want);
     let n = d.t.length;
     if (Rep.on) { const now = (await series(c.sym, c.tf)).t[nOf(c.tf, await series(c.sym, c.tf)) - 1] + c.tf * 60; while (n && d.t[n - 1] + want * 60 > now + 1) n--; n = Math.min(d.t.length, n + 1); }
-    return { c, tf: want, d: n === d.t.length ? d : { t: d.t.slice(0, n), o: d.o.slice(0, n), h: d.h.slice(0, n), l: d.l.slice(0, n), c: d.c.slice(0, n) } };
+    return { c, tf: want, d: n === d.t.length ? d : { t: d.t.slice(0, n), o: d.o.slice(0, n), h: d.h.slice(0, n), l: d.l.slice(0, n), c: d.c.slice(0, n), ...(Array.isArray(d.complete)?{complete:d.complete.slice(0,n).map((v,i)=>v&&i<n-1)}:{}) } };
   }
   const mine = (sym, tag) => Draw.list(sym).filter(s => s.by === 'jv' && (!tag || tag.includes(s.tag)));
   const wipe = (sym, tags) => { for (const s of [...mine(sym, tags)]) Draw.delete(s); };
@@ -163,7 +173,7 @@ const Jarvis = (() => {
 
   function title(z) {
     const dir = z.side > 0 ? 'Bullish' : 'Bearish';
-    const base = z.kind === 'ob' ? `${dir} order block` : z.kind === 'fvg' ? `${dir} FVG` : z.kind === 'demand' ? 'Demand' : z.kind === 'supply' ? 'Supply' : z.kind === 'sr' ? (z.side > 0 ? 'Support' : 'Resistance') : z.kind === 'liq' ? `${z.side > 0 ? 'Sell-side' : 'Buy-side'} liquidity` : z.name;
+    const base = z.kind === 'ob' ? `${dir} order block` : z.kind === 'fvg' ? `${dir} FVG` : z.kind === 'ifvg' ? `${dir} inverse FVG` : z.kind === 'demand' ? 'Demand' : z.kind === 'supply' ? 'Supply' : z.kind === 'sr' ? (z.side > 0 ? 'Support' : 'Resistance') : z.kind === 'liq' ? `${z.side > 0 ? 'Sell-side' : 'Buy-side'} liquidity` : z.name;
     const tfs = [...(z.tfs || [z.tf])].sort((a, b) => b - a).map(tfName).join(' + ');
     return `${base} ${tfs}${z.agree?.length ? ` (${z.agree.map(k => NAMES[k]).join(', ')})` : ''}  ${z.strength}/5`;
   }
@@ -173,7 +183,7 @@ const Jarvis = (() => {
     const sets = [], data = {};
     for (const tf of tfs) {
       let x; try { x = await candles(tf); } catch { continue; }
-      if (x.d.t.length < 60) continue;
+      if (Marks.confirmedEnd(x.d) < 59) continue;
       data[tf] = x.d;
       sets.push({ tf, zones: Marks.best(x.d, kinds, Math.max(each, 3)), d: x.d });
     }
@@ -184,20 +194,39 @@ const Jarvis = (() => {
     return { zones: Marks.correlate(sets, last, each, .15 * a), data, base, last };
   }
 
-  async function mark(step, quiet) {
+  async function mark(step, quiet,canContinue=()=>true) {
     const c = cell(), sym = c.sym, own = c.tf, tfs = step.tfs || [own], done = [];
-    const zoneKinds = step.kinds.filter(k => ['ob', 'fvg', 'sd', 'sr', 'liq'].includes(k));
+    const zoneKinds = step.kinds.filter(k => ['ob', 'fvg', 'ifvg', 'sd', 'sr', 'liq'].includes(k));
     const draws = [];                                   // work everything out first, then swap old for new in one go
     if (zoneKinds.length) {
-      let { zones, data } = await survey(zoneKinds, step.each, tfs);
+      let { zones, data, last } = await survey(zoneKinds, step.near?8:step.each, tfs);
       if (step.side) zones = zones.filter(z => z.side === step.side);
+      if(step.near){const distance=z=>last<z.lo?z.lo-last:last>z.hi?last-z.hi:0;zones=zones.sort((a,b)=>distance(a)-distance(b)).slice(0,1)}
       for (const z of zones) {
         const d = data[z.tf], text = title(z), col = z.side > 0 ? UP : DN;
         draws.push(z.lo === z.hi ? () => line(sym, d.t[z.i], z.lo, text, AMBER, tagOf(z), 'dash') : () => box(sym, d, z.tf, d.t[z.i], z, text, col, tagOf(z)));
         done.push(`${text}: ${z.lo === z.hi ? price(sym, z.lo) : `${price(sym, z.lo)} to ${price(sym, z.hi)}`}`);
       }
     }
-    const { d, tf } = await candles(tfs[0]), atr = Marks.atrSeries(d), end = d.t.length - 2;
+    const { d, tf } = await candles(tfs[0]), atr = Marks.atrSeries(d), end = Marks.confirmedEnd(d);
+    if(end<30)throw Error("Not enough confirmed candles to draw.");
+    if(step.kinds.some(k=>['bos','choch'].includes(k)))for(const z of Marks.structure(d,end).filter(z=>step.kinds.includes(z.kind)).slice(-8)){
+      const text=(z.kind==='bos'?'BOS':'CHoCH')+(z.side>0?' up':' down');
+      draws.push(()=>Draw.add(sym,'trend',[{t:d.t[z.i],p:z.p},{t:d.t[z.born],p:z.p}],{color:z.side>0?UP:DN,dash:'dash',width:1,text,by:'jv',tag:z.kind}));done.push(text+' '+price(sym,z.p));
+    }
+    if(step.kinds.includes('sweep'))for(const z of Marks.sweeps(d,end).slice(0,6)){
+      const text=(z.side<0?'Buy-side':'Sell-side')+' sweep';
+      draws.push(()=>Draw.add(sym,'trend',[{t:d.t[z.i],p:z.p},{t:d.t[z.born],p:z.p}],{color:AMBER,width:1,dash:'dash',text,by:'jv',tag:'sweep'}));done.push(text+' '+price(sym,z.p));
+    }
+    if(step.kinds.includes('swings')){
+      const all=Marks.swings(d,end).slice(-10),prior={};
+      for(const z of all){const label=prior[z.top]===undefined?z.top?'High':'Low':z.top?(z.p>prior[z.top]?'HH':'LH'):(z.p>prior[z.top]?'HL':'LL');prior[z.top]=z.p;
+        draws.push(()=>Draw.add(sym,'text',[{t:d.t[z.i],p:z.p}],{color:BLUE,text:label,by:'jv',tag:'swings'}));done.push(label+' '+price(sym,z.p));}
+    }
+    if(step.kinds.includes('equilibrium')){
+      const leg=Marks.swingLeg(d,end),lo=Math.min(leg.a.p,leg.b.p),hi=Math.max(leg.a.p,leg.b.p),mid=(lo+hi)/2,t=d.t[Math.min(leg.a.i,leg.b.i)];
+      if(hi>lo){draws.push(()=>box(sym,d,tf,t,{lo:mid,hi},'Premium',DN,'equilibrium'),()=>box(sym,d,tf,t,{lo,hi:mid},'Discount',UP,'equilibrium'),()=>line(sym,t,mid,'Equilibrium 50%',AMBER,'equilibrium','dash'));done.push('Equilibrium '+price(sym,mid))}
+    }
     if (step.kinds.includes('session')) for (const z of Marks.sessions(d, end)) {
       const after = z.name.startsWith('Asia') ? Math.max(z.i + 1, end - 1) : z.i + 1;
       if (Marks.closedThrough(d, after, end, z.side, z.lo, z.hi)) continue;          // already broken
@@ -205,14 +234,17 @@ const Jarvis = (() => {
     }
     if (step.kinds.includes('trend')) for (const t of tfs) {
       const x = await candles(t), a = Marks.atrSeries(x.d);
-      for (const z of Marks.trendlines(x.d, x.d.t.length - 2, a)) {
+      if(Marks.confirmedEnd(x.d)<30)continue;
+      for (const z of Marks.trendlines(x.d, Marks.confirmedEnd(x.d), a)) {
         const text = `${z.side > 0 ? 'Rising' : 'Falling'} trend line ${tfName(t)}`;
         draws.push(() => Draw.add(sym, 'trend', [{ t: x.d.t[z.a.i], p: z.a.p }, { t: x.d.t[z.b.i], p: z.b.p }], { color: z.side > 0 ? UP : DN, width: 2, extR: true, text, by: 'jv', tag: 'trend' }));
         done.push(`${text} from ${price(sym, z.a.p)} through ${price(sym, z.b.p)}`);
       }
     }
     if (step.kinds.includes('fib')) { const leg = Marks.swingLeg(d, end); draws.push(() => Draw.add(sym, 'fib', [{ t: d.t[leg.a.i], p: leg.a.p }, { t: d.t[leg.b.i], p: leg.b.p }], { color: AMBER, width: 1, by: 'jv', tag: 'fib' })); done.push(`Fibonacci on the swing ${price(sym, leg.a.p)} to ${price(sym, leg.b.p)}`); }
-    if (step.also) wipe(sym, step.kinds); else wipe(sym, ['ob', 'fvg', 'sd', 'sr', 'liq', 'session', 'trend', 'fib', 'trade']); draws.forEach(f => f());
+    // Replace only the requested kind; sequential chart commands never erase unrelated drawings.
+    if(!canContinue())return {head:"Interrupted",lines:[]};
+    wipe(sym, step.kinds); draws.forEach(f => f());
     lastMarks = step;
     if (!quiet) { LIVE[sym] = { step: { ...step, tfs, also: true }, seen: d.t[end], n: mine(sym, step.kinds).length }; keep(); }
     const head = `${MK[sym].name}, ${tfs.map(tfName).join(' + ')}`;
@@ -250,14 +282,15 @@ const Jarvis = (() => {
     return { wait: true, why: why.length ? why : ['price is between levels, so there is nothing to react to'], sup, res };
   }
 
-  async function analyse(step = {}, quiet) {
+  async function analyse(step = {}, quiet,canContinue=()=>true) {
     const c = cell(), sym = c.sym, tf = c.tf;
     const bigTf = higher(tf), tfs = step.tfs || [...new Set([tf, bigTf, higher(bigTf)])].filter(t => t <= 10080);
     const { zones, data } = await survey(['ob', 'sd', 'sr', 'fvg'], 3, tfs);
     const d = data[tf] || (await candles(tf)).d, end = d.t.length - 2;
     const big = data[bigTf] ? trend(data[bigTf]) : 0;
     const marks = Marks.sessions(d, end).filter(z => /Previous day|Asia/.test(z.name) && !Marks.closedThrough(d, z.name.startsWith('Asia') ? end - 1 : z.i + 1, end, z.side, z.lo, z.hi));
-    wipe(sym);
+    if(!canContinue())return {head:"Interrupted",lines:[]};
+    wipe(sym,['ob','sd','sr','fvg','session','trade']);
     for (const z of zones) { const x = data[z.tf]; box(sym, x, z.tf, x.t[z.i], z, title(z), z.side > 0 ? UP : DN, tagOf(z)); }
     for (const z of marks) line(sym, d.t[z.i], z.level, z.name, BLUE, 'session', 'dot', { brk: -z.side, born: d.t[end] });
     const v = decide(d, zones, big), p = x => price(sym, x);
@@ -286,7 +319,7 @@ const Jarvis = (() => {
     if (tending || document.hidden) return; tending = true;
     try {
       const sym = cell().sym, live = LIVE[sym]; if (!Draw.list(sym).some(s => s.by === 'jv') && !live?.step) return;
-      const tf = Math.min(...(live?.step?.tfs || [cell().tf])), { d } = await candles(tf), end = d.t.length - 2;
+      const tf = Math.min(...(live?.step?.tfs || [cell().tf])), { d } = await candles(tf), end = Marks.confirmedEnd(d);if(end<0)return;
       for (const s of [...mine(sym, ['manual'])]) {
         if (!s.brk) continue;
         let k = end; while (k >= 0 && d.t[k] + tf * 60 > s.born) k--;             // only candles that closed after it was drawn
@@ -305,8 +338,9 @@ const Jarvis = (() => {
   }
   setInterval(() => { if (document.querySelector('#boot') == null) tend(); }, 5000);
 
-  async function manual(step) {
+  async function manual(step,canContinue=()=>true) {
     const { c, d } = await candles(), sym = c.sym, last = d.c[d.c.length - 1], p = x => price(sym, x);
+    if(!canContinue())return {head:'Interrupted',lines:[]};
     const near = v => Math.abs(v / last - 1) < .4;
     if (step.do === 'line') {
       if (!near(step.p)) return { head: 'Not drawn', lines: [`${p(step.p)} is a long way from the ${MK[sym].name} price (${p(last)}). Check the number or the market.`] };
@@ -321,15 +355,17 @@ const Jarvis = (() => {
     return { head: 'Drawn', lines: [`${text}: ${p(lo)} to ${p(hi)}`] };
   }
 
-  async function perform(steps) {
+  async function perform(steps,canContinue=()=>true) {
+    if(typeof innerWidth!=='undefined'&&innerWidth<861&&typeof view==='function'&&steps.some(s=>['market','tf','mark','analyse','line','zone','clear'].includes(s.do)))view('chart');
     let out = null;
     for (const s of steps) {
-      if (s.do === 'market') { await setSym(s.sym); out = { head: MK[s.sym].name, lines: [] }; }
-      else if (s.do === 'tf') { await TV.ui.goTf(s.tf); out = { head: tfName(s.tf), lines: [] }; }
-      else if (s.do === 'mark') out = await mark(s);
-      else if (s.do === 'analyse') out = await analyse(s);
+      if(!canContinue())return {head:'Interrupted',lines:[]};
+      if (s.do === 'market') { await setSym(s.sym,canContinue); out = { head: MK[s.sym].name, lines: [] }; }
+      else if (s.do === 'tf') { await TV.ui.goTf(s.tf,canContinue); out = { head: tfName(s.tf), lines: [] }; }
+      else if (s.do === 'mark') out = await mark(s,false,canContinue);
+      else if (s.do === 'analyse') out = await analyse(s,false,canContinue);
       else if (s.do === 'clear') { const sym = cell().sym, n = mine(sym, s.kinds).length; wipe(sym, s.kinds); delete LIVE[sym]; keep(); out = { head: n ? `Removed ${n} of my markings` : 'There was nothing of mine to remove', lines: [] }; }
-      else out = await manual(s);
+      else out = await manual(s,canContinue);
     }
     return out;
   }
@@ -375,7 +411,7 @@ const Jarvis = (() => {
     if(basic?.(text,true))return {type:'basic',text};
     return null;
   }
-  async function planCompound(text,{fast,basic=window.TVBasic,context}={}) {
+  async function planCompound(text,{fast,basic=window.TVBasic,context,signal}={}) {
     const parts=splitCommands(text);
     if(parts.length<2)return null;
     if(parts.length>12)return {error:'Too many chart actions in one request. Limit is 12.',plans:[]};
@@ -387,7 +423,7 @@ const Jarvis = (() => {
       // already-understood actions. Only accept a clear ordered mapping.
       const phrases=unknown.map(i=>parts[i]).join(' then ');
       if(phrases.length>1200)return {error:'The unresolved actions are too long to translate safely. No chart changes were made.',plans:[]};
-      const translated=await translatePlan(phrases,{context,fast});
+      const translated=await translatePlan(phrases,{context,fast,signal});
       if(!translated?.length||(unknown.length>1&&translated.length!==unknown.length))
         return {error:'I could not safely understand every chart action: '+unknown.map(i=>parts[i]).join('; ')+'. No chart changes were made.',plans:[]};
       const mapped=translated.map(p=>localClause(p,basic,fast));
@@ -407,8 +443,8 @@ const Jarvis = (() => {
       if(!canContinue()){results.push('Call ended or paused. Remaining actions were not run.');break;}
       try{
         let result;
-        if(p.type==='steps'){const r=await perform(p.steps);result=r?[r.head,...r.lines].join('\n'):null}
-        else if(p.type==='fast')result=await runFast(p.text);
+        if(p.type==='steps'){const r=await perform(p.steps,canContinue);result=r?[r.head,...r.lines].join('\n'):null}
+        else if(p.type==='fast')result=await runFast(p.text,canContinue);
         else{
           const ok=await basic(p.text,false,true);
           if(!ok)throw new Error('Chart did not accept the action.');
@@ -450,11 +486,11 @@ const Jarvis = (() => {
   }
 
   /* Anything said in another way: Jarvis on the site puts it into words this page knows (owner sign-in). */
-  async function translatePlan(text,{context,fast}={}) {
+  async function translatePlan(text,{context,fast,signal}={}) {
     if (['127.0.0.1', 'localhost'].includes(location.hostname) && !window.HZ_TEST) return null;
     if (fenced(wording(text))) return null;
     try {
-      const r=await fetch('/api/scanner/ask/chart',{method:'POST',credentials:'same-origin',
+      const r=await fetch('/api/scanner/ask/chart',{method:'POST',credentials:'same-origin',signal,
         headers:{'Content-Type':'application/json','x-hazway-request':'1'},body:JSON.stringify({q:text.slice(0,1200),context})});
       const j=r.ok?await r.json():null;
       const got=j?.commands;

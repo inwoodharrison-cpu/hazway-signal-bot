@@ -28,10 +28,11 @@ const Voice = (() => {
   }
   let last = [];
   const mark = q => { const before = new Set(S.draws); addDraws(q.map(x => ({ ...x, by: 'ai' }))); last.push(S.draws.filter(x => !before.has(x))); };
-  async function run(c) {
+  async function run(c,canContinue=()=>true) {
+    if(!canContinue())return;
     const ch = cell().chart, sym = cell().sym;
-    if (c.kind === 'sym') return setSym(c.arg);
-    if (c.kind === 'tf') return setTf(c.arg);
+    if (c.kind === 'sym') return setSym(c.arg,canContinue);
+    if (c.kind === 'tf') return setTf(c.arg,canContinue);
     if (c.kind === 'style') { if(TV?.ui?.chartType){TV.ui.chartType(c.arg);await drawCell(cell());return;}ch.type = c.arg; $('#ctype').value = c.arg; return ch.paint(); }
     if (c.kind === 'layout') return setLayout(c.arg);
     if (c.kind === 'zoom') return ch.zoom(c.arg === 'in' ? 1.6 : .62, ch.pw);
@@ -44,6 +45,7 @@ const Voice = (() => {
     if (c.kind === 'drop') { const ks = c.arg.split(','); S.draws = S.draws.filter(d => (d.sym || GOLD) !== sym || !(ks.includes(d.what) || d.kind === c.arg)); return syncDraws(); }
     if (c.kind === 'level') { const p = priceNow(sym); if (Math.abs(c.arg / p - 1) > .4) throw new Error('that price is far from the chart'); return mark([{ kind: 'level', p1: c.arg, t1: ch.d.t[Math.max(0, ch.n - 120)], text: fp(c.arg), what: 'mine' }]); }
     const tf = cell().tf, d = await series(sym, tf), n = nOf(tf, d), dg = MK[sym].dg;
+    if(!canContinue())return;
     if (c.kind === 'find') { const ks = c.arg.split(','); let q = Studies.find(d, tf, n, ks, 600, dg); if (c.side) q = q.filter(x => x.color === (c.side === 'up' ? '#3cc88f' : '#f0616d')); if (c.near) { const p = d.c[n - 1], far = x => x.p2 != null && p <= Math.max(x.p1, x.p2) && p >= Math.min(x.p1, x.p2) ? 0 : Math.min(Math.abs(x.p1 - p), Math.abs((x.p2 ?? x.p1) - p)); q = q.sort((a, b) => far(a) - far(b)).slice(0, 1); } if (!q.length) throw new Error('none found on this chart'); S.draws = S.draws.filter(x => (x.sym || GOLD) !== sym || !ks.includes(x.what)); mark(q); if (c.near) c.say += ` ${fp(q[0].p1)}${q[0].p2 != null ? ' to ' + fp(q[0].p2) : ''}`; return; }
     if (c.kind === 'fib') { const pv = Studies.pivots(d, Math.max(0, n - 200), n, 8), H = pv.filter(x => x.up).sort((a, b) => b.p - a.p)[0], L = pv.filter(x => !x.up).sort((a, b) => a.p - b.p)[0]; if (!H || !L) throw new Error('no clear swing to measure'); const [a, b] = H.i < L.i ? [H, L] : [L, H]; return mark([{ kind: 'fib', t1: d.t[a.i], p1: a.p, t2: d.t[b.i], p2: b.p, what: 'fib' }]); }
     const name = `${c.n} ${c.ty.toUpperCase()}`; let s = S.scripts.find(x => x.voice === c.arg);
@@ -68,9 +70,10 @@ const Voice = (() => {
     }catch(e){if(background===job)show('did',e.message)}
     finally{if(background===job)background=null}
   }
-  async function special(text,kind){
-    for(const cmd of parse(text).cmds)if(['sym','tf'].includes(cmd.kind))await run(cmd);
+  async function special(text,kind,canContinue=()=>true){
+    for(const cmd of parse(text).cmds)if(['sym','tf'].includes(cmd.kind))await run(cmd,canContinue);
     const c=cell(),{sym,tf}=c,d=await series(sym,tf),n=nOf(tf,d),dg=MK[sym].dg;
+    if(!canContinue())return 'Interrupted';
     if(n<32)throw Error('Need at least 32 candles.');
     if(kind==='best'){
       const watch=async why=>{
@@ -90,7 +93,7 @@ const Voice = (() => {
     if(kind==='zones')q=chartZones(text,d,n,dg);
     else{
       const get=()=>S.draws.slice().reverse().find(x=>x.kind==='fib'&&(x.sym||GOLD)===sym&&x.t2<=d.t[n-1]);
-      if(!get())await run({kind:'fib'});
+      if(!get())await run({kind:'fib'},canContinue);if(!canContinue())return 'Interrupted';
       const f=get();if(!f)throw Error('Draw a Fibonacci swing first.');
       const r=/78\.6|786/.test(text)?.786:/50%|0\.5\b/.test(text)?.5:.618;
       const at=k=>f.p2+(f.p1-f.p2)*k;
@@ -104,12 +107,12 @@ const Voice = (() => {
     return q.map(x=>x.text).join(' · ');
   }
   const allowed=text=>typeof Jarvis==="undefined"||!Jarvis.actionAllowed||Jarvis.actionAllowed(text);
-  async function typedFast(text){
-    if(!allowed(text))return "No chart changes made.";
-    if(chartRequest(text))return special(text,chartRequest(text));
+  async function typedFast(text,canContinue=()=>true){
+    if(!canContinue()||!allowed(text))return "No chart changes made.";
+    if(chartRequest(text))return special(text,chartRequest(text),canContinue);
     const sides=positionIntent(text),commands=parse(text).cmds;
-    if(sides.length)return typedPlan(text,sides);
-    for(const c of commands)await run(c);
+    if(sides.length)return typedPlan(text,sides,canContinue);
+    for(const c of commands){if(!canContinue())return 'Interrupted';await run(c,canContinue)}
     return commands.map(c=>c.say).join(' · ');
   }
   function fast(text){
@@ -183,11 +186,12 @@ const Voice = (() => {
     done=new Set();
     if(!cmds.length)show('did','No action taken. Try “long and short”, “mark liquidity” or “show support and resistance”.');
   }
-  async function typedPlan(text,sides){
-    for(const c of parse(text).cmds)if(['sym','tf'].includes(c.kind))await run(c);
+  async function typedPlan(text,sides,canContinue=()=>true){
+    for(const c of parse(text).cmds)if(['sym','tf'].includes(c.kind))await run(c,canContinue);
+    if(!canContinue())return 'Interrupted';
     return quickPlan(sides,generation,true);
   }
-  let processing=false,starting=false,restart=null,callEpoch=0,chatMic=false,chatDraft='',keyboardFallback=false,C=null,persistentCall=false,acceptNext=false,pendingTurns=[],previousChartRequest='',spokenReplyId=null,replyCounter=0;const spokenReplies=new Map();
+  let processing=false,starting=false,restart=null,callEpoch=0,chatMic=false,chatDraft='',keyboardFallback=false,C=null,persistentCall=false,acceptNext=false,pendingTurns=[],previousChartRequest='',spokenReplyId=null,replyCounter=0,turnCtl=null,voiceAI=null;const spokenReplies=new Map();
   // A live microphone must not execute words spoken by Jarvis itself.
   // Match only overlapped audio to the actual spoken reply, never discard
   // an ordinary later turn simply because it refers to the same chart.
@@ -200,7 +204,7 @@ const Voice = (() => {
   }
   function chartContext(){
     const c=cell();
-    return {market:c.sym,timeframe:c.tf,indicators:(c.scripts||[]).map(id=>S.scripts.find(s=>s.id===id)?.name).filter(Boolean).slice(0,12),previous:previousChartRequest};
+    return {market:c.sym,timeframe:c.tf,indicators:(c.scripts||[]).map(id=>S.scripts.find(s=>s.id===id)?.name).filter(Boolean).slice(0,12),previous:previousChartRequest,capabilities:window.TVVoiceCatalog?.()};
   }
   const wait = ms => new Promise(resolve=>setTimeout(resolve,ms));
   function resume(epoch=callEpoch,delay=350){
@@ -219,7 +223,8 @@ const Voice = (() => {
     // accepting the next command. Preserve FIFO if a slow chart action runs.
     C.resume().catch(()=>{acceptNext=false});
   }
-  async function dispatchTurn(text,epoch){
+  async function dispatchTurn(text,epoch,ctl){
+    const current=()=>on&&epoch===callEpoch&&!document.hidden&&!ctl?.signal.aborted;
     text=Jarvis.speechText?.(text)||text.trim();
     if(!text)return {text:'',chart:false};
     if(/^(?:hey |please )?(?:stop(?: speaking| talking| now)?|quiet|wait|hold on|cancel|shush|interrupt|shut up)[.!?, ]*$/i.test(text)){interrupt();return {text:'Listening',chart:true};}
@@ -241,14 +246,14 @@ const Voice = (() => {
     // Validate the entire utterance as a single ordered chart plan before
     // any local drawing/navigation shortcut can consume only its first clause.
     if(Jarvis.splitCommands?.(text)?.length>1){
-      const plan=await Jarvis.planCompound(text,{fast:fastClause,context:chartContext()});
-      if(!on||epoch!==callEpoch||document.hidden)return {text:'',chart:false};
-      if(plan?.error)return {text:plan.error,chart:false};
-      if(plan)action=()=>Jarvis.executeCompound(plan,{runFast:typedFast,canContinue:()=>on&&epoch===callEpoch&&!document.hidden});
+      const plan=await Jarvis.planCompound(text,{fast:fastClause,context:chartContext(),signal:ctl?.signal});
+      if(!current())return {text:'',chart:true};
+      if(plan?.error)return {text:plan.error,chart:true};
+      if(plan)action=()=>Jarvis.executeCompound(plan,{runFast:typedFast,canContinue:current});
     }else if(allowed(text)){
       if(Jarvis.classifyClause){
         const p=Jarvis.classifyClause(text,{fast:fastClause});
-        if(p)action=()=>Jarvis.executeCompound({plans:[p]},{runFast:typedFast,canContinue:()=>on&&epoch===callEpoch&&!document.hidden});
+        if(p)action=()=>Jarvis.executeCompound({plans:[p]},{runFast:typedFast,canContinue:current});
       }else {
         const steps=Jarvis.parse?.(text);
         if(window.TVBasicPriority?.(text)&&Jarvis.performVoiceCommands)action=()=>Jarvis.performVoiceCommands([text]);
@@ -257,41 +262,55 @@ const Voice = (() => {
         else if(fast(text))action=()=>typedFast(text);
       }
       if(!action&&Jarvis.translatePlan){
-        const plan=await Jarvis.translatePlan(text,{fast:fastClause,context:chartContext()});
-        if(!on||epoch!==callEpoch||document.hidden)return {text:'',chart:false};
-        if(plan){if(Jarvis.classifyClause){const mapped=plan.map(t=>Jarvis.classifyClause(t,{fast:fastClause}));if(mapped.every(Boolean))action=()=>Jarvis.executeCompound({plans:mapped},{runFast:typedFast,canContinue:()=>on&&epoch===callEpoch&&!document.hidden});}else action=()=>Jarvis.performVoiceCommands(plan);}
+        const plan=await Jarvis.translatePlan(text,{fast:fastClause,context:chartContext(),signal:ctl?.signal});
+        if(!current())return {text:'',chart:true};
+        if(plan){if(Jarvis.classifyClause){const mapped=plan.map(t=>Jarvis.classifyClause(t,{fast:fastClause}));if(mapped.every(Boolean))action=()=>Jarvis.executeCompound({plans:mapped},{runFast:typedFast,canContinue:current});}else action=()=>Jarvis.performVoiceCommands(plan);}
       }
     }
     if(action){
       prepareNext(epoch);
       const ch=chat(),msg={id:uid(),role:'a',text:'Updating chart…',steps:[],cards:[]};
       ch.msgs.push({id:uid(),role:'u',text},msg);paintChat();
-      try{msg.text=await action()||'Chart updated.';if(!/^Stopped at|^No chart changes/.test(msg.text))previousChartRequest=text.slice(0,300);}catch(e){msg.text='That did not work: '+e.message}
+      try{msg.text=await action()||'Chart updated.';if(current()&&!/^Stopped at|^No chart changes/.test(msg.text))previousChartRequest=text.slice(0,300);}catch(e){msg.text='That did not work: '+e.message}
       saveChat(ch);paintChat();paintDock();return {text:msg.text,chart:true};
     }
-    for(let i=0;AI.busy&&i<180&&on&&epoch===callEpoch;i++)await wait(500);
-    if(!on||epoch!==callEpoch||document.hidden)return {text:'',chart:false};
+    // An explicit action that could not be translated gets a factual on-screen
+    // status, not a spoken chatbot answer promising an unperformed change.
+    if(allowed(text)&&/^(?:(?:please|right|now) )?(?:(?:can|could|would|will) you )?(?:draw|mark|plot|highlight|clear|remove|hide|add|switch|change|go to|open|close|zoom|enable|disable|lock|unlock|select|use)\b/i.test(text)){
+      return {text:'No chart change was made. That action could not be matched to a chart control.',chart:true};
+    }
+    for(let i=0;AI.busy&&i<180&&current();i++)await wait(500);
+    if(!current())return {text:'',chart:true};
     if(AI.busy)return {text:'Chat is still busy. Please try again.',chart:false};
-    const msg=await AI.send(text,[],'',{status:()=>{}});
-    return {text:msg?.err||msg?.text||'See chat.',chart:false};
+    const reply=AI.send(text,[],'',{status:()=>{}}),owned=voiceAI=AI.busy;
+    try{const msg=await reply;return {text:msg?.err||msg?.text||'See chat.',chart:false}}
+    finally{if(voiceAI===owned)voiceAI=null}
   }
   async function finalTurn(text){
     text=String(text||'').trim();
     if(!on||!text||document.hidden)return;
     if(/^(?:please )?(?:hang up|end (?:the )?call|stop listening)[.!? ]*$/i.test(text)){close();return;}
     if(processing){
-      // Only the persistent-mic chart path permits barge-in; keep separate
-      // user turns in order without duplicating actions or transcribing TTS.
-      if(persistentCall&&pendingTurns.length<8){pendingTurns.push(text);if(acceptNext)C.resume().catch(()=>{});}
+      if(!persistentCall)return;
+      const correction=/^(?:no[, ]+|actually[, ]+|(?:stop(?: that| talking| speaking)?|wait|hold on|cancel(?: that)?|forget that|instead)(?:[,. ]+)|(?:do this instead|do that instead)[,. ]*)(.*)$/i.exec(text);
+      const pureStop=/^(?:stop(?: now| that| talking| speaking)?|wait|hold on|cancel(?: that)?|forget that|quiet|interrupt)[.!? ]*$/i.test(text);
+      const next=correction?.[1]?.replace(/^(?:actually|instead|now|just|please)[, ]+/i,'').trim();
+      const localAction=!!(voiceAI&&Jarvis.classifyClause?.(text,{fast:fastClause}));
+      if(correction||pureStop||localAction){
+        pendingTurns=[];if(!pureStop&&(next||localAction))pendingTurns.unshift(next||text);
+        if(voiceAI&&AI.busy===voiceAI)AI.stop?.();
+        interrupt();turnCtl?.abort();
+        C.resume().catch(()=>{});
+      }else if(pendingTurns.length<8){pendingTurns.push(text);if(acceptNext)C.resume().catch(()=>{});}
       return;
     }
-    const epoch=callEpoch;processing=true;acceptNext=persistentCall;clearTimeout(restart);clearTimeout(idle);
+    const epoch=callEpoch,ctl=turnCtl=new AbortController();processing=true;acceptNext=persistentCall;clearTimeout(restart);clearTimeout(idle);
     $('#ctext').value='';const corrected=Jarvis.speechText?.(text)||text;show('heard',corrected!==text?text+' → '+corrected:text);show('cstate','Working');show('did','Working…');
     let quick=false;
     try{
-      const result=await dispatchTurn(text,epoch);
-      if(!on||epoch!==callEpoch)return;
-      quick=!!(persistentCall&&result.chart);
+      const result=await Promise.race([dispatchTurn(text,epoch,ctl),new Promise(resolve=>ctl.signal.addEventListener('abort',()=>resolve(null),{once:true}))]);
+      if(!on||epoch!==callEpoch||ctl.signal.aborted||!result)return;
+      quick=!!result.chart;
       show('did',result.text);
       if(!quick){
         // Never cut off an instruction begun while Jarvis was thinking.
@@ -367,13 +386,13 @@ const Voice = (() => {
     if(D){$('#ctext').hidden=true;show('cstate','Starting');listen()}else typed('Use your keyboard mic');
   }
   function close(){
-    on=false;callEpoch++;processing=false;acceptNext=false;pendingTurns=[];spokenReplyId=null;spokenReplies.clear();C?.setReplying?.(null);starting=false;clearTimeout(restart);clearTimeout(idle);
+    on=false;turnCtl?.abort();if(voiceAI&&AI.busy===voiceAI)AI.stop?.();callEpoch++;processing=false;acceptNext=false;pendingTurns=[];spokenReplyId=null;spokenReplies.clear();C?.setReplying?.(null);starting=false;clearTimeout(restart);clearTimeout(idle);
     interrupt();$('#vstop').hidden=false;$('#call').hidden=true;$('#callBtn').textContent='Call';
     const mic=$('#mic');if(mic){mic.setAttribute?.('aria-label','Start Jarvis call');mic.classList.remove('on')}
     C?.stop().catch(()=>{});D?.stop().catch(()=>{});T?.stop().catch(()=>{});persistentCall=false;$('#ctext').blur();
   }
   async function boot(){
-    $('#callBtn').onclick=()=>on?close():open();$('#cend').onclick=close;$('#vstop').onclick=()=>{interrupt();T?.stop().catch(()=>{})};
+    $('#callBtn').onclick=()=>on?close():open();$('#cend').onclick=close;$('#vstop').onclick=()=>{pendingTurns=[];if(voiceAI&&AI.busy===voiceAI)AI.stop?.();turnCtl?.abort();interrupt();T?.stop().catch(()=>{})};
     document.addEventListener('keydown',e=>{if(on&&e.key==='Escape')interrupt()});
     $('#bothNow').onclick=()=>{T?.stop();typedPlan('long and short',[1,-1]).then(r=>{if(on)show('did',r);else toast(r.split('\n').slice(1,3).join(' · '))}).catch(e=>toast(e.message))};
     const choice=$('#vchoice');
@@ -431,7 +450,7 @@ if(quality&&$('#voiceQualityText'))show('voiceQualityText',quality.path+' · '+q
       });
       document.addEventListener('visibilitychange',()=>{
         if(!on||!persistentCall)return;
-        if(document.hidden){C.pause();pendingTurns=[];spokenReplyId=null;C.setReplying?.(null);T?.stop();clearTimeout(restart)}
+        if(document.hidden){C.pause();pendingTurns=[];turnCtl?.abort();if(voiceAI&&AI.busy===voiceAI)AI.stop?.();spokenReplyId=null;C.setReplying?.(null);T?.stop();clearTimeout(restart)}
         else if(!processing&&!keyboardFallback)resume();
       });
     }
