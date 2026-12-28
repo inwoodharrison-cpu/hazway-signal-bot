@@ -101,16 +101,19 @@ def candidate(w,row,tf,quote,now,atr,sweep=None):
 
 class Watch:
     def __init__(self,db):
-        self.db=db;init(db);self.zone_key=None;self.zones=[];self.last_mid=None;self.inside=set()
+        self.db=db;init(db);self.zone_key=None;self.zones=[];self.last_mid=None;self.inside=set();self.zone_snapshot={"zones":[],"as_of":None,"checked_at":None}
 
     def step(self,m,now):
         if not m or G.feed(m,now) or not m.quote.get("streaming"):
             self.last_mid=None;return 0
         quote=dict(m.quote);bars={k:list(v) for k,v in m.bars.items()}
         mid=(quote["bid"]+quote["ask"])/2
-        key=tuple((tf,bars[tf][-1][0] if bars.get(tf) else None,len(bars.get(tf,[]))) for tf in (5,15))
+        key=tuple((tf,next((r[0] for r in reversed(bars.get(tf,[])) if r[0]+tf*60<=now),None),len(bars.get(tf,[]))) for tf in (5,15))+(int(now//600),)
         if key!=self.zone_key:
             self.zones=active_zones(bars,now);self.zone_key=key
+            self.zone_snapshot={"zones":self.zones,"as_of":now,"checked_at":now}
+        else:
+            self.zone_snapshot={**self.zone_snapshot,"checked_at":now}
         # Record heads-up when a real quote enters a previously known zone.
         # Do not manufacture historic touch markers after a restart.
         inside={z["key"] for z in self.zones if z["bottom"]-TOUCH<=mid<=z["top"]+TOUCH}
