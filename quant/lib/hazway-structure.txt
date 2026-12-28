@@ -1,0 +1,43 @@
+//@version=6
+// Hazway Market Structure - swing highs and lows, BOS (break of structure, trend continues) and CHoCH (change of character, trend flips).
+indicator("Hazway Market Structure (BOS / CHoCH)", overlay = true, max_lines_count = 200, max_labels_count = 200, max_bars_back = 2000)
+n = input.int(5, "Swing size (bars each side)", minval = 2, maxval = 20)
+showSw = input.bool(true, "Label swing highs and lows (HH, HL, LH, LL)")
+ph = ta.pivothigh(high, n, n)
+pl = ta.pivotlow(low, n, n)
+var float lastH = na
+var float lastL = na
+var float prevH = na
+var float prevL = na
+var int hI = 0
+var int lI = 0
+var int trend = 0
+var bool hBroke = false
+var bool lBroke = false
+if not na(ph)
+    if showSw
+        label.new(bar_index - n, ph, ph > lastH ? "HH" : "LH", style = label.style_none, textcolor = #f23645, size = size.tiny)
+    prevH := lastH
+    lastH := ph
+    hI := bar_index - n
+    hBroke := false
+if not na(pl)
+    if showSw
+        label.new(bar_index - n, pl, pl > lastL ? "HL" : "LL", style = label.style_none, textcolor = #089981, size = size.tiny)
+    prevL := lastL
+    lastL := pl
+    lI := bar_index - n
+    lBroke := false
+if not na(lastH) and not hBroke and close > lastH
+    hBroke := true
+    choch = trend == -1
+    line.new(hI, lastH, bar_index, lastH, color = #089981, style = line.style_dashed)
+    label.new((hI + bar_index) / 2, lastH, choch ? "CHoCH" : "BOS", style = label.style_none, textcolor = choch ? #ff9800 : #089981, size = size.small)
+    trend := 1
+if not na(lastL) and not lBroke and close < lastL
+    lBroke := true
+    choch = trend == 1
+    line.new(lI, lastL, bar_index, lastL, color = #f23645, style = line.style_dashed)
+    label.new((lI + bar_index) / 2, lastL, choch ? "CHoCH" : "BOS", style = label.style_none, textcolor = choch ? #ff9800 : #f23645, size = size.small)
+    trend := -1
+bgcolor(trend == 1 ? color.new(#089981, 95) : trend == -1 ? color.new(#f23645, 95) : na)

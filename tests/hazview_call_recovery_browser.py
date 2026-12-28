@@ -6,7 +6,7 @@ from hazview_call_flow_browser import INIT
 
 def run(browser):
     page=browser.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
-    page.add_init_script(INIT)
+    page.add_init_script("try{localStorage.hqEars='clips'}catch(e){}");page.add_init_script(INIT)
     phrases=["why is gold volatile today?","draw a horizontal line at 2703","hang up"]
     pending=[]; heard=[]
     def configure(pg):

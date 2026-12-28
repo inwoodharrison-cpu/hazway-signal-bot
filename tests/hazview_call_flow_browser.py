@@ -21,7 +21,7 @@ window.__phrase=()=>{for(let i=0;i<15;i++)window.__proc.onaudioprocess({inputBuf
 """
 def run(b):
     page=b.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
-    page.add_init_script(INIT)
+    page.add_init_script("try{localStorage.hqEars='clips'}catch(e){}");page.add_init_script(INIT)
     sent=[]
     def configure(pg):
         def hear(r):

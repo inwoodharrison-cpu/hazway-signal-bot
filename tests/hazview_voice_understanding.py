@@ -8,7 +8,7 @@ from hazview_call_flow_browser import INIT
 
 def run(b):
     page=b.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
-    page.add_init_script(INIT)
+    page.add_init_script("try{localStorage.hqEars='clips'}catch(e){}");page.add_init_script(INIT)
     heard=[
         {"ok":True,"text":"clear the chart","agreement":"context_recovered","recogniser":"whisper-large-v3-turbo"},
         {"ok":True,"text":"put the R S eye on"},

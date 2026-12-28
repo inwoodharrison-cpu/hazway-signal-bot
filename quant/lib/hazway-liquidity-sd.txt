@@ -1,0 +1,154 @@
+//@version=6
+// Hazway Liquidity + Supply/Demand - buy-side and sell-side liquidity pools (BSL / SSL), sweeps, and fresh supply and demand zones.
+// BSL = resting stops above equal or obvious highs. SSL = resting stops below equal or obvious lows.
+// Supply / demand = the last opposite candle before a strong move away (displacement). Zones disappear once price closes through them.
+indicator("Hazway Liquidity + Supply/Demand", overlay = true, max_lines_count = 200, max_boxes_count = 100, max_labels_count = 200, max_bars_back = 2000)
+
+gL = "Liquidity (BSL / SSL)"
+showLiq  = input.bool(true, "Show BSL / SSL liquidity", group = gL)
+pivN     = input.int(5, "Swing size (bars each side)", minval = 2, maxval = 20, group = gL)
+eqTol    = input.float(0.15, "Equal highs / lows tolerance (x ATR)", minval = 0.02, step = 0.01, group = gL)
+onlyEq   = input.bool(true, "Only pools made by equal highs / lows (off = every swing)", group = gL)
+maxLiq   = input.int(4, "Pools to keep each side", minval = 1, maxval = 10, group = gL)
+showSwp  = input.bool(true, "Mark sweeps (wick through, close back)", group = gL)
+
+gS = "Supply and demand"
+showSD   = input.bool(true, "Show supply / demand zones", group = gS)
+moveATR  = input.float(1.8, "Move away needed (x ATR over 3 candles)", minval = 0.8, step = 0.1, group = gS)
+maxZn    = input.int(3, "Zones to keep each side", minval = 1, maxval = 8, group = gS)
+extend   = input.int(60, "Zone length (bars)", minval = 10, maxval = 500, group = gS)
+
+atr = ta.atr(14)
+ph = ta.pivothigh(high, pivN, pivN)
+pl = ta.pivotlow(low, pivN, pivN)
+
+var float[] bslP = array.new_float()
+var int[]   bslI = array.new_int()
+var float[] sslP = array.new_float()
+var int[]   sslI = array.new_int()
+var line[]  bslL = array.new_line()
+var line[]  sslL = array.new_line()
+var label[] bslT = array.new_label()
+var label[] sslT = array.new_label()
+
+killPool(float[] p, int[] ix, line[] ls, label[] ts, int k) =>
+    line.delete(array.get(ls, k))
+    label.delete(array.get(ts, k))
+    array.remove(p, k)
+    array.remove(ix, k)
+    array.remove(ls, k)
+    array.remove(ts, k)
+
+if showLiq
+    // new swing high: is it equal to an earlier unswept one?
+    if not na(ph)
+        eq = false
+        for k = 0 to array.size(bslP) - 1
+            if array.size(bslP) > 0 and math.abs(array.get(bslP, k) - ph) <= atr * eqTol
+                eq := true
+        if eq or not onlyEq
+            array.push(bslP, ph)
+            array.push(bslI, bar_index - pivN)
+            array.push(bslL, line.new(bar_index - pivN, ph, bar_index + 15, ph, color = #f23645, style = line.style_dashed, width = 1))
+            array.push(bslT, label.new(bar_index + 15, ph, eq ? "BSL =" : "BSL", style = label.style_none, textcolor = #f23645, size = size.small))
+        else
+            array.push(bslP, ph)
+            array.push(bslI, bar_index - pivN)
+            array.push(bslL, line.new(bar_index - pivN, ph, bar_index - pivN, ph, color = color.new(#f23645, 100)))
+            array.push(bslT, label.new(bar_index - pivN, ph, "", style = label.style_none, textcolor = color.new(#f23645, 100)))
+    if not na(pl)
+        eq = false
+        for k = 0 to array.size(sslP) - 1
+            if array.size(sslP) > 0 and math.abs(array.get(sslP, k) - pl) <= atr * eqTol
+                eq := true
+        if eq or not onlyEq
+            array.push(sslP, pl)
+            array.push(sslI, bar_index - pivN)
+            array.push(sslL, line.new(bar_index - pivN, pl, bar_index + 15, pl, color = #089981, style = line.style_dashed, width = 1))
+            array.push(sslT, label.new(bar_index + 15, pl, eq ? "SSL =" : "SSL", style = label.style_none, textcolor = #089981, size = size.small))
+        else
+            array.push(sslP, pl)
+            array.push(sslI, bar_index - pivN)
+            array.push(sslL, line.new(bar_index - pivN, pl, bar_index - pivN, pl, color = color.new(#089981, 100)))
+            array.push(sslT, label.new(bar_index - pivN, pl, "", style = label.style_none, textcolor = color.new(#089981, 100)))
+
+    // sweeps and breaks
+    k = array.size(bslP) - 1
+    while k >= 0
+        lv = array.get(bslP, k)
+        if high > lv
+            if close < lv and showSwp
+                label.new(bar_index, high, "BSL swept", style = label.style_label_down, color = color.new(#f23645, 15), textcolor = #ffffff, size = size.tiny)
+            killPool(bslP, bslI, bslL, bslT, k)
+        else
+            line.set_x2(array.get(bslL, k), bar_index + 15)
+            label.set_x(array.get(bslT, k), bar_index + 15)
+        k -= 1
+    k := array.size(sslP) - 1
+    while k >= 0
+        lv = array.get(sslP, k)
+        if low < lv
+            if close > lv and showSwp
+                label.new(bar_index, low, "SSL swept", style = label.style_label_up, color = color.new(#089981, 15), textcolor = #ffffff, size = size.tiny)
+            killPool(sslP, sslI, sslL, sslT, k)
+        else
+            line.set_x2(array.get(sslL, k), bar_index + 15)
+            label.set_x(array.get(sslT, k), bar_index + 15)
+        k -= 1
+    while array.size(bslP) > maxLiq
+        killPool(bslP, bslI, bslL, bslT, 0)
+    while array.size(sslP) > maxLiq
+        killPool(sslP, sslI, sslL, sslT, 0)
+
+// ───── Supply and demand ─────
+var float[] supT = array.new_float()
+var float[] supB = array.new_float()
+var box[]   supX = array.new_box()
+var float[] demT = array.new_float()
+var float[] demB = array.new_float()
+var box[]   demX = array.new_box()
+
+if showSD and bar_index > 5
+    // strong move up over the last 3 candles: demand = last down candle before it
+    up = close - low[2] > atr * moveATR and close > open and close[1] > open[1]
+    dn = high[2] - close > atr * moveATR and close < open and close[1] < open[1]
+    if up
+        for j = 2 to 6
+            if close[j] < open[j]
+                array.push(demT, high[j])
+                array.push(demB, low[j])
+                array.push(demX, box.new(bar_index - j, high[j], bar_index + extend, low[j], bgcolor = color.new(#089981, 82), border_color = #089981))
+                break
+    if dn
+        for j = 2 to 6
+            if close[j] > open[j]
+                array.push(supT, high[j])
+                array.push(supB, low[j])
+                array.push(supX, box.new(bar_index - j, high[j], bar_index + extend, low[j], bgcolor = color.new(#f23645, 82), border_color = #f23645))
+                break
+    k = array.size(demB) - 1
+    while k >= 0
+        if close < array.get(demB, k)
+            box.delete(array.get(demX, k))
+            array.remove(demT, k)
+            array.remove(demB, k)
+            array.remove(demX, k)
+        k -= 1
+    k := array.size(supT) - 1
+    while k >= 0
+        if close > array.get(supT, k)
+            box.delete(array.get(supX, k))
+            array.remove(supT, k)
+            array.remove(supB, k)
+            array.remove(supX, k)
+        k -= 1
+    while array.size(demB) > maxZn
+        box.delete(array.get(demX, 0))
+        array.remove(demT, 0)
+        array.remove(demB, 0)
+        array.remove(demX, 0)
+    while array.size(supT) > maxZn
+        box.delete(array.get(supX, 0))
+        array.remove(supT, 0)
+        array.remove(supB, 0)
+        array.remove(supX, 0)

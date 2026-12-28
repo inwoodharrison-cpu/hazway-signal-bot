@@ -381,6 +381,41 @@ const Voice = (() => {
       else if(D){starting=false;listen()}else typed('Microphone unavailable. Tap to retry.');
     }finally{if(epoch===callEpoch)starting=false}
   }
+  /* Message-box dictation: tap the mic by the box, watch the words appear while the level bar moves, then press Send yourself. */
+  let boxOn=false,boxBase='',boxCtx=null,boxStream=null,boxRaf=0;
+  const boxSay=()=>document.querySelector('#say');
+  function boxSet(partial){const t=boxSay();if(!t)return;t.value=(boxBase+' '+(partial||'')).trim();t.dispatchEvent(new Event('input',{bubbles:true}));t.scrollTop=t.scrollHeight}
+  function boxStatus(msg){const b=document.querySelector('#dict');if(b){b.title=msg;b.setAttribute('aria-label',msg)}const l=document.querySelector('#dictState');if(l)l.textContent=msg}
+  async function boxMeter(){
+    try{
+      boxStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+      boxCtx=new (window.AudioContext||window.webkitAudioContext)();const an=boxCtx.createAnalyser();an.fftSize=512;boxCtx.createMediaStreamSource(boxStream).connect(an);
+      const buf=new Uint8Array(an.fftSize),bar=document.querySelector('#dictLevel');
+      const tick=()=>{if(!boxOn)return;an.getByteTimeDomainData(buf);let m=0;for(const v of buf)m=Math.max(m,Math.abs(v-128));if(bar)bar.style.width=Math.min(100,m*1.6)+'%';boxRaf=requestAnimationFrame(tick)};tick();
+    }catch{}
+  }
+  function boxStop(){
+    boxOn=false;cancelAnimationFrame(boxRaf);try{boxStream?.getTracks().forEach(x=>x.stop())}catch{}try{boxCtx?.close()}catch{}boxStream=boxCtx=null;
+    D?.stop().catch(()=>{});document.querySelector('#dictWrap')?.classList.remove('on');document.querySelector('#dict')?.classList.remove('on');
+    const bar=document.querySelector('#dictLevel');if(bar)bar.style.width='0';boxStatus('');
+  }
+  async function boxStart(){
+    if(boxOn){boxStop();return}
+    if(on)close();
+    const t=boxSay();boxBase=t?t.value.trim():'';boxOn=true;
+    document.querySelector('#dictWrap')?.classList.add('on');document.querySelector('#dict')?.classList.add('on');boxStatus('Starting microphone…');
+    try{await D.start()}catch(e){boxStop();toast(e.code==='busy'?'Microphone still busy. Try again.':'Could not start the microphone');return}
+    boxMeter();t?.focus();
+  }
+  function boxButton(){
+    const mic=document.querySelector('#mic');if(!mic||document.querySelector('#dict'))return;
+    const w=document.createElement('span');w.id='dictWrap';w.innerHTML='<button id="dict" class="ic" type="button" aria-label="Dictate into the message box"><svg viewBox="0 0 20 20" width="18" aria-hidden="true"><path d="M3 10h2M7 6v8M11 3v14M15 7v6M18 10h-1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button><span id="dictMeter" aria-hidden="true"><i id="dictLevel"></i></span><small id="dictState" aria-live="polite"></small>';
+    mic.parentNode.insertBefore(w,mic);w.querySelector('#dict').onclick=boxStart;
+    const send=document.querySelector('#send');if(send)send.addEventListener('click',()=>{if(boxOn)boxStop()},true);
+    boxSay()?.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&boxOn)boxStop()},true);
+  }
+  let nativeFails=0;
+  const browserEars=()=>!!D&&localStorage.hqEars!=='clips'&&!/iPhone|iPad|iPod/.test(navigator.userAgent||'')&&nativeFails<2;
   async function open(){
     if(on)return;on=true;const epoch=++callEpoch;processing=false;acceptNext=false;pendingTurns=[];spokenReplyId=null;spokenReplies.clear();previousChartRequest='';starting=false;done=new Set();used=0;keyboardFallback=false;
     $('#call').hidden=false;callDetails(false);$('#callBtn').textContent='On call';$('#ctext').value='';last=[];
@@ -390,7 +425,8 @@ const Voice = (() => {
     if(!on||epoch!==callEpoch)return;
     // Calling from either microphone button opens the same session. Request
     // the persistent mic on the original tap, never after the spoken reply.
-    if(C){startPersistent(epoch);return;}
+    // Chrome's own speech recognition is free and has no usage limit, so it is the main ears. The recorded-clip service (rate limited) is the fallback.
+    if(C&&!browserEars()){startPersistent(epoch);return;}
     persistentCall=false;
     if(D){$('#ctext').hidden=true;show('cstate','Starting');listen()}else typed('Use your keyboard mic');
   }
@@ -422,13 +458,24 @@ const Voice = (() => {
     // The microphone in the chat composer also starts a flowing call instead
     // of one-off dictation; this was the other path requiring repeated taps.
     mic.onclick=()=>on?close():open();
+    try{if(D)boxButton()}catch{}
     if(D){
-      D.onPartial(({text})=>{if(on&&!persistentCall&&!processing)show('heard',text)});
-      D.onFinal(({text})=>{if(on&&!persistentCall)finalTurn(text)});
+      D.onPartial(({text})=>{if(boxOn){boxSet(text);return}if(on&&!persistentCall&&!processing)show('heard',text)});
+      D.onFinal(({text})=>{if(boxOn){boxBase=(boxBase+' '+text).trim();boxSet('');return}if(on&&!persistentCall){nativeFails=0;finalTurn(text)}});
       D.onState(({state,reason})=>{
+        if(boxOn){
+          if(state==='listening'){boxStatus('Listening… speak, then tap Send')}
+          else if(state==='idle'){
+            if(reason==='not_granted'){boxStop();toast('The microphone was not allowed')}
+            else if(reason==='stopped'){}
+            else setTimeout(()=>{if(boxOn)D.start().catch(()=>{boxStop();toast('Microphone paused. Tap the mic to go again.')})},150);
+          }
+          return;
+        }
         wasDictating=state==='listening';if(!on||persistentCall)return;
         if(state==='idle'&&!processing){
           if(reason==='ended')resume();
+          else if(reason!=='stopped'&&reason!=='not_granted'&&C&&++nativeFails>=2){startPersistent(callEpoch)}
           else if(reason!=='stopped')typed(reason==='not_granted'?'The microphone was not allowed':'Microphone paused. Tap to retry.');
         }
       });
