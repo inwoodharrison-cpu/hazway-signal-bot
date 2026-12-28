@@ -74,5 +74,28 @@ class PaperEntryGuard(unittest.TestCase):
         self.assertTrue(B.open_paper(self.db, self.card, NOW))
 
 
+    def test_mixed_book_cap_survives_reconnect(self):
+        with self.db() as c:
+            c.execute("INSERT INTO signals VALUES('GOLD','TP1')")
+        cards = [dict(self.card, sym=s) for s in ("EURUSD", "GBPUSD")]
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sum(pool.map(lambda c: B.open_paper(self.db, c, NOW), cards)), 1)
+        B.init(self.db)
+        self.assertFalse(B.open_paper(self.db, dict(self.card, sym="USDJPY"), NOW+1))
+
+    def test_stop_required_on_loss_side(self):
+        for side, stop in [("BUY", None), ("BUY", float("nan")), ("BUY", 0),
+                           ("BUY", 4000), ("BUY", 4001), ("SELL", 3999), ("SELL", float("inf"))]:
+            card = dict(self.card, side=side, plan=dict(self.card["plan"], stop=stop))
+            self.assertFalse(B.open_paper(self.db, card, NOW))
+        self.assertTrue(B.open_paper(self.db, self.card, NOW))
+
+    def test_no_stacking_across_setups(self):
+        card = dict(self.card, sym="EURUSD")
+        self.assertTrue(B.open_paper(self.db, card, NOW))
+        card["plan"]["tag"] = "other"
+        self.assertFalse(B.open_paper(self.db, card, NOW))
+
+
 if __name__ == "__main__":
     unittest.main()
