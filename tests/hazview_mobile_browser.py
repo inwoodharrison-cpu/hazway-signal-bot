@@ -1,0 +1,236 @@
+"""Real Chromium smoke test of HazView using synthetic, isolated market data.
+
+Run with Playwright installed and its Chromium browser available:
+  python tests/hazview_mobile_browser.py
+Optional HAZVIEW_CHROMIUM points to an existing Chromium executable.
+No production network requests or broker orders are made.
+"""
+import math
+import mimetypes
+import os
+from pathlib import Path
+import re
+import time
+from urllib.parse import urlparse
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parents[1]
+ORIGIN = "http://hazview-test.invalid"
+NOW = int(time.time())
+
+def prices(res, end=NOW):
+    t = end // (res * 60) * (res * 60)
+    return "time,open,high,low,close,volume\n" + "\n".join(
+        f"{t-(599-i)*res*60},{2700+math.sin(i/12)*8:.2f},"
+        f"{2702+math.sin(i/12)*8:.2f},{2698+math.sin(i/12)*8:.2f},"
+        f"{2701+math.sin(i/12)*8:.2f},100" for i in range(600)
+    )
+
+def fixture(route):
+    url = urlparse(route.request.url)
+    if url.netloc != "hazview-test.invalid":
+        return route.abort()
+    path = url.path
+    if path.startswith("/quant/data/") and path.endswith(".csv"):
+        return route.fulfill(content_type="text/csv", body=prices(int(re.search(r"(\d+)\.csv$", path)[1])))
+    if path in ("/quant/live", "/quant/ticks"):
+        return route.fulfill(json={"rows": []})
+    if path == "/quant/history-index":
+        return route.fulfill(json={"chunks": []})
+    if path == "/api/live-stream":
+        return route.fulfill(content_type="text/event-stream", body="")
+    if path == "/api/chart-trades":
+        return route.fulfill(json={"trades": []})
+    if path.startswith("/api/") or path == "/quant/quotes":
+        return route.fulfill(json={})
+    target = ROOT / path.lstrip("/")
+    if target.is_dir():
+        target /= "index.html"
+    if target.is_file() and target.resolve().is_relative_to(ROOT / "quant"):
+        return route.fulfill(content_type=mimetypes.guess_type(target)[0] or "application/octet-stream", body=target.read_bytes())
+    route.fulfill(status=404, body="not found")
+
+def load(page, configure=None):
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" and "Failed to load resource" not in msg.text and "EventSource" not in msg.text else None)
+    page.route("**/*", fixture)
+    if configure:
+        configure(page)
+    page.goto(ORIGIN + "/quant/", wait_until="domcontentloaded")
+    page.wait_for_function("cell()?.chart?.d?.t?.length > 0 && cell()?.chart?.sc && cell()?.scripts?.length > 0")
+    page.wait_for_function("cell().chart.scripts.some(s => s.res)")
+    return errors
+
+def click_menu(page, name, group=None):
+    page.locator("#dotBtn").click()
+    if group:
+        page.locator("#pop").get_by_role("button", name=group + " ›", exact=True).click()
+        expect(page.locator("#pop")).to_be_visible()
+    page.locator("#pop").get_by_role("button", name=name, exact=True).click()
+
+def mobile(browser, width):
+    page = browser.new_page(viewport={"width":width,"height":844}, is_mobile=True, has_touch=True, device_scale_factor=2)
+    errors = load(page)
+    for selector in ("#symBtn", "#penBtn", "#indBtn", "#dotBtn", "#moreTf", "#mobileRange", "#goDate"):
+        button = page.locator(selector)
+        expect(button).to_be_visible()
+        box = button.bounding_box()
+        assert box["height"] >= 44 and box["x"] >= 0 and box["x"] + box["width"] <= width + .5, (selector, box)
+    # First tap really opens the initially hidden Watchlist, and selecting a market returns to the chart.
+    page.locator("#mobWl").click()
+    expect(page.locator("#wl")).to_be_visible()
+    page.locator("#wl tr[data-s=XAUUSD]").click()
+    expect(page.locator("#wl")).to_be_hidden()
+    # Draw works even if the user was previously in Tests.
+    page.locator("#mob [data-v=tray]").click()
+    page.locator("#penBtn").click()
+    expect(page.locator("#tools")).to_be_visible()
+    page.locator("#tools [data-g=Lines]").click()
+    page.locator("#pop").get_by_role("button", name="Horizontal line", exact=True).click()
+    chart = page.locator("#cells canvas").first
+    chart.tap(position={"x":100,"y":180})
+    page.wait_for_function("Draw.count('XAUUSD') === 1")
+    page.locator("#tools [data-t=undo]").click()
+    page.wait_for_function("Draw.count('XAUUSD') === 0")
+    page.locator("#tools [data-t=redo]").click()
+    page.wait_for_function("Draw.count('XAUUSD') === 1")
+    page.locator("#tools [data-t=undo]").click()
+    page.locator("#penBtn").click()
+    expect(page.locator("#tools")).to_be_hidden()
+    # Indicator changes the actual chart state, not just the dialog.
+    page.locator("#indBtn").click()
+    page.locator("#iq").fill("RSI")
+    page.locator("#il [data-i=b-rsi]").click()
+    page.wait_for_function("cell().chart.scripts.some(s=>s.name.match(/relative strength index/i)&&s.res)")
+    rsi = page.locator(".sc").filter(has_text=re.compile("relative strength index", re.I)).first
+    expect(rsi).to_be_visible()
+    rsi.get_by_role("button", name="Hide", exact=False).click()
+    page.wait_for_function("cell().chart.scripts.some(s=>s.name.match(/relative strength index/i)&&s.hide)")
+    rsi.get_by_role("button", name="Show", exact=False).click()
+    page.wait_for_function("cell().chart.scripts.some(s=>s.name.match(/relative strength index/i)&&!s.hide)")
+    rsi.get_by_role("button", name="Remove", exact=False).click()
+    page.wait_for_function("!cell().chart.scripts.some(s=>s.name.match(/relative strength index/i))")
+    # Every submenu can open and return without disappearing mid-click.
+    for group in ("Chart", "Analysis", "History & replay", "Workspace"):
+        page.locator("#dotBtn").click()
+        page.locator("#pop").get_by_role("button",name=group+" ›",exact=True).click()
+        page.locator("#pop").get_by_role("button",name="‹ Back",exact=True).click()
+        expect(page.locator("#pop").get_by_role("button",name="Chart ›",exact=True)).to_be_visible()
+        page.locator("#dotBtn").click()
+        page.locator("#top #symBtn").click()
+        page.keyboard.press("Escape")
+    click_menu(page,"Chart type","Chart")
+    expect(page.locator("#dlg")).to_contain_text("Chart type")
+    page.locator("#dlg [data-ty=line]").click()
+    page.wait_for_function("cell().chart.type==='line'")
+    page.locator("#dlg #tvx").click()
+    page.wait_for_function("cell().chart.type==='candles'")
+    click_menu(page,"Chart type","Chart")
+    page.locator("#dlg [data-ty=line]").click()
+    page.locator("#dlg #setSave").click()
+    page.wait_for_function("cell().chart.type==='line' && JSON.parse(localStorage.hzTv).types.main==='line'")
+    click_menu(page,"Chart type","Chart")
+    page.locator("#dlg [data-ty=candles]").click()
+    page.locator("#dlg #setSave").click()
+    page.wait_for_function("cell().chart.type==='candles'")
+    click_menu(page,"Hide volume","Analysis")
+    assert page.evaluate("TV.P.volume") is False
+    click_menu(page,"Show volume","Analysis")
+    assert page.evaluate("TV.P.volume") is True
+    click_menu(page,"Volume profile: visible range","Analysis")
+    assert page.evaluate("TV.P.vp") == "visible"
+    click_menu(page,"Turn profile off","Analysis")
+    assert page.evaluate("TV.P.vp") == ""
+    click_menu(page,"Bot trades")
+    expect(page.locator("#dlg")).to_contain_text("paper trades")
+    page.keyboard.press("Escape")
+    click_menu(page,"Replay","History & replay")
+    page.wait_for_function("Rep.on && document.querySelector('.rep')")
+    prev = page.evaluate("Rep.t")
+    page.locator(".rep [data-a=rstep]").click()
+    page.wait_for_function("(prev) => Rep.t>prev",arg=prev)
+    page.locator(".rep [data-a=rend]").click()
+    page.wait_for_function("!Rep.on")
+    click_menu(page,"Show Pine editor and tester","History & replay")
+    expect(page.locator("#tray")).to_be_visible()
+    click_menu(page,"Hide Pine editor and tester","History & replay")
+    expect(page.locator("#cells")).to_be_visible()
+    click_menu(page,"Alerts")
+    page.locator("#v1").fill("2800")
+    page.locator("#aa").click()
+    click_menu(page,"Alerts")
+    expect(page.locator("#dlg")).to_contain_text("2800")
+    page.locator("#dlg [data-d]").click()
+    expect(page.locator("#dlg")).to_contain_text("No alerts yet")
+    page.keyboard.press("Escape")
+    page.locator("#moreTf").click()
+    page.locator("#tfMenu [data-tf='5m']").click()
+    page.wait_for_function("cell().tf===5")
+    page.locator("#tfs [data-id='15']").click()
+    page.wait_for_function("cell().tf===15 && cell().chart.tf===15")
+    page.wait_for_timeout(400)
+    page.locator("#mobileRange").click()
+    page.locator("#pop").get_by_role("button",name="1D",exact=True).click()
+    page.wait_for_function("cell().tf===1 && cell().chart.tf===1")
+    page.wait_for_timeout(400)
+    page.locator("#tfs [data-id='15']").click()
+    page.wait_for_function("cell().tf===15 && cell().chart.tf===15")
+    page.wait_for_timeout(400)
+    old_off = page.evaluate("cell().chart.off")
+    page.locator("#goDate").click()
+    page.locator("#gd").fill(time.strftime("%Y-%m-%d",time.gmtime(NOW-4*86400)))
+    page.locator("#gdgo").click()
+    expect(page.locator("#dlg")).to_be_hidden()
+    page.wait_for_timeout(400)
+    page.wait_for_function("(old) => cell().chart.off !== old", arg=old_off, timeout=6000)
+    # Apply a synthetic tick through the same chart update path, preserving the candle high and close.
+    page.evaluate("async () => {const d=cell().chart.d; const target=d.c.at(-1)+0.25; await TV.onTick('XAUUSD',target,d.t.at(-1)+1); if(d.c.at(-1)!==target) throw new Error('tick did not change candle')}")
+    assert not errors, errors
+    page.close()
+    print(f"PASS mobile {width}px: controls, drawings, indicators, nested menus, alerts, timeframe, range, go to date, tick update")
+
+def gap_recovery(browser):
+    page=browser.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+    last = (NOW // 900 - 4) * 900
+    requested = []
+    ready = False
+    def configure(page):
+        def older(route):
+            res = int(re.search(r"(\d+)\.csv$", route.request.url)[1])
+            route.fulfill(content_type="text/csv", body=prices(res, last))
+        def live(route):
+            if not ready:
+                return route.fulfill(json={"rows":[]})
+            if "res=15&" in route.request.url:
+                requested.append(route.request.url)
+                return route.fulfill(json={"rows":[[last+900,2700,2703,2699,2702,100],[last+1800,2702,2704,2701,2703,100],[last+2700,2703,2705,2702,2704,100]]})
+            route.fulfill(json={"rows":[]})
+        page.route("**/quant/data/*.csv", older)
+        page.route("**/quant/live?*", live)
+    errors=load(page, configure)
+    assert page.evaluate("cell().chart.d.t.at(-1)")==last
+    page.evaluate("async (t)=>TV.onTick('XAUUSD',2704,t)",last+2700)
+    page.wait_for_function("(t)=>cell().chart.d.t.includes(t+2700)",arg=last)
+    ready=True
+    page.wait_for_function("(t)=>[900,1800,2700].every(n=>cell().chart.d.t.includes(t+n))",arg=last,timeout=15000)
+    assert any(f"since={last}" in url for url in requested), requested
+    assert not errors, errors
+    page.close()
+    print("PASS missed candles restored even after a newer streamed tick")
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        exe = os.environ.get("HAZVIEW_CHROMIUM")
+        browser = pw.chromium.launch(**({"executable_path":exe} if exe else {}), args=["--no-sandbox"])
+        for width in (390, 320):
+            mobile(browser, width)
+        gap_recovery(browser)
+        desktop=browser.new_page(viewport={"width":1440,"height":900})
+        errors=load(desktop)
+        expect(desktop.locator("#dotBtn")).to_be_visible()
+        desktop.locator("#dotBtn").click()
+        expect(desktop.locator("#pop")).to_contain_text("Chart settings")
+        assert not errors, errors
+        browser.close()
+        print("PASS desktop menu")
