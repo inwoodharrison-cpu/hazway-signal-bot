@@ -62,7 +62,7 @@
         clear();if(samples)emit(samples);
       }
     }
-    return {push,clear};
+    return {push,clear,active:()=>active||voiced>=MIN_VOICE*rate*.5};
   }
   const api={encode,wav,detector};globalThis.HazVoiceDSP=api;
   if(typeof module!=='undefined')module.exports=api;

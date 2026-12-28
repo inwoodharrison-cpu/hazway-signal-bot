@@ -18,7 +18,7 @@ PRIMARY = "whisper-large-v3"
 SECONDARY = "whisper-large-v3-turbo"
 DOMAIN = re.compile(r"\b(?:chart|indicator|candles?|fibonacci|retracement|rsi|macd|vwap|sdp|fvg|liquidity|resistance|support|trendline|timeframe|bullish|bearish|gold|nasdaq|xauusd|order blocks?)\b", re.I)
 ACTION = re.compile(r"\b(?:clear|remove|delete|hide|add|draw|mark|show|buy|sell|long|short|switch|change|close|open|place|stop|cancel)\b",re.I)
-NEGATIVE = re.compile(r"\b(?:don't|do not|never|not|no)\b",re.I)
+NEGATIVE = re.compile(r"\b(?:don't|do not|never|not|no|without|except)\b",re.I)
 NUMBERS = re.compile(r"\b(?:\d+(?:[.,]\d+)*|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|thirty|forty|fifty|hundred|thousand)\b",re.I)
 
 SMALL = dict(zip("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety".split(),list(range(21))+list(range(30,100,10))))
@@ -85,6 +85,9 @@ def critical(a,b):
     aa,bb=ac(a),ac(b)
     if bool(NEGATIVE.search(a))!=bool(NEGATIVE.search(b)):return True
     if nums(a)!=nums(b):return True
+    for left,right in (("bullish","bearish"),("support","resistance"),("supply","demand"),("above","below"),("high","low"),("in","out"),("left","right"),("increase","decrease"),("show","hide"),("add","remove")):
+        has=lambda phrase,term:bool(re.search(r"\b"+term+r"s?\b",phrase))
+        if (has(a,left) and has(b,right) and not has(b,left)) or (has(a,right) and has(b,left) and not has(b,right)):return True
     if aa and bb and aa.isdisjoint(bb):return True
     if any((x in aa)!=(x in bb) for x in ("buy","sell","long","short","close","cancel","stop","clear","remove","delete","place")) and aa and bb:return True
     return False

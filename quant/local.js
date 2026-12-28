@@ -108,20 +108,41 @@ localChat.limits=()=>({tools:true,images:false,webSearch:false});
 const localServices={sample:localChat,downloads:{async save({filename,data}){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }}};
-const recordings=[new Audio('yes.wav'),new Audio('none.wav')];
-let finishSpeech=null;
+// Real speech only. The optional online UK neural voice uses the existing
+// Jarvis endpoint and falls back to device speech on timeout/autoplay failure.
+let finishSpeech=null,remoteAudio=null,remoteAbort=null,speechEpoch=0;
 localServices.tts={async speak(t){
  await this.stop();
- const id=localStorage.hqVoiceV3??'studio';if(id==='off')return;
+ const epoch=speechEpoch,id=localStorage.hqVoiceV3??'studio';if(id==='off')return;
+ if(id==='neural'){
+  const ctl=remoteAbort=new AbortController(),expiry=setTimeout(()=>ctl.abort(),4000);
+  let url=null;
+  try{
+   const words=String(t).trim().match(/[^.!?]+[.!?]*/g)||[String(t)];
+   let short='';for(const w of words){if((short+w).length>400)break;short+=w}
+   if(!short)short=t.slice(0,397)+'…';
+   const response=await fetch('/api/scanner/jarvis/tts',{method:'POST',credentials:'same-origin',
+    headers:{'Content-Type':'application/json','X-Hazway-Request':'1'},body:JSON.stringify({text:short}),signal:ctl.signal});
+   if(epoch!==speechEpoch)return;
+   if(!response.ok||!response.headers.get('content-type')?.includes('audio/'))throw Error('Neural voice unavailable');
+   const blob=await response.blob();if(epoch!==speechEpoch)return;
+   clearTimeout(expiry);url=URL.createObjectURL(blob);
+   const audio=remoteAudio=new Audio(url);
+   const played=await new Promise(resolve=>{
+    let timer;const finish=(ok)=>{clearTimeout(timer);audio.onended=null;audio.onerror=null;if(finishSpeech===cancel)finishSpeech=null;resolve(ok)};
+    const cancel=()=>finish(true);finishSpeech=cancel;
+    audio.onended=()=>finish(true);audio.onerror=()=>finish(false);
+    timer=setTimeout(()=>{audio.pause();finish(false)},Math.max(12000,short.length*130));
+    Promise.resolve(audio.play()).catch(()=>finish(false));
+   });
+   if(epoch!==speechEpoch||played)return;
+  }catch{}finally{clearTimeout(expiry);if(url)URL.revokeObjectURL(url);if(remoteAbort===ctl)remoteAbort=null;if(epoch===speechEpoch)remoteAudio=null}
+ }
+ if(epoch!==speechEpoch||!window.speechSynthesis)return;
  await new Promise(resolve=>{
-  let timer, clip=null, u=null;
-  const finish=()=>{clearTimeout(timer);if(clip){clip.onended=null;clip.onerror=null}if(u){u.onend=null;u.onerror=null}if(finishSpeech===finish)finishSpeech=null;resolve()};
+  let timer,u=null;
+  const finish=()=>{clearTimeout(timer);if(u){u.onend=null;u.onerror=null}if(finishSpeech===finish)finishSpeech=null;resolve()};
   finishSpeech=finish;
-  if(!window.speechSynthesis){
-   clip=recordings[Number(t.startsWith('No '))];clip.currentTime=0;clip.onended=finish;clip.onerror=finish;
-   timer=setTimeout(()=>{clip.pause();finish()},12000);
-   Promise.resolve(clip.play()).catch(finish);return;
-  }
   u=new SpeechSynthesisUtterance(t);
   const voices=speechSynthesis.getVoices().filter(v=>/^en/i.test(v.lang));
   const score=v=>(/natural|neural|premium|enhanced/i.test(v.name)?5:0)+(/en[-_]GB/i.test(v.lang)?4:0);
@@ -130,7 +151,7 @@ localServices.tts={async speak(t){
   u.onend=finish;u.onerror=finish;timer=setTimeout(()=>{speechSynthesis.cancel();finish()},Math.max(12000,t.length*130));
   speechSynthesis.speak(u);
  });
-},async stop(){recordings.forEach(a=>a.pause());window.speechSynthesis?.cancel();finishSpeech?.()}};
+},async stop(){speechEpoch++;remoteAbort?.abort();remoteAbort=null;remoteAudio?.pause();remoteAudio=null;window.speechSynthesis?.cancel();finishSpeech?.()}};
 const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(Recognition){
  const cb={};let active=null;
