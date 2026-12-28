@@ -116,6 +116,27 @@ class NewsGuard:
         return {"in_min": int((got[0][0] - now) / 60), "ccy": got[0][1], "title": got[0][2]} if got else None
 
 
+def gold_state(s):
+    """The last scan with every market but gold taken out, so each panel is worked out from gold alone."""
+    only = lambda d: {k: v for k, v in (d or {}).items() if k == G.SYM}
+    R, ms = s["rank"], only(s["markets"])
+    if not ms: return s
+    group = ms[G.SYM].group
+    return {**s, "markets": ms, "score": only(s["score"]), "paths": only(s["paths"]),
+            "groups": {group: [G.SYM]} if G.SYM in s["score"] else {}, "avg": {group: s["paths"].get(G.SYM) or []},
+            "rank": {"order": [x for x in R["order"] if x == G.SYM], "longs": [x for x in R["longs"] if x == G.SYM], "shorts": [x for x in R["shorts"] if x == G.SYM], "dropped": only(R["dropped"])},
+            "cards": [c for c in s["cards"] if c["sym"] == G.SYM], "rest": [c for c in s["rest"] if c["sym"] == G.SYM], "missing": [x for x in s["missing"] if x == G.SYM]}
+
+
+def gold_lists(base):
+    """Trade lists for Gold mode. Open trades in other markets are still looked after; the page says how many."""
+    mine = lambda row: str(row.get("s") or row.get("sym") or "").upper().startswith(G.SYM)
+    if "paper_open" in base and "other_open" not in base: base["other_open"] = sum(not mine(t) for t in base["paper_open"])
+    for k in ("paper_open", "paper_closed", "ideas", "recent", "alerts", "anomalies_trades"):
+        if isinstance(base.get(k), list): base[k] = [r for r in base[k] if mine(r)]
+    if isinstance(base.get("activity"), list): base["activity"] = [r for r in base["activity"] if G.SYM in str(r.get("text"))]
+
+
 class Scanner:
     def __init__(self, S):
         import intermarket
@@ -132,6 +153,8 @@ class Scanner:
             a = con.execute("SELECT v FROM settings WHERE k='scanner_auto'").fetchone()
         self.paused, self.auto = bool(r and r[0] == "1"), not a or a[0] == "1"       # automatic on demo from the start; a real account needs its own switches
         self.lab, self.lab_task = labrun.Lab(S.db), None
+        with S.db() as con: g = con.execute("SELECT v FROM settings WHERE k='scanner_gold_mode'").fetchone()
+        self.gold_mode = bool(g and g[0] == "1")          # the owner's switch: watch and trade gold alone
         self.tg_state, self.tg_held, self.tg_next, self.tg_name = {"ok": None}, [], 0, None
         self.notify_pending, self.paper_lock, self.paper_marked_at = {}, threading.Lock(), None
         self.tg_env = str(S.TG_CHAT or ""); self.load_owner_chat()
@@ -150,6 +173,10 @@ class Scanner:
     def set_auto(self, on):
         self.auto = on
         with self.S.db() as con: con.execute("INSERT OR REPLACE INTO settings(k,v) VALUES('scanner_auto',?)", ("1" if on else "0",))
+
+    def set_gold_mode(self, on):
+        self.gold_mode = on
+        with self.S.db() as con: con.execute("INSERT OR REPLACE INTO settings(k,v) VALUES('scanner_gold_mode',?)", ("1" if on else "0",))
 
     def run_auto(self, iid, now=None):
         """Answer yes by itself. Demo: Lab trial/proven strategies, proven setups, or a setup with positive rolling paper expectancy.
@@ -197,11 +224,11 @@ class Scanner:
             if city_desk.risk(rs, dt.datetime.fromtimestamp(now, dt.timezone.utc))["state"] == "locked": limit = "gold loss limit reached"
         except Exception: limit = "gold loss limit unknown"
         import go_live
-        return {"rules": R, "bridge": self.live_bridge(now), "active": active, "gold_open": gold_open, "gold_limit": limit, "corr": self.corr, "paused": self.paused, "auto": self.auto,
+        return {"rules": R, "bridge": self.live_bridge(now), "active": active, "gold_open": gold_open, "gold_limit": limit, "corr": self.corr, "paused": self.paused, "auto": self.auto, "gold_mode": self.gold_mode,
                 "killed": go_live.blocked(self.S), "now": now, "weekly_latched": go_live.weekly_blocked(self.S, now),
                 "in_flight": sum(i["state"] in ("APPROVED", "SENT", "CHECK") for i in active), "proof": B.proof(self.S.db, R["proof_trades"]), "signal_proof": B.signal_proof(self.S, R["proof_trades"]),
                 "pairs": B.proof_pairs(self.S.db, R["proof_trades"]), "edge": B.rolling_edges(self.S.db, now),
-                "paper_open": B.rows(self.S.db, "SELECT sym,side FROM scanner_paper WHERE status='OPEN'")}
+                "paper_open": B.rows(self.S.db, "SELECT sym,side,setup FROM scanner_paper WHERE status='OPEN'")}
 
     def compute(self, now, news=None):
         """Pure of network: everything from prices already held. Returns new ideas for the owner."""
@@ -326,6 +353,10 @@ class Scanner:
                 v = B.run_gates(c, ctx)
             if gold_only and c["origin"] == "scanner":
                 self.gold_status["decision"] = v["why"]
+            if (c["sym"] == G.SYM and c["origin"] != "signal-bot" and c.get("checked")
+                    and any(t["sym"] == G.SYM and t.get("setup") != c["plan"].get("tag") for t in ctx["paper_open"])
+                    and not any(i["sym"] == G.SYM and i["side"] == c["side"] for i in ctx["active"])):
+                c.pop("checked"); v = {"pass": False, "gate": 4, "why": "already in a gold trade"}   # one at a time, so no stacked alerts
             c["verdict"] = v
             if c.get("origin") == "lab" and v.get("why") and str(v.get("why")).startswith("Lab trial paused"):
                 key = ("lab-pause", c["plan"].get("tag"))
@@ -337,9 +368,9 @@ class Scanner:
             if c.get("checked") and c["origin"] == "lab": self.lab.seen[c["ref"]] = -1               # taken or stopped by a risk cap: do not offer it again
             if c.get("checked") and c["origin"] != "signal-bot" and B.open_paper(S.db, c, now):
                 if gold_only:
-                    ctx["paper_open"].append({"sym":G.SYM, "side":c["side"]})
                     v["why"] = "gold opened on paper only"
                     self.gold_status["last_action"] = "paper open"
+                ctx["paper_open"].append({"sym": c["sym"], "side": c["side"], "setup": c["plan"].get("tag")})
                 B.note(S.db, "paper", f"{c['sym']} {c['side']} opened on paper: {c['plan']['tag']}", now)
                 events.append((f"Paper OPEN {c['sym']} {c['side']}", c["plan"]["tag"]))
             elif gold_only and c.get("checked"):
@@ -424,7 +455,8 @@ class Scanner:
         out = []
         extra = B.rows(self.S.db, "SELECT side,opened FROM scanner_paper WHERE origin='gold' AND status='OPEN' AND setup NOT IN (?,?,?)", (goldrules.SMC[0], *(v[0] for v in goldrules.TRADERS.values())))
         taken = {x["side"] for x in extra if now - x["opened"] < 3600}
-        for g in sorted(goldrules.signals(m.bars, now, uk, (q["bid"], q.get("ask") or q["bid"]) if quote_live(q, now, live_age) else None), key=lambda g: not g["core"]):
+        running = B.rows(self.S.db, "SELECT side,stop,setup FROM scanner_paper WHERE origin='gold' AND status='OPEN'")
+        for g in sorted(goldrules.entries(m.bars, now, uk, (q["bid"], q.get("ask") or q["bid"]) if quote_live(q, now, live_age) else None), key=lambda g: not g["core"]):
             kind = goldrules.RULES[g["rule"]]["kind"]; own = kind in goldrules.OWN
             trader = g["rule"] in goldrules.TRADERS                  # their published rules unchanged: no news or Friday filter of ours
             if not g["core"] and not own:                            # as tested: one new daily-set trade per direction an hour, three at once
@@ -432,7 +464,14 @@ class Scanner:
                 taken.add(g["side"])
             rule = goldrules.RULES[g["rule"]]
             s = 1 if g["side"] == "BUY" else -1; e = q["ask"] if s > 0 else q["bid"]
+            if g.get("stop") is not None:
+                left = s * (e - g["stop"])
+                if left < .25 * g["risk"]: continue                  # price is back at the stop: too late to enter
+                g = {**g, "risk": left}
             sp, a = spreads.get("XAUUSD", (q["ask"] - q["bid"], None))
+            near = lambda stop: abs(stop - (e - s * g["risk"])) <= .05 * g["risk"]
+            if any(c["side"] == g["side"] and near(c["plan"]["stop"]) for c in out) or any(t["side"] == g["side"] and t["setup"] != rule["tag"] and near(t["stop"]) for t in running):
+                continue                                             # the same entry and stop as another rule is one trade, not two
             p = {"side": g["side"], "tag": rule["tag"], "ready": True, "wait": None, "held": True, "level": e, "entry": e,
                  "stop": e - s * g["risk"], "target": e + s * g["risk"] * g["rr"], "rr": g["rr"], "atr": a or g["risk"], "problem": None,
                  "target_why": "trailing stop" if g["trail"] else "no target: time or trend exit" if trader else "3 times the risk", "trail": g["trail"], "exit": "tested",
@@ -449,7 +488,7 @@ class Scanner:
         m = self.src.markets.get("XAUUSD")
         if not m: return None
         rows = B.rows(self.S.db, "SELECT setup,side,status,r,live_r,closed FROM scanner_paper WHERE origin='gold'")
-        wait = goldrules.watch(m.bars, now, private)
+        wait = goldrules.watch(m.bars, now, private, lambda ts: dt.datetime.fromtimestamp(float(ts), LONDON))
         shut = B.weekend_entry_block(now, False, "XAUUSD")
 
         def record(tags):
@@ -625,7 +664,7 @@ class Scanner:
         win = f"\nPaper win record {conf['pct']}% over {conf['n']} closed trades. Past results, not a forecast." if conf.get("ready") else f"\nNo win record yet ({conf.get('n') or 0} of 30 closed paper trades). The rank score is not a win chance."
         ask = (not taken) and (not self.auto)
         tail = "\n\nAuto is on, so it's gone to MT5." if taken else ("\n\nAuto is on. It goes to MT5 as soon as the account and the checks allow it." if self.auto else " Good for 30 minutes.")
-        text = (f"{'🟢' if i['side'] == 'BUY' else '🔴'} <b>{i['sym']} {i['side']}</b> · {i['score']:.0f}/100\n{html.escape(p['tag'].title())}{win}{learned}\n\nEntry {p['entry']:.{d}f}\nStop {p['stop']:.{d}f}\nTarget {p['target']:.{d}f}  (1:{p['rr']:g})\n\n"
+        text = (f"{'🟢' if i['side'] == 'BUY' else '🔴'} <b>{i['sym']} {i['side']}</b> · {i['score']:.0f}/100\n{html.escape(p['tag'].title())}{win}{learned}\n\nEntry {p['entry']:.{d}f}\nStop {p['stop']:.{d}f}\n" + ("No fixed target: it runs until its stop or exit rule closes it" if B.open_ended(p) else f"Target {p['target']:.{d}f}  (1:{p['rr']:g})") + "\n\n"
                 + ("Demo only, this setup hasn't proven itself on paper yet." if i["kind"] == "demo" else "Cleared for your live account.") + tail)
         markup = {"inline_keyboard": [[{"text": "✅ Yes, take it", "callback_data": f"sc:y:{iid}"}, {"text": "Skip", "callback_data": f"sc:n:{iid}"}]]} if ask else {"inline_keyboard": []}
         try:
@@ -830,6 +869,8 @@ class Scanner:
         s, now = self.state, now or time.time()
         base = {"ready": bool(s), "private": private, "role": role, "can": {"approve": private, "styles": private, "control": private, "invite": private},
                 "error": self.last_error if watch else bool(self.last_error), "every": EVERY, "paused": self.paused, "auto": self.auto, "auto_live": os.getenv("SCANNER_AUTO_LIVE", "0") == "1", "gates": B.GATES}
+        base["gold_mode"] = self.gold_mode
+        if self.gold_mode and s: s = gold_state(s)
         base["sources"] = {"mode": self.src.mode, **self.src.status}
         base["styles"] = desk.styles(self.S.db)
         base["feed"] = desk.feed_status(self.src.markets, now, (s or {}).get("now") if s else None, self.src.mode, LIVE_AGE)
@@ -850,9 +891,9 @@ class Scanner:
             if full:
                 n = lambda x: round((x - p["entry"]) / a, 3)
                 q.update(badge=m.badge, name=m.name, rr=p["rr"], held_level=p["held"], target_why=p["target_why"], tf=sc[c["sym"]]["tf"], parts=sc[c["sym"]]["parts"], no_volume=sc[c["sym"]]["no_volume"],
-                         k=[[n(b[1]), n(b[2]), n(b[3]), n(b[4])] for b in m.bars[60][-24:]], tw=p.get("target_why"), lv={"stop": n(p["stop"]), "target": n(p["target"]), "level": n(p["level"])},
+                         k=[[n(b[1]), n(b[2]), n(b[3]), n(b[4])] for b in m.bars[60][-24:]], tw=p.get("target_why"), lv={"stop": n(p["stop"]), "target": None if B.open_ended(p) else n(p["target"]), "level": n(p["level"])},
                          hit=bool(c["sym"] in hits and hits[c["sym"]]["side"] == c["side"]))
-                if watch: q["px"] = {k: f"{p[k]:.{self.digits(c['sym'])}f}" for k in ("entry", "stop", "target", "level")}
+                if watch: q["px"] = {k: "none" if k == "target" and B.open_ended(p) else f"{p[k]:.{self.digits(c['sym'])}f}" for k in ("entry", "stop", "target", "level")}
             return q
         public = lambda v: v if watch or v["pass"] or v["gate"] != 3 else {**v, "why": "risk cap"}          # never tell strangers what the account holds
         verdicts = [{"s": c["sym"], "side": c["side"], "origin": c["origin"], "gate": c["verdict"]["gate"], "pass": c["verdict"]["pass"], "why": public(c["verdict"])["why"]} for c in s["cards"] + s["rest"]]
@@ -866,7 +907,7 @@ class Scanner:
             "dropped": R["dropped"], "missing": s["missing"], "verdicts": verdicts, "blocked": sum(not v["pass"] for v in verdicts),
             "rules": {k: rl[k] for k in ("risk_pct", "daily_stop_pct", "weekly_stop_pct", "max_open", "min_score", "proof_trades", "live")},
             "proof": B.proof(self.S.db, rl["proof_trades"]), "paper": B.paper_account(self.S.db, rl["risk_pct"]),
-            "paper_open": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["live_r"] or 0, 2), "rr": t["rr"], "opened": t["opened"], "trail": bool(t.get("trail")), "px": [f"{x:.{self.digits(t['sym'])}f}" for x in (t["entry"], B.stop_now(t), t["target"])]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' ORDER BY id DESC LIMIT 40")],
+            "paper_open": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["live_r"] or 0, 2), "rr": t["rr"], "opened": t["opened"], "trail": bool(t.get("trail")), "px": [f"{x:.{self.digits(t['sym'])}f}" for x in (t["entry"], B.stop_now(t))] + ["none" if B.open_ended(t) else f"{t['target']:.{self.digits(t['sym'])}f}"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' ORDER BY id DESC LIMIT 40")],
             "paper_closed": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["r"], 2), "status": t["status"], "closed": t["closed"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status!='OPEN' ORDER BY closed DESC LIMIT 30")],
             "breadth": [[t["ts"], t["bull"], t["bear"]] for t in reversed(B.rows(self.S.db, "SELECT ts,bull,bear FROM scanner_scans ORDER BY ts DESC LIMIT 90"))]})
         base["agents"] = self.crew()
@@ -896,9 +937,10 @@ class Scanner:
         base["waiting"] = len(waiting)
         if watch:
             keys = ("id", "sym", "side", "setup", "score", "kind", "state", "reason", "origin", "created", "expires", "ticket") if private else ("sym", "side", "setup", "score", "kind", "state", "reason", "origin", "created", "expires")
-            f = lambda i: {**{k: i[k] for k in keys}, "rr": i["plan"]["rr"], "px": {k: f"{i['plan'][k]:.{self.digits(i['sym'])}f}" for k in ("entry", "stop", "target")}}
+            f = lambda i: {**{k: i[k] for k in keys}, "rr": i["plan"]["rr"], "px": {k: "none" if k == "target" and B.open_ended(i["plan"]) else f"{i['plan'][k]:.{self.digits(i['sym'])}f}" for k in ("entry", "stop", "target")}}
             base["ideas"] = [f(i) for i in waiting]
             if private: base["recent"] = [f(i) for i in B.ideas(self.S.db, "state!='WAITING'", limit=12)]
+        if self.gold_mode: gold_lists(base)
         if private:
             base["checks"] = B.checks(self.S.db, dt.datetime.fromtimestamp(now, LONDON).date().isoformat())
             base["activity"] = B.rows(self.S.db, "SELECT t,kind,text FROM scanner_log ORDER BY id DESC LIMIT 60")
@@ -926,6 +968,7 @@ class Scanner:
             base["telegram"] = None if not (self.S.TG_TOKEN and self.S.TG_CHAT) else {**{k: self.tg_state.get(k) for k in ("ok", "why", "since")}, "bot": self.tg_name, "held": len(self.tg_held) + len(self.notify_pending), "code": self.link_code(now) if self.tg_state.get("why") in ("start", "blocked") else None}
             base["ask_ai"] = ask.ready()
             base["desk_health"] = self.desk_health()
+            if self.gold_mode: gold_lists(base)
             base["mt5_ready"] = len(os.getenv("HAZWAY_MT5_TOKEN", "")) >= 24
             base["collab"] = collab.listing(self.S.db, now)
         elif role == "collab":
@@ -1266,6 +1309,8 @@ def install(S):
             return {"ok": False, "message": "Kill switch is on. Turn it off first."}
         if bot == "scanner" and cmd in ("pause", "resume"):
             sc.set_paused(cmd == "pause"); desk.audit(sc.S.db, "owner", "control", cmd); return {"ok": True, "message": "Scanner paused: no new ideas will reach MT5." if sc.paused else "Scanner running."}
+        if bot == "gold" and cmd in ("focus", "all"):
+            sc.set_gold_mode(cmd == "focus"); desk.audit(sc.S.db, "owner", "control", "gold mode " + cmd); return {"ok": True, "message": "Gold mode is on. Only XAUUSD is shown and traded." if sc.gold_mode else "Gold mode is off. Every market is back."}
         if bot == "auto" and cmd in ("on", "off"):
             sc.set_auto(cmd == "on"); desk.audit(sc.S.db, "owner", "control", "auto " + cmd); return {"ok": True, "message": "Auto is on. Ideas that pass every check go to MT5 by themselves." if sc.auto else "Auto is off. Ideas wait for your yes."}
         if bot in BOTS and cmd in ("pause", "resume", "kill"):

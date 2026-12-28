@@ -192,6 +192,12 @@ def open_paper(db, card, now):
         return cur.rowcount == 1
 
 
+def open_ended(t):
+    """True when a trade has no real profit target: it leaves on a trailing stop, a time or a trend change. The far price
+    such a trade carries (10 or 20 times the risk) is only there because an MT5 order wants one, so it is never shown."""
+    return bool(t.get("trail")) or float(t.get("rr") or 0) >= 10
+
+
 def stop_now(t):
     """Where a paper trade's stop sits now: the planned stop, or closer once a trailing stop has followed price."""
     if not t.get("trail") or t.get("best") is None: return t["stop"]
@@ -372,6 +378,7 @@ def risk_block(card, ctx, *, gold_observation=False):
     if b: active = [i for i in active if not i.get("account") or i["account"] == account_of(b)]        # a trade left on another account must not block this one
     if ctx.get("killed"): return "kill switch is on"
     if ctx.get("paused"): return "scanner is paused"
+    if ctx.get("gold_mode") and card["sym"] != "XAUUSD": return "Gold mode is on"
     now = ctx.get("now")
     if now is not None:
         blocked = weekend_entry_block(now, card.get("always_open"), card.get("sym"))

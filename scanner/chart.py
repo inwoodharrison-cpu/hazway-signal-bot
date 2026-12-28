@@ -50,7 +50,7 @@ def build(sc, sym, tf, now):
     rows = bars_for(m, tf, now) if m else []
     if not m or not rows: return None
     dg = sc.digits(sym); r = lambda v: round(float(v), dg + 1); q = m.quote or {}
-    trades = [{"kind": "paper", "side": x["side"], "setup": x["setup"], "entry": x["entry"], "stop": B.stop_now(x), "target": x["target"], "opened": x["opened"], "r": round(x["live_r"] or 0, 2)} for x in B.rows(sc.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' AND sym=? ORDER BY id DESC LIMIT 3", (sym,))]
+    trades = [{"kind": "paper", "side": x["side"], "setup": x["setup"], "entry": x["entry"], "stop": B.stop_now(x), "target": None if B.open_ended(x) else x["target"], "opened": x["opened"], "r": round(x["live_r"] or 0, 2)} for x in B.rows(sc.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' AND sym=? ORDER BY id DESC LIMIT 3", (sym,))]
     b = sc.live_bridge(now)
     for p in (b or {}).get("positions", []):
         if p.get("sym") == sym: trades.insert(0, {"kind": "mt5", "side": p.get("side"), "setup": B.MAGIC.get(p.get("magic"), "Manual / other"), "entry": p.get("open"), "stop": p.get("sl") or None, "target": p.get("tp") or None, "opened": None, "r": None})

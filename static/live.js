@@ -72,7 +72,8 @@
     let far = tp2 == null || tp2 === "" || +tp2 === 0 ? tp : +tp2;
     const px = price == null || !Number.isFinite(+price) ? e : +price;
     const buy = side === "BUY";
-    if (far == null || !Number.isFinite(far)) far = buy ? e + Math.abs(e - sl) * 2 : e - Math.abs(e - sl) * 2;
+    const aimed = far != null && Number.isFinite(far);
+    if (!aimed) far = buy ? e + Math.abs(e - sl) * 2 : e - Math.abs(e - sl) * 2;
     let lo = Math.min(sl, far, e, px), hi = Math.max(sl, far, e, px);
     const b = be == null || be === "" || +be === 0 ? null : +be;
     if (b != null && Number.isFinite(b)) { lo = Math.min(lo, b); hi = Math.max(hi, b); }
@@ -82,7 +83,7 @@
     const pct = (v) => clamp((+v - lo) / span * 100, 0, 100);
     const marks = { sl: pct(sl), entry: pct(e), now: pct(px) };
     if (tp != null && Number.isFinite(tp)) marks.tp = pct(tp);
-    if (far != null && (tp == null || Math.abs(far - tp) > 1e-12)) marks.tp2 = pct(far);
+    if (aimed && (tp == null || Math.abs(far - tp) > 1e-12)) marks.tp2 = pct(far);
     if (b != null) marks.be = pct(b);
     const a = pct(e), c = pct(px);
     return { lo, hi, marks, fill: [Math.min(a, c), Math.max(a, c)], mood: mood(rMultiple(side, e, sl, px)) };

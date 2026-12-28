@@ -1,10 +1,11 @@
 """Original vector app marks. Flat geometric shapes, no external image services."""
 from functools import lru_cache
-import struct,zlib
+from pathlib import Path
+import base64,struct,zlib
 from fastapi import HTTPException
 from fastapi.responses import Response,JSONResponse
 
-VERSION="3"
+VERSION="4"
 BG="#101820"
 GOLD="#D7BB80"
 INK="#101820"
@@ -16,7 +17,7 @@ APPS={
  "strategy":("Hazway Strategy","Strategy","/os","green"),
  "training":("Hazway Training","Training","/training","silver"),
  "research":("Hazway Research","Research","/research/external","silver"),
- "scanner":("Hazway Scanner","Scanner","/scanner","green"),
+ "scanner":("Hazway Trading Bot","Trading Bot","/scanner","green"),
  "station":("Hazway Trading","Trading","/classic","gold"),
 }
 # One recognisable symbol per app, all in the approved charcoal/gold palette.
@@ -41,7 +42,10 @@ def spec(app):
     if app not in APPS: raise HTTPException(404,"Unknown Hazway app")
     return APPS[app]
 def svg(app):
-    spec(app);width,paths=SYMBOLS[app]
+    spec(app)
+    if app=="scanner":       # the H and brain is a render of the page's own 3D model, so the SVG just holds that picture
+        return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><image width="512" height="512" href="data:image/png;base64,{base64.b64encode(png(app,512)).decode()}"/></svg>'
+    width,paths=SYMBOLS[app]
     def path(p):return '<polyline points="'+' '.join(f"{x:.3f},{y:.3f}" for x,y in p)+'"/>'
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="{BG}"/><g fill="none" stroke="{GOLD}" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round">'+''.join(path(p) for p in paths)+'</g></svg>'
 def rgb(v):return tuple(bytes.fromhex(v[1:]))
@@ -49,6 +53,7 @@ def rgb(v):return tuple(bytes.fromhex(v[1:]))
 def png(app,n):
     spec(app)
     if n not in (180,192,512): raise HTTPException(404,"Unsupported icon size")
+    if app=="scanner": return (Path(__file__).parent/"static"/f"icon-scanner-{n}.png").read_bytes()
     # Rasterise the exact same strokes at 2x resolution. Round joins and caps
     # are the union of bounded line-segment capsules; downsample for smooth edges.
     from math import floor,ceil
@@ -78,8 +83,8 @@ def manifest(app):
     # Keep the existing Alerts installation ID/scope and push registration.
     return {"name":name,"short_name":"Hazway" if app=="alerts" else "Hazway "+short,"id":url,"start_url":url,"scope":"/notifications/" if app=="alerts" else "/","display":"standalone","background_color":BG,"theme_color":BG,"icons":[{"src":f"/brand/{app}/{n}.png?v={VERSION}","sizes":f"{n}x{n}","type":"image/png","purpose":"any"} for n in (192,512)]}
 def tags(app,include_manifest=True):
-    spec(app)
-    return f'<link rel="icon" type="image/svg+xml" href="/brand/{app}/icon.svg?v={VERSION}"><link rel="apple-touch-icon" sizes="180x180" href="/brand/{app}/180.png?v={VERSION}">'+(f'<link rel="manifest" href="/brand/{app}/manifest.json?v={VERSION}">' if include_manifest else "")
+    name=spec(app)[0]
+    return f'<meta name="apple-mobile-web-app-title" content="{name}"><link rel="icon" type="image/svg+xml" href="/brand/{app}/icon.svg?v={VERSION}"><link rel="apple-touch-icon" sizes="180x180" href="/brand/{app}/180.png?v={VERSION}">'+(f'<link rel="manifest" href="/brand/{app}/manifest.json?v={VERSION}">' if include_manifest else "")
 
 def rejected_rows(con):
     import json

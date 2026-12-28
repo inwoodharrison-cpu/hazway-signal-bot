@@ -2020,9 +2020,14 @@ def trade_quality_api():
 def chart_trades_api(request: Request, sym: str = "XAUUSD"):
     """Hazway Auto's paper trades for one market, for HazView. Prices of an open trade are for the owner only."""
     import mainframe
-    keys = ("id", "side", "status", "setup", "entry", "sl", "tp1", "opened", "closed_at", "auto_r", "live_r")
-    rows = [{k: r[k] for k in keys} for r in mainframe.trades(sys.modules[__name__], broker_authorized(request)) if r["symbol"] == sym][:200]
-    return JSONResponse({"trades": rows}, headers={"Cache-Control": "no-store", "Vary": "Cookie"})
+    keys = ("id", "side", "status", "setup", "entry", "sl", "tp1", "opened", "closed_at", "auto_r", "live_r", "trail_stop")
+    rows = [{k: r.get(k) for k in keys} for r in mainframe.trades(sys.modules[__name__], broker_authorized(request)) if r["symbol"] == sym][:200]
+    from scanner import book as B, history as H
+    done = B.rows(db, "SELECT closed,r FROM scanner_paper WHERE sym=? AND status!='OPEN' AND r IS NOT NULL AND opened>=?", (sym, H.FRESH))
+    midnight = dt.datetime.now(B.UK).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    book = {"per": round(B.PAPER_BALANCE * B.rules()["risk_pct"] / 100, 2), "total_r": round(sum(t["r"] for t in done), 3), "today_r": round(sum(t["r"] for t in done if t["closed"] >= midnight), 3),
+            "closed": len(done), "wins": sum(t["r"] > 0 for t in done)}
+    return JSONResponse({"trades": rows, "book": book}, headers={"Cache-Control": "no-store", "Vary": "Cookie"})
 
 @app.get("/api/state")
 def state_api(request: Request, book: str = "auto"):
