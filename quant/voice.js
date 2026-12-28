@@ -456,8 +456,8 @@ if(quality&&$('#voiceQualityText'))show('voiceQualityText',quality.path+' · '+q
         else if(state==='unclear'){show('did','I could not hear that clearly enough. Still listening.');show('cstate','Speech unclear · listening');const q=C.quality?.();if(q&&$('#voiceQualityText'))show('voiceQualityText',q.path+' · '+(q.recogniser||'Whisper')+' · '+(q.seconds||0)+'s · mic peak '+Math.round((q.peak||0)*100)+'%'+(q.noise_reduced?' · noise reduced':''));}
         else if(state==='retry'){
           if(['sign_in','key','off'].includes(reason)){typed('Voice transcription unavailable. Sign in or use the keyboard.');return}
-          show('cstate',reason==='full'?'Voice service rate limited. Retrying in a minute.':'Retrying microphone…');
-          resume(callEpoch,reason==='full'?60000:1800);
+          show('cstate',reason==='full'?'Voice service busy. Retrying in '+Math.ceil((C.retryMs?.()||60000)/1000)+'s.':'Retrying microphone…');
+          resume(callEpoch,reason==='full'?(C.retryMs?.()||60000):1800);
         }else if(state==='ended')typed('Microphone interrupted by the device. Tap to reconnect.');
       });
       document.addEventListener('visibilitychange',()=>{

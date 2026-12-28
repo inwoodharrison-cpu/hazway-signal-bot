@@ -146,14 +146,20 @@ async def recognise(asker, sound, kind, token, suffix, prompt):
             if response.status_code!=200:return None,"broken"
             try:return {**details(response.json()),"model":model},None
             except (ValueError,TypeError,AttributeError):return None,"broken"
-        sec=duration(sound,kind)
-        if sec is not None and sec<=7:
-            pp,ss=await asyncio.gather(one(PRIMARY,prompt),one(SECONDARY,""))
-            p,e=pp;s,f=ss
-        else:
-            p,e=await one(PRIMARY,prompt)
-            if e=="key":return {"ok":False,"why":"key"}
-            if not p or not strong(p):s,f=await one(SECONDARY,"")
-            else:s,f=None,None
-        if not p and not s:return {"ok":False,"why":"key" if "key" in (e,f) else "full" if e==f=="full" else "broken"}
+        # One request when the first read is clear (most clips). The free plan counts every request, so the second
+        # independent read is only spent when the first one is weak.
+        p,e=await one(PRIMARY,prompt)
+        if e=="key":return {"ok":False,"why":"key"}
+        # Skip the second read only for a very confident read that is already about the chart: a confident wrong
+        # transcript ("See you in trial") has no chart words, so it still gets the independent check.
+        sure=bool(p) and strong(p) and p["score"]>=-.35 and p["no_speech"]<.25 and bool(DOMAIN.search(p["text"]))
+        if not sure:s,f=await one(SECONDARY,"")
+        else:s,f=None,None
+        if not p and not s:
+            if "key" in (e,f):return {"ok":False,"why":"key"}
+            if e==f=="full":
+                # Say how long until a model is free again, so the page waits that long and not a fixed minute.
+                free=min([asker.rest.get(m,0) for m in (PRIMARY,SECONDARY)])
+                return {"ok":False,"why":"full","wait":int(max(3,min(60,free-time.time())))}
+            return {"ok":False,"why":"broken"}
         return select(p,s)

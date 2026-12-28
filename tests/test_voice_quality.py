@@ -59,6 +59,28 @@ class Quality(unittest.TestCase):
         self.assertIn(b'name="prompt"',prim);self.assertNotIn(b'name="prompt"',sec)
         self.assertTrue(all(sound in c for c in calls))
 
+    def test_confident_chart_phrase_uses_one_request(self):
+        root=Path(__file__).resolve().parent/"fixtures"/"voice"
+        with gzip.open(root/"clear.wav.gz","rb") as f:sound=f.read()
+        calls=[]
+        def provider(req):
+            calls.append(1)
+            phrase="Add supply zones to the chart"
+            return httpx.Response(200,json={"text":phrase,"segments":[{"text":phrase,"start":0,"end":2.7,"avg_logprob":-.15,"no_speech_prob":.03,"compression_ratio":1.1}]})
+        real=httpx.AsyncClient
+        with patch.dict(os.environ,{"GROQ_API_KEY":"x"*40}),patch.object(V.httpx,"AsyncClient",lambda **kw:real(transport=httpx.MockTransport(provider))):
+            result=asyncio.run(ask.Asker(None).hear(sound,"audio/wav",quality_mode=True))
+        self.assertEqual(result["text"],"Add supply zones to the chart")
+        self.assertEqual(len(calls),1)
+
+    def test_both_models_rate_limited_says_how_long_to_wait(self):
+        root=Path(__file__).resolve().parent/"fixtures"/"voice"
+        with gzip.open(root/"clear.wav.gz","rb") as f:sound=f.read()
+        real=httpx.AsyncClient
+        with patch.dict(os.environ,{"GROQ_API_KEY":"x"*40}),patch.object(V.httpx,"AsyncClient",lambda **kw:real(transport=httpx.MockTransport(lambda r:httpx.Response(429,headers={"retry-after":"7"})))):
+            result=asyncio.run(ask.Asker(None).hear(sound,"audio/wav",quality_mode=True))
+        self.assertEqual(result["why"],"full");self.assertTrue(5<=result["wait"]<=8,result)
+
     def test_probe_known_speech(self):
         self.assertEqual(voice_probe.wer("Clear the chart","clear the chart."),0)
         self.assertEqual(voice_probe.wer("Clear the chart","see you in trial"),round(4/3,3))
