@@ -1286,6 +1286,20 @@ const TV = (() => {
     });
     if(due.length)await live(due.map(tf=>({sym,tf})));
   }
+  /* Single-key shortcuts. C clears the chart, Shift+C clears only drawings, R jumps back to the latest candle, ? lists them. */
+  function clearDrawings(){const sym=cell().sym;Draw.clear(sym);S.draws=S.draws.filter(d=>(d.sym||GOLD)!==sym);syncDraws();Jarvis.stop(sym);return 'Drawings removed. Ctrl+Z brings them back.'}
+  function shortcutKey(e){
+    if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||e.repeat)return;
+    if(/INPUT|TEXTAREA|SELECT/.test(e.target?.tagName||'')||e.target?.isContentEditable||$('#dlg')?.open)return;
+    const k=e.key.toLowerCase();let run;
+    if(k==='c')run=e.shiftKey?async()=>clearDrawings():clearChart;
+    else if(k==='r'&&!e.shiftKey)run=async()=>{const ch=cell().chart;Object.assign(ch,{off:6,pz:1,po:0,w:7});ch.paint();return 'Back at the latest candle.'};
+    else if(e.key==='?')run=async()=>'C clear chart · Shift+C clear drawings · R latest candle · Ctrl+Z undo · / indicators';
+    if(!run)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    run().then(m=>toast(m)).catch(x=>toast(x.message||String(x)));
+  }
+  document.addEventListener('keydown',shortcutKey,{capture:true});
   return { refreshAnalysis, pins, ui: { goTf, P, saveP, apply: () => applyColours(), theme, typeOf, chartType, PRESETS, search: symbolSearch, ring, goTo, alerts: alertsDlg }, start, ensureBack, setRange, goTo, onTick, botApply, volume, command, clearChart, removeIndicators, theme, addIndicator, P, findPatterns, bins, openTray };
 })();
 window.TV = TV;
