@@ -17,7 +17,7 @@ import httpx
 
 from . import universe as U
 
-TF_OANDA = {5: "M5", 15: "M15", 60: "H1", 240: "H4", 1440: "D"}
+TF_OANDA = {1: "M1", 5: "M5", 15: "M15", 60: "H1", 240: "H4", 1440: "D"}
 DEEP, TOP_UP, KEEP = 320, 12, 400
 GOLD_M5_KEEP = 3500       # enough complete M5 bars for last week's M10 volume profile
 SETTLE = 6                # seconds after a bar closes before asking for it
@@ -196,6 +196,8 @@ class Sources:
         self._kraken_stream_task = None
         self.oanda_stream_at = 0
         self.kraken_stream_at = 0
+        self._gold_candle_locks = {}
+        self._gold_candle_attempt = {}
 
     # ── which markets ─────────────────────────────────────────
     async def discover(self, client, now):
@@ -231,6 +233,14 @@ class Sources:
 
     # ── candles ───────────────────────────────────────────────
     async def _oanda_candles(self, client, cfg, m, tf, now):
+        if m.sym=="XAUUSD" and tf in (1,5,15):
+            lock=self._gold_candle_locks.setdefault(tf,asyncio.Lock())
+            async with lock:
+                await self._fetch_oanda_candles(client,cfg,m,tf,now)
+        else:
+            await self._fetch_oanda_candles(client,cfg,m,tf,now)
+
+    async def _fetch_oanda_candles(self,client,cfg,m,tf,now):
         due, edge = self.due(m, tf, now)
         if not due: return
         rows = m.bars.get(tf) or []
@@ -240,7 +250,12 @@ class Sources:
         r = await client.get(f"{cfg[0]}/instruments/{m.code}/candles", headers={"Authorization": "Bearer " + cfg[1]},
                              params={"price": "M", "granularity": TF_OANDA[tf], "count": min(deep, max(TOP_UP, gap)), "alignmentTimezone": "UTC", "dailyAlignment": 0})
         r.raise_for_status()
-        merge(m, tf, parse_oanda_candles(r.json()), now); m.fetched[tf] = edge
+        merge(m, tf, parse_oanda_candles(r.json()), now)
+        # If the expected just-closed candle hasn't arrived, let the targeted
+        # gold loop retry, but throttle retries and never synthesize a bar.
+        got=m.bars.get(tf) or []
+        if m.sym!="XAUUSD" or tf not in (1,5,15) or got and got[-1][0]>= (edge-1)*tf*60:
+            m.fetched[tf]=edge
 
     async def _yahoo_candles(self, client, m, now):
         async def get(interval, rng):
@@ -296,7 +311,7 @@ class Sources:
                 except Exception as exc: errors.append(type(exc).__name__)
         jobs = []
         if cfg:
-            jobs = [one(self._oanda_candles(client, cfg, m, tf, now)) for m in self.markets.values() if m.source == "oanda" for tf in TF_OANDA if (tf != 5 or m.sym == "XAUUSD") and self.due(m, tf, now)[0]]   # only gold has a 5-minute rule
+            jobs = [one(self._oanda_candles(client, cfg, m, tf, now)) for m in self.markets.values() if m.source == "oanda" for tf in TF_OANDA if tf != 1 and (tf != 5 or m.sym == "XAUUSD") and self.due(m, tf, now)[0]]   # only gold has a 5-minute rule
         elif self.mode == "yahoo":
             jobs = [one(self._yahoo_candles(client, m, now)) for m in self.markets.values() if m.source == "yahoo" if any(self.due(m, tf, now)[0] for tf in (15, 60, 1440))]
         await asyncio.gather(*jobs)
@@ -305,6 +320,22 @@ class Sources:
         await self._quotes(client, cfg, now)
         if errors: self.status["candles"] = f"{len(errors)} of {len(jobs)} downloads failed ({errors[0]})"
         elif jobs: self.status["candles"] = "ok"
+
+    async def refresh_gold_candles(self,client,now=None):
+        """One instrument; only close-boundary M1/M5/M15 REST requests.
+        The existing OANDA stream remains the sole source of executable prices."""
+        now=time.time() if now is None else now
+        m=self.markets.get("XAUUSD")
+        cfg=self.oanda_cfg() if self.mode=="oanda" else None
+        if not cfg or not m or m.source!="oanda" or not m.quote or not m.quote.get("streaming") or not quote_live(m.quote,now,30):
+            return
+        jobs=[]
+        for tf in (1,5,15):
+            if self.due(m,tf,now)[0] and now-self._gold_candle_attempt.get(tf,0)>=5:
+                self._gold_candle_attempt[tf]=now
+                jobs.append(self._oanda_candles(client,cfg,m,tf,now))
+        if jobs:
+            await asyncio.gather(*jobs,return_exceptions=True)
 
     async def refresh_quotes(self, client):
         """Live bid/ask only, between scans, so open paper trades are not left on a once-a-minute mark. Costs nothing while the streams are up."""

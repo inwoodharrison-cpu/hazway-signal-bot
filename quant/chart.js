@@ -72,13 +72,13 @@ class Chart {
   /* what an open bot trade is worth right now, in R, from the last price on this chart */
   liveR(t) { const last = this.end == null ? this.d?.c[this.n - 1] : null; if (last == null || t.entry == null || t.sl == null) return t.live_r; return (t.side === 'BUY' ? 1 : -1) * (last - t.entry) / (Math.abs(t.entry - t.sl) || 1); }
   callMarks(a,b) {
-    const d=this.d, x=this.x, kinds={paper:'PAPER',signal:'SIGNAL',research:'RESEARCH',skipped:'SKIP',research_replay:'REPLAY'};
+    const d=this.d, x=this.x, kinds={paper:'PAPER',signal:'SIGNAL',research:'RESEARCH',skipped:'SKIP',research_replay:'REPLAY',zone_watch:'WATCH',zone_entry:'LIVE TEST'};
     const span=this.tf*60, groups=new Map(), min=d.t[a], max=d.t[b]+span;
     for(const m of this.callMarkers||[]) {
       if(m.opened<min||m.opened>=max) continue;
       const i=Math.min(b,this.idx(m.opened));
       if(i<a||i>=this.n||m.opened<d.t[i]||m.opened>=d.t[i]+span) continue;
-      const key=i+':'+m.kind+':'+m.side;
+      const key=i+':'+m.kind+':'+m.side+':'+(m.zone_color||'');
       if(groups.has(key)) { groups.get(key).count+=(m.count||1); continue; }
       groups.set(key,{...m,i,count:m.count||1});
     }
@@ -86,11 +86,12 @@ class Chart {
     const occupied=new Map();
     for(const m of groups.values()) {
       const X=this.xOf(m.i), Y=this.y(m.entry); if(Y<2||Y>this.sc.top+this.sc.h-2) continue;
-      const buy=m.side==='BUY', clr=m.kind==='paper'?(buy?K.up:K.dn):m.kind==='signal'?K.me:m.kind==='skipped'?K.gold:K.ai;
+      const buy=m.side==='BUY', zoneColours={orange:'#ffab50',blue:'#698dfd',purple:'#a88aff'}, clr=m.zone_color?zoneColours[m.zone_color]||K.ai:m.kind==='paper'?(buy?K.up:K.dn):m.kind==='signal'?K.me:m.kind==='skipped'?K.gold:K.ai;
       const key=m.i+':'+m.side, n=occupied.get(key)||0; occupied.set(key,n+1);
       const label=kinds[m.kind]+' '+m.side+(m.count>1?' ×'+m.count:'');
       const w=x.measureText(label).width+8, lx=Math.max(w/2,Math.min(this.pw-w/2,X)), ly=Math.max(9,Math.min(this.sc.top+this.sc.h-9,Y+(buy?1:-1)*(14+n*14)));
       x.strokeStyle=clr; x.fillStyle=clr; x.beginPath(); x.moveTo(X,Y); x.lineTo(X-4,Y+(buy?6:-6)); x.lineTo(X+4,Y+(buy?6:-6)); x.closePath(); if(m.kind==='paper') x.fill();else x.stroke();
+      if(m.zone_color&&m.zone!=null&&m.zone_far!=null){let zy=this.y(m.zone),fy=this.y(m.zone_far);x.save();x.globalAlpha=.24;x.fillRect(Math.max(0,X-8),Math.min(zy,fy),16,Math.max(2,Math.abs(zy-fy)));x.restore();}
       if(this.w>=3) { x.beginPath();x.moveTo(X,Y);x.lineTo(lx,ly);x.stroke();x.fillStyle=K.bg;x.fillRect(lx-w/2,ly-7,w,14);x.strokeRect(lx-w/2,ly-7,w,14);x.fillStyle=clr;x.fillText(label,lx,ly); }
     }
     x.restore();

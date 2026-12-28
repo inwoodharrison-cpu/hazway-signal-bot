@@ -485,16 +485,18 @@ const TV = (() => {
 
   /* ── Hazway Auto's own paper trades on the chart ── */
   const BOT = {}, BOOK = {};
-  let MARKERS = [], REPLAY_MARKERS = [], markerState = 'loading', markerBusy = false, lastMarkers = 0;
-  const markerLabel = {paper:'PAPER',signal:'SIGNAL',research:'RESEARCH',skipped:'SKIP',research_replay:'REPLAY'};
+  let MARKERS = [], REPLAY_MARKERS = [], markerState = 'loading', markerBusy = false, lastMarkers = 0, lastMarkerHistory = 0, markerListRefresh = null;
+  const markerLabel = {paper:'PAPER',signal:'SIGNAL',research:'RESEARCH',skipped:'SKIP',research_replay:'REPLAY',zone_watch:'WATCH',zone_entry:'LIVE TEST'};
   const markerShown = m => m.kind === 'paper' || m.kind === 'signal' ? P.bot !== false :
-    m.kind === 'skipped' ? P.skippedMarks === true : P.researchMarks !== false;
+    m.kind === 'skipped' ? P.skippedMarks === true : (m.kind==='zone_watch'||m.kind==='zone_entry') ? P.liveZoneMarks !== false : P.researchMarks !== false;
   function markerPaint() { for (const c of cells) { botApply(c); c.chart.paint(); } }
   async function pollMarkers(force = false) {
-    if (document.hidden || markerBusy || (!force && Date.now()-lastMarkers < 15000) || !cells.some(c => c.sym==='XAUUSD')) return;
+    if (document.hidden || markerBusy || (!force && Date.now()-lastMarkers < 1900) || !cells.some(c => c.sym==='XAUUSD')) return;
     markerBusy = true;
+    const previousState=markerState,previousRows=JSON.stringify(MARKERS);
     try {
-      const since = markerState === 'ready' && !force ? Date.now()/1000 - 7*86400 : 0;
+      const now=Date.now(), refreshHistory=now-lastMarkerHistory>60000;
+      const since = markerState === 'ready' && !force ? now/1000 - (refreshHistory?7*86400:3600) : 0;
       const r = await fetch('/api/chart-markers?sym=XAUUSD&since='+since,{cache:'no-store'});
       if (r.status === 401) { MARKERS = []; REPLAY_MARKERS = []; markerState = 'signedout'; }
       else if (r.ok) {
@@ -504,20 +506,22 @@ const TV = (() => {
         MARKERS.sort((a,b)=>b.opened-a.opened);
         markerState = 'ready';
       } else throw Error('Markers unavailable');
-      markerPaint();
-    } catch (_) { markerState = 'unavailable'; }
+      if(refreshHistory||force)lastMarkerHistory=now;
+      if(previousState!==markerState||previousRows!==JSON.stringify(MARKERS)||force){markerPaint();markerListRefresh?.();}
+    } catch (_) { markerState = 'unavailable';markerListRefresh?.(); }
     finally { markerBusy = false; lastMarkers = Date.now(); }
   }
   function markerRows() { return [...MARKERS,...REPLAY_MARKERS].sort((a,b)=>b.opened-a.opened); }
   async function markersDlg() {
     const c = cell();
     if (c.sym !== 'XAUUSD') { toast('Gold call markers are available on XAUUSD'); return; }
-    const d = panel('Gold call markers', '<p class="note">PAPER = recorded paper trade. SIGNAL = recorded gold call. RESEARCH = hypothetical live test. REPLAY = imported historical simulation. SKIP = rejected setup, not a missed fill. None are real-money fills.</p><div class="row"><button id="markPaper"></button><button id="markResearch"></button><button id="markSkip"></button></div><p class="note" id="markerStatus"></p><div class="row"><label class="note">Import private historical replay <input type="file" id="markerImport" accept=".json,application/json"></label><button id="markClear">Clear replay</button></div><div id="markerRows"></div><button class="go" id="markMore">Load more entries</button>');
+    const d = panel('Gold call markers', '<p class="note">PAPER = recorded paper trade. SIGNAL = recorded gold call. WATCH = observed zone touch, not an entry. LIVE TEST = confirmed live zone paper research. RESEARCH = other hypothetical observations. REPLAY = imported historical simulation. None are real-money fills.</p><div class="row"><button id="markPaper"></button><button id="markZones"></button><button id="markResearch"></button><button id="markSkip"></button></div><p class="note" id="markerStatus"></p><div class="row"><label class="note">Import private historical replay <input type="file" id="markerImport" accept=".json,application/json"></label><button id="markClear">Clear replay</button></div><div id="markerRows"></div><button class="go" id="markMore">Load more entries</button>');
     let page = 100;
     const render = () => {
       if (!d.open || !d.querySelector('#markerRows')) return;
       const q = id => d.querySelector(id);
       q('#markPaper').textContent = 'Paper & signals: '+(P.bot===false?'Off':'On');
+      q('#markZones').textContent = 'Live zones: '+(P.liveZoneMarks===false?'Off':'On');
       q('#markResearch').textContent = 'Research & replay: '+(P.researchMarks===false?'Off':'On');
       q('#markSkip').textContent = 'Rejected: '+(P.skippedMarks===true?'On':'Off');
       q('#markerImport').disabled = markerState !== 'ready';
@@ -529,11 +533,13 @@ const TV = (() => {
         const title = document.createElement('span'), time = document.createElement('small'), detail = document.createElement('small');
         title.textContent = markerLabel[m.kind]+' '+m.side+' · '+m.setup+(m.count>1?' ('+m.count+' variants)':'');
         time.textContent = new Date(m.opened*1000).toLocaleString('en-GB',{timeZone:'Europe/London'})+' · '+m.status;
-        detail.textContent = 'Entry '+m.entry.toFixed(c.chart.dg)+(m.stop!=null?' · Stop '+m.stop.toFixed(c.chart.dg):'')+(m.target!=null?' · Target '+m.target.toFixed(c.chart.dg):'')+(m.archived?' · Archived':'')+(m.reason?' · '+m.reason:'');
+        detail.textContent = (m.kind==='zone_watch'?'Observed touch ':'Entry ')+m.entry.toFixed(c.chart.dg)+(m.zone_color?' · '+m.zone_color+' zone':'')+(m.zone!=null?' · Edge '+m.zone.toFixed(c.chart.dg):'')+(m.latency_s!=null?' · Detected '+m.latency_s+'s after close':'')+(m.stop!=null?' · Stop '+m.stop.toFixed(c.chart.dg):'')+(m.target!=null?' · Target '+m.target.toFixed(c.chart.dg):'')+(m.archived?' · Archived':'')+(m.reason?' · '+m.reason:'');
         b.append(title,time,detail); b.onclick=()=>{ d.close(); goTo(m.opened).then(()=>{if(c.chart.d.t[0]>m.opened) toast('Recorded entry predates available chart candles');}).catch(e=>toast(e.message)); }; q('#markerRows').append(b);
       }
       q('#markMore').hidden = visible.length<=page;
     };
+    markerListRefresh=render;
+    d.querySelector('#markZones').onclick=()=>{P.liveZoneMarks=P.liveZoneMarks===false;saveP();markerPaint();render();};
     d.querySelector('#markPaper').onclick=()=>{P.bot=P.bot===false;saveP();markerPaint();render();};
     d.querySelector('#markResearch').onclick=()=>{P.researchMarks=P.researchMarks===false;saveP();markerPaint();render();};
     d.querySelector('#markSkip').onclick=()=>{P.skippedMarks=P.skippedMarks!==true;saveP();markerPaint();render();};
@@ -681,7 +687,7 @@ const TV = (() => {
     header(); toolbar(); theme(P.theme); document.body.classList.add('notray');
     if (innerWidth >= 861) { S.set.nochat = true; document.body.classList.add('nochat'); } else view('chart');
     const code = $('#tabs'); code?.addEventListener('click', () => openTray(true));
-    setInterval(tickLoop, 500); stream(); setInterval(stream, 2000); document.addEventListener('visibilitychange', stream); Pro.init(); More.init(); applyColours(); document.querySelector('#boot')?.remove(); setTimeout(openFromLink, 800); addEventListener('hashchange', openFromLink); pollBot().catch(() => { }); setInterval(() => pollBot().catch(() => { }), 5000); setTimeout(() => pollBot().catch(() => { }), 2500);
+    setInterval(tickLoop, 500); stream(); setInterval(stream, 2000); document.addEventListener('visibilitychange', stream); Pro.init(); More.init(); applyColours(); document.querySelector('#boot')?.remove(); setTimeout(openFromLink, 800); addEventListener('hashchange', openFromLink); pollBot().catch(() => { }); setInterval(() => pollBot().catch(() => { }), 5000); setInterval(()=>pollMarkers().catch(()=>{}),2000); setTimeout(() => pollBot().catch(() => { }), 2500);
     pollQuotes(); setInterval(() => pollQuotes().catch(() => { }), 15000);
     let busy = false; setInterval(async () => { if (busy) return; busy = true; try { await live(); } catch (e) { console.warn('live', e.message); } busy = false; }, 5000);
   }

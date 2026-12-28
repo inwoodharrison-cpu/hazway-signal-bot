@@ -40,7 +40,7 @@ def fixture(route):
     if path == "/api/live-stream":
         return route.fulfill(content_type="text/event-stream", body="")
     if path == "/api/chart-markers":
-        return route.fulfill(json={"markers":[{"id":"fixture:1","kind":"research","side":"SELL","opened":NOW-60,"entry":2700,"stop":2706,"target":2690,"setup":"Test next candle","status":"OPEN","count":1}]})
+        return route.fulfill(json={"markers":[{"id":"fixture:1","kind":"research","side":"SELL","opened":NOW-60,"entry":2700,"stop":2706,"target":2690,"setup":"Test next candle","status":"OPEN","count":1},{"id":"fixture:watch","kind":"zone_watch","side":"BUY","opened":NOW-60,"entry":2699,"zone":2700,"zone_far":2698,"zone_color":"orange","setup":"Live zone touch","status":"WATCH","count":1},{"id":"fixture:entry","kind":"zone_entry","side":"BUY","opened":NOW-10,"entry":2701,"zone":2700,"zone_far":2698,"zone_color":"orange","confirmation_at":NOW-16,"latency_s":6,"setup":"sdp_live_orange_m1_reclaim","status":"OPEN","count":1}]})
     if path == "/api/chart-trades":
         return route.fulfill(json={"trades": []})
     if path.startswith("/api/") or path == "/quant/quotes":
@@ -116,6 +116,13 @@ def mobile(browser, width):
     # Recorded and imported signals are visible on the actual chart, independently of paper P&L.
     click_menu(page,"Gold call markers")
     expect(page.locator("#markerRows")).to_contain_text("RESEARCH SELL")
+    expect(page.locator("#markerRows")).to_contain_text("WATCH BUY")
+    expect(page.locator("#markerRows")).to_contain_text("LIVE TEST BUY")
+    expect(page.locator("#markerRows")).to_contain_text("Detected 6s after close")
+    page.locator("#markZones").click()
+    page.wait_for_function("!cell().chart.callMarkers.some(m=>m.kind==='zone_entry'||m.kind==='zone_watch')")
+    page.locator("#markZones").click()
+    page.wait_for_function("cell().chart.callMarkers.some(m=>m.kind==='zone_entry')")
     page.wait_for_function("cell().chart.callMarkers.some(m=>m.kind==='research'&&m.side==='SELL')")
     page.locator("#markResearch").click()
     page.wait_for_function("!cell().chart.callMarkers.some(m=>m.kind==='research')")
