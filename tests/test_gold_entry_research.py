@@ -4,8 +4,9 @@ import sqlite3
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from scanner import book as B, gold_guard as G, goldrules as R, sdp_entry_research as SDP
+from scanner import book as B, gold_guard as G, goldrules as R, sdp_entry_research as SDP, gold_score_research as SCORE
 
 
 class EntryResearch(unittest.TestCase):
@@ -14,7 +15,7 @@ class EntryResearch(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.path=os.path.join(self.tmp.name,"test.db")
         self.db=lambda: sqlite3.connect(self.path)
-        B.init(self.db);G.init(self.db)
+        B.init(self.db);G.init(self.db);SCORE.init(self.db)
         self.now=1_800_000_000
         self.m=SimpleNamespace(source="oanda",quote={"bid":3000.,"ask":3000.2,"ts":self.now,"tradeable":True},
                                bars={15:[]})
@@ -51,6 +52,33 @@ class EntryResearch(unittest.TestCase):
         self.m.source="oanda";self.m.quote["ts"]=self.now-40
         self.assertEqual(G.observe_entry_candidates(self.db,self.m,[self.candidate],self.now),0)
 
+    def test_score_ablation_preserves_actual_card_and_other_gates(self):
+        now=dt.datetime(2026,12,28,12,tzinfo=dt.timezone.utc).timestamp()
+        self.m.quote["ts"]=now
+        self.m.bars[15]=[(now-900,3000,3001,2999,3000,10)]
+        card={"sym":"XAUUSD","side":"BUY","origin":"scanner","strength":65,"source":"oanda","live":True,"spread":.2,"spread_atr":.03,
+              "plan":{"entry":3000.2,"stop":2993.2,"target":3014.2,"rr":2,"level":3000,"tag":"PULLBACK","ready":True}}
+        ctx={"rules":dict(B.rules(),live=False,min_score=70),"paper_open":[],"proof":{},"active":[],"now":now}
+        paper={"open_r":0,"today_r":0};info={"hold":None}
+        # The production structural validator is exercised elsewhere; this
+        # isolates the score from session/news/risk and verifies no mutation.
+        with patch.object(G,"protect",return_value=None):
+            self.assertTrue(SCORE.observe(self.db,card,self.m,ctx,info,paper,False))
+            self.assertEqual(card["strength"],65);self.assertNotIn("checked",card)
+            self.assertFalse(SCORE.observe(self.db,card,self.m,ctx,info,paper,False))
+            blocked={**card,"side":"SELL","held":"news blackout"}
+            self.assertFalse(SCORE.observe(self.db,blocked,self.m,ctx,info,paper,False))
+            passed={**card,"side":"SELL","strength":85}
+            self.assertTrue(SCORE.observe(self.db,passed,self.m,ctx,info,paper,True))
+            self.assertFalse(SCORE.observe(self.db,{**card,"plan":{**card["plan"],"tag":"other"}},self.m,{**ctx,"killed":True},info,paper,False))
+            self.assertFalse(SCORE.observe(self.db,card,self.m,{**ctx,"rules":{**ctx["rules"],"live":True}},info,paper,False))
+        view=SCORE.view(self.db)
+        self.assertEqual(view["cohorts"]["score_blocked"]["observed"],1)
+        self.assertEqual(view["cohorts"]["score_passed"]["observed"],1)
+        self.assertIn("collect more",view["recommendation"])
+        self.assertEqual(B.rows(self.db,"SELECT * FROM scanner_paper"),[])
+        self.assertEqual(B.rows(self.db,"SELECT * FROM scanner_ideas"),[])
+
     def test_research_never_reuses_paper_signal_ref_after_trade_closes(self):
         card={"sym":"XAUUSD","side":"BUY","origin":"gold","strength":80,"source":"oanda","spread":.2,"ref":"gold-break:12",
               "plan":{"entry":3000.2,"stop":2993.2,"target":3014.2,"rr":2,"level":3000,"tag":"Gold H4 breakout"}}
@@ -84,6 +112,22 @@ class SDPZones(unittest.TestCase):
         self.assertEqual(SDP.profile([(*r[:5],0) for r in rows[:-1]]),())
         partial=rows[2*144:]
         self.assertEqual(list(SDP.purple_levels(partial))[-1],())
+
+    def test_nested_m5_refinement_requires_closed_child_reclaim(self):
+        rows=[(i*300,101.,102.,100.5,101.,10) for i in range(20)]
+        rows[19]=(5700,101.,103.,100.5,102.5,10)
+        parent=(4800,"blue",1,107.,98.,True)
+        child=(5100,"orange",1,102.,100.,True)
+        def events(rows,minutes,kind,now):
+            return [parent] if minutes==15 else [child] if kind=="orange" else []
+        with patch.object(SDP,"zone_events",side_effect=events):
+            self.assertEqual(SDP.nested_signals(rows,[],5999),[])
+            got=SDP.nested_signals(rows,[],6000)
+            self.assertEqual(len(got),1)
+            self.assertEqual(got[0]["variant"],"sdp_nested_m5_reclaim")
+            self.assertEqual(got[0]["zone_far"],100.)
+            self.assertLess(got[0]["structural_stop"],100.)
+            self.assertEqual(got[0]["confirmation_at"],6000)
 
     def test_10_minute_bars_require_both_closed_5_minute_bars(self):
         b=[(0,100,101,99,100),(300,100,102,99,101),(600,101,102,100,101)]
