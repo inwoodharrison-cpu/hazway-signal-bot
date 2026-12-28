@@ -599,7 +599,7 @@ const TV = (() => {
     buckets.get('Workspace').push(['About HazView', () => $('#brand').click()]);
     const menu = () => pop(anchor, [
       [P.theme==='dark'?'Light mode':'Dark mode',toggleMode], ['Markets',markets],
-      ['Trading coach',()=>Coach.open()], ['Lot size calculator',()=>Coach.open('lots')], ['Bot trades',botDlg], ['Gold call markers',markersDlg], ['Alerts',alertsDlg], ['Talk to Jarvis',()=>$('#callBtn').click()],
+      ['Trading coach',()=>Coach.open()], ['Lot size calculator',()=>Coach.open('lots')], ['Bot trades',botDlg], ['Gold call markers',markersDlg], ['Alerts',alertsDlg], ['Talk to Jarvis',()=>$('#callBtn').click()], ['Tests',()=>openTray(true)],
       ...Array.from(buckets, ([title,items]) => [title+' ›', () => pop(anchor, [
         ['‹ Back',menu], ...items.filter(([name])=>!['Trading coach','Lot size calculator','Bot trades','Alerts'].includes(name))
       ])])
@@ -631,7 +631,19 @@ const TV = (() => {
     };
     foot.prepend(rangeButton);
     $('#goDate').onclick = () => { const d = panel('Go to date', '<input id="gd" type="date" min="2003-05-05" aria-label="Date"><div class="row"><button class="go" id="gdgo">Go</button></div>'); $('#gdgo').onclick = () => { const t = Date.parse($('#gd').value) / 1000; if (!t) return; d.close(); goTo(t).catch(e => toast(e.message)); }; };
-    const nav = $('#mob'); if (nav && !$('#mobWl')) { const chat = nav.querySelector('[data-v=chat]'); if (chat) chat.textContent = 'Jarvis'; const w = h('button', '', 'Watchlist'); w.id = 'mobWl'; w.onclick = () => toggleWatch(); nav.append(w); }
+    const nav = $('#mob');
+    if(nav && !$('#hvMarkets')){
+      nav.querySelector('[data-v=tray]')?.remove();
+      const chat=nav.querySelector('[data-v=chat]');
+      chat.textContent='Jarvis';
+      const makeTab=(id,label,action)=>{
+        const button=h('button','',label);
+        button.id=id; button.type='button'; button.onclick=action;
+        return button;
+      };
+      nav.prepend(makeTab('hvMarkets','Markets',markets),nav.querySelector('[data-v=chart]'),chat,
+        makeTab('hvHistory','History',botDlg),makeTab('hvSettings','Settings',()=>Pro.settings()));
+    }
     const TIPS = { symBtn: 'Change market', moreTf: 'More timeframes', typeBtn: 'Candles, colours and chart type', indBtn: 'Add an indicator', alBtn: 'Set a price alert', rpBtn: 'Replay the past', layBtn: 'Split into more charts', penBtn: 'Drawing tools', botBtn: 'Show what your bot traded', histBtn: 'Load older history', scanBtn: 'Scan all markets', wlBtn: 'Show or hide the watchlist', dotBtn: 'More', quantBtn: 'Ask Jarvis', shotBtn: 'Save a picture of the chart', cfgBtn: 'Chart settings' };
     for (const [id, tip] of Object.entries(TIPS)) { const b = $('#' + id); if (b) { b.title = tip; b.ariaLabel = tip; } }
     setInterval(() => { const s = cell()?.sym; if (s && symb.querySelector('span').textContent !== s) symb.querySelector('span').textContent = s; $('#clock').textContent = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/London' }) + ' UK'; const f=HZFeed.status(lastQuote[s],Date.now()/1000,!!special(cell()?.tf),Rep.on), st=$('#lstat'); st.classList.toggle('on',f.live); if(st.querySelector('b').textContent!==f.text)st.querySelector('b').textContent=f.text; }, 500);
