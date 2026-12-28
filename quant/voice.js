@@ -32,12 +32,12 @@ const Voice = (() => {
     const ch = cell().chart, sym = cell().sym;
     if (c.kind === 'sym') return setSym(c.arg);
     if (c.kind === 'tf') return setTf(c.arg);
-    if (c.kind === 'style') { ch.type = c.arg; $('#ctype').value = c.arg; return ch.paint(); }
+    if (c.kind === 'style') { if(TV?.ui?.chartType){TV.ui.chartType(c.arg);await drawCell(cell());return;}ch.type = c.arg; $('#ctype').value = c.arg; return ch.paint(); }
     if (c.kind === 'layout') return setLayout(c.arg);
     if (c.kind === 'zoom') return ch.zoom(c.arg === 'in' ? 1.6 : .62, ch.pw);
     if (c.kind === 'scroll') { ch.off -= c.arg * ch.pw / ch.w * .6; return ch.lim(); }
     if (c.kind === 'latest') { ch.off = 6; ch.pz = 1; ch.po = 0; return ch.paint(); }
-    if (c.kind === 'replay') return Rep.on ? 0 : Rep.start(); if (c.kind === 'rend') return Rep.on ? Rep.stop() : 0; if (c.kind === 'pause') return Rep.pause(); if (c.kind === 'play') return Rep.on ? Rep.go() : 0; if (c.kind === 'next') return Rep.on ? Rep.step(1) : 0;
+    if (c.kind === 'replay') return Rep.on ? 0 : Rep.start(); if (c.kind === 'rend') return Rep.on ? Rep.stop() : 0; if (['pause','play','next'].includes(c.kind) && !Rep.on) throw Error('Bar replay is not active.'); if (c.kind === 'pause') return Rep.pause(); if (c.kind === 'play') return Rep.go(); if (c.kind === 'next') return Rep.step(1);
     if (c.kind === 'end') return close();
     if (c.kind === 'clear') { S.draws = S.draws.filter(d => (d.sym || GOLD) !== sym); ch.notes = []; return syncDraws(); }
     if (c.kind === 'undo') { const g = new Set(last.pop() || []); S.draws = S.draws.filter(d => !g.has(d)); return syncDraws(); }
@@ -198,7 +198,10 @@ const Voice = (() => {
     if(!on||epoch!==callEpoch||processing||starting||document.hidden)return;
     restart=setTimeout(()=>{if(on&&epoch===callEpoch&&!processing&&!document.hidden)listen()},delay);
   }
-  const fastClause=text=>allowed(text)&&(positionIntent(text).length||['fib-entry','best'].includes(chartRequest(text))||(!Jarvis.parse(text)&&!!chartRequest(text)));
+  // Explicit one-clause chart controls are supported as well as drawings.
+  // Reuse actual UI handlers, not the broad keyword parser on casual questions.
+  const uiClause=text=>/^(?:please )?(?:(?:zoom (?:right )?(?:in|out))|(?:go|scroll|move) (?:back|left|forward|right)|(?:go to (?:now|the end|latest)|latest candles?|back to now)|(?:(?:show|use|switch to|change to|go to) (?:the )?)?(?:heikin[ -]?ashi|line chart|candle ?stick chart|candles(?: chart)?|candle chart|bar chart|area chart)|(?:(?:show|use|switch to|change to) )?(?:one|two|four|1|2|4) charts?|(?:pause|play|next candle)(?: replay)?|(?:end|hang up)(?: the)? call|hang up|stop listening)[.!? ]*$/i.test(text.trim())&&parse(text).cmds.length>0;
+  const fastClause=text=>allowed(text)&&(uiClause(text)||positionIntent(text).length||['fib-entry','best'].includes(chartRequest(text))||(!Jarvis.parse(text)&&!!chartRequest(text)));
   function prepareNext(epoch){
     if(!persistentCall||!on||epoch!==callEpoch||document.hidden||keyboardFallback)return;
     acceptNext=true;
