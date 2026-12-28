@@ -3,7 +3,7 @@
  * transcription endpoint; only speech clips are sent. No background uploads,
  * no repeated getUserMedia/recognition permission requests between turns. */
 const HazCallMic = (() => {
-  const MAX_SEC=24, PRE_SEC=.38, SILENCE_SEC=.68, MIN_VOICE=.14;
+  const MAX_SEC=24, PRE_SEC=.60, SILENCE_SEC=.82, MIN_VOICE=.12;
   function wav(chunks, rate) {
     const n=chunks.reduce((s,c)=>s+c.length,0), mono=new Float32Array(n);let pos=0;
     for(const c of chunks){mono.set(c,pos);pos+=c.length}
@@ -16,16 +16,16 @@ const HazCallMic = (() => {
     return buffer;
   }
   function detector(rate, emit) {
-    let pre=[],preN=0,clip=[],clipN=0,voiced=0,silence=0,active=false,noise=.004;
+    let pre=[],preN=0,clip=[],clipN=0,voiced=0,silence=0,active=false,noise=.0025;
     function clear(){pre=[];preN=0;clip=[];clipN=0;voiced=0;silence=0;active=false;}
     function push(input){
       const f=new Float32Array(input), size=f.length;if(!size)return;
       let power=0;for(const x of f)power+=x*x;
-      const rms=Math.sqrt(power/size), threshold=Math.max(.008,Math.min(.045,noise*3.0)), voice=rms>threshold;
+      const rms=Math.sqrt(power/size), threshold=Math.max(.005,Math.min(.032,noise*2.6)), voice=rms>(active?threshold*.75:threshold);
       if(!active){
         pre.push(f);preN+=size;
         while(pre.length>1&&preN-pre[0].length>=PRE_SEC*rate)preN-=pre.shift().length;
-        if(voice){voiced+=size;silence=0}else{voiced=0;noise=Math.max(.001,Math.min(.022,noise*.96+rms*.04));}
+        if(voice){voiced+=size;silence=0}else{silence+=size;if(silence>=rate*.16)voiced=0;noise=Math.max(.001,Math.min(.022,noise*.96+rms*.04));}
         if(voiced>=MIN_VOICE*rate){active=true;clip=pre;clipN=preN;pre=[];preN=0;}
         return;
       }
@@ -67,6 +67,7 @@ const HazCallMic = (() => {
         if(!running||session!==epoch||ctl.signal.aborted)return;
         const text=typeof j.text==='string'?j.text.trim():'';
         if(j.ok&&text){cb.final?.({text});}
+        else if(j.ok&&j.discarded){if(j.discarded==='unclear')state('unclear','speech_unclear');}
         else {pause();pendingAudio.length=0;state('retry',response.status===401?'sign_in':j.why||'broken');}
       }catch(e){if(running&&session===epoch&&!ctl.signal.aborted){pause();pendingAudio.length=0;state('retry','network')}}
       finally{if(abort===ctl){abort=null;if(running&&session===epoch&&enabled){if(pendingAudio.length)drain();else state('listening')}}}

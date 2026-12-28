@@ -187,7 +187,11 @@ const Voice = (() => {
     for(const c of parse(text).cmds)if(['sym','tf'].includes(c.kind))await run(c);
     return quickPlan(sides,generation,true);
   }
-  let processing=false,starting=false,restart=null,callEpoch=0,chatMic=false,chatDraft='',keyboardFallback=false,C=null,persistentCall=false,acceptNext=false,pendingTurns=[];
+  let processing=false,starting=false,restart=null,callEpoch=0,chatMic=false,chatDraft='',keyboardFallback=false,C=null,persistentCall=false,acceptNext=false,pendingTurns=[],previousChartRequest='';
+  function chartContext(){
+    const c=cell();
+    return {market:c.sym,timeframe:c.tf,indicators:(c.scripts||[]).map(id=>S.scripts.find(s=>s.id===id)?.name).filter(Boolean).slice(0,12),previous:previousChartRequest};
+  }
   const wait = ms => new Promise(resolve=>setTimeout(resolve,ms));
   function resume(epoch=callEpoch,delay=350){
     clearTimeout(restart);
@@ -203,14 +207,14 @@ const Voice = (() => {
     C.resume().catch(()=>{acceptNext=false});
   }
   async function dispatchTurn(text,epoch){
-    text=text.trim().replace(/\balong and (?:a )?short\b/ig,'a long and short').replace(/\b(fibber nachi|fibb|phib)\b/ig,'fib');
+    text=Jarvis.speechText?.(text)||text.trim();
     if(!text)return {text:'',chart:false};
     if(/^(?:hey |please )?(?:stop(?: speaking| talking| now)?|quiet|wait|hold on|cancel|shush|interrupt|shut up)[.!?, ]*$/i.test(text)){interrupt();return {text:'Listening',chart:true};}
     let action=null;
     // Validate the entire utterance as a single ordered chart plan before
     // any local drawing/navigation shortcut can consume only its first clause.
     if(Jarvis.splitCommands?.(text)?.length>1){
-      const plan=await Jarvis.planCompound(text,{fast:fastClause});
+      const plan=await Jarvis.planCompound(text,{fast:fastClause,context:chartContext()});
       if(!on||epoch!==callEpoch)return {text:'',chart:false};
       if(plan?.error)return {text:plan.error,chart:false};
       if(plan)action=()=>Jarvis.executeCompound(plan,{runFast:typedFast});
@@ -226,16 +230,16 @@ const Voice = (() => {
         else if(fast(text))action=()=>typedFast(text);
       }
       if(!action&&Jarvis.translatePlan){
-        const plan=await Jarvis.translatePlan(text);
+        const plan=await Jarvis.translatePlan(text,{fast:fastClause,context:chartContext()});
         if(!on||epoch!==callEpoch)return {text:'',chart:false};
-        if(plan)action=()=>Jarvis.performVoiceCommands(plan);
+        if(plan){if(Jarvis.classifyClause){const mapped=plan.map(t=>Jarvis.classifyClause(t,{fast:fastClause}));if(mapped.every(Boolean))action=()=>Jarvis.executeCompound({plans:mapped},{runFast:typedFast});}else action=()=>Jarvis.performVoiceCommands(plan);}
       }
     }
     if(action){
       prepareNext(epoch);
       const ch=chat(),msg={id:uid(),role:'a',text:'Updating chart…',steps:[],cards:[]};
       ch.msgs.push({id:uid(),role:'u',text},msg);paintChat();
-      try{msg.text=await action()||'Chart updated.'}catch(e){msg.text='That did not work: '+e.message}
+      try{msg.text=await action()||'Chart updated.';if(!/^Stopped at|^No chart changes/.test(msg.text))previousChartRequest=text.slice(0,300);}catch(e){msg.text='That did not work: '+e.message}
       saveChat(ch);paintChat();paintDock();return {text:msg.text,chart:true};
     }
     for(let i=0;AI.busy&&i<180&&on&&epoch===callEpoch;i++)await wait(500);
@@ -254,7 +258,7 @@ const Voice = (() => {
       return;
     }
     const epoch=callEpoch;processing=true;acceptNext=persistentCall;clearTimeout(restart);clearTimeout(idle);
-    $('#ctext').value='';show('heard',text);show('cstate','Working');show('did','Working…');
+    $('#ctext').value='';const corrected=Jarvis.speechText?.(text)||text;show('heard',corrected!==text?text+' → '+corrected:text);show('cstate','Working');show('did','Working…');
     let quick=false;
     try{
       const result=await dispatchTurn(text,epoch);
@@ -304,7 +308,7 @@ const Voice = (() => {
     }finally{if(epoch===callEpoch)starting=false}
   }
   async function open(){
-    if(on)return;on=true;const epoch=++callEpoch;processing=false;acceptNext=false;pendingTurns=[];starting=false;done=new Set();used=0;keyboardFallback=false;
+    if(on)return;on=true;const epoch=++callEpoch;processing=false;acceptNext=false;pendingTurns=[];previousChartRequest='';starting=false;done=new Set();used=0;keyboardFallback=false;
     $('#call').hidden=false;$('#callBtn').textContent='On call';$('#ctext').value='';last=[];
     const mic=$('#mic');if(mic){mic.setAttribute?.('aria-label','End Jarvis call');mic.classList.add('on')}
     show('heard','');show('did','Speak naturally. I will reply, then listen again.');preload(cell().tf);if(innerWidth<861)view('chart');
@@ -359,6 +363,7 @@ const Voice = (() => {
         if(state==='listening')show('cstate',processing?'Updating chart · listening':'Listening');
         else if(state==='transcribing')show('cstate',processing?'Updating · understanding next':'Understanding · listening');
         else if(state==='busy')show('did','Several voice instructions are queued.');
+        else if(state==='unclear')show('did','That phrase was unclear. No action taken. Still listening.');
         else if(state==='retry'){
           if(['sign_in','key','off'].includes(reason)){typed('Voice transcription unavailable. Sign in or use the keyboard.');return}
           show('cstate',reason==='full'?'Voice service rate limited. Retrying in a minute.':'Retrying microphone…');

@@ -18,6 +18,13 @@ const parse=p=>Jarvis.parse(p);
   assert.equal(parse(q),null,q);if(q!=='please remove the last drawing')assert.equal(Jarvis.actionAllowed(q),false,q)
  }
  await Jarvis.perform(parse('take me to gold on five-minute chart'));assert.equal(c.tf,5);assert.equal(c.sym,'XAUUSD');
+ assert.equal(Jarvis.speechText('see you in trial'),'clear the chart');
+ assert.equal(Jarvis.speechText('put the R S eye on'),'add RSI');
+ assert.equal(Jarvis.speechText('take my study off the graph'),'remove my indicator');
+ assert.equal(Jarvis.speechText('get rid of everything except the candles'),'clear the chart');
+ assert.equal(Jarvis.speechText('draw a fibber nachi'),'draw a Fibonacci');
+ assert.equal(Jarvis.speechText('draw a line at 2350.25'),'draw a line at 2350.25');
+ assert.equal(Jarvis.speechText('do not clear the chart'),'do not clear the chart');
  const line=await Jarvis.perform(parse('sketch a horizontal line at 2350'));
  assert.equal(line.head,'Drawn');assert.equal(marks[0].kind,'hline');assert.equal(marks[0].pts[0].p,2350);
  const zone=await Jarvis.perform(parse('outline a zone 2350 to 2360 called entry area'));

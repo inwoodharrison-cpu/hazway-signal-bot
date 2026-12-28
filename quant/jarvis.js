@@ -15,6 +15,28 @@ const Jarvis = (() => {
 
   /* ── what was asked ── */
   // Normalize common spoken variants, without changing literal prices.
+  // Conservative speech-only corrections. Do not fuzzy-match arbitrary words
+  // or numbers to actions. Known mishearings have exact, contextual mappings.
+  function speechText(input) {
+    return String(input||'').trim()
+      .replace(/^(?:(?:hey|hi)[, ]+jarvis[, ]*)?(?:right|okay|ok|yeah|so|um|er|uh)[, ]+(?=\S)/i,'')
+      .replace(/^(?:no[, ]+)?(?:i (?:actually )?(?:said|meant)|what i meant (?:was|is))[, ]+/i,'')
+      .replace(/^(?:see you in trial|see you in the trial)[.!? ]*$/i,'clear the chart')
+      .replace(/\b(?:fibber nachi|fibb|phib|fibonachi|fibbonacci|fib a nachi)\b/ig,'Fibonacci')
+      .replace(/\b(?:f[ .-]+v[ .-]+g|eff vee gee)\b/ig,'FVG')
+      .replace(/\b(?:r[ .-]+s[ .-]+[iI]|r s eye|are ess eye)\b/ig,'RSI')
+      .replace(/\b(?:m[ .-]+a[ .-]+c[ .-]+d|mac dee|mac d)\b/ig,'MACD')
+      .replace(/\b(?:s[ .-]+d[ .-]+p|ess dee pee)\b/ig,'SDP')
+      .replace(/\b(?:has way|haz way)\b/ig,'Hazway')
+      .replace(/\b(?:supporting resistance|support in resistance)\b/ig,'support and resistance')
+      .replace(/\b(?:supply in demand|supply and the man)\b/ig,'supply and demand')
+      .replace(/\balong and (?:a )?short\b/ig,'a long and short')
+      .replace(/^(?:get rid of|remove|take off) (?:all )?(?:the )?(?:stuff|everything)(?: on (?:the |my )?chart)? (?:but|except|apart from) (?:the )?candles[.!?]*$/i,'clear the chart')
+      .replace(/^(?:take|remove|get) (?:my|the) (?:indicator|study) (?:off|away)(?: (?:the |my )?(?:chart|graph))?[.!?]*$/i,'remove my indicator')
+      .replace(/^(?:take|remove|get) (?:my|the) (?:indicator|study) off of (?:the |my )?chart[.!?]*$/i,'remove my indicator')
+      .replace(/^put (?:the )?(RSI|MACD|EMA|VWAP|SDP|ATR|Bollinger bands|Supertrend) on(?: (?:the |my )?chart)?[.!?]*$/i,'add $1')
+      .trim();
+  }
   function wording(input) {
     return String(input).toLowerCase().replace(/[’‘]/g,"'").replace(/\s+/g,' ').trim()
       .replace(/^(?:hey|hi|okay|ok|yo)[, ]+(?:quant|jarvis)[, ]*/,'')
@@ -47,7 +69,7 @@ const Jarvis = (() => {
     if (/\b(?:and then|then|and)\s+(?:buy|sell|enter)\s+(?:gold|xauusd|silver|nasdaq|bitcoin|at \d|now|the market)\b/.test(q)) return true;
     if (/\b(?:place|execute|submit|open|close|cancel|modify|move|set|change)\b.{0,35}\b(?:real|live|broker|mt5|market order|limit order|stop order|order|position|trade|stop loss|take profit)\b/.test(q) && !/\b(?:draw|mark|show|plot|paper|analysis|analyse|analyze)\b/.test(q)) return true;
     if (/^(?:buy|sell|enter|long|short)\b/.test(q)&&! /^(?:buy|sell) or (?:wait|sell|buy)$/.test(q)&&! /^(?:long and short|long or short)$/.test(q)) return true;
-    if (/^(?:why|how|when|who|is|are|does|did|explain|tell me|what)\b/.test(q)&&! /^(?:what (?:do|can) you see|is there an? (?:setup|trade|entry|position))\b/.test(q)) return true;
+    if (/^(?:why|how|when|who|is|are|does|did|explain|tell me|what|i wonder|i was wondering|i was thinking|i don't want|i do not want)\b/.test(q)&&! /^(?:what (?:do|can) you see|is there an? (?:setup|trade|entry|position))\b/.test(q)) return true;
     if (/^(?:can|could|would|will) (?:i|we|you)\b/.test(q)) return true;
     if (/\b(?:would it|does it|is it) (?:be |possible |actually )?(?:work|possible|safe|good)\b/.test(q))return true;
     return false;
@@ -354,7 +376,7 @@ const Jarvis = (() => {
     if(basic?.(text,true))return {type:'basic',text};
     return null;
   }
-  async function planCompound(text,{fast,basic=window.TVBasic}={}) {
+  async function planCompound(text,{fast,basic=window.TVBasic,context}={}) {
     const parts=splitCommands(text);
     if(parts.length<2)return null;
     if(parts.length>12)return {error:'Too many chart actions in one request. Limit is 12.',plans:[]};
@@ -365,8 +387,8 @@ const Jarvis = (() => {
       // Ask once for all unresolved clauses, never re-translate or duplicate
       // already-understood actions. Only accept a clear ordered mapping.
       const phrases=unknown.map(i=>parts[i]).join(' then ');
-      if(phrases.length>400)return {error:'The unresolved actions are too long to translate safely. No chart changes were made.',plans:[]};
-      const translated=await translatePlan(phrases);
+      if(phrases.length>1200)return {error:'The unresolved actions are too long to translate safely. No chart changes were made.',plans:[]};
+      const translated=await translatePlan(phrases,{context,fast});
       if(!translated?.length||(unknown.length>1&&translated.length!==unknown.length))
         return {error:'I could not safely understand every chart action: '+unknown.map(i=>parts[i]).join('; ')+'. No chart changes were made.',plans:[]};
       const mapped=translated.map(p=>localClause(p,basic,fast));
@@ -428,16 +450,19 @@ const Jarvis = (() => {
   }
 
   /* Anything said in another way: Jarvis on the site puts it into words this page knows (owner sign-in). */
-  async function translatePlan(text) {
+  async function translatePlan(text,{context,fast}={}) {
     if (['127.0.0.1', 'localhost'].includes(location.hostname) && !window.HZ_TEST) return null;
     if (fenced(wording(text))) return null;
     try {
       const r=await fetch('/api/scanner/ask/chart',{method:'POST',credentials:'same-origin',
-        headers:{'Content-Type':'application/json','x-hazway-request':'1'},body:JSON.stringify({q:text.slice(0,400)})});
+        headers:{'Content-Type':'application/json','x-hazway-request':'1'},body:JSON.stringify({q:text.slice(0,1200),context})});
       const j=r.ok?await r.json():null;
       const got=j?.commands;
       // All translated commands must be understood before any chart change.
-      if(!j?.ok||!Array.isArray(got)||!got.length||got.length>12||!got.every(c=>typeof c==='string'&&c.length<=160&&(!fenced(wording(c))&&(parse(c)||window.TVBasic?.(c,true)))))return null;
+      if(!j?.ok||!Array.isArray(got)||!got.length||got.length>12||!got.every(c=>typeof c==='string'&&c.length<=160&&(!fenced(wording(c))&&(parse(c)||window.TVBasic?.(c,true)||fast?.(c)))))return null;
+      const numeric = x => (x.match(/\b\d+(?:,\d{3})*(?:\.\d+)?\b/g)||[]).map(v=>v.replace(/,/g,''));
+      const spokenNumbers = new Set(numeric(text));
+      if (got.some(c=>/^(?:line|zone|alert me)\b/i.test(c)&&numeric(c).some(n=>!spokenNumbers.has(n))))return null;
       return got;
     } catch { return null; }
   }
@@ -454,5 +479,5 @@ const Jarvis = (() => {
     return executeCompound({plans});
   }
 
-  return { splitCommands, classifyClause:(text,{basic=window.TVBasic,fast}={})=>localClause(text,basic,fast), planCompound, executeCompound, actionAllowed: text=>!fenced(wording(text)), translatePlan, performVoiceCommands, whenIdle: () => queue, stop: sym => { delete LIVE[sym]; keep(); }, parse, handle, translate, mark, analyse, decide, perform, tend, live: () => LIVE };
+  return { speechText, splitCommands, classifyClause:(text,{basic=window.TVBasic,fast}={})=>localClause(text,basic,fast), planCompound, executeCompound, actionAllowed: text=>!fenced(wording(text)), translatePlan, performVoiceCommands, whenIdle: () => queue, stop: sym => { delete LIVE[sym]; keep(); }, parse, handle, translate, mark, analyse, decide, perform, tend, live: () => LIVE };
 })();
