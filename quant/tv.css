@@ -493,3 +493,58 @@ body :is(.hb,.q,.sec,.irow,.symrow,#tfs button,#foot button,#wl td){font-family:
  .call-chart-tools button{height:36px;min-height:36px;border:1px solid var(--hv-edge);border-radius:7px;font-size:11px;padding:0 7px}
 }
 @media(max-width:360px){#call{padding-inline:8px 3px}#call .ch{gap:5px}#call .ch #cstate{font-size:11px}}
+
+/* Use the bundled Inter variable face across native controls and dialogs. */
+body :is(button,input,select,textarea), #dlg {
+  font-family:var(--hv-ui);
+  font-kerning:normal;
+  font-optical-sizing:auto;
+}
+body :is(#brand b,#dlg h2,.tvh h2) {
+  font-weight:680;
+  letter-spacing:-.035em;
+}
+#top #symBtn span, #hvList strong {
+  font-weight:650;
+  letter-spacing:-.022em;
+}
+#top .hb, #tfs button, #dlg .irow, #dlg .q, #foot button {
+  font-weight:530;
+  letter-spacing:-.012em;
+}
+#hvList strong {font-size:15px}
+#hvList small {font-size:12px;font-weight:480}
+#hvList button > span:nth-child(2) small,
+#hvList button > span:last-child small:last-child {
+  color:var(--hv-secondary);
+  font-weight:450;
+}
+#hvList button > span:last-child, #wl td, .leg .px {
+  font-variant-numeric:tabular-nums lining-nums;
+  letter-spacing:0;
+}
+#hvList button:is(:hover,:focus-visible) {background:var(--hv-surface)!important}
+
+@media(max-width:860px){
+  #mob {padding-inline:4px;gap:2px;align-items:center}
+  #mob button {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;font-weight:570;letter-spacing:-.01em;border-radius:18px;line-height:1.12}
+  #mob button[aria-pressed=true]{box-shadow:none;color:#598dff;background:#2962ff19;font-weight:680}
+  html[data-theme=light] #mob button[aria-pressed=true]{color:#164fcb}
+  #mob button::before{content:"";height:19px;width:19px;background:currentColor;mask:var(--nav-icon) no-repeat center/contain;-webkit-mask:var(--nav-icon) no-repeat center/contain}
+  #mob button[data-v=chart]{--nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 2v4m0 11v5M3 6h6v11H3zM17 2v7m0 10v3M14 9h6v10h-6z'/%3E%3C/svg%3E")}
+  #mob button[data-v=chat]{--nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1M12 19v3'/%3E%3C/svg%3E")}
+  #mob button#hvHistory{--nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2'/%3E%3C/svg%3E")}
+  #mob button#hvMarkets{--nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h12m-12 6h12M3 18h12M19 6h2m-2 6h2m-2 6h2'/%3E%3C/svg%3E")}
+}
+
+  #mob button#hvSettings{--nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8zM13 15h4v4h-4z'/%3E%3C/svg%3E")}
+@media(max-width:860px){
+  #mob .build-badge{font-size:9px;padding:0 2px;max-width:46px}
+  #mob button{min-width:44px;font-size:clamp(10px,2.85vw,12px)}
+}
+@media(min-width:1100px){
+  #wl {width:242px;flex:none}
+  #wl tr[data-s] {cursor:pointer}
+  #wl tr[data-s]:hover {background:var(--hv-surface)}
+  #tools {padding-top:6px}
+}
