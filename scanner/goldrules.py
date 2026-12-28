@@ -210,9 +210,14 @@ def _agrees(bars, at, side):
     return True
 
 
-def _setups(bars, now, london):
-    """Signals from the last 12 hours still looking for their entry, with what has happened since each one.
-    Yields (signal, fill) where fill is None while waiting, or (15-minute candle that confirmed it, stop price)."""
+# Reuse the scanner's existing quarter-R drift limit. A signal is a direction,
+# not permission to take an old entry after price has run away.
+ENTRY_DRIFT_R = 0.25
+ENTRY_VARIANTS = ("current_retest", "rearm_retest", "zone_reclaim", "reclaim_second_touch", "next_candle_followthrough", "next_candle_break")
+
+
+def _setup_seeds(bars, now, london):
+    """Generate each already-confirmed directional setup and its point-in-time zone."""
     m15 = _closed(bars.get(15), 15, now)
     if len(m15) < 3:
         return
@@ -223,42 +228,136 @@ def _setups(bars, now, london):
             if RULES[g["rule"]]["kind"] in AS_TESTED or (g["rule"], g["bar"]) in done:
                 continue
             done.add((g["rule"], g["bar"]))
-            rows = bars.get(RULES[g["rule"]]["tf"]) or []
-            bar = next((r for r in rows if r[0] == g["bar"]), None)
+            tf = RULES[g["rule"]]["tf"]
+            bar = next((r for r in bars.get(tf) or [] if r[0] == g["bar"]), None)
             if bar is None:
                 continue
-            side, start = 1 if g["side"] == "BUY" else -1, g["bar"] + TF[RULES[g["rule"]]["tf"]]
-            zone = _zone(bars, RULES[g["rule"]]["tf"], bar, side, g["risk"], m15)
+            side = 1 if g["side"] == "BUY" else -1
+            zone = _zone(bars, tf, bar, side, g["risk"], m15)
             if not zone:
-                continue                                                             # nothing to retest: not chased
-            level, pulled, fill, dead = zone[0], False, None, False
-            g = {**g, "zone": zone[0], "zone_why": zone[1]}
-            stop = bar[4] - side * g["risk"]
-            for i in range(1, len(m15)):
-                t, o, h, l, c = m15[i][:5]
-                if t < start:
-                    continue
-                if t >= start + RETEST_WAIT or (l <= stop if side > 0 else h >= stop):   # too late, or the idea broke first
-                    dead = True
-                    break
-                pulled = pulled or (l <= level if side > 0 else h >= level)
-                if pulled and (c - o) * side > 0 and (c - m15[i - 1][4]) * side > 0:     # rejected: it turned back our way
-                    fill = (m15[i], stop)
-                    break
-            if not dead and (fill or now < start + RETEST_WAIT):
-                yield g, fill
+                continue
+            yield {**g, "zone": zone[0], "zone_why": zone[1],
+                   "setup_at": bar[0] + TF[tf], "structural_stop": bar[4] - side * g["risk"]}, m15
 
 
-def entries(bars, now, london, price=None):
-    """What may be traded right now. A rule's signal is not chased: price has to retest and be rejected first.
-    The retest is of a fair value gap or the broken level. Tested on OANDA gold, Nov 2021 to Dec 2026, core rules, one
-    trade at a time: +98R this way against +68R at market."""
+def retest_candidates(g, m15, now):
+    """Replay completed candles strictly in order. Retests may re-arm but invalidated
+    setups never do. The two experimental variants are for research only.
+
+    current_retest: original first directional rejection, but invalidation is checked.
+    rearm_retest: wait for a new touch if the first entry was missed.
+    zone_reclaim: touch, close back beyond the zone, directional body >= 30% of
+    the candle and close in its outer 40%.
+    reclaim_second_touch: a second, distinct reclaimed zone test, not a higher
+    score on the first candle. Followthrough enters after a subsequent closed
+    candle advances the rejection close, or breaks its high/low. All variants
+    use the same original stop unless explicitly comparing a wider stop offline.
+    """
+    side = 1 if g["side"] == "BUY" else -1
+    start, stop, level = g["setup_at"], g["structural_stop"], g["zone"]
+    latest = {v: None for v in ENTRY_VARIANTS}
+    pulled, distinct, touched, last, rejection = False, 0, False, None, None
+    for row in m15:
+        t, o, h, l, c = row[:5]
+        if t + TF[15] > now:
+            break
+        if t < start:
+            last = row
+            continue
+        if t >= start + RETEST_WAIT:
+            break
+        if l <= stop if side > 0 else h >= stop:
+            return None                       # structural invalidation is permanent
+        hit = l <= level if side > 0 else h >= level
+        if hit and not touched:
+            distinct += 1
+        touched = hit
+        pulled = pulled or hit
+        turn = last is not None and (c-o)*side > 0 and (c-last[4])*side > 0
+        if pulled and turn:
+            if latest["current_retest"] is None:
+                latest["current_retest"] = row  # baseline: first rejection only
+            latest["rearm_retest"] = row
+            pulled = False                     # a new entry must have a new touch
+        span = h-l
+        reclaim = hit and turn and (c-level)*side > 0 and span > 0 and abs(c-o) >= .30*span and (c-l if side>0 else h-c) >= .60*span
+        if rejection is not None and t == rejection[0]+TF[15]:
+            if (c-rejection[4])*side > 0 and (c-level)*side > 0:
+                latest["next_candle_followthrough"] = row
+            if (c-(rejection[2] if side>0 else rejection[3]))*side > 0:
+                latest["next_candle_break"] = row
+        if reclaim:
+            rejection = row
+            latest["zone_reclaim"] = row
+            if distinct >= 2:
+                latest["reclaim_second_touch"] = row
+        last = row
+    return latest
+
+
+def _setups(bars, now, london):
+    """Original rule's direction with a new retest lifecycle, not stale signals."""
+    for g, m15 in _setup_seeds(bars, now, london):
+        variants = retest_candidates(g, m15, now)
+        if variants is None:
+            continue
+        row = variants["current_retest"]
+        if row is not None and now - (row[0]+TF[15]) <= FRESH:
+            yield g, (row, g["structural_stop"])
+        elif now < g["setup_at"] + RETEST_WAIT:
+            yield g, None                     # continue looking for a fresh retest
+
+
+def executable_entry(g, row, price, now):
+    """A fresh, executable quote near the confirming close; do not chase it.
+    Price is (bid, ask), not an optimistic mid. No quote: a historical caller
+    may inspect the confirmation, but it has not proved executable live."""
+    if row is None or now > g["setup_at"]+RETEST_WAIT or not 0 <= now - (row[0]+TF[15]) <= FRESH:
+        return False
+    if not price:
+        return True
+    bid, ask = price
+    if not 0 < bid < ask < float("inf"):
+        return False
+    side = 1 if g["side"] == "BUY" else -1
+    entry, exit_quote = (ask, bid) if side > 0 else (bid, ask)
+    stop, reference = g["structural_stop"], row[4]
+    risk = side * (reference-stop)
+    return risk > 0 and side*(exit_quote-stop)>0 and abs(entry-reference) <= ENTRY_DRIFT_R*risk
+
+
+def entry_research(bars, now, london, price):
+    """Separate, cost-aware candidates from the same directional setups. Never a
+    call, broker order, or automatic promotion. Each setup/variant is unique."""
+    for g, m15 in _setup_seeds(bars, now, london):
+        variants = retest_candidates(g, m15, now)
+        if variants is None:
+            continue
+        for variant, row in variants.items():
+            if executable_entry(g, row, price, now):
+                yield {**g, "variant": variant, "confirmation_at": row[0]+TF[15],
+                       "confirmation_price": row[4]}
+
+
+def entries(bars, now, london, price=None, research=None):
+    """Trade only a current retest, not an expired confirmation. Keep the setup
+    alive for a new retest until its original stop or window is invalidated.
+    Experimental reclaim variants remain in the separate research ledger."""
     out = [g for g in signals(bars, now, london, price) if RULES[g["rule"]]["kind"] in AS_TESTED]
-    for g, fill in _setups(bars, now, london):
-        if fill and 0 <= now - (fill[0][0] + TF[15]) <= FRESH:
-            out.append({**g, "stop": fill[1], "agree": _agrees(bars, fill[0][0] + TF[15], 1 if g["side"] == "BUY" else -1)})
+    for g, m15 in _setup_seeds(bars, now, london):
+        variants = retest_candidates(g, m15, now)
+        if variants is None:
+            continue
+        for variant, row in variants.items():
+            if not executable_entry(g, row, price, now):
+                continue
+            candidate = {**g, "variant": variant, "confirmation_at": row[0]+TF[15],
+                         "confirmation_price": row[4], "stop": g["structural_stop"]}
+            if research is not None:
+                research.append(candidate)
+            if variant == "current_retest":
+                out.append({**candidate, "agree": _agrees(bars, candidate["confirmation_at"], 1 if g["side"]=="BUY" else -1)})
     return out
-
 
 def watch(bars, now, prices=True, london=None):
     """What each core rule is waiting for right now, in plain words, from closed candles only. prices=False keeps levels out."""
@@ -288,7 +387,7 @@ def watch(bars, now, prices=True, london=None):
         for g, fill in _setups(bars, now, london):
             if not fill:
                 where = f"{g['zone']:,.2f} ({g['zone_why']})" if prices else f"the {g['zone_why']}"
-                out[g["rule"]] = f"{'Buy' if g['side'] == 'BUY' else 'Sell'} signal seen: waiting for a retest of {where} and a rejection"
+                out[g["rule"]] = f"{'Buy' if g['side'] == 'BUY' else 'Sell'} signal seen: waiting for a retest of {where} and a rejection (entry alternatives tested in research)"
     return out
 
 

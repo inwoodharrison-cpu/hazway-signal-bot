@@ -19,7 +19,7 @@ import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
-from . import goldrules
+from . import goldrules, sdp_entry_research
 from . import alerts, gold_guard as G
 from . import ask
 from . import jarvis
@@ -474,7 +474,16 @@ class Scanner:
         extra = B.rows(self.S.db, "SELECT side,opened FROM scanner_paper WHERE origin='gold' AND status='OPEN' AND setup NOT IN (?,?,?)", (goldrules.SMC[0], *(v[0] for v in goldrules.TRADERS.values())))
         taken = {x["side"] for x in extra if now - x["opened"] < 3600}
         running = B.rows(self.S.db, "SELECT side,stop,setup FROM scanner_paper WHERE origin='gold' AND status='OPEN'")
-        for g in sorted(goldrules.entries(m.bars, now, uk, (q["bid"], q.get("ask") or q["bid"]) if quote_live(q, now, live_age) else None), key=lambda g: not g["core"]):
+        research = []
+        price = (q["bid"], q.get("ask") or q["bid"]) if quote_live(q, now, live_age) else None
+        rule_bars = {**m.bars, 5: (m.bars.get(5) or [])[-400:]}  # preserve tested rule history
+        signals = goldrules.entries(rule_bars, now, uk, price, research if price else None)
+        if price and m.source=="oanda" and not self.news.block(m.currencies, now) and not B.weekend_entry_block(now, False, "XAUUSD"):
+            try:
+                research.extend(sdp_entry_research.live_candidates(m.bars, now, price))
+                G.observe_entry_candidates(self.S.db, m, research, now)
+            except Exception as exc: print("GOLD_ENTRY_RESEARCH_ERROR", type(exc).__name__, flush=True)
+        for g in sorted(signals, key=lambda g: not g["core"]):
             kind = goldrules.RULES[g["rule"]]["kind"]; own = kind in goldrules.OWN
             trader = g["rule"] in goldrules.TRADERS                  # their published rules unchanged: no news or Friday filter of ours
             if not g["core"] and not own:                            # as tested: one new daily-set trade per direction an hour, three at once
@@ -497,6 +506,8 @@ class Scanner:
             weekend = B.weekend_entry_block(now, False, "XAUUSD")
             held = "market closed" if not quote_live(q, now, live_age) else None if trader else weekend or self.news.block(m.currencies, now)
             p["confirm"] = self.gold_confirm(ms, g)
+            if g.get("confirmation_at") is not None:
+                p.update(confirmation_at=g["confirmation_at"], confirmation_price=g["confirmation_price"], entry_zone=g["zone"], zone_why=g["zone_why"])
             out.append({"sym": "XAUUSD", "side": g["side"], "rank": 0, "strength": 80 if g["core"] else 70, "plan": p, "origin": "gold", "strategy": g["rule"], "strategy_ok": True,
                         "passed": g["core"], "five_year": {"ok": True} if g["core"] else {"ok": False, "why": ("new rule" if own else "daily-set rule") + ": paper and demo only"}, "source": m.source, "spread": sp, "spread_atr": sp / g["risk"] if sp is not None else None,
                         "held": held, "verify": None, "live": quote_live(q, now, live_age), "always_open": trader, "paper_only": kind == "third", "ref": f"{g['rule']}:{g['bar']}"})
@@ -523,7 +534,7 @@ class Scanner:
         m = self.src.markets.get("XAUUSD")
         if not m: return None
         rows = B.rows(self.S.db, "SELECT setup,side,status,r,live_r,closed FROM scanner_paper WHERE origin='gold'")
-        wait = goldrules.watch(m.bars, now, private, lambda ts: dt.datetime.fromtimestamp(float(ts), LONDON))
+        wait = goldrules.watch({**m.bars, 5: (m.bars.get(5) or [])[-400:]}, now, private, lambda ts: dt.datetime.fromtimestamp(float(ts), LONDON))
         shut = B.weekend_entry_block(now, False, "XAUUSD")
 
         def record(tags):
@@ -535,6 +546,12 @@ class Scanner:
         core = [{"name": r["tag"], "about": r["about"], "wait": wait.get(k) or "Loading the price history", **record({r["tag"]})} for k, r in goldrules.RULES.items() if r["core"] or r["kind"] in goldrules.OWN]
         extra = [r for r in goldrules.RULES.values() if not r["core"] and r["kind"] not in goldrules.OWN]
         out = {"core": core, "daily": {"rules": len(extra), **record({r["tag"] for r in extra})}, "shut": shut, "needs": []}
+        if private:
+            research=G.entry_research_view(self.S.db)
+            out["entry_research"]={"mode":research["mode"],"methods":len(research["variants"]),
+                "observed":sum(x["observed"] for x in research["variants"].values()),
+                "closed":sum(x["closed"] for x in research["variants"].values()),
+                "recent":[{k:r[k] for k in ("variant","stop_model","side","status","opened")} for r in research["recent"][:3]]}
         b = self.live_bridge(now)
         if private and b:
             if not b.get("trail"): out["needs"].append("Update the MT5 connector to version 1.27. Until then MT5 will not take these trades.")
@@ -563,6 +580,8 @@ class Scanner:
             self.paper_marked_at = now
             try: G.advance(self.S.db, self.src.markets.get(G.SYM), now)
             except Exception as exc: print("GOLD_REVIEW_ERROR", type(exc).__name__, flush=True)
+            try: G.advance_entry_candidates(self.S.db, gold, now)
+            except Exception as exc: print("GOLD_ENTRY_RESEARCH_ERROR", type(exc).__name__, flush=True)
             return closed
 
     async def mark_loop(self):
@@ -1205,7 +1224,8 @@ def install(S):
                                   WHERE kind='paper' AND (text LIKE 'XAUUSD BUY opened on paper:%'
                                                        OR text LIKE 'XAUUSD SELL opened on paper:%')
                                   ORDER BY t DESC LIMIT 100"""),
-                             "observations": B.rows(S.db, "SELECT * FROM gold_review ORDER BY at DESC LIMIT 100")},
+                             "observations": B.rows(S.db, "SELECT * FROM gold_review ORDER BY at DESC LIMIT 100"),
+                             "entry_research": G.entry_research_view(S.db)},
                             headers=no_store)
 
     @app.get("/api/scanner/gold")

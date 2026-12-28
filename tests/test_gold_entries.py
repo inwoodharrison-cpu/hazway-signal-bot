@@ -79,5 +79,52 @@ class PaperResetTests(unittest.TestCase):
         self.assertEqual(count("scanner_paper"), 1)
 
 
+class FreshEntryLifecycleTests(RetestEntryTests):
+    def test_stop_hit_after_confirmation_cannot_be_reentered(self):
+        rows = self.bars((3600, 3612, 3599, 3609), (3610, 3612, 3599, 3602),
+                         (3602, 3645, 3600, 3601))
+        self.assertEqual(R.entries(rows, T0+2700, UK, (3600,3601)), [])
+
+    def test_no_chasing_then_new_retest_is_eligible(self):
+        first = [(3600,3611,3598,3609),(3609,3612,3599,3602)]
+        rows = self.bars(*first)
+        self.assertEqual(R.entries(rows,T0+1800,UK,(3585,3585.2)),[])
+        # Initial rejection is stale, but the original setup is not invalid.
+        rows = self.bars(*first,(3602,3603,3599,3600),(3600,3605,3598,3601),
+                         (3601,3611,3600,3608),(3608,3612,3601,3604))
+        shadow=[]
+        got=R.entries(rows,T0+5400,UK,(3604,3604.2),shadow)
+        self.assertEqual(got,[])   # re-arm is research until evidence clears it
+        rearm=[g for g in shadow if g["variant"]=="rearm_retest"]
+        self.assertEqual(len(rearm),1)
+        self.assertEqual(rearm[0]["confirmation_at"],T0+5400)
+
+    def test_research_variants_do_not_become_production_calls(self):
+        rows = self.bars((3600,3613,3598,3609),(3609,3613,3597,3601))
+        shadow=[]
+        main=R.entries(rows,T0+1800,UK,(3601,3601.2),shadow)
+        self.assertEqual(len(main),1)
+        self.assertEqual(main[0]["variant"],"current_retest")
+        self.assertIn("zone_reclaim", [g["variant"] for g in shadow])
+        self.assertNotIn("reclaim_second_touch", [g["variant"] for g in shadow])
+
+    def test_next_candle_close_confirms_before_shadow_entry(self):
+        rows=self.bars((3600,3613,3598,3609),(3609,3613,3597,3601),(3601,3602,3590,3592))
+        early=[]; R.entries(rows,T0+2699,UK,(3592,3592.2),early)
+        self.assertNotIn("next_candle_break", [g["variant"] for g in early])
+        shadow=[]; R.entries(rows,T0+2700,UK,(3592,3592.2),shadow)
+        cand=[g for g in shadow if g["variant"]=="next_candle_break"]
+        self.assertEqual(len(cand),1)
+        self.assertEqual(cand[0]["confirmation_at"],T0+2700)
+
+    def test_quote_already_through_stop_is_not_executable(self):
+        rows = self.bars((3600,3612,3598,3609),(3609,3612,3598,3602))
+        self.assertEqual(R.entries(rows,T0+1800,UK,(3639.9,3640.1)),[])
+
+    def test_unfinished_retest_never_qualifies(self):
+        rows=self.bars((3600,3612,3598,3609),(3609,3612,3598,3602))
+        self.assertEqual(R.entries(rows,T0+1799,UK,(3602,3602.2)),[])
+
+
 if __name__ == "__main__":
     unittest.main()

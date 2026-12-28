@@ -40,6 +40,13 @@ def init(db):
             stop REAL, target REAL, spread REAL, close_by REAL, last_bar REAL,
             status TEXT, r REAL, PRIMARY KEY(candle,setup,side,reason))""")
         con.execute("CREATE TABLE IF NOT EXISTS gold_opens(ts INTEGER PRIMARY KEY, first_tick REAL, mid REAL, gap REAL)")
+        con.execute("""CREATE TABLE IF NOT EXISTS gold_entry_research(
+            rule TEXT, setup_bar INTEGER, variant TEXT, stop_model TEXT, target_model TEXT, side TEXT, setup_at REAL,
+            confirmation_at REAL, zone REAL, zone_far REAL, confirmation_price REAL, opened REAL,
+            entry REAL, stop REAL, target REAL, spread REAL, close_by REAL,
+            trail REAL, best REAL, last_bar REAL, live_r REAL, status TEXT, r REAL,
+            closed REAL, exit REAL, mae_r REAL DEFAULT 0, mfe_r REAL DEFAULT 0,
+            PRIMARY KEY(rule,setup_bar,variant,stop_model,target_model))""")
 
 
 def observe(db, m, now):
@@ -220,3 +227,104 @@ def signal_block(scanner, sig, now):
     except (ValueError, IndexError, KeyError, TypeError, AttributeError):
         return "gold structure unavailable"
     return None
+
+
+def observe_entry_candidates(db, m, candidates, now):
+    """Record separate non-executing shadow entries from actual OANDA bid/ask.
+    They never enter scanner_paper, scanner_ideas, MT5 or Telegram. Same setup
+    and variant cannot be recorded twice, including after a restart."""
+    from . import goldrules
+    if not candidates or feed(m, now):
+        return 0
+    q = m.quote
+    spread = q["ask"]-q["bid"]
+    count = 0
+    with db() as con:
+        for g in candidates:
+            s = 1 if g["side"]=="BUY" else -1
+            entry, stop = (q["ask"] if s>0 else q["bid"]), g["structural_stop"]
+            risk = s*(entry-stop)
+            if not math.isfinite(risk) or risk<=0 or spread>.12*risk or risk<.25*g["risk"]:
+                continue
+            rule = goldrules.RULES.get(g["rule"], {})
+            close_by = B.cap_close_by(now+(g.get("hold") or rule["seconds"]), now, False, SYM)
+            # Compare wider stops only, never squeeze inside the known swing.
+            # Swing strategies keep their originally tested stop; the fixed
+            # alternatives only exist when the structural invalidation fits.
+            stops = {"structural":risk}
+            for n in (60,80,100):
+                if risk<=n/10:
+                    stops[f"fixed_{n}"]=n/10
+            if g.get("invalidation") is not None:
+                buffer=max(.5,.15*g.get("atr10",0),1.5*spread)
+                needed=max(6.,risk,s*(entry-g["invalidation"])+buffer)
+                if needed<=10:stops["zone_atr_spread"]=needed
+            for stop_model,new_risk in stops.items():
+                for target_model in ("rule_exit","300_pips") if g["rule"]=="hazway-sdp-levels-zones" else ("rule_exit",):
+                    target=entry+s*(30 if target_model=="300_pips" else new_risk*g["rr"])
+                    trail=g["trail"] if stop_model=="structural" else g["trail"]*new_risk/risk
+                    cur = con.execute("""INSERT OR IGNORE INTO gold_entry_research
+                        (rule,setup_bar,variant,stop_model,target_model,side,setup_at,confirmation_at,zone,zone_far,confirmation_price,
+                         opened,entry,stop,target,spread,close_by,trail,best,last_bar,live_r,status)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'OPEN')""",
+                        (g["rule"],g["bar"],g["variant"],stop_model,target_model,g["side"],g["setup_at"],g["confirmation_at"],
+                         g["zone"],g.get("zone_far"),g["confirmation_price"],now,entry,entry-s*new_risk,target,spread,
+                         close_by,trail,entry,now))
+                    count += cur.rowcount
+    return count
+
+
+def advance_entry_candidates(db, m, now):
+    """Mark research trades using completed OANDA candles and live executable
+    quotes. The existing conservative stop-first paper model is reused.
+    MAE/MFE are explicitly observed/estimated from the same spread model."""
+    if feed(m, now):
+        return
+    candles = [row for row in m.bars.get(15,[]) if row[0]+900<=now]
+    with db() as con:
+        for t in B.rows(db, "SELECT * FROM gold_entry_research WHERE status='OPEN'"):
+            s = 1 if t["side"]=="BUY" else -1
+            risk = abs(t["entry"]-t["stop"])
+            start = t["last_bar"]
+            status, px, r, last, live = B.paper_step(t, candles, m.quote, now)
+            mae, mfe = t["mae_r"], t["mfe_r"]
+            # Do not attribute movement after the exit. A candle that hits an
+            # exit is ambiguous, so only the known fill is included for it.
+            for b in candles:
+                if b[0]<start or b[0]<t["opened"] or b[0]+900>last:
+                    continue
+                if status!="OPEN" and b[0]+900>=last:
+                    break
+                prices = (b[2]-s*t["spread"]/2,b[3]-s*t["spread"]/2)
+                rs = [s*(p-t["entry"])/risk for p in prices]
+                mae,mfe=min(mae,*rs),max(mfe,*rs)
+            value = live if status=="OPEN" else r
+            if value is not None:
+                mae,mfe=min(mae,value),max(mfe,value)
+            con.execute("""UPDATE gold_entry_research SET status=?,r=?,exit=?,closed=?,last_bar=?,
+                best=?,live_r=?,mae_r=?,mfe_r=? WHERE rule=? AND setup_bar=? AND variant=? AND stop_model=? AND target_model=? AND status='OPEN'""",
+                (status,r,px,now if status!="OPEN" else None,last,t.get("best"),live,mae,mfe,
+                 t["rule"],t["setup_bar"],t["variant"],t["stop_model"],t["target_model"]))
+
+
+def entry_research_view(db):
+    """Research only: never present an overlapping shadow portfolio as P&L."""
+    from . import goldrules, sdp_entry_research
+    grouped = B.rows(db, """SELECT variant,stop_model,target_model,COUNT(*) observed,
+        SUM(CASE WHEN status='OPEN' THEN 1 ELSE 0 END) n_open,
+        COUNT(r) n_closed, AVG(r) average_r,
+        AVG(CASE WHEN r IS NOT NULL THEN CASE WHEN r>0 THEN 1.0 ELSE 0.0 END END) win_rate,
+        AVG(CASE WHEN r IS NOT NULL THEN mae_r END) mean_mae_r
+        FROM gold_entry_research GROUP BY variant,stop_model,target_model""")
+    by = {(r["variant"],r["stop_model"],r["target_model"]):r for r in grouped}
+    result = {}
+    for variant in goldrules.ENTRY_VARIANTS+sdp_entry_research.VARIANTS:
+        for stop_model in ("structural","fixed_60","fixed_80","fixed_100","zone_atr_spread") if variant.startswith("sdp_") else ("structural","fixed_60","fixed_80","fixed_100"):
+            for target_model in ("rule_exit","300_pips") if variant.startswith("sdp_") else ("rule_exit",):
+                r=by.get((variant,stop_model,target_model),{})
+                rounded=lambda k: round(r[k],3) if r.get(k) is not None else None
+                result[f"{variant}|{stop_model}|{target_model}"] = {"observed":r.get("observed",0),"open":r.get("n_open",0),"closed":r.get("n_closed",0),
+                                   "average_r":rounded("average_r"),"win_rate":rounded("win_rate"),
+                                   "mean_mae_r":rounded("mean_mae_r")}
+    return {"mode":"research only; overlapping hypothetical trades, no promotion",
+            "variants":result,"recent":B.rows(db,"SELECT * FROM gold_entry_research ORDER BY opened DESC LIMIT 100")}
