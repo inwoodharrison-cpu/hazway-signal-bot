@@ -2,6 +2,8 @@ function positionIntent(t){
  t=t.toLowerCase().replace(/\balong and (?:a )?short\b/g,'a long and short');
  if(/\b(close|cancel|delete|remove|explain|history|backtest|don't|do not|how long|long term|short term|my positions?)\b/.test(t))return [];
  if(/\b(analy[sz]e|scan|check|read) (the |this |my )?(chart|market)\b/.test(t)&&! /\b(long|short|buy|sell)\b/.test(t))return [1,-1];
+ // Buy-side / sell-side liquidity, order blocks and zones are drawings, not position boxes.
+ if(/\b(liquidity|order blocks?|fair value gaps?|fvg|supply|demand|support|resistance)\b/.test(t)&&!/\b(positions?|set ?ups?|trades?|entries|entry)\b/.test(t))return [];
  const both=/\b(both sides|both positions|both setups)\b/.test(t);
  const l=both||/\b(long|longs|buy)\b/.test(t),s=both||/\b(short|shorts|sell)\b/.test(t);
  if(!(l&&s)&&!/(positions?|entries|entry|set ?ups?|trade|where|show|mark|draw|take profit|go (long|short)|^(long|short|buy|sell)[.!?]?$)/.test(t))return [];
