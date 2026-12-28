@@ -127,4 +127,4 @@ def lookup(sc,name,a,v):
         if area=="positions":
             return {"paper_open":(v.get("paper_open") or [])[:6],"mt5_reported":bool((v.get("mt5") or {}).get("live")),"note":"Paper positions are simulated; fresh MT5 detail is separate in the scanner."}
         return {"ready":v.get("ready"),"feed":v.get("feed"),"scan_timestamp":v.get("ts"),"session":v.get("session"),"news":v.get("news"),"anomalies":(v.get("anomalies") or [])[:5],"gold_mode":v.get("gold_mode")}
-    return {"error":"No such read-only lookup"}
+    return {"error":"no such tool"}
