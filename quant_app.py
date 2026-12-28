@@ -8,6 +8,7 @@ import gzip
 import os
 import tempfile
 import logging
+import math
 import re
 import threading
 import time
@@ -34,9 +35,9 @@ def _lock(key):
 
 
 def _load(sym, res, start, end):
-    """{time: (o,h,l,c,v)} from OANDA mid candles."""
+    """{time: (o,h,l,c,v,complete)} from OANDA mid candles."""
     if sym != "DXY":
-        return {c["time"]: (c["open"], c["high"], c["low"], c["close"], c["volume"])
+        return {c["time"]: (c["open"], c["high"], c["low"], c["close"], c["volume"], c["complete"])
                 for c in OD.candles(OD.INSTRUMENTS[sym], res, start, end)}
     from intermarket import DXY_PAIRS, dxy_value
     legs = {p: {c["time"]: c for c in OD.candles(p, res, start, end)} for p in DXY_PAIRS}
@@ -45,7 +46,7 @@ def _load(sym, res, start, end):
         o = dxy_value({p: legs[p][t]["open"] for p in DXY_PAIRS})
         c = dxy_value({p: legs[p][t]["close"] for p in DXY_PAIRS})
         if o and c:            # the six pairs do not peak together, so no high or low is invented
-            out[t] = (o, max(o, c), min(o, c), c, 0.0)
+            out[t] = (o, max(o, c), min(o, c), c, 0.0, all(v[t]["complete"] for v in legs.values()))
     return out
 
 
@@ -54,12 +55,14 @@ REFRESHING = set()
 
 
 def series(sym, res, now=None):
-    """{"rows": {time: (o,h,l,c,v)}, "source": str, "at": fetch time}. Cached. Candles already held are returned at
+    """{"rows": {time: (o,h,l,c,v,complete)}, "source": str, "at": successful fetch time}. Cached. Candles already held are returned at
     once and topped up behind, so nobody waits on the price provider twice."""
     key = (sym, res)
     now = time.time() if now is None else now
     have = CACHE.get(key)
     if have:
+        if now < have.get("retry_after", 0):
+            return have
         age = now - have["at"]
         if age < STALE[res] and not have.get("part"):
             return have
@@ -107,7 +110,7 @@ def _fetch(key, now):
         except Exception as e:
             logging.warning("quant prices %s %s: %s", sym, res, type(e).__name__)
             if have:
-                have["at"] = now - STALE[res] / 2
+                have["retry_after"] = now + STALE[res] / 2
                 return have
             raise HTTPException(503, "OANDA prices are not available right now")
         source = "OANDA"
@@ -144,8 +147,10 @@ def ticks(sym, now=None):
                 last = rows[-1][0] if rows else now - 3600
                 for x in OD.raw(OD.INSTRUMENTS[sym], "S5", int(last) - 5, now, price="BA"):
                     at = float(x["time"])
-                    if at > last:
-                        rows.append([at, float(x["bid"]["c"]), float(x["ask"]["c"])])
+                    if x.get("complete") is True and at > last:
+                        bid, ask = float(x["bid"]["c"]), float(x["ask"]["c"])
+                        if 0 < bid <= ask and math.isfinite(ask):
+                            rows.append([at, bid, ask])
         except Exception as e:
             logging.warning("quant ticks %s: %s", sym, type(e).__name__)
         TICKS[sym] = {"rows": rows[-30000:], "at": now}
@@ -319,23 +324,26 @@ def install(app, allowed=None):
         if not got:
             raise HTTPException(404, "Not found")
         s = series(*got)
-        return PlainTextResponse(csv_text(s["rows"]), headers={**fresh, "X-Price-Source": s["source"]})
+        closed = max((t for t, r in s["rows"].items() if len(r) > 5 and r[5] is True), default=-1)
+        return PlainTextResponse(csv_text(s["rows"]), headers={**fresh, "X-Price-Source": s["source"],
+                                 "X-Completed-Through": str(closed), "X-Price-Fetched-At": str(s["at"])})
 
     @app.get("/quant/live")
-    def quant_live(request: Request, sym: str, res: int, since: int = 0):
+    def quant_live(request: Request, sym: str, res: int, since: int = 0, overlap: int = 0):
         gate(request)
         if sym not in SYMS or res not in DAYS:
             raise HTTPException(404, "Not found")
         s = series(sym, res)
-        rows = [[t, *s["rows"][t]] for t in sorted(s["rows"]) if t >= since][-500:]
-        return JSONResponse({"source": s["source"], "rows": rows}, headers=fresh)
+        start = max(0, since - 60 * res * min(max(overlap, 0), 10))
+        rows = [[t, *s["rows"][t]] for t in sorted(s["rows"]) if t >= start][-500:]
+        return JSONResponse({"source": s["source"], "fetched_at": s["at"], "rows": rows}, headers=fresh)
 
     @app.get("/quant/ticks")
     def quant_ticks(request: Request, sym: str, since: float = 0):
         gate(request)
         if sym not in SYMS:
             raise HTTPException(404, "Not found")
-        return JSONResponse({"rows": [r for r in ticks(sym) if r[0] > since]}, headers=fresh)
+        return JSONResponse({"rows": [r for r in ticks(sym) if r[0] > since], "sample_seconds": 5}, headers=fresh)
 
     @app.get("/quant/quotes")
     def quant_quotes(request: Request):

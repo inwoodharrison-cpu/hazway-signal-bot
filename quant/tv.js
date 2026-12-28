@@ -1,4 +1,105 @@
 /* The workspace around the chart: toolbars, watchlist, indicators, layouts, alerts, profiles, screener, export. */
+/* Chart feed math. Provider REST candles are mid-price OHLC, with an explicit
+   completion flag. Stream quotes are observations, not replacement history. */
+const HZFeed = (() => {
+  const F = ['t', 'o', 'h', 'l', 'c', 'v', 'complete'];
+  const empty = () => ({ t: [], o: [], h: [], l: [], c: [], v: [], complete: [] });
+  const valid = ([t,o,h,l,c,v]) => [t,o,h,l,c,v].every(Number.isFinite) && t >= 0 &&
+    o > 0 && c > 0 && l > 0 && v >= 0 && l <= Math.min(o,c) && h >= Math.max(o,c);
+  const mid = (bid, ask) => Number.isFinite(bid) && Number.isFinite(ask) && bid > 0 && ask >= bid ? (bid + ask) / 2 : NaN;
+  // OANDA REST daily alignment is UTC midnight, and the desk aggregates its
+  // H4 candles on UTC multiples. Pine's own exchange-session bucketing stays
+  // separate; changing chart periods must not change the strategy engine.
+  function bucket(t, tf, name = '') {
+    const n = String(name).match(/^(\d+)M$/);
+    if (n || (!name && tf >= 43200 && tf % 43200 === 0)) {
+      const count = n ? +n[1] : tf / 43200, d = new Date(t*1000), month = d.getUTCFullYear()*12+d.getUTCMonth();
+      const start = Math.floor(month/count)*count;
+      return Date.UTC(Math.floor(start/12),start%12,1)/1000;
+    }
+    const span = tf*60, anchor = /W$/.test(name) || (!name && tf%10080===0) ? 345600 : 0; // Monday UTC
+    return Math.floor((t-anchor)/span)*span+anchor;
+  }
+  function end(t, tf, name = '') {
+    const n = String(name).match(/^(\d+)M$/);
+    if (n || (!name && tf >= 43200 && tf % 43200 === 0)) {
+      const d = new Date(t*1000);
+      return Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+(n ? +n[1] : tf/43200),1)/1000;
+    }
+    return t+tf*60;
+  }
+  function parse(tx, completedThrough = -1) {
+    const d = empty();
+    for (const line of tx.split('\n').slice(1)) {
+      const q=line.split(','); if(q.length<5)continue;
+      const row=q.slice(0,6).map(Number); if(row.length===5)row.push(0);
+      if(!valid(row) || (d.t.length && row[0]<=d.t[d.t.length-1]))continue;
+      row.push(row[0]<=completedThrough);
+      F.forEach((k,i)=>d[k].push(row[i]));
+    }
+    return d;
+  }
+  function aggregate(d, tf, name, base) {
+    const r=empty(); let j=-1, previous=null;
+    for(let i=0;i<d.t.length;i++){
+      const t=bucket(d.t[i],tf,name);
+      if(t!==previous) {
+        j++; F.forEach(k=>r[k].push(k==='t'?t:k==='complete'?d.complete[i]===true:d[k][i])); previous=t;
+      } else {
+        r.h[j]=Math.max(r.h[j],d.h[i]); r.l[j]=Math.min(r.l[j],d.l[i]); r.c[j]=d.c[i];
+        r.v[j]+=d.v[i]||0; r.complete[j]=r.complete[j] && d.complete[i]===true;
+      }
+    }
+    if(j>=0 && d.t.at(-1)+base*60 < end(r.t[j],tf,name))r.complete[j]=false;
+    return r;
+  }
+  function locate(a,t){let l=0,h=a.length;while(l<h){const m=(l+h)>>1;if(a[m]<t)l=m+1;else h=m;}return l;}
+  function observe(d, t, price, at, observations) {
+    if(!Number.isFinite(price)||price<=0||!Number.isFinite(at)||!d.t.length)return false;
+    const i=d.t.length-1, last=d.t[i];
+    if(t<last || t===last&&d.complete[i]) return false;
+    if(t===last){d.c[i]=price; d.h[i]=Math.max(d.h[i],price); d.l[i]=Math.min(d.l[i],price);}
+    else {const row=[t,price,price,price,price,0,false];F.forEach((k,i)=>d[k].push(row[i]));}
+    if(observations){
+      const q=observations.get(t);
+      observations.set(t,{at,price,h:Math.max(q?.h??price,price),l:Math.min(q?.l??price,price)});
+      while(observations.size>32)observations.delete(observations.keys().next().value);
+    }
+    return t!==last;
+  }
+  function reconcile(d, rows, observations) {
+    let changed=false, completed=false, inserted=false;
+    for (const raw of rows) {
+      const row=raw.slice(0,6).map(Number); if(!valid(row))continue;
+      const [t,o,h,l,c,v]=row, complete=raw[6]===true, i=locate(d.t,t), exists=d.t[i]===t;
+      // Late partial snapshots must never overwrite an already confirmed bar.
+      if(exists&&d.complete[i]&&!complete)continue;
+      const q=observations?.get(t);
+      // REST owns the open and volume; if still forming, keep the exact most
+      // recent streamed close and observed high/low. Once complete, REST owns
+      // every field including corrected extrema, irrespective of local ticks.
+      const next=[t,o,complete||!q?h:Math.max(h,q.h),complete||!q?l:Math.min(l,q.l),complete||!q?c:q.price,v,complete];
+      if(exists&&F.every((k,j)=>d[k][i]===next[j]))continue;
+      if(complete){completed=true; observations?.delete(t);}
+      changed=true;
+      if(!exists){inserted=true;F.forEach((k,j)=>d[k].splice(i,0,next[j]));}
+      else F.forEach((k,j)=>d[k][i]=next[j]);
+    }
+    return {changed,completed,inserted};
+  }
+  function accept(last, price, at, source) {
+    return Number.isFinite(price)&&price>0&&Number.isFinite(at)&&at>=0&&
+      (!last || at>last.at || (at===last.at && price!==last.price && source==='stream' && last.source==='stream'));
+  }
+  function status(last, now, sampled=false, replay=false) {
+    if(replay)return {text:'Replay',live:false};
+    if(!last || now-last.at>15 || last.at>now+2)return {text:'No fresh quote',live:false};
+    if(sampled||last.source==='sample')return {text:'5s samples',live:false};
+    return {text:'Live · OANDA mid',live:true};
+  }
+  return {F,empty,valid,mid,bucket,end,parse,aggregate,observe,reconcile,accept,status};
+})();
+
 const TV = (() => {
   const h = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
   const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, keep = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } };
@@ -7,63 +108,100 @@ const TV = (() => {
   const NAMES = () => Object.keys(MK);
 
   /* ── prices: one store per market and base size, updated in place ── */
-  const RAW = {}, PENDING = {}, ticksRaw = {}, SYNC = {};
-  const parse = tx => { const d = { t: [], o: [], h: [], l: [], c: [], v: [] }; for (const L of tx.split('\n').slice(1)) { const q = L.split(','); if (q.length < 5) continue; d.t.push(+q[0]); d.o.push(+q[1]); d.h.push(+q[2]); d.l.push(+q[3]); d.c.push(+q[4]); d.v.push(+q[5] || 0); } return d; };
+  const RAW = {}, PENDING = {}, ticksRaw = {}, SYNC = {}, OBS = {};
+  const parse = HZFeed.parse;
+  const csvData = async r => {
+    const header=r.headers.get('X-Completed-Through');
+    return parse(await r.text(), header==null ? -1 : Number(header));
+  };
   async function raw(sym, res) {
     const k = sym + ':' + res; if (RAW[k]) return RAW[k];
-    return PENDING[k] ||= (async () => { try { const r = await fetch(`data/${sym === GOLD && res < 60 ? 'xau' + res : sym + '_' + res}.csv`); if (!r.ok) throw new Error(`Prices for ${MK[sym].name} did not load. Try again in a moment.`); const d = parse(await r.text()); SYNC[k] = d.t[d.t.length - 1]; return RAW[k] = d; } finally { delete PENDING[k]; } })();
+    return PENDING[k] ||= (async () => { try { const r = await fetch(`data/${sym === GOLD && res < 60 ? 'xau' + res : sym + '_' + res}.csv`); if (!r.ok) throw new Error(`Prices for ${MK[sym].name} did not load. Try again in a moment.`); const d = await csvData(r); SYNC[k] = d.t[d.t.length - 1]; OBS[k] = new Map(); return RAW[k] = d; } finally { delete PENDING[k]; } })();
   }
-  const resOf = tf => tf >= 1440 ? 1440 : tf % 60 === 0 ? 60 : tf % 15 === 0 ? 15 : tf % 5 === 0 ? 5 : 1;
-  function aggregate(b, tf) { const r = HQ.aggregate(b, tf); let from = 0; r.v = r.last.map(last => { let s = 0; for (; from <= last; from++) s += b.v?.[from] || 0; return s; }); return r; }
+  const resOf = tf => tf >= 1440 && tf % 1440 === 0 ? 1440 : tf % 60 === 0 ? 60 : tf % 15 === 0 ? 15 : tf % 5 === 0 ? 5 : 1;
+  function aggregate(b, tf) { return HZFeed.aggregate(b, tf, tfName(tf), resOf(tf)); }
   const SPECIAL = { '1T': { ticks: 1 }, '10T': { ticks: 10 }, '100T': { ticks: 100 }, '1000T': { ticks: 1000 }, '1s': { secs: 1 }, '5s': { secs: 5 }, '10s': { secs: 10 }, '15s': { secs: 15 }, '30s': { secs: 30 } };
   const special = tf => tf < 1 ? SPECIAL[tfName(tf)] : null;
   async function ticks(sym) { const have = ticksRaw[sym] ||= []; const r = await fetch(`ticks?sym=${sym}&since=${have.length ? have[have.length - 1][0] : 0}`); if (r.ok) have.push(...(await r.json()).rows); if (have.length > 30000) have.splice(0, have.length - 30000); return have; }
   series = async function (sym, tf) {
     const key = sym + ':' + tf; if (cacheS[key]) return cacheS[key];
     if (MK[sym].spreadOf) return cacheS[key] = await spread(MK[sym].spreadOf, tf);
-    if (special(tf)) { const d = Types.group(await ticks(sym), special(tf)); if (!d.t.length) throw new Error('No ticks in the last hour. The market is probably closed.'); return cacheS[key] = d; }
+    if (special(tf)) { const d = Types.group(await ticks(sym), special(tf)); d.complete=d.t.map(()=>false); if (!d.t.length) throw new Error('No ticks in the last hour. The market is probably closed.'); return cacheS[key] = d; }
     const res = resOf(tf), b = await raw(sym, res);
     return cacheS[key] = tf === res ? { ...b } : aggregate(b, tf);
   };
   async function spread([a, op, b], tf) {
-    const [x, y] = await Promise.all([series(a, tf), series(b, tf)]), at = new Map(y.t.map((t, i) => [t, i])), d = { t: [], o: [], h: [], l: [], c: [], v: [] }, f = op === '/' ? (p, q) => p / q : (p, q) => p - q;
-    x.t.forEach((t, i) => { const j = at.get(t); if (j == null) return; const o = f(x.o[i], y.o[j]), c = f(x.c[i], y.c[j]), u = f(x.h[i], y.h[j]), v = f(x.l[i], y.l[j]); d.t.push(t); d.o.push(o); d.c.push(c); d.h.push(Math.max(o, c, Math.min(u, v) > 0 || op === '-' ? Math.max(o, c) : o)); d.l.push(Math.min(o, c)); d.v.push(0); });
+    const [x, y] = await Promise.all([series(a, tf), series(b, tf)]), at = new Map(y.t.map((t, i) => [t, i])), d = HZFeed.empty(), f = op === '/' ? (p, q) => p / q : (p, q) => p - q;
+    x.t.forEach((t, i) => { const j = at.get(t); if (j == null) return; const o = f(x.o[i], y.o[j]), c = f(x.c[i], y.c[j]), u = f(x.h[i], y.h[j]), v = f(x.l[i], y.l[j]); d.t.push(t); d.o.push(o); d.c.push(c); d.h.push(Math.max(o, c, Math.min(u, v) > 0 || op === '-' ? Math.max(o, c) : o)); d.l.push(Math.min(o, c)); d.v.push(0); d.complete.push(x.complete?.[i]===true && y.complete?.[j]===true); });
     if (d.t.length < 30) throw new Error('Those two markets do not overlap enough on this timeframe');
     return d;
   }
   function addSpread(a, op, b) { const id = `${a}${op}${b}`; if (!MK[id]) { MK[id] = { name: id, dg: op === '/' ? 4 : 2, tick: op === '/' ? .0001 : .01, spread: 0, spreadOf: [a, op, b] }; $('#sym').add(new Option(id, id)); } setSym(id).catch(e => toast(e.message)); }
 
-  let lastBarSeen = {};
+  const redrawPending=new Set(), paintPending=new Set();
+  let redrawBusy=false, redrawFrame=0, refreshScripts=false, paintFrame=0;
+  function paintQuotes(sym) {
+    paintPending.add(sym);
+    if(paintFrame)return;
+    paintFrame=requestAnimationFrame(()=>{
+      paintFrame=0; const wanted=new Set(paintPending);paintPending.clear();
+      for(const c of cells) if(wanted.has(c.sym)){
+        c.chart.ha=null; c.chart.paint(); if(!c.chart.hover)legend(c,null);
+      }
+    });
+  }
+  function queueRedraw(sym,scripts=false) {
+    redrawPending.add(sym); refreshScripts ||= scripts;
+    if(!redrawBusy&&!redrawFrame)redrawFrame=requestAnimationFrame(flushRedraw);
+  }
+  async function flushRedraw(){
+    redrawFrame=0; if(redrawBusy||document.hidden||Rep.on)return;
+    if(!redrawPending.size)return;
+    redrawBusy=true; const wanted=new Set(redrawPending), studies=refreshScripts;
+    redrawPending.clear(); refreshScripts=false;
+    try{
+      // The worker's version is shared across charts. Refresh their displayed
+      // studies together only on a new or corrected completed bar.
+      if(studies)ver++;
+      for(const c of cells){
+        if(!studies&&!wanted.has(c.sym)&&!MK[c.sym].spreadOf)continue;
+        await drawCell(c);
+      }
+      if(studies)for(const c of cells)for(const id of c.scripts){
+        const s=S.scripts.find(x=>x.id===id);if(!s)continue;
+        try{await rerun(s,c);scriptAlerts(s,c);}catch{}
+      }
+      checkAlerts();
+    }catch(e){console.warn('chart refresh',e.message);}
+    finally{
+      redrawBusy=false;if(redrawPending.size&&!redrawFrame)redrawFrame=requestAnimationFrame(flushRedraw);
+    }
+  }
   async function live() {
     if (document.hidden || Rep.on) return;
-    const done = new Set(); let grew = false, changed = false;
+    const done = new Set();
     for (const c of cells) {
-      if (MK[c.sym].spreadOf) continue;
-      if (special(c.tf)) { const n = (ticksRaw[c.sym] || []).length; await ticks(c.sym); if (ticksRaw[c.sym].length !== n) { delete cacheS[c.sym + ':' + c.tf]; changed = true; } continue; }
-      const res = resOf(c.tf), k = c.sym + ':' + res, d = RAW[k]; if (done.has(k) || !d?.t.length) continue; done.add(k);
-      /* ask from the last candle the server gave, not the last one on screen: a live price can add the current candle
-         before the ones missed while the app was shut or hidden have arrived */
-      let since = SYNC[k] ?? d.t[d.t.length - 1];
-      const r = await fetch(`live?sym=${c.sym}&res=${res}&since=${since}`); if (!r.ok) continue;
-      let rows = (await r.json()).rows;
-      if (rows.length >= 500 && rows[0][0] > since) {           // away longer than one answer covers: take the whole file
-        const all = await fetch(`data/${c.sym === GOLD && res < 60 ? 'xau' + res : c.sym + '_' + res}.csv`); if (!all.ok) continue;
-        const f = parse(await all.text()); rows = f.t.map((t, i) => [t, f.o[i], f.h[i], f.l[i], f.c[i], f.v[i]]).filter(x => x[0] >= since);
+      const sym=c.sym;
+      if (MK[sym].spreadOf) continue;
+      if (special(c.tf)) {
+        const n=ticksRaw[sym]?.at(-1)?.[0];await ticks(sym);
+        if(ticksRaw[sym]?.at(-1)?.[0]!==n){dropCache(sym);queueRedraw(sym);}
+        continue;
       }
-      for (const [t, o, hi, lo, cl, v] of rows) {
-        let i = d.t.length - 1; while (i >= 0 && d.t[i] > t) i--;
-        if (i < 0) continue;
-        if (d.t[i] !== t) { i++; for (const key of ['t', 'o', 'h', 'l', 'c', 'v']) d[key].splice(i, 0, 0); grew = true; }
-        else if (d.c[i] === cl && d.h[i] === hi && d.l[i] === lo) continue;
-        d.t[i] = t; d.o[i] = o; d.h[i] = hi; d.l[i] = lo; d.c[i] = cl; d.v[i] = v; changed = true;
+      const res = resOf(c.tf), k = sym + ':' + res, d = RAW[k]; if (done.has(k) || !d?.t.length) continue; done.add(k);
+      // Re-fetch a recent overlap, not just the last streamed tick. This
+      // repairs late official closes and their corrected OHLC/volume.
+      const synced = SYNC[k] ?? d.t[d.t.length - 1], since=Math.max(0,synced-res*120);
+      const r = await fetch(`live?sym=${sym}&res=${res}&since=${synced}&overlap=2`); if (!r.ok || Rep.on) continue;
+      let rows = (await r.json()).rows || [];
+      if (rows.length >= 500 && rows[0][0] > since) {
+        const all = await fetch(`data/${sym === GOLD && res < 60 ? 'xau' + res : sym + '_' + res}.csv`); if (!all.ok||Rep.on) continue;
+        const f = await csvData(all); rows = f.t.map((t, i) => HZFeed.F.map(k=>f[k][i])).filter(x => x[0] >= since);
       }
-      if (rows.length) SYNC[k] = Math.max(since, rows[rows.length - 1][0]);
-      if (changed) for (const key in cacheS) if (key.startsWith(c.sym + ':')) delete cacheS[key];
+      const out=HZFeed.reconcile(d,rows,OBS[k]);
+      if(rows.length)SYNC[k]=Math.max(SYNC[k]??0,rows[rows.length-1][0]);
+      if(out.changed){dropCache(sym);queueRedraw(sym,out.completed||out.inserted);}
     }
-    if (!changed) return;
-    if (grew) { ver++; for (const c of cells) { await drawCell(c); for (const id of c.scripts) { const s = S.scripts.find(x => x.id === id); if (!s) continue; await rerun(s, c).catch(() => { }); scriptAlerts(s, c); } } }
-    else for (const c of cells) await drawCell(c);
-    checkAlerts();
   }
 
   /* ── drawing each cell: chart types, hidden studies on rebuilt candles ── */
@@ -166,7 +304,7 @@ const TV = (() => {
     const d = panel('Timeframe','<section id="tfMenu"><button class="q" id="editPins">Edit favourites</button><small id="pinHelp" aria-live="polite"></small>'+
       groups.slice(0,3).map(row).join('')+
       '<details><summary>Ticks &amp; seconds</summary>'+groups.slice(3).map(row).join('')+
-      '<p class="note">Tick and second charts cover the last hour of live prices.</p></details>'+
+      '<p class="note">Tick and second charts use OANDA 5-second close samples for recent history, not a full tick archive.</p></details>'+
       '<details><summary>Custom interval</summary><div class="row"><input class="f2" id="cn" type="number" min="1" max="999999" required value="7" style="width:82px" aria-label="Number"><select class="f2" id="cu" aria-label="Unit"><option value="s">seconds</option><option value="m" selected>minutes</option><option value="h">hours</option><option value="D">days</option></select><button class="go" id="cgo">Use it</button></div></details>'+
       (extra.length ? row(['Custom',extra.join(' ')]) : '')+'</section>');
     let edit = false;
@@ -376,7 +514,7 @@ const TV = (() => {
     const nav = $('#mob'); if (nav && !$('#mobWl')) { const chat = nav.querySelector('[data-v=chat]'); if (chat) chat.textContent = 'Jarvis'; const w = h('button', '', 'Watchlist'); w.id = 'mobWl'; w.onclick = () => toggleWatch(); nav.append(w); }
     const TIPS = { symBtn: 'Change market', moreTf: 'More timeframes', typeBtn: 'Candles, colours and chart type', indBtn: 'Add an indicator', alBtn: 'Set a price alert', rpBtn: 'Replay the past', layBtn: 'Split into more charts', penBtn: 'Drawing tools', botBtn: 'Show what your bot traded', histBtn: 'Load older history', scanBtn: 'Scan all markets', wlBtn: 'Show or hide the watchlist', dotBtn: 'More', quantBtn: 'Ask Jarvis', shotBtn: 'Save a picture of the chart', cfgBtn: 'Chart settings' };
     for (const [id, tip] of Object.entries(TIPS)) { const b = $('#' + id); if (b) { b.title = tip; b.ariaLabel = tip; } }
-    setInterval(() => { const s = cell()?.sym; if (s && symb.querySelector('span').textContent !== s) symb.querySelector('span').textContent = s; $('#clock').textContent = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/London' }) + ' UK'; const fresh = Date.now() - lastTick < 15000, st = $('#lstat'); st.classList.toggle('on', fresh); const label = fresh ? 'Live ticks' : 'No new ticks'; if (st.querySelector('b').textContent !== label) st.querySelector('b').textContent = label; }, 500);
+    setInterval(() => { const s = cell()?.sym; if (s && symb.querySelector('span').textContent !== s) symb.querySelector('span').textContent = s; $('#clock').textContent = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/London' }) + ' UK'; const f=HZFeed.status(lastQuote[s],Date.now()/1000,!!special(cell()?.tf),Rep.on), st=$('#lstat'); st.classList.toggle('on',f.live); if(st.querySelector('b').textContent!==f.text)st.querySelector('b').textContent=f.text; }, 500);
   }
 
   /* ── long history: fetched in blocks, oldest added in front of what is loaded ── */
@@ -389,7 +527,7 @@ const TV = (() => {
     for (const id of list) {
       const r = await fetch(`history?sym=${sym}&res=${res}&chunk=${id}`); if (!r.ok) throw new Error('Older prices did not load. Try again.');
       const add = parse(await r.text()); done.add(id); let n = 0; while (n < add.t.length && add.t[n] < d.t[0]) n++;
-      if (n) { for (const key of ['t', 'o', 'h', 'l', 'c', 'v']) d[key] = add[key].slice(0, n).concat(d[key]); return n; }
+      if (n) { for (const key of HZFeed.F) d[key] = (key==='complete'?Array(n).fill(true):add[key].slice(0,n)).concat(d[key]); return n; }
       if (++empty > 3) break;
     }
     return 0;
@@ -435,50 +573,76 @@ const TV = (() => {
   }
 
   /* ── tick by tick ── */
-  let lastTick = 0, tickBusy = false;
-  let redrawing = false;
-  async function onTick(sym, price, at) {
-    let fresh = false;
-    for (const res of [1, 5, 15, 60, 1440]) {
-      const d = RAW[sym + ':' + res]; if (!d?.t.length) continue; const i = d.t.length - 1, b = Math.floor(at / (res * 60)) * res * 60;
-      if (Math.abs(price / d.c[i] - 1) > .03 && at - d.t[i] < 3600) return;
-      if (b === d.t[i]) { d.c[i] = price; d.h[i] = Math.max(d.h[i], price); d.l[i] = Math.min(d.l[i], price); }
-      else if (b > d.t[i]) { d.t.push(b); d.o.push(price); d.h.push(price); d.l.push(price); d.c.push(price); d.v.push(0); }
+  let tickBusy=false, es=null, watching='', pollN=0;
+  const lastQuote={}, pushed={};
+  function onTick(sym,price,at,source='stream') {
+    if(!MK[sym]||MK[sym].spreadOf||Rep.on||!HZFeed.accept(lastQuote[sym],price,at,source))return false;
+    lastQuote[sym]={price,at,source};
+    const visible=cells.filter(c=>c.sym===sym&&!special(c.tf));
+    // Direct series share RAW arrays. Capture a new-bar boundary before
+    // applying the observation so studies do not miss that bar transition.
+    const fresh=visible.some(c=>{
+      const d=cacheS[sym+':'+c.tf];
+      return d?.t.length && HZFeed.bucket(at,c.tf,tfName(c.tf))>d.t.at(-1);
+    });
+    for(const res of [1,5,15,60,1440]){
+      const k=sym+':'+res, d=RAW[k];if(!d?.t.length)continue;
+      HZFeed.observe(d,HZFeed.bucket(at,res),price,at,OBS[k]);
     }
-    for (const c of cells) {
-      if (c.sym !== sym || special(c.tf) || Types.RECAST.includes(typeOf())) continue; const d = cacheS[sym + ':' + c.tf]; if (!d?.t.length) continue; const i = d.t.length - 1, span = c.tf * 60;
-      if (at < d.t[i] + span) { d.c[i] = price; d.h[i] = Math.max(d.h[i], price); d.l[i] = Math.min(d.l[i], price); c.chart.ha = null; c.chart.paint(); legend(c, null); } else fresh = true;
+    // Update only derived candle arrays; direct arrays were mutated above.
+    // Any cached chart of the same symbol must move, not just active cells.
+    for(const [k,d] of Object.entries(cacheS)){
+      if(!k.startsWith(sym+':')||!d?.t.length)continue;
+      const tf=Number(k.slice(sym.length+1));if(special(tf)||tf===resOf(tf))continue;
+      HZFeed.observe(d,HZFeed.bucket(at,tf,tfName(tf)),price,at);
     }
+    if(fresh||visible.some(c=>!cacheS[sym+':'+c.tf]||Types.RECAST.includes(typeOf())))queueRedraw(sym,fresh);
+    paintQuotes(sym);
     checkAlerts();
-    // a new candle: redraw and recalculate without holding up the prices that keep arriving
-    if (fresh && !redrawing) { redrawing = true; try { dropCache(sym); ver++; for (const c of cells) if (c.sym === sym) { await drawCell(c); for (const id of c.scripts) { const s = S.scripts.find(x => x.id === id); if (!s) continue; await rerun(s, c).catch(() => { }); scriptAlerts(s, c); } } } finally { redrawing = false; } }
+    return true;
   }
-  /* Prices arrive as a stream: the candle moves on every price change. Asking every half second is the fallback. */
-  let es = null, watching = '', waiting = null; const pushed = {};
-  function stream() {
-    const syms = document.hidden || Rep.on ? '' : [...new Set(cells.map(c => c.sym).filter(s => !MK[s].spreadOf))].sort().join(',');
-    if (syms === watching && es && es.readyState !== 2) return;
-    es?.close(); es = null; watching = syms; if (!syms) return;
-    es = new EventSource('/api/live-stream?syms=' + syms);
-    es.onmessage = e => {
-      const q = JSON.parse(e.data); if (!q.price || Rep.on) return; pushed[q.sym] = lastTick = Date.now();
-      // prices that land together are all applied, so the candle keeps the true high and low
-      waiting ||= []; waiting.push(q);
-      if (waiting.length === 1) queueMicrotask(async () => { const all = waiting; waiting = null; for (const t of all) { const at = Math.max(t.timestamp, seenAt[t.sym] || 0); seenAt[t.sym] = at; await onTick(t.sym, +t.price, at); } });
+  function networkQuote(sym,price,at,source) {
+    at=Number(at);price=Number(price);
+    // Do not re-label old/replayed quotes with the newer timestamp. Stale
+    // packets and exact duplicates are discarded instead.
+    if(!Number.isFinite(at)||at>Date.now()/1000+2)return false;
+    return onTick(sym,price,at,source);
+  }
+  function stream(){
+    const syms=document.hidden||Rep.on?'':[...new Set(cells.map(c=>c.sym).filter(s=>!MK[s].spreadOf))].sort().join(',');
+    if(syms===watching&&es&&es.readyState!==2)return;
+    es?.close();es=null;watching=syms;if(!syms)return;
+    const connection=new EventSource('/api/live-stream?syms='+syms);es=connection;
+    connection.onmessage=e=>{
+      if(es!==connection||Rep.on||document.hidden)return;
+      try{
+        const q=JSON.parse(e.data);
+        if(q.source==='OANDA'&&syms.split(',').includes(q.sym)&&networkQuote(q.sym,q.price,q.timestamp,'stream'))pushed[q.sym]=Date.now();
+      }catch{}
     };
   }
-  let seenAt = {}, pollN = 0;
-  async function tickLoop() {
-    if (tickBusy || document.hidden || Rep.on) return; tickBusy = true; pollN++;
-    try {
-      for (const sym of new Set(cells.map(c => c.sym))) {
-        if (MK[sym].spreadOf) continue; let price = null, at = 0;
-        if (Date.now() - (pushed[sym] || 0) < 5000) continue;                   // the stream has it covered
-        if (sym === GOLD) { const q = (await (await fetch('/api/live-quote?display=true').catch(() => null))?.json().catch(() => null))?.quote; if (q?.streaming && q.price) { price = +q.price; at = q.timestamp; } }
-        if (price == null && pollN % 4 === 0) { const r = await fetch(`ticks?sym=${sym}&since=${seenAt[sym] || Date.now() / 1000 - 60}`); if (r.ok) { const rows = (await r.json()).rows; for (const [t, bid] of rows.slice(-200)) if (t > (seenAt[sym] || 0)) { seenAt[sym] = t; lastTick = Date.now(); await onTick(sym, bid, t); } } continue; }
-        if (price != null && at > (seenAt[sym] || 0)) { seenAt[sym] = at; lastTick = Date.now(); await onTick(sym, price, at); }
+  async function tickLoop(){
+    if(tickBusy||document.hidden||Rep.on)return;tickBusy=true;pollN++;
+    try{
+      for(const sym of new Set(cells.map(c=>c.sym))){
+        if(MK[sym].spreadOf||Date.now()-(pushed[sym]||0)<5000)continue;
+        let got=false;
+        if(sym===GOLD){
+          const q=(await (await fetch('/api/live-quote?display=true').catch(()=>null))?.json().catch(()=>null))?.quote;
+          if(q?.streaming && q.source?.toUpperCase().includes('OANDA') && q.price){
+            got=networkQuote(sym,q.price,q.timestamp,'stream')||Math.abs(Date.now()/1000-q.timestamp)<5;
+          }
+        }
+        if(!got && !Rep.on && pollN%4===0){
+          // S5 row timestamps are bucket starts, the returned BA values are
+          // closes. Apply the midpoint in the last instant of that bucket.
+          const since=(lastQuote[sym]?.at??Date.now()/1000-60)-5;
+          const r=await fetch(`ticks?sym=${sym}&since=${since}`);
+          if(r.ok)for(const [t,bid,ask] of (await r.json()).rows.slice(-200))
+            networkQuote(sym,HZFeed.mid(Number(bid),Number(ask)),Number(t)+4.999,'sample');
+        }
       }
-    } catch (e) { console.warn('ticks', e.message); } finally { tickBusy = false; }
+    }catch(e){console.warn('ticks',e.message);}finally{tickBusy=false;}
   }
 
   function setVp(v) { P.vp = v; saveP(); cells.forEach(c => c.chart.paint()); }
