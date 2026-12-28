@@ -99,6 +99,34 @@ def responsive_fit(browser):
                 return out;
             }""")
             if result: issues.append((w,h,result))
+        # Exercise the actual plot path with a known price on a fixed candle.
+        page.evaluate("""() => {
+            const c=cell(), ch=c.chart, d=ch.d;
+            const i=ch.n-12, t=d.t[i], value=d.c[i];
+            const plot={style:'line',color:'#2962ff',width:1,data:[value,value]};
+            const r={key:c.sym+':'+c.tf+':old',T:[t,d.t[i+1]],from:0,plots:[plot]};
+            const check=()=>{
+                ch.draw();
+                const aligned=displayStudy(r,c,d);
+                if(aligned?.from!==i)throw Error('Wrong time anchor');
+                const ctx=ch.x, old=ctx.moveTo;
+                let point;
+                try{
+                    ctx.moveTo=(x,y)=>{point??=[x,y]};
+                    ch.plots({res:aligned},i,i+1,p=>ch.y(p));
+                } finally {ctx.moveTo=old}
+                if(!point || Math.abs(point[0]-ch.xOf(ch.idx(t)))>.51 || Math.abs(point[1]-ch.y(value))>.01)
+                    throw Error('Plot drift');
+            };
+            check();ch.off-=5;check();ch.zoom(1.4,ch.xOf(i));check();
+            if(displayStudy(r,c,{t:[t,t+1,d.t[i+1]]}))throw Error('Unaligned plot accepted');
+            const ha=ch.heikin(), prior=d.c.at(-1);
+            d.c[d.c.length-1]=prior+1;
+            const next=ch.heikin();
+            if(next!==ha || Math.abs(next.c.at(-1)-(d.o.at(-1)+d.h.at(-1)+d.l.at(-1)+prior+1)/4)>1e-6)
+                throw Error('Heikin tail did not refresh');
+            d.c[d.c.length-1]=prior;ch.ha=null;
+        }""")
         print("FIT REPORT",issues,flush=True)
         assert not issues and not errors,(issues,errors)
         page.close()
