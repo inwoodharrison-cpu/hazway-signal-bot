@@ -1,10 +1,29 @@
 // On the website there is no Ollama: questions go to the site's own Jarvis (owner sign-in needed).
+// Share only the displayed public market-bar data, not the local settings,
+// account, scripts' source or the private trading ledger.
+function siteChartSnapshot(){
+ try{
+  const c=cell(),d=c.chart.d,n=Math.min(c.chart.n,d.t.length);
+  if(n<1)return null;
+  const bars=[];
+  for(let i=Math.max(0,n-8);i<n;i++){
+   const b=[d.t[i],d.o[i],d.h[i],d.l[i],d.c[i]];
+   if(b.every(Number.isFinite))bars.push(b);
+  }
+  return {market:c.sym,timeframe:c.tf,replay:!!Rep.on,bars};
+ }catch{return null}
+}
 async function siteReply(input,o) {
- const list=typeof input==='string'?[{content:input}]:input, q=String(list[list.length-1].content).slice(-400);
- const r=await fetch('/api/scanner/ask',{method:'POST',signal:o.signal,credentials:'same-origin',headers:{'Content-Type':'application/json','x-hazway-request':'1'},body:JSON.stringify({q})});
- if(r.status===401)return {text:'Sign in on the Hazway Auto page first, then ask me again. Chart commands and voice work without signing in.'};
+ const list=typeof input==='string'?[{role:'user',content:input}]:input;
+ const q=String(list.at(-1)?.content||'').slice(0,1200);
+ const past=list.slice(0,-1).filter(m=>['user','assistant'].includes(m.role)&&!String(m.content).startsWith('You are HazView')).slice(-6)
+   .map(m=>({role:m.role,text:String(m.content||'').slice(0,500)}));
+ const r=await fetch('/api/scanner/ask',{method:'POST',signal:o.signal,credentials:'same-origin',headers:{'Content-Type':'application/json','x-hazway-request':'1'},body:JSON.stringify({q,past,chart:siteChartSnapshot(),voice:!!o.voice})});
+ if(r.status===401)return {text:'Sign in on the Hazway Auto page first, then ask me again.'};
  if(!r.ok)throw Error('Jarvis did not answer. Try again.');
- const text=(await r.json()).answer||'I have no answer for that.';
+ const j=await r.json(),text=typeof j.text==='string'?j.text.trim():'';
+ if(!j.ok||!text)return {text:j.why==='full'?'Voice chat is rate limited. Try again shortly.':j.why==='busy'?'Jarvis is still answering another request. Try again shortly.':'I could not get an answer from the AI service. I am still listening.'};
+ if(Array.isArray(j.check)&&j.check.length)return {text:'I could not verify all the figures in that answer against the chart or records. I will not read out an unverified number.'};
  o.onText?.({text});return {text};
 }
 async function localChat(input,o={}) {

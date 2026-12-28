@@ -206,18 +206,27 @@ class Asker:
             seen = "broken"; print("HAZWAY_ASK", m, r.status_code, flush=True)
         raise RuntimeError(seen)
 
-    async def ask(self, question, past, now=None):
+    async def ask(self, question, past, now=None, chart=None, voice=False):
         """{"ok": True, "text", "check": [figures to double-check]} or {"ok": False, "why": off, busy, key, full or broken}."""
         import asyncio
-        question = str(question or "").strip()[:400]
+        question = str(question or "").strip()[:1200]
         if not ready(): return {"ok": False, "why": "off"}
         if self.busy: return {"ok": False, "why": "busy"}
         if not question or not self.sc.state: return {"ok": False, "why": "broken"}
         self.busy = True
         try:
-            v = await asyncio.to_thread(self.sc.view, True); given = json.dumps(facts(self.sc, v, now or time.time()), separators=(",", ":"), default=str)
-            msgs = [{"role": "system", "content": RULES + "\n\nFACTS RIGHT NOW:\n" + given}]
-            for x in (past if isinstance(past, list) else [])[-4:]:
+            v = await asyncio.to_thread(self.sc.view, True); f = facts(self.sc, v, now or time.time())
+            if isinstance(chart, dict):
+                bars = chart.get("bars")
+                bars = [b for b in bars[-8:] if isinstance(b, list) and len(b) == 5
+                        and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in b)] if isinstance(bars, list) else []
+                f["displayed_chart"] = {"market": str(chart.get("market", ""))[:20], "timeframe_minutes": str(chart.get("timeframe", ""))[:12],
+                    "replay": chart.get("replay") is True, "bars_t_unix_utc_open_high_low_close": bars,
+                    "caution": "Displayed candles, not necessarily live or closed; use these when asked about the chart, don't invent missing values."}
+            given = json.dumps(f, separators=(",", ":"), default=str)
+            mode = "\nThis is a flowing voice conversation. Interpret the follow-up using the previous messages. Speak naturally in 1–3 short sentences, avoid reading markdown aloud. Say when something is unclear; never make up facts." if voice is True else ""
+            msgs = [{"role": "system", "content": RULES + mode + "\n\nFACTS RIGHT NOW:\n" + given}]
+            for x in (past if isinstance(past, list) else [])[-6:]:
                 if isinstance(x, dict) and x.get("role") in ("user", "assistant") and x.get("text"): msgs.append({"role": x["role"], "content": str(x["text"])[:500]}); given += " " + str(x["text"])[:500]
             msgs.append({"role": "user", "content": question}); given += " " + question
             async with httpx.AsyncClient(timeout=httpx.Timeout(30, connect=8)) as client:

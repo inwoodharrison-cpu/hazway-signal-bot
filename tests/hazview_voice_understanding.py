@@ -17,8 +17,10 @@ def run(b):
         {"ok":True,"text":"take that oscillator off"},
         {"ok":True,"text":"show buy side liquidity"},
         {"ok":True,"text":"don't clear the chart"},
+        {"ok":True,"text":"what is the last displayed candle close?"},
+        {"ok":True,"text":"why is that relevant?"},
     ]
-    uploads=[]; requests=[]
+    uploads=[]; requests=[]; conversation=[]
     def configure(pg):
         def transcribe(r):
             i=len(uploads);uploads.append(i);r.fulfill(json=heard[i])
@@ -26,6 +28,13 @@ def run(b):
             q=r.request.post_data_json;requests.append(q)
             commands={"put the RSI on":["add rsi"],"take that oscillator off":["remove RSI"]}.get(q["q"],[])
             r.fulfill(json={"ok":True,"commands":commands})
+        def chat(r):
+            q=r.request.post_data_json;conversation.append(q)
+            answer=("No chart changes made." if "don't clear" in q["q"] else
+                    "The last displayed close is "+str(q["chart"]["bars"][-1][4])+"." if "last displayed" in q["q"] else
+                    "It refers to the preceding candle close, not a forecast.")
+            r.fulfill(json={"ok":True,"text":answer,"check":[]})
+        pg.route("**/api/scanner/ask",chat)
         pg.route("**/api/scanner/ask/voice",transcribe)
         pg.route("**/api/scanner/ask/chart",interpret)
     errors=load(page,configure)
@@ -65,10 +74,22 @@ def run(b):
     say()
     page.wait_for_function("window.__spoken.length>=1",timeout=15000)
     assert page.evaluate("Draw.list('XAUUSD').some(x=>x.text==='keep me')")
+    expect(page.locator("#cstate")).to_have_text("Listening",timeout=15000)
+    say()
+    page.wait_for_function("window.__spoken.some(x=>x.includes('last displayed close'))",timeout=15000)
+    expect(page.locator("#cstate")).to_have_text("Listening",timeout=15000)
+    say()
+    page.wait_for_function("window.__spoken.some(x=>x.includes('preceding candle close'))",timeout=15000)
+    expect(page.locator("#cstate")).to_have_text("Listening",timeout=15000)
+    assert conversation[-1]["voice"] is True
+    assert conversation[-1]["chart"]["market"]=="XAUUSD"
+    assert len(conversation[-1]["chart"]["bars"])==8
+    assert any(m["role"]=="assistant" and "last displayed close" in m["text"] for m in conversation[-1]["past"])
+    assert not any("You are HazView" in m["text"] for m in conversation[-1]["past"])
     assert page.evaluate("window.__micStarts===1")
     assert not errors,errors
     page.close()
-    print("PASS reported mishearing, spelling repair, context-aware follow-up, uncertain speech/silence ignored, liquidity not position, negation preserved")
+    print("PASS reported mishearing, spelling repair, context-aware follow-up, uncertain speech/silence ignored, liquidity not position, negation preserved, actual answer field and contextual conversation")
 
 
 if __name__=="__main__":

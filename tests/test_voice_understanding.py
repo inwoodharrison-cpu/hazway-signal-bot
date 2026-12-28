@@ -48,4 +48,22 @@ class VoiceUnderstanding(unittest.TestCase):
         self.assertIn("previous_chart_request",sent[0][1]["content"])
         self.assertNotIn("secret",sent[0][1]["content"])
 
+    def test_voice_conversation_uses_current_chart_and_previous_turn(self):
+        from types import SimpleNamespace
+        a=ask.Asker(SimpleNamespace(state=True,view=lambda _:{})); sent=[]
+        async def model(client,msgs,tools):
+            sent.extend(msgs)
+            return {"content":"The displayed close was 2701.25."}
+        a._call=model
+        real=httpx.AsyncClient
+        with mock.patch.dict(os.environ,{"GROQ_API_KEY":"x"*40}),mock.patch.object(ask,"facts",return_value={}),mock.patch.object(ask.httpx,"AsyncClient",lambda **kw:real(transport=httpx.MockTransport(lambda req:httpx.Response(500)))):
+            got=asyncio.run(a.ask("what was it again?",[{"role":"user","text":"what is the latest displayed close?"},{"role":"assistant","text":"2701.25"}],chart={"market":"XAUUSD","timeframe":5,"bars":[[1798421400,2700,2702,2698,2701.25]],"balance":12345},voice=True))
+        self.assertTrue(got["ok"])
+        self.assertEqual(got["check"],[])
+        self.assertIn("displayed_chart",sent[0]["content"])
+        self.assertIn("flowing voice conversation",sent[0]["content"])
+        self.assertNotIn("balance",sent[0]["content"])
+        self.assertEqual(sent[-2]["content"],"2701.25")
+
+
 if __name__=="__main__":unittest.main()

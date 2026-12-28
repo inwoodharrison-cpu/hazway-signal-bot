@@ -1347,7 +1347,7 @@ def install(S):
 
     @app.post("/api/scanner/ask")
     async def scanner_ask(request: Request):
-        j = await owner(request, 12288); return JSONResponse(await asker.ask(j.get("q"), j.get("past")), headers=no_store)
+        j = await owner(request, 12288); return JSONResponse(await asker.ask(j.get("q"), j.get("past"), chart=j.get("chart"), voice=j.get("voice") is True), headers=no_store)
 
     @app.post("/api/scanner/ask/script")
     async def scanner_script(request: Request):

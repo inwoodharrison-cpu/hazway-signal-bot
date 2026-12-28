@@ -265,7 +265,7 @@ const Voice = (() => {
       if(!on||epoch!==callEpoch)return;
       quick=!!(persistentCall&&result.chart);
       show('did',result.text);
-      if(!quick){acceptNext=false;if(persistentCall)C?.pause();show('cstate','Replying');if(result.text&&result.text!=='Listening')await T?.speak(result.text.slice(0,260));}
+      if(!quick){acceptNext=false;if(persistentCall)C?.pause();show('cstate','Replying');if(result.text&&result.text!=='Listening')await T?.speak(result.text.replace(/[*_#`]/g,'').slice(0,800));}
     }catch(e){if(on&&epoch===callEpoch)show('did',e.message)}
     finally{
       if(epoch===callEpoch){
