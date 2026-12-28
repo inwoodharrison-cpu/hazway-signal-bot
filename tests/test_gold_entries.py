@@ -47,5 +47,22 @@ class OpenEndedTests(unittest.TestCase):
         self.assertFalse(B.open_ended({"rr": 3, "trail": 0}))
 
 
+class PaperResetTests(unittest.TestCase):
+    def test_runs_once_and_sets_the_old_rows_aside(self):
+        import os, sqlite3, tempfile
+        path = os.path.join(tempfile.mkdtemp(), "t.db")
+        db = lambda: sqlite3.connect(path)
+        with db() as con: con.execute("CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT)")
+        B.init(db)
+        add = lambda: db().execute("INSERT INTO scanner_paper(opened,sym,side,setup,status,r) VALUES(1,'XAUUSD','SELL','x','STOP',-1)").connection.commit()
+        count = lambda t: db().execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+        add()
+        self.assertTrue(B.reset_paper_once(db))
+        self.assertEqual((count("scanner_paper"), count("scanner_paper_before_20261228")), (0, 1))
+        add()
+        self.assertFalse(B.reset_paper_once(db))
+        self.assertEqual(count("scanner_paper"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

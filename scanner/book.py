@@ -198,6 +198,22 @@ def open_ended(t):
     return bool(t.get("trail")) or float(t.get("rr") or 0) >= 10
 
 
+PAPER_RESET_KEY = "paper_reset_20261228"
+
+
+def reset_paper_once(db):
+    """The owner asked for the paper account to start again at £10,000 under the new gold rules: no open trades, no results,
+    an empty log. It runs once. The old rows are set aside in *_before_20261228 tables, where nothing reads them."""
+    with db() as con:
+        if con.execute("SELECT 1 FROM settings WHERE k=?", (PAPER_RESET_KEY,)).fetchone(): return False
+        for table in ("scanner_paper", "scanner_log"):
+            con.execute(f"CREATE TABLE IF NOT EXISTS {table}_before_20261228 AS SELECT * FROM {table}")
+            con.execute(f"DELETE FROM {table}")
+        con.execute("INSERT INTO settings(k,v) VALUES(?,?)", (PAPER_RESET_KEY, json.dumps(time.time())))
+    print("PAPER_RESET done, start", PAPER_BALANCE, flush=True)
+    return True
+
+
 def stop_now(t):
     """Where a paper trade's stop sits now: the planned stop, or closer once a trailing stop has followed price."""
     if not t.get("trail") or t.get("best") is None: return t["stop"]

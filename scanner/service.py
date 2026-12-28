@@ -144,6 +144,7 @@ class Scanner:
         self.state, self.rets, self.bridge, self.cmds = None, {}, None, []
         self.last_error, self.bad_keys, self.ctx = None, [], None
         B.init(S.db); G.init(S.db); desk.init(S.db); collab.init(S.db)
+        B.reset_paper_once(S.db)
         self.seen_verdicts = {}
         self.whales = {"available": False, "moves": [], "why": "On-chain feed has not been read yet."}
         self.whale_at = 0
