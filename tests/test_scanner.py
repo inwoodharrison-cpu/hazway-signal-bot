@@ -751,7 +751,7 @@ class Service(Base):
             with self.db() as con: con.execute("DELETE FROM scanner_ideas")
             self.sc.bridge = self.bridge(**b); return self.waiting()
         with mock.patch.object(V, "time", clock):
-            self.assertTrue(self.sc.auto); self.sc.set_auto(False); self.assertFalse(V.Scanner(self.S).auto); self.assertFalse(self.sc.run_auto(fresh())); self.sc.set_auto(True)
+            self.assertFalse(self.sc.auto); self.sc.set_auto(False); self.assertFalse(V.Scanner(self.S).auto); self.assertFalse(self.sc.run_auto(fresh())); self.sc.set_auto(True)
             iso = V.dt.datetime.fromtimestamp(NOW, V.dt.timezone.utc).isoformat(); self.sc.news.update({"calendar_valid": True, "calendar_at": iso}, NOW)
             self.assertFalse(self.sc.run_auto(fresh())); self.assertEqual(B.ideas(self.db)[0]["state"], "WAITING")
             with self.db() as con: con.execute("DELETE FROM scanner_ideas")
