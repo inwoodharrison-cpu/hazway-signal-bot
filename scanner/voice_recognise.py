@@ -105,7 +105,11 @@ def select(primary,secondary):
     if p["quality"]=="silence" and s["quality"]=="silence":return discard(p,"silence")
     if not cred(p):
         # A second strong actual decode can recover missed quiet speech.
-        return result(s,"recovered") if strong(s) and (p["quality"]!="silence" or s["no_speech"]<.15) else discard(p,"unclear")
+        if strong(s) and (p["quality"]!="silence" or s["no_speech"]<.15):return result(s,"recovered")
+        # A chart request that was heard fairly well but scored low is still passed on: the page only runs words it
+        # fully understands, so a wrong guess does nothing, while dropping it left the person talking to silence.
+        if p["quality"]=="unclear" and p["text"] and p["no_speech"]<.5 and p["score"]>=-1.2 and DOMAIN.search(p["text"]):return result(p,"low_confidence")
+        return discard(p,"unclear")
     if not cred(s):return result(p,"primary")
     if a==b:return result(p,"agreed")
     if critical(a,b):return discard(p,"unclear")
@@ -119,6 +123,7 @@ def select(primary,secondary):
     if strong(s) and s["score"]>p["score"]+.25:return result(s,"stronger_decode")
     if strong(p) and p["score"]>s["score"]+.20:return result(p,"stronger_decode")
     if similarity>.65:return result(p,"similar")
+    if domain_p and not domain_s:return result(p,"primary_domain")
     return discard(p,"unclear")
 
 async def recognise(asker, sound, kind, token, suffix, prompt):

@@ -42,7 +42,13 @@ async function siteReply(input,o) {
  if(!r.ok)throw Error('Jarvis did not answer. Try again.');
  const j=await r.json(),text=typeof j.text==='string'?j.text.trim():'';
  if(!j.ok||!text)return {text:j.why==='full'?'Voice chat is rate limited. Try again shortly.':j.why==='busy'?'Jarvis is still answering another request. Try again shortly.':'I could not get an answer from the AI service. I am still listening.'};
- if(Array.isArray(j.check)&&j.check.length)return {text:'I could not verify all the figures in that answer against the chart or records. I will not read out an unverified number.'};
+ if(Array.isArray(j.check)&&j.check.length){
+  // Keep every sentence whose figures were verified; drop only the sentences that carry an unverified number.
+  const bad=j.check.map(String),keep=text.split(/(?<=[.!?])\s+|\n+/).map(x=>x.trim()).filter(x=>x&&!bad.some(n=>x.includes(n)));
+  const safe=keep.join(' ').replace(/\s*[-*]\s+/g,' ').trim();
+  if(!safe)return {text:'I could not verify the figures in that answer against the chart or records, so I will not read them out. Ask me for a specific number and I will check it.'};
+  const out=safe+' I left out figures I could not verify.';o.onText?.({text:out});return {text:out};
+ }
  o.onText?.({text});return {text};
 }
 async function localChat(input,o={}) {

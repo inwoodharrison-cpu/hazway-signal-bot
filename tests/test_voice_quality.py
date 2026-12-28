@@ -12,6 +12,14 @@ def candidate(text,score,model=V.PRIMARY,quality="clear",no=.05):
     return {"text":text,"score":score,"model":model,"quality":quality,"no_speech":no}
 
 class Quality(unittest.TestCase):
+    def test_poorly_scored_chart_phrase_is_passed_on_not_dropped(self):
+        low=candidate("Can you add supply zones to the chart",-1.1,quality="unclear",no=.3)
+        out=V.select(low,candidate("garbled",-1.4,V.SECONDARY,quality="unclear",no=.3))
+        self.assertEqual(out["text"],"Can you add supply zones to the chart")
+        self.assertEqual(out["agreement"],"low_confidence")
+        # silence and non-chart mumbling are still dropped
+        self.assertEqual(V.select(candidate("",-5,quality="silence",no=1),candidate("",-5,V.SECONDARY,quality="silence",no=1))["discarded"],"silence")
+        self.assertEqual(V.select(candidate("mumble mumble",-1.1,quality="unclear",no=.3),candidate("garbled",-1.4,V.SECONDARY,quality="unclear",no=.3))["discarded"],"unclear")
     def test_recovery_uses_actual_second_decode_only(self):
         p=candidate("See you in trial.",-.48)
         s=candidate("Clear the chart.",-.17,V.SECONDARY)
