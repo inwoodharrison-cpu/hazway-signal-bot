@@ -19,7 +19,7 @@ def run(browser):
         pg.route("**/api/scanner/ask/chart",lambda r:held.append(r))
         pg.route("**/api/scanner/ask",lambda r:slow_chat.append(r))
     errors=load(page,configure)
-    page.locator("#mob [data-v=chat]").click();page.locator("#mic").click()
+    page.locator("#mob [data-v=chat]").click()
     expect(page.locator("#cstate")).to_have_text("Listening")
     def say():page.evaluate("window.__phrase()")
     say()

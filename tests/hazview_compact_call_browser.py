@@ -18,8 +18,10 @@ def run(browser,width,height):
     errors=load(page,configure)
     before=page.locator("#cells").bounding_box()["height"]
     page.locator("#mob [data-v=chat]").click()
-    page.locator("#mic").click()
     expect(page.locator("#cstate")).to_have_text("Listening")
+    expect(page.locator("#chat")).to_be_hidden()
+    page.locator("#mob [data-v=chat]").click()
+    assert page.evaluate("window.__micStarts")==1
     call=page.locator("#call");details=page.locator("#callDetails")
     expect(call).to_be_visible();expect(details).to_be_hidden()
     expect(page.locator("#callExpand")).to_be_hidden()
@@ -57,9 +59,30 @@ def run(browser,width,height):
     page.close()
     print(f"PASS compact Jarvis call on {width}×{height}; 44px footer replacement, chart height preserved, controls, expand/collapse, speech and end call")
 
+def desktop_and_permission(browser):
+    for denied in [False,True]:
+        page=browser.new_page(viewport={"width":1366,"height":768})
+        page.add_init_script(INIT)
+        errors=load(page)
+        if denied:
+            page.evaluate("""() => {navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('Denied','NotAllowedError')}}""")
+        page.locator("#quantBtn").click()
+        expect(page.locator("#call")).to_be_visible()
+        if denied:
+            expect(page.locator("#ctext")).to_be_visible()
+        else:
+            expect(page.locator("#cstate")).to_have_text("Listening")
+            expect(page.locator("#callDetails")).to_be_hidden()
+            assert page.evaluate("window.__micStarts")==1
+        page.locator("#cend").click()
+        expect(page.locator("#call")).to_be_hidden()
+        assert not errors,errors
+        page.close()
+
 if __name__=="__main__":
     with sync_playwright() as p:
         b=p.chromium.launch(**({"executable_path":os.environ["HAZVIEW_CHROMIUM"]} if os.environ.get("HAZVIEW_CHROMIUM") else {}),args=["--no-sandbox"])
         for width,height in [(320,640),(390,844),(844,390)]:
             run(b,width,height)
+        desktop_and_permission(b)
         b.close()

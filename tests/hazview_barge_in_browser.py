@@ -21,7 +21,7 @@ def run(browser):
         pg.route("**/api/scanner/ask",chat)
         pg.route("**/api/scanner/ask/chart",lambda r:r.fulfill(json={"ok":True,"commands":[]}))
     errors=load(page,configure)
-    page.locator("#mob [data-v=chat]").click();page.locator("#mic").click()
+    page.locator("#mob [data-v=chat]").click()
     expect(page.locator("#cstate")).to_have_text("Listening")
     page.evaluate("window.__phrase()")
     page.wait_for_function("window.__replyPlaying===true")

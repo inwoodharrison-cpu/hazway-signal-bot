@@ -563,7 +563,7 @@ const TV = (() => {
   const mk = (icon, label, fn, id, cls = '') => { const b = h('button', 'hb ' + cls, ic(icon) + (label ? `<span>${label}</span>` : '')); if (id) b.id = id; b.title = b.ariaLabel = label || id; if (fn) b.onclick = fn; return b; };
   const sep = () => h('i', 'sep');
   const moreItems = () => [
-    ...(innerWidth>=861 ? [[P.theme==='dark'?'Light mode':'Dark mode',toggleMode],['Markets',markets]] : []),
+    ...(innerWidth>=861 ? [[P.theme==='dark'?'Light mode':'Dark mode',toggleMode],['Markets',markets],['Text chat',()=>quantChat(true)]] : []),
     ['Trading coach', () => Coach.open()], ['Lot size calculator', () => Coach.open('lots')],
     ['Pine editor', () => Editor.open()], ['Full screen', fullScreen],
     innerWidth < 1081 ? ['Bot trades', botDlg] : null, innerWidth < 861 ? ['Alerts', alertsDlg] : null, innerWidth < 1081 ? ['Screener', screener] : null, innerWidth < 861 ? ['Layouts', layouts] : null, innerWidth < 861 ? ['Replay', () => $('#replayBtn').click()] : null, innerWidth < 861 ? ['Watchlist', () => toggleWatch()] : null, ['Gold call markers', markersDlg], ['Visible range stats', rangeStats], ['Load older history', historyMenu],
@@ -600,12 +600,26 @@ const TV = (() => {
     buckets.get('Workspace').push(['About HazView', () => $('#brand').click()]);
     const menu = () => pop(anchor, [
       [P.theme==='dark'?'Light mode':'Dark mode',toggleMode], ['Markets',markets],
-      ['Trading coach',()=>Coach.open()], ['Lot size calculator',()=>Coach.open('lots')], ['Bot trades',botDlg], ['Gold call markers',markersDlg], ['Alerts',alertsDlg], ['Talk to Jarvis',()=>$('#callBtn').click()], ['Tests',()=>openTray(true)],
+      ['Trading coach',()=>Coach.open()], ['Lot size calculator',()=>Coach.open('lots')], ['Bot trades',botDlg], ['Gold call markers',markersDlg], ['Alerts',alertsDlg], ['Text chat',()=>quantChat(true)], ['Tests',()=>openTray(true)],
       ...Array.from(buckets, ([title,items]) => [title+' ›', () => pop(anchor, [
         ['‹ Back',menu], ...items.filter(([name])=>!['Trading coach','Lot size calculator','Bot trades','Alerts'].includes(name))
       ])])
     ]);
     menu();
+  }
+  function startJarvis(event) {
+    // Keep the original tap for WebKit microphone permission. Bypass
+    // the generic mobile tab handler, which would reopen the chat pane.
+    event.stopPropagation();
+    if(innerWidth<861){
+      const watch=$('#wl');
+      if(watch)watch.hidden=true;
+      document.body.classList.remove('drawing');
+      $('#penBtn')?.setAttribute('aria-pressed','false');
+      view('chart');
+    }
+    // open() is idempotent. Only the explicit end-call action hangs up.
+    Voice.open();
   }
   function header() {
     const top = $('#top'), tools = $('#top .tools');
@@ -618,7 +632,7 @@ const TV = (() => {
     $('#tfs').after(mk('chev', '', intervals, 'moreTf'), sep(), mk('candles', '', chartTypeDlg, 'typeBtn'), mk('fx', 'Indicators', indicators, 'indBtn'), mk('compare', 'Compare', () => More.compare(), 'cmpBtn', 'desk'), mk('alert', 'Alert', alertsDlg, 'alBtn', 'desk'), mk('code', 'Pine editor', () => Editor.open(), 'peBtn', 'desk'), mk('replay', 'Replay', () => $('#replayBtn').click(), 'rpBtn', 'desk'), mk('layout', 'Layout', layouts, 'layBtn', 'desk'), mk('pencil', 'Draw', () => { const show = document.body.dataset.v !== 'chart' || !document.body.classList.contains('drawing'); view('chart'); document.body.classList.toggle('drawing', show); $('#penBtn').setAttribute('aria-pressed', String(show)); }, 'penBtn', 'phone'));
     tools.prepend(mk('bot', 'Bot trades', botDlg, 'botBtn', 'desk'), mk('hist', 'History', historyMenu, 'histBtn', 'desk'), mk('scan', 'Screener', screener, 'scanBtn', 'desk'), mk('list', '', () => toggleWatch(), 'wlBtn', 'desk'));
     $('#callBtn').innerHTML = ic('mic'); $('#callBtn').className = 'hb'; $('#callBtn').title = 'Talk to Jarvis'; $('#callBtn').ariaLabel = 'Talk to Jarvis';
-    tools.append(mk('full', '', () => fullScreen(), 'fsBtn', 'desk'), mk('camera', '', () => Pro.snapshot(), 'shotBtn', 'desk'), mk('cog', '', () => Pro.settings(), 'cfgBtn', 'desk'), $('#callBtn'), mk('more', 'More', e => { e.stopPropagation(); if (innerWidth < 861) mobileActions(e.currentTarget); else pop(e.currentTarget, moreItems()); }, 'dotBtn'), mk('home', 'Hazway Auto', () => { location.href = '/scanner'; }, 'homeBtn', 'desk'), mk('spark', 'Jarvis', () => quantChat(), 'quantBtn', 'desk accent'));
+    tools.append(mk('full', '', () => fullScreen(), 'fsBtn', 'desk'), mk('camera', '', () => Pro.snapshot(), 'shotBtn', 'desk'), mk('cog', '', () => Pro.settings(), 'cfgBtn', 'desk'), $('#callBtn'), mk('more', 'More', e => { e.stopPropagation(); if (innerWidth < 861) mobileActions(e.currentTarget); else pop(e.currentTarget, moreItems()); }, 'dotBtn'), mk('home', 'Hazway Auto', () => { location.href = '/scanner'; }, 'homeBtn', 'desk'), mk('mic', 'Jarvis', startJarvis, 'quantBtn', 'desk accent'));
     ['#replayBtn', '#setBtn', '#dataBtn', '#bothNow'].forEach(q => $(q).style.display = 'none');
     const wl = h('aside', '', '<h3>Watchlist</h3><table><thead><tr><th>Symbol</th><th>Last</th><th>Chg%</th></tr></thead><tbody></tbody></table>'); wl.id = 'wl'; wl.hidden = !P.watch || innerWidth < 1100; $('#work').append(wl);
     const foot = h('footer', '', RANGES.map(([k]) => `<button data-r="${k}">${k}</button>`).join('') + '<button id="goDate">Go to date</button><span class="grow"></span><span id="hstat" role="status"></span><span id="lstat"><i></i><b>Connecting</b></span><time id="clock"></time>'); foot.id = 'foot'; const build = $('#buildVersion'); if (build) { const badge = build.cloneNode(true); badge.removeAttribute('id'); foot.append(badge); } $('#desk').append(foot);
@@ -637,6 +651,8 @@ const TV = (() => {
       nav.querySelector('[data-v=tray]')?.remove();
       const chat=nav.querySelector('[data-v=chat]');
       chat.textContent='Jarvis';
+      chat.onclick=startJarvis;
+      chat.title='Start Jarvis call';
       const makeTab=(id,label,action)=>{
         const button=h('button','',label);
         button.id=id; button.type='button'; button.onclick=action;
@@ -645,7 +661,7 @@ const TV = (() => {
       nav.prepend(makeTab('hvMarkets','Markets',markets),nav.querySelector('[data-v=chart]'),chat,
         makeTab('hvHistory','History',botDlg),makeTab('hvSettings','Settings',()=>Pro.settings()));
     }
-    const TIPS = { symBtn: 'Change market', moreTf: 'More timeframes', typeBtn: 'Candles, colours and chart type', indBtn: 'Add an indicator', alBtn: 'Set a price alert', rpBtn: 'Replay the past', layBtn: 'Split into more charts', penBtn: 'Drawing tools', botBtn: 'Show what your bot traded', histBtn: 'Load older history', scanBtn: 'Scan all markets', wlBtn: 'Show or hide the watchlist', dotBtn: 'More', quantBtn: 'Ask Jarvis', shotBtn: 'Save a picture of the chart', cfgBtn: 'Chart settings' };
+    const TIPS = { symBtn: 'Change market', moreTf: 'More timeframes', typeBtn: 'Candles, colours and chart type', indBtn: 'Add an indicator', alBtn: 'Set a price alert', rpBtn: 'Replay the past', layBtn: 'Split into more charts', penBtn: 'Drawing tools', botBtn: 'Show what your bot traded', histBtn: 'Load older history', scanBtn: 'Scan all markets', wlBtn: 'Show or hide the watchlist', dotBtn: 'More', quantBtn: 'Start Jarvis call', shotBtn: 'Save a picture of the chart', cfgBtn: 'Chart settings' };
     for (const [id, tip] of Object.entries(TIPS)) { const b = $('#' + id); if (b) { b.title = tip; b.ariaLabel = tip; } }
     setInterval(() => { const s = cell()?.sym; if (s && symb.querySelector('span').textContent !== s) symb.querySelector('span').textContent = s; $('#clock').textContent = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/London' }) + ' UK'; const f=HZFeed.status(lastQuote[s],Date.now()/1000,!!special(cell()?.tf),Rep.on), st=$('#lstat'); st.classList.toggle('on',f.live); if(st.querySelector('b').textContent!==f.text)st.querySelector('b').textContent=f.text; }, 500);
   }
@@ -959,14 +975,16 @@ const TV = (() => {
   const nextTarget=t=>t.exit_plan?.mode==='partials'?t.exit_plan.partial?.targets?.find(q=>!q.filled)?.price:t.tp1;
   function botPl(){
     if(document.hidden)return;
-    const c=cell();if(!c)return;let el=$('#botPl');const sym=c.sym,b=BOOK[sym],open=openRows(sym);
+    const c=cell();if(!c)return;let el=$('#botPl');const sym=c.sym,open=openRows(sym);
     if(suppressed(sym,"positions"))return void el?.remove();
-    if(!b&&!open.length)return void el?.remove();
-    if(!open.length&&P.bot===false)return void el?.remove();
     if(Date.now()-(BOT_CHECKED[sym]||0)>20000&&c.chart.bot.some(t=>t.kind==="mt5")){botApply(c);c.chart.paint();}
+    // Paper positions and their ledger stay in History. Keep the separate
+    // broker position warning on the chart whenever MT5 reports a position.
+    const t=open.find(q=>q.kind==='mt5');
+    if(!t)return void el?.remove();
     if(!el){el=document.createElement('button');el.id='botPl';el.type='button';el.onclick=botDlg;$('#cells').append(el);}
-    const t=open.find(q=>q.kind==='mt5')||open[0], px=v=>Number.isFinite(v)?v.toFixed(c.chart.dg):'—', stale=Date.now()-(BOT_CHECKED[sym]||0)>20000;
-    const h=t?`<span class="open-position"><b>${esc(mode(t))} ${t.side}</b> · ${stale?'Last update stale':'OPEN'}${open.length>1?' · '+open.length+' positions':''}</span><span class="open-result"><b class="${tone(t.kind==='mt5'?t.profit:t.live_r)}">${result(t,sym)}</b></span><span class="open-levels">${t.entry==null?'Sign in for prices':`Entry ${px(t.entry)} · SL ${px(t.trail_stop??t.sl)} · Next TP ${px(nextTarget(t))}`}</span><span class="log">View position ›</span>`:`<span>Paper P&amp;L</span><span>Today <b class="${tone(b?.today_r)}">${cash(b?.today_r||0,sym)}</b></span><span>All <b class="${tone(b?.total_r)}">${cash(b?.total_r||0,sym)}</b></span><span class="log">Trade log</span>`;
+    const px=v=>Number.isFinite(v)?v.toFixed(c.chart.dg):'—', stale=Date.now()-(BOT_CHECKED[sym]||0)>20000;
+    const h=`<span class="open-position"><b>${esc(mode(t))} ${t.side}</b> · ${stale?'Last update stale':'OPEN'}${open.length>1?' · '+open.length+' positions':''}</span><span class="open-result"><b class="${tone(t.kind==='mt5'?t.profit:t.live_r)}">${result(t,sym)}</b></span><span class="open-levels">${t.entry==null?'Sign in for prices':`Entry ${px(t.entry)} · SL ${px(t.trail_stop??t.sl)} · Next TP ${px(nextTarget(t))}`}</span><span class="log">View position ›</span>`;
     if(el._h!==h)el.innerHTML=el._h=h;
   }
   setInterval(botPl,500);
@@ -1026,7 +1044,7 @@ const TV = (() => {
     const active=(t,i)=>`<button class="irow trow" data-open="${i}"><span>${esc(mode(t))} · ${t.side} · ${esc(t.setup||'Position')}</span><b class="${tone(t.kind==='mt5'?t.profit:t.live_r)}">${result(t,sym)}</b><small>Opened ${when(t.opened)}${t.kind==='mt5'?' · '+t.lots+' lots':''}</small><small>${t.entry==null?'Sign in to see prices':`Entry ${px(t.entry)} · SL ${px(t.trail_stop??t.sl)}${t.exit_plan?.mode==='partials'? ' · '+t.exit_plan.partial.targets.map((q,j)=>'TP'+(j+1)+' '+px(q.price)+(q.filled?' ✓':'')).join(' · '):' · TP '+px(t.tp1)}`}</small><small>Tap to fit this position on the current chart</small></button>`;
     const closed=t=>`<button class="irow trow" data-t="${t.opened}"><span>PAPER · ${t.side} · ${esc(t.setup)}</span><b class="${tone(t.auto_r)}">${Number.isFinite(t.auto_r)?cash(t.auto_r,sym):esc(t.status)}</b><small>${when(t.opened)} to ${when(t.closed_at)}</small><small>${t.entry==null?'Sign in to see prices':`Entry ${px(t.entry)} · Stop ${px(t.sl)} · Target ${px(t.tp1)}`}</small></button>`;
     const note=broker?.state==='connected'?'MT5 connector connected (read-only display).':broker?.state==='private'?'Sign in to see MT5 positions.':'MT5 positions unavailable: connector not reporting a current snapshot.';
-    const d=panel('Positions & trade log',`<h3>Open positions</h3><p class="note">${note} Paper positions are simulated paper trades; MT5 positions are shown separately.</p>${open.length?open.map(active).join(''):'<p class="note">No reported open positions on this market.</p>'}<h3>Paper trade history</h3>${b?`<p class="note">${b.closed} closed, ${b.wins} won. Total <b class="${tone(b.total_r)}">${cash(b.total_r,sym)}</b></p>`:''}<div class="row"><button class="go" id="botTg">${P.bot===false?'Show closed history':'Hide closed history'}</button></div>${sym==='XAUUSD'?'<details id="goldReview"><summary class="sec" style="line-height:44px;cursor:pointer;margin:12px 0">Why the scanner entered or skipped</summary><small>Recent paper entry notes and rejected setups only. Times are London time.</small><div aria-live="polite"></div></details>':''}${rows.filter(t=>t.status!=='OPEN').slice(0,100).map(closed).join('')}`);
+    const d=panel('Positions & trade log',`<h3>Open positions</h3><p class="note">${note} Paper positions are simulated paper trades; MT5 positions are shown separately.</p>${open.length?open.map(active).join(''):'<p class="note">No reported open positions on this market.</p>'}<h3>Paper trade history</h3>${b?`<p class="note">${b.closed} closed, ${b.wins} won. Today <b class="${tone(b.today_r)}">${cash(b.today_r||0,sym)}</b> · Total <b class="${tone(b.total_r)}">${cash(b.total_r,sym)}</b></p>`:''}<div class="row"><button class="go" id="botTg">${P.bot===false?'Show closed history':'Hide closed history'}</button></div>${sym==='XAUUSD'?'<details id="goldReview"><summary class="sec" style="line-height:44px;cursor:pointer;margin:12px 0">Why the scanner entered or skipped</summary><small>Recent paper entry notes and rejected setups only. Times are London time.</small><div aria-live="polite"></div></details>':''}${rows.filter(t=>t.status!=='OPEN').slice(0,100).map(closed).join('')}`);
     goldReview(d,when);
     $('#botTg').onclick=()=>{d.close();botShow(P.bot===false);};
     d.querySelectorAll('[data-open]').forEach(x=>x.onclick=()=>{d.close();focusPosition(open[+x.dataset.open]).catch(e=>toast(e.message));});

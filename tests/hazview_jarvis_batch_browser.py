@@ -18,7 +18,7 @@ def run(b):
     original=page.evaluate("cell().scripts.slice()")
     assert original
     page.evaluate("Draw.add('XAUUSD','hline',[{t:cell().chart.d.t.at(-1),p:2700}],{text:'old drawing'})")
-    page.locator("#mob [data-v=chat]").click();page.locator("#mic").click()
+    page.locator("#mob [data-v=chat]").click()
     expect(page.locator("#cstate")).to_have_text("Listening")
     page.evaluate("window.__phrase()")
     page.wait_for_function("cell().tf===5 && cell().scripts.length===1 && S.scripts.some(s=>cell().scripts.includes(s.id)&&/relative strength index/i.test(s.name)) && Draw.list('XAUUSD').some(x=>x.kind==='fib')",timeout=20000)

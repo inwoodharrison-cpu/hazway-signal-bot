@@ -147,7 +147,9 @@ def mobile(browser, width):
     for nav_button in page.locator("#mob button").all():
         bounds=nav_button.bounding_box()
         assert bounds["width"]>=44 and bounds["x"]+bounds["width"]<=bb["x"]+.5, bounds
-    page.locator("#mob [data-v=chat]").click()
+    click_menu(page, "Text chat")
+    expect(page.locator("#chat")).to_be_visible()
+    expect(page.locator("#call")).to_be_hidden()
     expect(badge).to_be_visible()
     page.locator("#mob [data-v=chart]").click()
     expect(badge).to_be_visible()

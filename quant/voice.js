@@ -383,7 +383,7 @@ const Voice = (() => {
   }
   async function open(){
     if(on)return;on=true;const epoch=++callEpoch;processing=false;acceptNext=false;pendingTurns=[];spokenReplyId=null;spokenReplies.clear();previousChartRequest='';starting=false;done=new Set();used=0;keyboardFallback=false;
-    $('#call').hidden=false;callDetails(!compactCall());$('#callBtn').textContent='On call';$('#ctext').value='';last=[];
+    $('#call').hidden=false;callDetails(false);$('#callBtn').textContent='On call';$('#ctext').value='';last=[];
     const mic=$('#mic');if(mic){mic.setAttribute?.('aria-label','End Jarvis call');mic.classList.add('on')}
     show('heard','');show('did','Speak naturally. I will reply, then listen again.');preload(cell().tf);if(innerWidth<861)view('chart');
     if(chatMic){chatMic=false;D?.stop().catch(()=>{})}

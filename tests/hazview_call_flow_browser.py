@@ -32,7 +32,8 @@ def run(b):
         pg.route("**/api/scanner/ask/voice",hear)
     errors=load(page,configure)
     # The chat-side mic, not only the More menu, opens the persistent call.
-    page.locator("#mob [data-v=chat]").click()
+    page.locator("#dotBtn").click()
+    page.locator("#pop").get_by_role("button",name="Text chat",exact=True).click()
     page.locator("#mic").click()
     expect(page.locator("#call")).to_be_visible()
     expect(page.locator("#cstate")).to_have_text("Listening")
