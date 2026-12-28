@@ -14,6 +14,45 @@ const Jarvis = (() => {
   const keep = () => { try { localStorage.setItem('hzLive', JSON.stringify(LIVE)); } catch { } };
 
   /* ── what was asked ── */
+  // Normalize common spoken variants, without changing literal prices.
+  function wording(input) {
+    return String(input).toLowerCase().replace(/[’‘]/g,"'").replace(/\s+/g,' ').trim()
+      .replace(/^(?:hey|hi|okay|ok|yo)[, ]+(?:quant|jarvis)[, ]*/,'')
+      .replace(/^(?:quant|jarvis)[, ]*/,'')
+      .replace(/^please\s+/,'')
+      .replace(/^(?:(?:can|could|will|would) you(?: please)?|i(?:'d| would) like you to|i want you to|would you mind)\s+/,'')
+      .replace(/^(?:please|now|and|then)\s+/,'').replace(/\s+please[.!?]*$/,'')
+      .replace(/\b(fibber nachi|fibb|phib|fibonachi|fibonacci retracement)\b/g,'fibonacci')
+      .replace(/\b(order blocs?|order block zones?)\b/g,'order blocks')
+      .replace(/\b(fair-value gaps?|value gaps?)\b/g,'fair value gaps')
+      .replace(/\b(supports and resistances|support & resistance|support slash resistance)\b/g,'support and resistance')
+      .replace(/\b(supply & demand|demand & supply)\b/g,'supply and demand')
+      .replace(/\b(buy side liquidity|sell side liquidity)\b/g,'liquidity')
+      .replace(/\b(xau[ /_-]*usd|x a u u s d)\b/g,'xauusd')
+      .replace(/\b(one|two|four|five|fifteen|thirty)[ -](minutes?|hours?)\b/g,(_,n,u)=>n+' '+u.replace(/s$/,''))
+      .replace(/^(?:take me|bring me|switch me|move me|send me) (?:over )?(?:to|onto)\s+/,'go to ')
+      .replace(/^let(?:'s| us) (?:look at|go to|switch to)\s+/,'go to ')
+      .replace(/^(?:pull up|open up|bring up|get up)\s+/,'show ')
+      .replace(/^show me\s+/,'show ')
+      .replace(/^(?:look at|go onto|switch over to)\s+/,'go to ')
+      .replace(/^(?:put|change) (?:me|this|it) (?:over )?(?:on|to|onto)\s+/,'go to ')
+      .replace(/\b(?:draw me|sketch|outline|map out|annotate|point out)\b/g,'mark')
+      .replace(/[.!?]+$/,'').trim();
+  }
+  function fenced(q) {
+    // Never extract a chart action from negated, informational, or broker
+    // instructions. Chart analysis may describe an idea but cannot execute it.
+    if (/\b(?:don't|do not|never|without|rather than|instead of)\s+(?:draw|mark|plot|clear|delete|remove|buy|sell|trade|place|execute|switch|change|add)\b/.test(q)) return true;
+    if (/\b(?:place|execute|submit|open|close|cancel|modify)\b.{0,35}\b(?:real-money|real money|live|broker|mt5|market order|limit order|stop order)\b/.test(q)) return true;
+    if (/\b(?:and then|then|and)\s+(?:buy|sell|enter)\s+(?:gold|xauusd|silver|nasdaq|bitcoin|at \d|now|the market)\b/.test(q)) return true;
+    if (/\b(?:place|execute|submit|open|close|cancel|modify|move|set|change)\b.{0,35}\b(?:real|live|broker|mt5|market order|limit order|stop order|order|position|trade|stop loss|take profit)\b/.test(q) && !/\b(?:draw|mark|show|plot|paper|analysis|analyse|analyze)\b/.test(q)) return true;
+    if (/^(?:buy|sell|enter|long|short)\b/.test(q)&&! /^(?:buy|sell) or (?:wait|sell|buy)$/.test(q)&&! /^(?:long and short|long or short)$/.test(q)) return true;
+    if (/^(?:why|how|when|who|is|are|does|did|explain|tell me|what)\b/.test(q)&&! /^(?:what (?:do|can) you see|is there an? (?:setup|trade|entry|position))\b/.test(q)) return true;
+    if (/^(?:can|could|would|will) (?:i|we|you)\b/.test(q)) return true;
+    if (/\b(?:would it|does it|is it) (?:be |possible |actually )?(?:work|possible|safe|good)\b/.test(q))return true;
+    return false;
+  }
+
   function timeframe(q) {
     let m;
     const take = (mins, hit) => ({ tf: mins, rest: q.replace(new RegExp(`(?:(?:switch|change|go|move|flip)(?: the| this| my)?(?: chart| time ?frame| time ?zone)? (?:to |on |into )?|(?:on|to|in|at|for) )?(?:the |a )?${hit}(?: time ?frame| time ?zone| chart| candles?)?`), ' ').replace(/\s+/g, ' ').trim() });
@@ -25,8 +64,8 @@ const Jarvis = (() => {
   }
 
   function parse(input) {
-    let q = String(input).toLowerCase().replace(/\s+/g, ' ').replace(/^(hey |ok |okay |yo )?(quant|jarvis)[, ]*/, '').replace(/^(can|could|will|would) you (please )?/, '').replace(/^(please|now|and|then) /, '').replace(/ please$/, '').replace(/[.!?]+$/, '').trim();
-    if (!q || q.length > 220) return null;
+    let q = wording(input);
+    if (!q || q.length > 220 || fenced(q)) return null;
     const steps = [];
     let market = null;
     const mk = /\b(?:on |to |for )?(gold|xauusd|silver|nasdaq|nas100|s&p|spx|dow|us30|dax|oil|bitcoin|btc|ethereum|eurusd|euro|gbpusd|pound|yen)\b/.exec(q);
@@ -44,7 +83,7 @@ const Jarvis = (() => {
     }
     if (tf) steps.push({ do: 'tf', tf });
     let r = rest.replace(/\b(the |a )?(chart|graph)\b/g, m => /analy/.test(rest) ? m : '').replace(/\s+/g, ' ').trim();
-    const only = !r || /^(switch|change|go|show|now|do|put it)( it| this| that)?( on| to)?$/.test(r);
+    const only = !r || /^(switch|change|go|show|now|do|put|view)(?:(?: it| this| that| me| on| to| at| the| in| please))*$/.test(r);
     if ((tf || market) && only) return steps;
 
     if (/^(do|redo|run|show)( me)? (it|this|that|the same|them)( again)?( on| there| here)?$|^same( again| thing)?$/.test(r)) return lastMarks ? [...steps, lastMarks] : null;
@@ -52,12 +91,13 @@ const Jarvis = (() => {
     if (/\banaly[sz](e|is)\b|\bbreak (it|this|the chart) down\b|^what (do|can) you see\b|\b(any|is there an?) (setup|trade|entry|position)\b|^(should i|do i) (buy|sell|enter)\b|\bgive me an? (position|trade|setup|entry)\b|^(buy|sell) or (wait|sell|buy)\b/.test(q)) return [...steps, { do: 'analyse', tfs }];
 
     let m = new RegExp(`(?:zone|box|rectangle|area|range)\\D{0,24}?${NUM} ?(?:to|-|–|and|until) ?${NUM}(?:.*?(?:called|labell?ed|label(?: it)?|named?|as) (.+))?`).exec(q);
-    if (m) return [...steps.filter(s => s.do === 'market'), { do: 'zone', a: num(m[1]), b: num(m[2]), text: (m[3] || '').trim() }];
+    if (m && /\b(draw|mark|put|add|highlight|plot|show)\b|^(?:zone|box|rectangle)\b/.test(q)) return [...steps.filter(s => s.do === 'market'), { do: 'zone', a: num(m[1]), b: num(m[2]), text: (m[3] || '').trim() }];
     m = new RegExp(`(?:(line|level|support|resistance|target|stop|entry))(?: line| level)? (?:at |on |of )?${NUM}(?:.*?(?:called|labell?ed|label(?: it)?|named?|as) (.+))?$`).exec(q) || new RegExp(`(?:draw|mark|put)(?: a| me a)? (line) .*?${NUM}(?:.*?(?:called|labell?ed|label(?: it)?|named?|as) (.+))?$`).exec(q);
-    if (m && /\b(draw|mark|put|add|line|level|set)\b/.test(q) && !/alert/.test(q)) return [...steps.filter(s => s.do === 'market'), { do: 'line', p: num(m[2]), text: (m[3] || (m[1] === 'line' || m[1] === 'level' ? '' : m[1])).trim() }];
+    if (m && (/\b(draw|mark|put|add|highlight|plot|show)\b/.test(q)||/^(?:line|level)\b/.test(q)) && !/alert/.test(q)) return [...steps.filter(s => s.do === 'market'), { do: 'line', p: num(m[2]), text: (m[3] || (m[1] === 'line' || m[1] === 'level' ? '' : m[1])).trim() }];
 
     if (/^(why|what|how|when|is|are|does|did|explain|tell me)\b/.test(r)) return null;
     if (/\bindicator\b/.test(r)) return null;
+    if (/\b(?:last|latest|first|selected|specific) (?:drawing|zone|line|mark)\b/.test(r)&&/\b(?:clear|remove|delete|hide|wipe)\b/.test(r)) return null;
     const clearing = /\b(clear|remove|delete|hide|get rid of|take off|wipe)\b/.test(r);
     const kinds = [], add = k => kinds.includes(k) || kinds.push(k);
     let side = 0;
@@ -69,6 +109,7 @@ const Jarvis = (() => {
     if (/\bkey levels?\b|\b(previous|prior|yesterday'?s?) (day|high|low)|\bpd[hl]\b|\basian? (range|session|high|low)|\bsession levels?\b|\bweekly (high|low)/.test(r)) add('session');
     if (/\btrend ?lines?\b/.test(r)) add('trend');
     if (/\bfib(s|onacci)?\b/.test(r)) add('fib');
+    if (kinds.filter(k=>k==='sd'||k==='sr').length>1)side=0;
     if (!kinds.length && /\bzones?\b|^mark (it|this|them|everything)?( up)?$|\bmark ?up\b|\bmark (the )?(levels?|everything)\b/.test(r)) kinds.push('ob', 'sd', 'sr', 'fvg');
     const jargon = /\b(zones?|marks?|markings?|levels?|lines?|everything you (drew|marked)|your drawings?|them)\b/;
     if (!kinds.length && tfs && /\b(mark|draw|show)\b/.test(r)) kinds.push('ob', 'sd', 'sr', 'fvg');
@@ -295,6 +336,7 @@ const Jarvis = (() => {
 
   /* One request can hold several ("add rsi and go to 1 hour"). Each part must be understood, or none run. */
   function handle(text, dry, basic) {
+    if(fenced(wording(text)))return false;
     const whole = parse(text);
     if (whole) { if (!dry) run(text, whole); return true; }
     if (basic(text, true)) return dry ? true : basic(text);
@@ -307,14 +349,14 @@ const Jarvis = (() => {
   /* Anything said in another way: Jarvis on the site puts it into words this page knows (owner sign-in). */
   async function translatePlan(text) {
     if (['127.0.0.1', 'localhost'].includes(location.hostname) && !window.HZ_TEST) return null;
-    if (/^(why|what|how|when|who|is|are|does|did|explain|tell)\b/i.test(text)) return null;
+    if (fenced(wording(text))) return null;
     try {
       const r=await fetch('/api/scanner/ask/chart',{method:'POST',credentials:'same-origin',
         headers:{'Content-Type':'application/json','x-hazway-request':'1'},body:JSON.stringify({q:text.slice(0,400)})});
       const j=r.ok?await r.json():null;
       const got=j?.commands;
       // All translated commands must be understood before any chart change.
-      if(!j?.ok||!Array.isArray(got)||!got.length||got.length>12||!got.every(c=>typeof c==='string'&&c.length<=160&&(parse(c)||window.TVBasic?.(c,true))))return null;
+      if(!j?.ok||!Array.isArray(got)||!got.length||got.length>12||!got.every(c=>typeof c==='string'&&c.length<=160&&(!fenced(wording(c))&&(parse(c)||window.TVBasic?.(c,true)))))return null;
       return got;
     } catch { return null; }
   }
@@ -324,7 +366,7 @@ const Jarvis = (() => {
     return true;
   }
   async function performVoiceCommands(commands) {
-    if(!Array.isArray(commands)||!commands.length||!commands.every(c=>parse(c)||window.TVBasic?.(c,true)))throw new Error('One or more chart actions were not understood.');
+    if(!Array.isArray(commands)||!commands.length||!commands.every(c=>!fenced(wording(c))&&(parse(c)||window.TVBasic?.(c,true))))throw new Error('One or more chart actions were not understood.');
     const result=[];
     for(const c of commands){
       const steps=parse(c);
@@ -338,5 +380,5 @@ const Jarvis = (() => {
     return result.join('\n');
   }
 
-  return { translatePlan, performVoiceCommands, whenIdle: () => queue, stop: sym => { delete LIVE[sym]; keep(); }, parse, handle, translate, mark, analyse, decide, perform, tend, live: () => LIVE };
+  return { actionAllowed: text=>!fenced(wording(text)), translatePlan, performVoiceCommands, whenIdle: () => queue, stop: sym => { delete LIVE[sym]; keep(); }, parse, handle, translate, mark, analyse, decide, perform, tend, live: () => LIVE };
 })();

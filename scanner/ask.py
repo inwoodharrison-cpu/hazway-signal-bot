@@ -239,7 +239,7 @@ class Asker:
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(25, connect=8)) as c:
                 r = await c.post(self.ears, headers={"Authorization": "Bearer " + os.getenv("GROQ_API_KEY", "").strip()}, files={"file": ("q." + SOUND[kind], sound, kind)},
-                                 data={"model": EARS, "language": "en", "temperature": "0", "prompt": "Hazway Auto trading: gold, XAUUSD, Nasdaq, DAX, backtest, paper trades, MT5, stop loss, drawdown."})
+                                 data={"model": EARS, "language": "en", "temperature": "0", "prompt": "Hazway, HazView, Jarvis, gold, XAUUSD, Nasdaq, Fibonacci, fib retracement, trendline, support and resistance, supply and demand, FVG, fair value gap, liquidity sweep, one-minute, five-minute, fifteen-minute, long position, short position, paper trade, stop loss, take profit, MT5."})
         except httpx.HTTPError: return {"ok": False, "why": "broken"}
         if r.status_code == 429: self.rest[EARS] = time.time() + 60; return {"ok": False, "why": "full"}
         try: text = str(r.json()["text"]).strip()[:400] if r.status_code == 200 else ""
