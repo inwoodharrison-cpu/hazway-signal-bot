@@ -47,7 +47,7 @@ def rules():
     """Hard limits. The ceilings are in code, so a mistyped setting can tighten risk but never loosen it past them."""
     return {"risk_pct": _num("SCANNER_RISK_PCT", 1, .05, 1), "daily_stop_pct": _num("SCANNER_DAILY_STOP_PCT", 2, .5, 2),
             "weekly_stop_pct": _num("WEEKLY_LOSS_LIMIT_PCT", 5, .5, 5),
-            "max_open": int(_num("SCANNER_MAX_OPEN", 4, 1, 4)), "min_score": _num("SCANNER_MIN_SCORE", 70, 60, 95),
+            "max_open": int(_num("SCANNER_MAX_OPEN", 2, 1, 2)), "min_score": _num("SCANNER_MIN_SCORE", 70, 60, 95),
             "proof_trades": int(_num("SCANNER_PROOF_TRADES", 30, 30, 500)),
             "live": os.getenv("SCANNER_LIVE", "0") == "1", "auto_live": os.getenv("SCANNER_AUTO_LIVE", "0") == "1", "demo_before_proof": os.getenv("SCANNER_DEMO_BEFORE_PROOF", "1") == "1"}
 
@@ -203,6 +203,15 @@ def paper_entry_block(con, sym, now):
             base = PAPER_BALANCE + prior * per
             if not math.isfinite(equity) or not math.isfinite(base) or base <= 0: return "paper risk state unavailable"
             if (equity - base) / base * 100 <= -limit: return f"paper {label} stop reached"
+    # Count both books under the same write lock, including partial runners.
+    total = 0
+    if "scanner_paper" in tables:
+        total += con.execute("SELECT COUNT(*) FROM scanner_paper WHERE status='OPEN'").fetchone()[0]
+        if con.execute("SELECT 1 FROM scanner_paper WHERE status='OPEN' AND sym=? LIMIT 1", (sym,)).fetchone():
+            return "a gold trade is already open" if sym == "XAUUSD" else "market already open"
+    if "signals" in tables:
+        total += con.execute("SELECT COUNT(*) FROM signals WHERE status IN ('OPEN','TP1')").fetchone()[0]
+    if total >= R["max_open"]: return "too many open trades"
     if sym == "XAUUSD":
         count = 0
         if "scanner_paper" in tables:
@@ -216,7 +225,14 @@ def paper_entry_block(con, sym, now):
 def open_paper(db, card, now):
     """Record a checked OANDA paper entry, only while the shared risk and exposure gates are clear."""
     if card.get("source") != "oanda": return False
-    p = card["plan"]
+    p = card.get("plan") or {}
+    try:
+        entry, stop = float(p["entry"]), float(p["stop"])
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return False
+    if not (math.isfinite(entry) and math.isfinite(stop) and min(entry, stop) > 0): return False
+    if not ((card.get("side") == "BUY" and stop < entry) or
+            (card.get("side") == "SELL" and stop > entry)): return False
     with db() as con:
         con.execute("BEGIN IMMEDIATE")
         if paper_entry_block(con, card["sym"], now): return False
