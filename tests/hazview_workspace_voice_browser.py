@@ -24,7 +24,7 @@ def market_csv(res):
 
 def run(browser):
     page=browser.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
-    page.add_init_script(INIT)
+    page.add_init_script("try{localStorage.hqEars='clips'}catch(e){}");page.add_init_script(INIT)
     phrases=[
         "draw the trend line","show me the bullish order blocks","open object tree","close dialog",
         "show the data window","hide the data window","go to tests","open paper account","go back to the chart",

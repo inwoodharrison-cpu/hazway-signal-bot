@@ -657,3 +657,13 @@ html[data-theme=light] body:has(#call:not([hidden])) #mob button[data-v=chat] {c
 
 #cells .leg .px b,#cells .leg .px .hvInterval{pointer-events:auto;cursor:pointer;border-radius:4px}
 #cells .leg .px b:hover,#cells .leg .px .hvInterval:hover{background:var(--hv-surface);color:var(--hv-strong)}
+
+/* message-box dictation: tap the waveform button, watch the level bar move and the words appear, then press Send */
+#dictWrap{display:inline-flex;align-items:center;gap:6px}
+#dict.on{color:#f23645;background:rgba(242,54,69,.14)}
+#dictMeter{display:none;width:46px;height:5px;border-radius:3px;background:rgba(120,123,134,.3);overflow:hidden}
+#dictWrap.on #dictMeter{display:inline-block}
+#dictLevel{display:block;height:100%;width:0;background:#089981;transition:width .06s}
+#dictState{display:none;font-size:11px;color:#787b86;white-space:nowrap}
+#dictWrap.on #dictState{display:inline}
+@media (max-width:520px){#dictState{display:none!important}}

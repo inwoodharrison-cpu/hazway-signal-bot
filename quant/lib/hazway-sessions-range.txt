@@ -1,0 +1,39 @@
+//@version=6
+// Hazway Session Ranges - the high and low of Asia, London and New York (London time), kept as lines you can trade off.
+indicator("Hazway Session Highs and Lows", overlay = true, max_lines_count = 100, max_labels_count = 100)
+inA = not na(time(timeframe.period, "0000-0700", "Europe/London"))
+inL = not na(time(timeframe.period, "0700-1230", "Europe/London"))
+inN = not na(time(timeframe.period, "1230-2100", "Europe/London"))
+var float aH = na
+var float aL = na
+var float lH = na
+var float lL = na
+var float nH = na
+var float nL = na
+if inA
+    if not inA[1]
+        aH := high
+        aL := low
+    else
+        aH := math.max(aH, high)
+        aL := math.min(aL, low)
+if inL
+    if not inL[1]
+        lH := high
+        lL := low
+    else
+        lH := math.max(lH, high)
+        lL := math.min(lL, low)
+if inN
+    if not inN[1]
+        nH := high
+        nL := low
+    else
+        nH := math.max(nH, high)
+        nL := math.min(nL, low)
+plot(aH, "Asia high", color = #7e57c2, style = plot.style_linebr)
+plot(aL, "Asia low", color = #7e57c2, style = plot.style_linebr)
+plot(lH, "London high", color = #2962ff, style = plot.style_linebr)
+plot(lL, "London low", color = #2962ff, style = plot.style_linebr)
+plot(nH, "New York high", color = #ff9800, style = plot.style_linebr)
+plot(nL, "New York low", color = #ff9800, style = plot.style_linebr)

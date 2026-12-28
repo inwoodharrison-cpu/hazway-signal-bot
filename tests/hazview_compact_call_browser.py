@@ -9,7 +9,7 @@ from hazview_call_flow_browser import INIT
 
 def run(browser,width,height):
     page=browser.new_page(viewport={"width":width,"height":height},is_mobile=True,has_touch=True)
-    page.add_init_script(INIT)
+    page.add_init_script("try{localStorage.hqEars='clips'}catch(e){}");page.add_init_script(INIT)
     heard=[]
     def configure(pg):
         def transcribe(r):
@@ -62,7 +62,7 @@ def run(browser,width,height):
 def desktop_and_permission(browser):
     for denied in [False,True]:
         page=browser.new_page(viewport={"width":1366,"height":768})
-        page.add_init_script(INIT)
+        page.add_init_script("try{localStorage.hqEars='clips'}catch(e){}");page.add_init_script(INIT)
         errors=load(page)
         if denied:
             page.evaluate("""() => {navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('Denied','NotAllowedError')}}""")
