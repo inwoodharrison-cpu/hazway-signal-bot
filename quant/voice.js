@@ -360,6 +360,8 @@ const Voice = (() => {
     if(!panel||!details||!button)return;
     panel.dataset.expanded=String(!!expand);details.hidden=!expand;
     button.setAttribute?.('aria-expanded',String(!!expand));button.setAttribute?.('aria-label',expand?'Hide call details':'Show call details');
+    $('#cstate')?.setAttribute?.('aria-expanded',String(!!expand));
+    if(expand&&$('#callFeed'))$('#callFeed').textContent='Chart: '+($('#lstat b')?.textContent||'Connecting');
   }
   function compactCall(){return innerWidth<861||(innerWidth<1001&&window.matchMedia?.('(pointer: coarse)').matches)}
   function typed(why){keyboardFallback=true;callDetails(true);$('#call').classList.add('off');show('cstate',why);$('#ctext').hidden=false;}
@@ -400,6 +402,8 @@ const Voice = (() => {
   }
   async function boot(){
     $('#callExpand').onclick=()=>callDetails($('#call').dataset.expanded!=='true');
+    if($('#callRange'))$('#callRange').onclick=e=>{e.stopPropagation();pop(e.currentTarget,Array.from(document.querySelectorAll('#foot [data-r]'),b=>[b.textContent,()=>b.click()]));};
+    if($('#callDate'))$('#callDate').onclick=()=>$('#goDate')?.click();
     $('#callBtn').onclick=()=>on?close():open();$('#cend').onclick=close;$('#vstop').onclick=()=>{pendingTurns=[];if(voiceAI&&AI.busy===voiceAI)AI.stop?.();turnCtl?.abort();interrupt();T?.stop().catch(()=>{})};
     document.addEventListener('keydown',e=>{if(on&&e.key==='Escape')interrupt()});
     $('#bothNow').onclick=()=>{T?.stop();typedPlan('long and short',[1,-1]).then(r=>{if(on)show('did',r);else toast(r.split('\n').slice(1,3).join(' · '))}).catch(e=>toast(e.message))};
