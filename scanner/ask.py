@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import history, ask_knowledge, voice_recognise, model_probe
+from . import history, ask_knowledge, voice_recognise, model_probe, gbp_display
 
 URL = "https://api.groq.com/openai/v1/chat/completions"
 MODELS = model_probe.MODELS     # each has its own free daily allowance, so the next takes over when one is used up
@@ -31,6 +31,7 @@ WHAT = {"backtest": "SIMULATED backtest, not real trades", "paper": "paper trade
 RULES = """You are Ask Hazway, the helper inside Hazway Auto, one person's own trading software. You answer that person.
 He is not technical. Use plain British English, short sentences, no jargon. Answer first, then a few supporting facts. Usually under 120 words. Use "- " for lists. No tables, headings or links.
 Use only the facts given and what the tools return. Use the tools for anything about trades, results or one market. Never work out or guess a figure yourself: if you need one, look it up. If the data doesn't have it, say so.
+All account money, cash risk and realised or floating P&L must be stated in GBP (pounds). Never relabel a market quote or R as cash. An indicative conversion at current FX is approximate, not booked GBP. If GBP is unavailable say so.
 Always say whether a result is backtest (simulated), paper (pretend money) or the MT5 account. Never let simulated or paper profit sound like money made.
 R is the amount risked on one trade. Explain it once if you use it.
 A score ranks markets. It is not a forecast or a chance of winning. Never predict price. Never tell him to buy, sell or use real money. Never call a strategy proven or safe unless the facts say it is.
@@ -74,7 +75,7 @@ def _pick(db, a):
     mk, st = re.sub(r"[^A-Z0-9]", "", str(a.get("market") or "").upper()), str(a.get("strategy") or "").lower().strip()
     out = [{"day": _k(t[1]), "at": t[1], "market": t[2], "side": "buy" if t[3] > 0 else "sell", "strategy": t[4] or "not recorded", "in": t[5], "out": t[6], "v": float(t[7]), "how": t[8] if len(t) > 8 else ""} for t in h["trades"] if t[1]]
     out = [t for t in out if (not lo or t["day"] >= lo) and (not hi or t["day"] <= hi) and (not mk or t["market"] == mk) and (not st or st in str(t["strategy"]).lower())]
-    return src, h.get("currency") or "GBP" if h["unit"] == "money" else "R", sorted(out, key=lambda t: t["at"])
+    return src, (h.get("currency") or "UNKNOWN") if h["unit"] == "money" else "R", sorted(out, key=lambda t: t["at"])
 
 
 def _sum(ts):
@@ -83,8 +84,19 @@ def _sum(ts):
     n = len(ts); w = sum(t["v"] > 0 for t in ts); return {"total": _r(tot), "trades": n, "won": w, "lost": sum(t["v"] < 0 for t in ts), "winners_pct": round(100 * w / n) if n else None, "average": _r(tot / n) if n else None, "worst_drop": _r(drop)}
 
 
+def _gbp_results(sc, unit, ts):
+    if unit in ("R", "GBP"): return unit, ts, ""
+    fx = gbp_display.rate(sc, unit, time.time())
+    if fx["rate"] is None:
+        return "GBP", None, "GBP conversion unavailable for this broker ledger; no historical cash amount is inferred."
+    return "GBP", [{**t, "v": t["v"]*fx["rate"]} for t in ts], ("Indicative GBP equivalent at current FX, not historical booked GBP." if fx["estimated"] else "")
+
 def results(sc, a):
-    src, unit, ts = _pick(sc.S.db, a); by = a.get("split_by"); out = {"source": src, "this_is": WHAT[src], "unit": unit, **_sum(ts)}
+    src, unit, ts = _pick(sc.S.db, a)
+    unit, ts, note = _gbp_results(sc, unit, ts)
+    if ts is None: return {"source":src, "unit":unit, "error":note}
+    by = a.get("split_by"); out = {"source": src, "this_is": WHAT[src], "unit": unit, **_sum(ts)}
+    if note: out["note"] = note
     key = {"market": lambda t: t["market"], "strategy": lambda t: t["strategy"], "side": lambda t: t["side"], "year": lambda t: t["day"][:4], "month": lambda t: t["day"][:7], "day": lambda t: t["day"],
            "weekday": lambda t: dt.date.fromisoformat(t["day"]).strftime("%A")}.get(by)
     if ts: out["first_day"], out["last_day"] = ts[0]["day"], ts[-1]["day"]
@@ -99,9 +111,12 @@ def results(sc, a):
 
 
 def trades(sc, a):
-    src, unit, ts = _pick(sc.S.db, a); o = a.get("order")
+    src, unit, ts = _pick(sc.S.db, a)
+    unit, ts, note = _gbp_results(sc, unit, ts)
+    if ts is None: return {"source":src, "unit":unit, "error":note}
+    o = a.get("order")
     L = sorted(ts, key=lambda t: t["v"], reverse=o == "best")[:10] if o in ("best", "worst") else ts[::-1][:10]
-    return {"source": src, "this_is": WHAT[src], "unit": unit, "matching": len(ts), "trades": [{"closed": t["day"], **{k: t[k] for k in ("market", "side", "strategy", "in", "out", "how")}, "result": _r(t["v"])} for t in L]}
+    return {"source": src, "this_is": WHAT[src], "unit": unit, **({"note": note} if note else {}), "matching": len(ts), "trades": [{"closed": t["day"], **{k: t[k] for k in ("market", "side", "strategy", "in", "out", "how")}, "result": _r(t["v"])} for t in L]}
 
 
 def market(sc, a, v=None):
@@ -114,10 +129,10 @@ def market(sc, a, v=None):
 
 def facts(sc, v, now):
     """The state of everything, small enough for a free plan. No account number, server name or key."""
-    m, c, lab = v.get("mt5"), v.get("checks") or {}, v["lab"]; w = lab.get("writer") or {}; raw = [(x["s"], x["raw"]) for x in v["markets"]]; past = c.get("past") or [0] * 5
+    m, c, lab = gbp_display.account_view(v, now), v.get("checks") or {}, v["lab"]; w = lab.get("writer") or {}; raw = [(x["s"], x["raw"]) for x in v["markets"]]; past = c.get("past") or [0] * 5
     return {"now_uk": dt.datetime.fromtimestamp(now, UK).strftime("%A %d %B %Y %H:%M"), "last_scan_seconds_ago": round(now - v["ts"]), "auto_trading": "paused" if v["paused"] else "on" if v["auto"] else "off", "session": v["session"],
             "markets": {k: v["count"][k] for k in ("total", "scored", "live")}, "news_calendar_ok": v["news"]["ok"], "next_big_news": v["news"]["next"],
-            "mt5": {"connected": bool(m["live"]), "account": "demo" if m["demo"] else "real", "equity": m["equity"], "currency": m["currency"], "open_trades": [{k: p.get(k) for k in ("sym", "side", "bot", "profit")} for p in m["positions"][:8]]} if m else "not connected, so nothing can trade on the account",
+            "mt5": {"connected": bool(m["live"]), "account": "demo" if m["demo"] else "real", "equity": m["equity"], "currency": "GBP", "gbp_estimated": m["gbp_estimated"], "gbp_available": m["gbp_available"], "open_trades": [{k: p.get(k) for k in ("sym", "side", "bot", "profit")} for p in m["positions"][:8]]} if m else "not connected, so nothing can trade on the account",
             "paper_account": {k: v["paper"].get(k) for k in ("balance", "start", "n", "total", "max_dd_r")}, "paper_open_count": len(v["paper_open"]), "paper_open": [f"{t['s']} {t['side']} {t['r']:+}R" for t in v["paper_open"][:12]],
             "today_checks": {"looked_at": c.get("n"), "score_ok": past[0], "price_and_setup_ok": past[1], "risk_ok": past[2], "proven": past[3], "cleared_all": past[4], "why_stopped": [[x[1], x[2]] for x in (c.get("why") or [])[:6]], "closest": [f"{x['s']} {x['side']}: {x['why']}" for x in (c.get("close") or [])[:5]]},
             "strongest_buyers": [f"{s} {x:.0f}" for s, x in raw[:5]], "strongest_sellers": [f"{s} {100 - x:.0f}" for s, x in raw[::-1][:5]],

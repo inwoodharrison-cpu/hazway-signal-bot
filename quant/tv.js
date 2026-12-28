@@ -785,7 +785,8 @@ const TV = (() => {
   const tone=r=>r>0?'up':r<0?'dn':'';
   const openRows=sym=>[...(BOT[sym]||[]).filter(t=>t.status==='OPEN'),...(BROKER_POS[sym]?.positions||[])];
   const mode=t=>t.kind==='mt5'?t.source:'PAPER';
-  const result=(t,sym)=>t.kind==='mt5'?(Number.isFinite(t.profit)?`${t.profit>0?'+':''}${t.profit.toFixed(2)} ${esc(t.currency||'')}`:'—'):(Number.isFinite(t.live_r)?`${cash(t.live_r,sym)} · ${t.live_r>=0?'+':''}${t.live_r.toFixed(2)}R`:'—');
+  const mt5GBP=t=>{const value=Number.isFinite(t.profit_gbp)&&(!t.gbp_estimated||Date.now()/1000<=t.gbp_expires_at)?t.profit_gbp:t.currency==='GBP'&&Number.isFinite(t.profit)?t.profit:null;return value==null?'GBP unavailable':`${t.gbp_estimated?'≈':''}${value>0?'+':value<0?'−':''}£${Math.abs(value).toFixed(2)}`;};
+  const result=(t,sym)=>t.kind==='mt5'?mt5GBP(t):(Number.isFinite(t.live_r)?`${cash(t.live_r,sym)} · ${t.live_r>=0?'+':''}${t.live_r.toFixed(2)}R`:'—');
   const nextTarget=t=>t.exit_plan?.mode==='partials'?t.exit_plan.partial?.targets?.find(q=>!q.filled)?.price:t.tp1;
   function botPl(){
     const c=cell();if(!c)return;let el=$('#botPl');const sym=c.sym,b=BOOK[sym],open=openRows(sym);

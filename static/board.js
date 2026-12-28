@@ -16,8 +16,8 @@ const NEON = ['#00f6ff', '#ff14d6', '#39ff14', '#fff200', '#ff7a00', '#8a2bff', 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), eo = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3), back = (x) => { x = clamp(x, 0, 1); return 1 + 2.4 * Math.pow(x - 1, 3) + 1.4 * Math.pow(x - 1, 2); };
 const ease2 = (u) => { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); };
 const cap = (s) => { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); }, short = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s, one = (v) => Math.max(v, 100 - v);
-const cash = (v, c, d) => { try { return new Intl.NumberFormat('en-GB', { style: 'currency', currency: c || 'GBP', maximumFractionDigits: d, minimumFractionDigits: d }).format(v); } catch { return Number(v).toFixed(d) + ' ' + c; } };
-const signed = (v, c) => (v >= 0 ? '+' : '\u2212') + cash(Math.abs(v), c, 2);
+const cash = (v, c, d) => HazwayGBP.format(v,c,d);
+const signed = (v, c) => HazwayGBP.format(v,c,2,true);
 // which of the five checks stopped it. 5 means it cleared them all
 const stopAt = (v) => !v ? 3 : v.pass ? 5 : /trails|same bet/.test(v.why) ? 2 : /spread/.test(v.why) ? 1 : v.gate === 1 ? 0 : /closed|outside|not live|delayed|no price|not enough price/.test(v.why) ? 3 : 4;
 

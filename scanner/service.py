@@ -29,6 +29,7 @@ from . import collab
 from . import desk
 from . import execution
 from . import sizing
+from . import gbp_display
 from . import chart
 from . import live as LV
 from . import drivers
@@ -86,7 +87,7 @@ def _ts(v):
     except (TypeError, ValueError): return None
 
 
-PAGE_FILES = {"overview.js": "text/javascript", "brain.js": "text/javascript", "board.js": "text/javascript", "jarvis.js": "text/javascript", "live.js": "text/javascript", "geist.woff2": "font/woff2"}
+PAGE_FILES = {"gbp.js": "text/javascript", "overview.js": "text/javascript", "brain.js": "text/javascript", "board.js": "text/javascript", "jarvis.js": "text/javascript", "live.js": "text/javascript", "geist.woff2": "font/woff2"}
 
 
 @lru_cache(maxsize=10)
@@ -1104,6 +1105,7 @@ class Scanner:
                 who = comment[3:] if comment.startswith("HZS") else ""
                 setup = setups.get(who) or B.MAGIC.get(p.get("magic"), "Manual / other")
                 return {**p, "bot": B.MAGIC.get(p.get("magic"), "Manual / other"), "setup": setup}
+            base["gbp_fx"] = gbp_display.rate(self, b.get("currency"), now) if b else None
             base["mt5"] = None if not b else {**{k: b.get(k) for k in ("demo", "algo", "currency", "balance", "equity", "day_start", "server", "login_tail", "bots")}, "age": round(now - b["at"]), "live": now - b["at"] <= B.BRIDGE_FRESH,
                                               "positions": [pos_row(p) for p in b.get("positions", [])], "closed": history.just_closed(self.S.db, b.get("login_hash"), now),
                                               "offered": {"matched": matched, "unmatched": unmatched, "list": matched}}
@@ -1297,6 +1299,7 @@ def install(S):
         if source != "backtest" and not S.broker_authorized(request): raise HTTPException(401, "Sign in first")
         if source == "check": return JSONResponse(history.check(S.db, sc.expected()), headers=no_store)
         got = history.get(S.db, source)
+        if source == 'mt5': got = {**got, 'gbp_fx': gbp_display.rate(sc, got.get('currency'), time.time())}
         if not S.broker_authorized(request):
             got = {**got, "trades": [t[:5] + [None, None] + t[7:] for t in got["trades"]]}
         return JSONResponse(got, headers=no_store)
