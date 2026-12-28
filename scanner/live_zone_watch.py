@@ -127,6 +127,7 @@ class Watch:
                 # not guessed from a flat quote or an earlier historic candle.
                 edge=z["top"] if z["side"]>0 else z["bottom"]
                 if self.last_mid is None or z["side"]*(self.last_mid-edge)<=0:continue
+                if not z["born"]<=quote["ts"]<=now+2:continue
                 con.execute("""INSERT OR IGNORE INTO gold_zone_watch
                     (zone_key,side,color,top,bottom,born,opened,entry,quote_at,last_seen,reason)
                     VALUES(?,?,?,?,?,?,?,?,?,?,?)""",

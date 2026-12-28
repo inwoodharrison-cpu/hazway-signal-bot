@@ -305,17 +305,38 @@ const Jarvis = (() => {
   }
 
   /* Anything said in another way: Jarvis on the site puts it into words this page knows (owner sign-in). */
-  async function translate(text) {
-    if (['127.0.0.1', 'localhost'].includes(location.hostname) && !window.HZ_TEST) return false;
-    if (/^(why|what|how|when|who|is|are|does|did|explain|tell)\b/i.test(text)) return false;
+  async function translatePlan(text) {
+    if (['127.0.0.1', 'localhost'].includes(location.hostname) && !window.HZ_TEST) return null;
+    if (/^(why|what|how|when|who|is|are|does|did|explain|tell)\b/i.test(text)) return null;
     try {
-      const r = await fetch('/api/scanner/ask/chart', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'x-hazway-request': '1' }, body: JSON.stringify({ q: text.slice(0, 400) }) });
-      const j = r.ok ? await r.json() : null; if (!j?.ok) return false;
-      const good = j.commands.filter(c => handle(c, true, window.TVBasic)); if (!good.length) return false;
-      for (const c of good) handle(c, false, window.TVBasic);
-      return true;
-    } catch { return false; }
+      const r=await fetch('/api/scanner/ask/chart',{method:'POST',credentials:'same-origin',
+        headers:{'Content-Type':'application/json','x-hazway-request':'1'},body:JSON.stringify({q:text.slice(0,400)})});
+      const j=r.ok?await r.json():null;
+      const got=j?.commands;
+      // All translated commands must be understood before any chart change.
+      if(!j?.ok||!Array.isArray(got)||!got.length||got.length>12||!got.every(c=>typeof c==='string'&&c.length<=160&&(parse(c)||window.TVBasic?.(c,true))))return null;
+      return got;
+    } catch { return null; }
+  }
+  async function translate(text) {
+    const good=await translatePlan(text);if(!good)return false;
+    for(const c of good)handle(c,false,window.TVBasic);
+    return true;
+  }
+  async function performVoiceCommands(commands) {
+    if(!Array.isArray(commands)||!commands.length||!commands.every(c=>parse(c)||window.TVBasic?.(c,true)))throw new Error('One or more chart actions were not understood.');
+    const result=[];
+    for(const c of commands){
+      const steps=parse(c);
+      if(steps){const r=await perform(steps);if(r)result.push([r.head,...r.lines].join('\n'));}
+      else {
+        const ok=await window.TVBasic(c,false,true);
+        if(!ok)throw new Error('Chart did not accept: '+c);
+        result.push(/^(draw|use)\b/i.test(c)?'Drawing tool selected. To place it, specify its points or tap the chart.':'Chart action: '+c);
+      }
+    }
+    return result.join('\n');
   }
 
-  return { stop: sym => { delete LIVE[sym]; keep(); }, parse, handle, translate, mark, analyse, decide, perform, tend, live: () => LIVE };
+  return { translatePlan, performVoiceCommands, whenIdle: () => queue, stop: sym => { delete LIVE[sym]; keep(); }, parse, handle, translate, mark, analyse, decide, perform, tend, live: () => LIVE };
 })();

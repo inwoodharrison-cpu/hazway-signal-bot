@@ -81,6 +81,11 @@ class Chart {
     const x = this.x, W = this.W, H = this.H; if (!W || !this.d?.t?.length || !this.n || W <= 62 || H <= 24) { this.sc = null; return; } this.syncViewport(); const pw = this.pw, ph = H - 24; let back = K.bg; if (O.gradient && K.bg2) { back = x.createLinearGradient(0, 0, 0, H); back.addColorStop(0, K.bg); back.addColorStop(1, K.bg2); } x.fillStyle = back; x.fillRect(0, 0, W, H); if (O.watermark && this.mark) { x.save(); x.fillStyle = K.mute; x.globalAlpha = .13; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `700 ${Math.min(64, pw / 9)}px HV,sans-serif`; x.fillText(this.mark, pw / 2, ph * .45); x.restore(); } x.font = O.fs + 'px HV,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Ubuntu,sans-serif'; x.lineJoin = 'round';
     const subs = this.scripts.filter(s => s.res && !s.hide && !s.res.meta.overlay && s.res.plots.some(p => !p.hide)).slice(0, 8), sh = subs.length ? Math.min(ph * .55 / subs.length, ph * .22, 130) : 0, mh = ph - sh * subs.length, [a, b] = this.range(), d = this.type === 'heikin' ? this.heikin() : this.d;
     let mn = Infinity, mx = -Infinity; for (let i = a; i <= b; i++) { if (d.l[i] < mn) mn = d.l[i]; if (d.h[i] > mx) mx = d.h[i]; } if (mn > mx) { this.sc = null; x.fillStyle = K.mute; x.textAlign = 'center'; x.fillText('No candles here. Drag back to the price.', pw / 2, ph / 2); return; }
+    if(this.positionFocus!=null&&this.end==null&&b===this.n-1){
+      const t=(this.bot||[]).find(q=>q.id===this.positionFocus&&q.status==='OPEN');
+      if(t)for(const q of this.positionLevels(t)){mn=Math.min(mn,q.price);mx=Math.max(mx,q.price);}
+      else this.positionFocus=null;
+    }
     for(const q of this.draws)if((q.quick||q.studyTf)&&this.idx(q.t1)<=b&&this.idx(q.t1)<this.n){mn=Math.min(mn,q.p1,q.p2??q.p1);mx=Math.max(mx,q.p1,q.p2??q.p1)}
     const cmp = this.cmpLines(a, b); for (const c of cmp) for (const q of c.pts) { if (q.v < mn) mn = q.v; if (q.v > mx) mx = q.v; }
     if (this.log) { mn = Math.log(mn); mx = Math.log(mx); } const pad = (mx - mn || 1) * .09, mid = (mn + mx) / 2, half = ((mx - mn) / 2 + pad) / this.pz, sft = this.po * half * 2; this.sc = { top: 0, h: mh, min: mid - half + sft, max: mid + half + sft };
@@ -98,7 +103,7 @@ class Chart {
     }
     if (this.type === 'line' || this.type === 'area') { x.beginPath(); for (let i = a; i <= b; i++) { const X = this.xOf(i), Y = this.y(d.c[i]); i === a ? x.moveTo(X, Y) : x.lineTo(X, Y); } x.strokeStyle = K.gold; x.lineWidth = 1.6; x.stroke(); if (this.type === 'area') { x.lineTo(this.xOf(b), mh); x.lineTo(this.xOf(a), mh); x.fillStyle = '#d7bb8022'; x.fill(); } }
     else for (let i = a; i <= b; i++) { const up = d.c[i] >= d.o[i], X = Math.round(this.xOf(i) * (this.pixelRatio || 1)) / (this.pixelRatio || 1), c = paint[i] || (up ? K.up : K.dn), yo = this.y(d.o[i]), yc = this.y(d.c[i]); x.fillStyle = x.strokeStyle = c; x.lineWidth = 1; if (this.type === 'bars') { x.fillRect(X, this.y(d.h[i]), 1, this.y(d.l[i]) - this.y(d.h[i]) || 1); x.fillRect(X - bw / 2, yo, bw / 2, 1); x.fillRect(X, yc, bw / 2, 1); continue; } x.fillStyle = paint[i] || (up ? K.wu : K.wd) || c; x.fillRect(X, this.y(d.h[i]), 1, Math.max(1, this.y(d.l[i]) - this.y(d.h[i]))); x.fillStyle = c; if (this.w > 2) { const t = Math.min(yo, yc), hh = Math.max(1, Math.abs(yc - yo)); if (this.type === 'hollow' && up) { x.fillStyle = K.bg; x.fillRect(X - (bw >> 1), t, bw, hh); x.strokeRect(X - (bw >> 1) + .5, t + .5, Math.max(1, bw - 1), Math.max(1, hh - 1)); } else { x.fillRect(X - (bw >> 1), t, bw, hh); const edge = paint[i] || (up ? K.bu : K.bd); if (edge && this.w > 4) { x.strokeStyle = edge; x.strokeRect(X - (bw >> 1) + .5, t + .5, Math.max(1, bw - 1), Math.max(1, hh - 1)); } } } }
-    for (const s of this.scripts) if (s.res && !s.hide && s.res.meta.overlay) { this.plots(s, a, b, p => this.y(p)); for (const h of s.res.hlines) this.hl(h.price, h.color, h.title); } this.marks(a, b); this.trades(a, b); this.drawCmp(cmp); this.objects(a, b, true); this.shapes(true); drawPaperBoxes(this); this.scannerZoneMarks(a,b); this.botMarks(a, b); this.callMarks(a, b); this.teach(a, b);
+    for (const s of this.scripts) if (s.res && !s.hide && s.res.meta.overlay) { this.plots(s, a, b, p => this.y(p)); for (const h of s.res.hlines) this.hl(h.price, h.color, h.title); } this.marks(a, b); this.trades(a, b); this.drawCmp(cmp); this.objects(a, b, true); this.shapes(true); drawPaperBoxes(this); this.botMarks(a,b); this.scannerZoneMarks(a,b); this.callMarks(a,b); this.teach(a, b);
     for (const p of this.pos) this.hl(p.price, p.color, p.text, true); x.restore();
     subs.forEach((s, k) => this.sub(s, a, b, mh + k * sh, sh)); x.fillStyle = back; x.fillRect(pw, 0, 62, ph); x.strokeStyle = K.line; x.beginPath(); x.moveTo(pw + .5, 0); x.lineTo(pw + .5, ph); x.moveTo(0, ph + .5); x.lineTo(W, ph + .5); x.stroke(); x.textAlign = 'left'; x.fillStyle = K.mute; for (let p = Math.ceil(lo / st) * st; p < hi; p += st) x.fillText(O.percent ? this.pct(p, a) : O.indexed ? (p / d.c[Math.max(0, a)] * 100).toFixed(2) : p.toFixed(Math.max(0, Math.min(this.dg, Math.ceil(-Math.log10(st)) + (st % 1 ? 1 : 0)))), pw + 7, this.y(p));
     subs.forEach((s, k) => { x.fillStyle = K.mute; const q = s._s; if (q) { x.fillText(sig(q[1]), pw + 7, mh + k * sh + 16); x.fillText(sig(q[0]), pw + 7, mh + k * sh + sh - 9); } });
@@ -170,17 +175,19 @@ class Chart {
     const d=this.d, x=this.x, kinds={paper:'PAPER',signal:'SIGNAL',research:'RESEARCH',skipped:'SKIP',research_replay:'REPLAY',zone_watch:'WATCH',zone_entry:'LIVE TEST'};
     const span=this.tf*60, groups=new Map(), min=d.t[a], max=d.t[b]+span;
     for(const m of this.callMarkers||[]) {
-      if(m.opened<min||m.opened>=max) continue;
-      const i=Math.min(b,this.idx(m.opened));
-      if(i<a||i>=this.n||m.opened<d.t[i]||m.opened>=d.t[i]+span) continue;
-      const key=i+':'+m.kind+':'+m.side+':'+(m.zone_color||'');
+      const at=m.plot_at??m.opened;
+      if(at<min||at>=max) continue;
+      const i=Math.min(b,this.idx(at));
+      if(i<a||i>=this.n||at<d.t[i]||at>=d.t[i]+span) continue;
+      const key=i+':'+m.kind+':'+m.side+':'+(m.watch_id||m.zone_color||'')+':'+(m.confirmation_at||'');
       if(groups.has(key)) { groups.get(key).count+=(m.count||1); continue; }
       groups.set(key,{...m,i,count:m.count||1});
     }
     x.save(); x.font='bold 10px HV,sans-serif'; x.textBaseline='middle'; x.textAlign='center';
     const occupied=new Map();
     for(const m of [...groups.values()].sort((a,b)=>(a.kind==='paper'?0:a.kind==='signal'?1:2)-(b.kind==='paper'?0:b.kind==='signal'?1:2))) {
-      const X=this.xOf(m.i), rawY=this.y(m.entry), Y=Math.max(3,Math.min(this.sc.top+this.sc.h-3,rawY)), offScale=Y!==rawY;
+      const X=this.xOf(m.i), rawY=this.y(m.plot_price??m.entry), Y=Math.max(3,Math.min(this.sc.top+this.sc.h-3,rawY)), offScale=Y!==rawY;
+      if(offScale&&(m.kind==='zone_watch'||m.kind==='zone_entry'))continue; // price is outside this viewport, not a chart-edge reaction
       const buy=m.side==='BUY', zoneColours={orange:'#ffab50',blue:'#698dfd',purple:'#a88aff'}, clr=m.zone_color?zoneColours[m.zone_color]||K.ai:m.kind==='paper'?(buy?K.up:K.dn):m.kind==='signal'?K.me:m.kind==='skipped'?K.gold:K.ai;
       const key=m.i+':'+m.side, n=occupied.get(key)||0; occupied.set(key,n+1);
       const label=kinds[m.kind]+' '+m.side+(m.count>1?' ×'+m.count:'')+(offScale?' ↕':'');
@@ -191,23 +198,62 @@ class Chart {
     }
     x.restore();
   }
-  botMarks(a, b) { const d = this.d, t0 = d.t[0], rows = (this.bot || []).filter(t => t.opened >= t0); if (!rows.length || typeof Draw === 'undefined') return;
-    const newest = rows.reduce((m, t) => t.opened > m.opened ? t : m), f = v => v.toFixed(this.dg);
-    for (const t of [...rows].reverse()) { const i = this.idx(t.opened), open = !t.closed_at, j = open ? this.n - 1 : this.idx(t.closed_at); if (j + (open ? 12 : 0) < a || i > b || i >= this.n) continue;
-      const buy = t.side === 'BUY', x1 = this.xOf(i), x2 = Math.max(x1 + 36, this.xOf(open ? j + 12 : j)), r = open ? this.liveR(t) : t.auto_r, rt = r == null ? '' : `${r > 0 ? '+' : ''}${(+r).toFixed(2)}R`;
-      if (t.entry == null || t.sl == null) continue;                            // an open trade's prices are the owner's only
-      const risk = Math.abs(t.entry - t.sl) || 1, full = open || t === newest;     // older closed trades keep one small label so the chart stays clean
-      // no fixed target: the green side shows only what the trade has made so far, and the stop is where it sits now
-      const stop = open && t.trail_stop != null ? t.trail_stop : t.sl, won = (buy ? 1 : -1) * (r || 0) * risk, reach = t.tp1 ?? t.entry + (buy ? 1 : -1) * Math.max(0, won);
-      Draw.position(this.x, { x1, x2, ye: this.y(t.entry), ys: this.y(stop), yt: this.y(reach), w: this.pw, sel: full,
-        top: t.tp1 == null ? (t.exit_plan?.mode === 'partials' ? 'Partial exits: 1R / 2R / 3R' : t.exit_plan?.mode === 'time_or_rule' ? 'No fixed target: rule/time exit' : 'No fixed target: trailing stop') : `Target: ${f(t.tp1)}  (${f(Math.abs(t.tp1 - t.entry))})`, bottom: `Stop: ${f(stop)}  (${f(Math.abs(t.entry - stop))})`,
-        mid: full ? `${open ? 'Open' : 'Closed'} ${buy ? 'long' : 'short'} ${f(t.entry)}  ${rt}${t.tp1 == null ? '' : `  R/R ${(Math.abs(t.tp1 - t.entry) / risk).toFixed(2)}`}` : `${buy ? 'L' : 'S'} ${rt}`,
-        midFill: r > 0 ? '#089981' : r < 0 ? '#f23645' : '#434651' }); } }
+  // Open positions are current observations, independent of historical labels.
+  // Use actual stored targets and stops; never substitute floating profit for TP.
+  positionLevels(t) {
+    const sl=t.kind==='mt5'?t.sl:(t.trail_stop??t.sl), partial=t.exit_plan?.partial;
+    const levels=[{price:t.entry,label:(t.kind==='mt5'?t.source:'PAPER')+' '+t.side,colour:t.side==='BUY'?K.up:K.dn}];
+    if(Number.isFinite(sl)&&sl>0)levels.push({price:sl,label:'SL',colour:K.dn});
+    if(t.exit_plan?.mode==='partials'&&Array.isArray(partial?.targets)){
+      partial.targets.forEach((q,i)=>{if(!q.filled&&Number.isFinite(q.price)&&q.price>0)levels.push({price:q.price,label:'TP'+(i+1)+' · '+Math.round(q.fraction*100)+'%',colour:K.up});});
+    }else if(Number.isFinite(t.tp1)&&t.tp1>0)levels.push({price:t.tp1,label:'TP',colour:K.up});
+    return levels.filter(q=>Number.isFinite(q.price)&&q.price>0);
+  }
+  openPositionMarks(t,a,b) {
+    if(this.end!=null||b!==this.n-1||!Number.isFinite(t.entry)||t.entry<=0)return;
+    // If the true entry preceded loaded history, extend from the left edge
+    // without pretending a new entry happened on a later candle.
+    const known=Number.isFinite(t.opened)&&t.opened>=this.d.t[0]&&t.opened<=this.d.t[b]+this.tf*60;
+    const left=known?Math.max(0,Math.min(this.pw-5,this.xOf(this.idx(t.opened)))):0;
+    const right=this.pw-3, x=this.x, levels=this.positionLevels(t), ye=this.y(t.entry);
+    const clamp=v=>Math.max(0,Math.min(this.sc.h,v));
+    const fill=(q,col)=>{if(!q||!Number.isFinite(q.price))return;const y=this.y(q.price);x.fillStyle=col;x.fillRect(left,Math.min(clamp(ye),clamp(y)),Math.max(0,right-left),Math.abs(clamp(ye)-clamp(y)));};
+    x.save();x.font='bold 10px HV,sans-serif';x.textBaseline='middle';x.textAlign='center';
+    const stop=levels.find(q=>q.label==='SL'), targets=levels.filter(q=>q.label.startsWith('TP'));
+    fill(stop,'rgba(242,54,69,.10)');fill(targets[targets.length-1],'rgba(8,153,129,.10)');
+    for(const q of levels){
+      const y=this.y(q.price), off=y<0?' ↑':y>this.sc.h?' ↓':'', py=clamp(y);
+      const label=q.label+' '+q.price.toFixed(this.dg)+off, w=x.measureText(label).width+9;
+      x.strokeStyle=q.colour;x.fillStyle=q.colour;x.lineWidth=q.label==='SL'?1.4:1;
+      if(!off){x.setLineDash(q.label.startsWith('TP')?[5,4]:[3,3]);x.beginPath();x.moveTo(left,y);x.lineTo(right,y);x.stroke();x.setLineDash([]);}
+      else {x.beginPath();x.moveTo(right-8,py+(off.includes('↑')?5:-5));x.lineTo(right-4,py);x.lineTo(right,py+(off.includes('↑')?5:-5));x.stroke();}
+      const pos=this.placeCallLabel(w,right-w/2-3,py,q.label.startsWith('TP')?-1:1);
+      if(pos){x.fillStyle=K.bg;x.fillRect(pos.x-w/2,pos.y-7,w,14);x.strokeStyle=q.colour;x.strokeRect(pos.x-w/2,pos.y-7,w,14);x.fillStyle=q.colour;x.fillText(label,pos.x,pos.y);}
+    }
+    if(known&&left>0&&ye>=0&&ye<=this.sc.h){x.fillStyle=levels[0].colour;x.beginPath();x.arc(left,ye,3,0,7);x.fill();}
+    x.restore();
+  }
+  botMarks(a, b) {
+    const d=this.d, rows=this.bot||[];
+    for(const t of rows.filter(t=>t.status==='OPEN'))this.openPositionMarks(t,a,b);
+    const closed=rows.filter(t=>t.status!=='OPEN'&&t.opened>=d.t[0]&&t.closed_at&&Number.isFinite(t.entry)&&Number.isFinite(t.sl));
+    if(!closed.length||typeof Draw==='undefined')return;
+    const newest=closed.reduce((m,t)=>t.opened>m.opened?t:m),f=v=>v.toFixed(this.dg);
+    for(const t of [...closed].reverse()){
+      const i=this.idx(t.opened),j=this.idx(t.closed_at);if(j<a||i>b||i>=this.n||(this.end!=null&&j>=this.n))continue;
+      const buy=t.side==='BUY',x1=this.xOf(i),x2=Math.max(x1+36,this.xOf(j)),r=t.auto_r,rt=r==null?'':(r>0?'+':'')+(+r).toFixed(2)+'R';
+      const risk=Math.abs(t.entry-t.sl)||1, full=t===newest, reach=t.tp1??(t.entry+(buy?1:-1)*Math.max(0,(r||0)*risk));
+      Draw.position(this.x,{x1,x2,ye:this.y(t.entry),ys:this.y(t.sl),yt:this.y(reach),w:this.pw,sel:full,
+        top:t.tp1==null?'Closed result':`Target: ${f(t.tp1)}`,bottom:`Stop: ${f(t.sl)}`,
+        mid:full?`Closed ${buy?'long':'short'} ${f(t.entry)} ${rt}`:`${buy?'L':'S'} ${rt}`,midFill:r>0?'#089981':r<0?'#f23645':'#434651'});
+    }
+  }
   teach(a, b) { const x = this.x; this.notes.forEach((n, k) => { const i = this.idx(n.t); if (i < a || i > b || i >= this.n) return; const X = this.xOf(i), y = this.y(this.d.h[i]) - 18; x.fillStyle = K.gold; x.beginPath(); x.arc(X, y, 9, 0, 7); x.fill(); x.fillStyle = '#14212b'; x.textAlign = 'center'; x.fillText(String(k + 1), X, y + .5); }); }
   cross(h, mh, ph, x = this.x) { const i = Math.max(0, Math.min(this.n - 1, this.iOf(h.x))), X = Math.round(this.xOf(i)) + .5; x.strokeStyle = K.cross || '#9fb4c077'; x.lineWidth = 1; x.setLineDash(O.crossStyle === 'solid' ? [] : O.crossStyle === 'dot' ? [1, 3] : [4, 4]); x.beginPath(); x.moveTo(X, 0); x.lineTo(X, ph); if (h.y < mh) { x.moveTo(0, h.y + .5); x.lineTo(this.pw, h.y + .5); } x.stroke(); x.setLineDash([]); if (h.y < mh) this.tag(this.price(h.y), K.line, K.ink, x); const t = fmtT(this.d.t[i], this.tf), w = x.measureText(t).width + 14; x.fillStyle = K.line; x.fillRect(Math.max(0, Math.min(this.pw - w, X - w / 2)), ph + 2, w, 20); x.fillStyle = K.ink; x.textAlign = 'center'; x.fillText(t, Math.max(w / 2, Math.min(this.pw - w / 2, X)), ph + 13); this.on.hover?.(i); }
   hit(px, py) { for (const s of [...this.draws].reverse()) { const X = this.xOf(this.idx(s.t1 ?? this.d.t[0])), Z = s.t2 ? this.xOf(this.idx(s.t2)) : this.pw, y = this.y(s.p1), z = s.p2 != null ? this.y(s.p2) : y; if (px < Math.min(X, Z) - 6 || px > Math.max(X, Z) + (s.kind === 'text' ? 120 : 6)) continue; if (s.kind === 'zone' ? py >= Math.min(y, z) - 3 && py <= Math.max(y, z) + 3 : Math.abs(py - (s.kind === 'line' ? y + (z - y) * (px - X) / (Z - X || 1) : y)) < 8) return s; } return null; }
   zoom(f, x) {
     if (!this.d?.t?.length) return;
+    this.positionFocus=null;
     this.syncViewport();
     const i = this.indexAt(x);
     this.w = Math.max(.6, Math.min(40, this.w * f));
@@ -256,7 +302,7 @@ class Chart {
     }, { passive: false });
     c.addEventListener('pointerdown', e => {
       if (e.button > 0 || !this.d?.t?.length || (this.pt.size && (this.pt.size >= 2 || this.neu || this.mv || this.rect))) return;
-      this.stopGlide(); this.stopHold(); clearTimeout(this.hoverTimer); this.syncViewport();
+      this.stopGlide(); this.stopHold(); clearTimeout(this.hoverTimer); this.positionFocus=null; this.syncViewport();
       this.on.active?.(); const p = at(e);
       try { c.setPointerCapture(e.pointerId); } catch { }
       this.pt.set(e.pointerId, p);
