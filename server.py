@@ -2709,6 +2709,35 @@ def dashboard():
     return HTMLResponse(hazway_brand.page((HERE / "desk.html").read_text(),"desk"), headers={"Cache-Control": "no-store"})   # HAZWAY DESK is the dashboard
 
 
+_DAPPA_CHECK = {}
+@app.get("/api/dappa/check")
+def dappa_check(days: int = 100, tf: int = 15, setups: str = "A", exits: str = "own", min_score: int = 9, london: bool = True):
+    """Read-only: run the Dappzway port on the last `days` days of real OANDA gold (unrebased) so its signals can be compared with
+    the TradingView indicator's badges. Cached 10 minutes. Changes nothing, posts nothing."""
+    import time as _t, datetime as _dt
+    days = max(20, min(days, 365)); tf = tf if tf in (5, 15, 60) else 15
+    key = (days, tf, setups, exits, min_score, london)
+    hit = _DAPPA_CHECK.get(key)
+    if hit and _t.time() - hit[0] < 600: return JSONResponse(hit[1])
+    import strategies as SG, dappa, oanda_history
+    src = "OANDA"; c = []
+    try: c = oanda_history.gold_5m(days + 60)
+    except Exception: c = []
+    if len(c) < 5000:
+        import feeds; src = "Dukascopy"; c = feeds.spot_candles(5, days + 60) or []
+    if not c: return JSONResponse({"error": "no gold history available"}, status_code=503)
+    cc = SG.resample(c, tf)
+    cut = c[-1]["time"] - days * 86400
+    sig = dappa.dappa_prime(cc, tf=tf, setups=setups, london=london, min_score=min_score, exits=exits)
+    out = [{"time": _dt.datetime.fromtimestamp(s["time"], _dt.timezone.utc).strftime("%Y-%m-%d %H:%M"), "side": s["side"], "setup": s.get("dappa_setup"),
+            "entry": s["entry"], "sl": s["sl"], "tp1": s["tp1"], "tp2": s["tp2"], "R": s.get("own_R")} for s in sig if s["time"] >= cut]
+    rs = [x["R"] for x in out if x["R"] is not None]
+    res = {"source": src, "bars_5m": len(c), "first": _dt.datetime.fromtimestamp(c[0]["time"], _dt.timezone.utc).isoformat(), "last": _dt.datetime.fromtimestamp(c[-1]["time"], _dt.timezone.utc).isoformat(),
+           "settings": {"tf": tf, "setups": setups, "exits": exits, "min_score": min_score, "london": london},
+           "trades": len(out), "wins": sum(r > 0 for r in rs), "net_R": round(sum(rs), 2) if rs else None, "signals": out}
+    _DAPPA_CHECK[key] = (_t.time(), res)
+    return JSONResponse(res)
+
 @app.get("/api/lab")
 def lab_api():
     """Real numbers for HAZWAY_OS: optimizer cloud, every backtest with its trade-by-trade results, the 1-year vault, live set-up."""
