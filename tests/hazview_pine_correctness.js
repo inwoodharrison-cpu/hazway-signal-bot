@@ -91,3 +91,21 @@ reloaded.scriptAlerts({...s,res:{...result,sym:'EURUSD'}},{...c,sym:'EURUSD'});a
 reloaded.scriptAlerts({...s,res:{...result,tf:5}},{...c,tf:5});assert.equal(messages.length,6);
 reloaded.Rep.on=true;reloaded.scriptAlerts({...s,res:{...result,tf:15}},{...c,tf:15});assert.equal(messages.length,6);
 console.log('Pine HTF and confirmed-only alert regression: PASS');
+
+// SDP Plus confirmed level lifecycle
+{
+const src=fs.readFileSync(require('node:path').join(__dirname,'../quant/lib/sdp-levels.txt'),'utf8').replace(/hisTxt   = input.text_area\("[^"]+"/,'hisTxt   = input.text_area("2700"');
+function sample(tail=[],confirmed=true,n=90){
+ const values=Array(n).fill(2705).concat(tail), t=[],o=[],h=[],l=[],c=[];
+ values.forEach((x,i)=>{const y=Array.isArray(x)?x[0]:x;t.push(1798502400+i*900);o.push(y);h.push(x[2]??y+0.4);l.push(x[1]??y-0.4);c.push(y)});
+ const result=HQ.run(src,{t,o,h,l,c},15,{tick:.01,sym:'XAUUSD',confirmed:t.map((_,i)=>confirmed||i<t.length-1)});
+ return result.objs.filter(z=>z.kind==='label'&&z.y===2700).map(z=>z.text)
+}
+
+assert.deepEqual(sample([2698]),[]);
+assert.deepEqual(sample([2698],false),['S 2700.00  1/5']);
+assert.deepEqual(sample([[2702,2698]]),['S 2700.00  2/5 SWEEP']);
+assert.deepEqual(sample([2698,2697,[2698,2697,2700]]),['R 2700.00  2/5 FLIP']);
+assert.deepEqual(sample([2700.2,2700.3,2700.2]),['S 2700.00  2/5']);
+assert.deepEqual(sample(Array(6).fill([2700.2,2705]).flat()),['S 2700.00  5/5']);
+}

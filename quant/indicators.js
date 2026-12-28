@@ -3,7 +3,7 @@ const INDICATORS = (() => {
   const I = (id, group, name, body, overlay = true) => ({ id: 'b-' + id, group, name, code: `//@version=6\nindicator("${name}", overlay=${overlay})\n${body}\n` });
   const ma = (id, fn, name) => I(id, 'Moving averages', name, `len = input.int(50, "Length", minval=1)\nplot(ta.${fn}(close, len), "${name}", color=#2962ff, linewidth=2)`);
   return [
-    { id: 'b-sdp', group: 'Hazway', name: 'Hazway SDP Levels', about: 'Key levels, zones, gaps, fib, weekly value area; entries off the levels only', file: 'lib/sdp-levels.txt' },
+    { id: 'b-sdp', group: 'Hazway', name: 'Hazway SDP Plus', about: 'S support · R resistance · 1 base + separate holds, capped at 5 · SWEEP wick rejection · FLIP retest after break', file: 'lib/sdp-levels.txt' },
     { id: 'b-sdp7', group: 'Hazway', name: 'SDP V7', about: 'Your own indicator', file: 'lib/sdp-v7.txt' },
     { id: 'b-map', group: 'Hazway', name: 'XAU Map V4', about: 'Your own indicator', file: 'lib/xau-map-v4.txt' },
     ma('sma', 'sma', 'Simple moving average'), ma('ema', 'ema', 'Exponential moving average'), ma('wma', 'wma', 'Weighted moving average'), ma('hma', 'hma', 'Hull moving average'),

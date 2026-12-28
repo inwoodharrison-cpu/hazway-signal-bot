@@ -1,7 +1,7 @@
 //@version=6
-// Hazway SDP Levels - our own build of the chart method Christian Clayton (Onlineboss) shows on stream.
+// Hazway SDP Plus - our own build of the chart method Christian Clayton (Onlineboss) shows on stream.
 // Not his software. Best on XAUUSD, 10m (his chart). Gold: 1 pip = $0.10.
-indicator("Hazway SDP Levels", overlay = true, max_lines_count = 500, max_boxes_count = 500, max_labels_count = 500, max_bars_back = 2000)
+indicator("Hazway SDP Plus", overlay = true, max_lines_count = 500, max_boxes_count = 500, max_labels_count = 500, max_bars_back = 2000)
 
 // ───── Inputs ─────
 gL = "Yellow key levels"
@@ -130,28 +130,51 @@ if (useAuto or autoAll or not pasted) and not na(autoLv)
 
 var array<line> lvLines = array.new<line>()
 var array<label> lvLabs = array.new<label>()
-f_level(float y, int pw) =>
-    lvLines.push(line.new(bar_index - 1, y, bar_index, y, extend = extend.both, color = color.new(YEL, 25), width = pw > 3 ? 2 : 1))
-    lvLabs.push(label.new(bar_index + 12, y, str.tostring(y, format.mintick) + "  " + str.tostring(pw) + "/5", style = label.style_label_left, color = YEL, textcolor = color.black, size = size.tiny))
+// Display only. A continuous test of a level counts once. A wick is not a break.
+levelConfirmed = barstate.isconfirmed
+levelAtr = ta.atr(14)
+f_level(float y, int pw, int side, bool flipped, bool swept) =>
+    col = side > 0 ? color.rgb(5, 118, 109) : color.rgb(185, 56, 68)
+    role = side > 0 ? "S " : "R "
+    tag = swept ? " SWEEP" : flipped ? " FLIP" : ""
+    txt = role + str.tostring(y, format.mintick) + "  " + str.tostring(pw) + "/5" + tag
+    lvLines.push(line.new(bar_index - 1, y, bar_index, y, extend = extend.both, color = color.new(YEL, pw >= 4 ? 0 : 24), width = pw >= 4 ? 2 : 1))
+    lvLabs.push(label.new(bar_index, y, txt, style = label.style_label_left, color = col, textcolor = color.white, size = size.tiny))
 
-// Looking back from now: has price reacted at the level since it last closed through it, and how often has it turned there?
-f_state(float v) =>
-    int turns = 0
+f_state(float v, bool manual) =>
+    int side = 0
+    int holds = 0
     bool broken = false
-    bool decided = false
-    n = math.min(bar_index - 1, 600)
-    for i = 0 to n
-        turned = high[i] >= v - lvTol and low[i] <= v + lvTol and ((close[i] < v and close[i + 1] < v) or (close[i] > v and close[i + 1] > v))
-        crossed = (close[i] - v) * (close[i + 1] - v) < 0
-        if turned
-            turns += 1
-            decided := true
-        if crossed and not decided
-            broken := true
-            decided := true
-        if turns >= 5
-            break
-    [broken, math.max(1, math.min(5, turns))]
+    bool flipped = false
+    bool armed = false
+    bool swept = false
+    int age = 10000
+    n = math.min(bar_index, 600)
+    for i = n to 0
+        if levelConfirmed[i] and (not manual or time[i] >= pasteFrom)
+            age += 1
+            dir = close[i] > v ? 1 : close[i] < v ? -1 : 0
+            touches = low[i] <= v + lvTol and high[i] >= v - lvTol
+            away = math.max(lvTol * 2, nz(levelAtr[i], 0.0) * 0.35)
+            if side != 0 and dir == -side
+                broken := true
+                holds := 0
+                flipped := false
+                armed := false
+                swept := false
+            if dir != 0
+                side := dir
+            if touches and armed and dir != 0
+                if broken
+                    flipped := true
+                broken := false
+                holds += 1
+                swept := side > 0 ? low[i] < v - lvTol : high[i] > v + lvTol
+                age := 0
+                armed := false
+            if not touches and math.abs(close[i] - v) > away
+                armed := true
+    [broken, math.min(5, 1 + holds), side, flipped, swept and age < 3]
 
 if barstate.islast
     while lvLines.size() > 0
@@ -161,9 +184,9 @@ if barstate.islast
     if act.size() > 0
         for v in act
             if math.abs(v - close) < 200
-                [broken, pw] = f_state(v)
-                if not (hideBroken and broken)
-                    f_level(v, pw)
+                [broken, pw, side, flipped, swept] = f_state(v, pasted and v >= his.min() and v <= his.max())
+                if side != 0 and not (hideBroken and broken)
+                    f_level(v, pw, side, flipped, swept)
 
 // ───── Orange supply / demand ─────
 // Supply = the last up candle before a strong drop. Demand = the last down candle before a strong rally.
