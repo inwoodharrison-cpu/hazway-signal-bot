@@ -185,7 +185,7 @@ const Jarvis = (() => {
     // order for zone ranking, irrespective of response order.
     const origin=cell(), symbol=origin.sym, frame=origin.tf;
     const batches=await Promise.all([...new Set(tfs)].map(tf=>candles(tf).catch(()=>null)));
-    if(cell()!==origin || origin.sym!==symbol || origin.tf!==frame)throw Error('Chart changed during analysis.');
+    if(cell()!==origin || origin.sym!==symbol || origin.tf!==frame)return null;
     for (const x of batches) {
       if(!x)continue;
       const tf=x.tf;
@@ -205,7 +205,9 @@ const Jarvis = (() => {
     const zoneKinds = step.kinds.filter(k => ['ob', 'fvg', 'ifvg', 'sd', 'sr', 'liq'].includes(k));
     const draws = [];                                   // work everything out first, then swap old for new in one go
     if (zoneKinds.length) {
-      let { zones, data, last } = await survey(zoneKinds, step.near?8:step.each, tfs);
+      const result=await survey(zoneKinds, step.near?8:step.each, tfs);
+      if(!result || !canContinue())return {head:"Interrupted",lines:[]};
+      let {zones,data,last}=result;
       if (step.side) zones = zones.filter(z => z.side === step.side);
       if(step.near){const distance=z=>last<z.lo?z.lo-last:last>z.hi?last-z.hi:0;zones=zones.sort((a,b)=>distance(a)-distance(b)).slice(0,1)}
       for (const z of zones) {
@@ -297,7 +299,9 @@ const Jarvis = (() => {
       await TV.refreshAnalysis(sym,[...new Set([...tfs,tf,bigTf])]);
       if(!canContinue() || cell()!==c || c.sym!==sym || c.tf!==tf)return {head:"Interrupted",lines:[]};
     }
-    const { zones, data } = await survey(['ob', 'sd', 'sr', 'fvg'], 3, tfs);
+    const result=await survey(['ob', 'sd', 'sr', 'fvg'], 3, tfs);
+    if(!result || !canContinue())return {head:"Interrupted",lines:[]};
+    const {zones,data}=result;
     const d = data[tf] || (await candles(tf)).d, end = Marks.confirmedEnd(d);
     const higherData = data[bigTf] || (await candles(bigTf)).d;
     if (end<60 || Marks.confirmedEnd(higherData)<60) throw Error('More confirmed candles are needed for both trends.');
