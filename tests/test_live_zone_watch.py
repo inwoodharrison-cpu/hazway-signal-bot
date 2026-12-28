@@ -31,6 +31,9 @@ class ZoneWatchTests(unittest.TestCase):
             self.assertEqual(self.rows()[0]["status"],"WATCH")
             self.m.bars[1].append((self.t,101.4,103,99.8,102.5,10))
             self.quote(self.t+59,102.5);self.assertEqual(self.w.step(self.m,self.t+59),0)
+            self.quote(self.t+66,102.5)
+            self.m.quote["ts"]=self.t+59
+            self.assertEqual(self.w.step(self.m,self.t+66),0)
             self.quote(self.t+66,102.5);self.assertGreater(self.w.step(self.m,self.t+66),0)
             observed=B.rows(self.db,"SELECT * FROM gold_entry_research")
             self.assertTrue(observed)
@@ -43,6 +46,15 @@ class ZoneWatchTests(unittest.TestCase):
             entry=next(r for r in markers if r["kind"]=="zone_entry")
             self.assertEqual(entry["latency_s"],6)
             self.assertEqual(entry["zone_color"],"orange")
+            self.assertEqual(entry["quote_at"],self.t+66)
+            self.assertEqual(entry["plot_at"],self.t+66)
+            self.assertAlmostEqual(entry["plot_price"],102.5)
+            self.assertEqual(entry["watch_id"],self.rows()[0]["id"])
+            with self.db() as con:
+                con.execute("UPDATE gold_zone_watch SET top=top+5")
+            markers=projection(self.db)
+            self.assertFalse(any(m["kind"]=="zone_entry" for m in markers))
+            self.assertTrue(any(m["kind"]=="research" and "linkage" in m["reason"] for m in markers))
             self.assertEqual(B.rows(self.db,"SELECT * FROM scanner_paper"),[])
             self.assertEqual(B.rows(self.db,"SELECT * FROM scanner_ideas"),[])
     def test_sweep_watch_waits_for_opposite_follow_through(self):
