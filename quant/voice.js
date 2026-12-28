@@ -415,7 +415,7 @@ const Voice = (() => {
     boxSay()?.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&boxOn)boxStop()},true);
   }
   let nativeFails=0,lastDone=0;
-  const browserEars=()=>!!D&&localStorage.hqEars!=='clips'&&!/iPhone|iPad|iPod/.test(navigator.userAgent||'')&&nativeFails<2;
+  const browserEars=()=>!!D&&localStorage.hqEars!=='clips'&&nativeFails<2;
   async function open(){
     if(on)return;on=true;const epoch=++callEpoch;processing=false;acceptNext=false;pendingTurns=[];spokenReplyId=null;spokenReplies.clear();previousChartRequest='';starting=false;done=new Set();used=0;keyboardFallback=false;
     $('#call').hidden=false;callDetails(false);$('#callBtn').textContent='On call';$('#ctext').value='';last=[];
@@ -503,6 +503,10 @@ if(quality&&$('#voiceQualityText'))show('voiceQualityText',quality.path+' · '+q
         else if(state==='unclear'){show('did','I could not hear that clearly enough. Still listening.');show('cstate','Speech unclear · listening');const q=C.quality?.();if(q&&$('#voiceQualityText'))show('voiceQualityText',q.path+' · '+(q.recogniser||'Whisper')+' · '+(q.seconds||0)+'s · mic peak '+Math.round((q.peak||0)*100)+'%'+(q.noise_reduced?' · noise reduced':''));}
         else if(state==='retry'){
           if(['sign_in','key','off'].includes(reason)){typed('Voice transcription unavailable. Sign in or use the keyboard.');return}
+          if(reason==='full'&&D&&nativeFails<2&&localStorage.hqEars!=='clips'){
+            // The recorded-clip service is rate limited. Do not make the person wait: hand the call to the browser's own listening, which has no limit.
+            show('did','Switching to your browser\'s own listening.');persistentCall=false;C.stop().catch(()=>{});starting=false;listen();return;
+          }
           show('cstate',reason==='full'?'Voice service busy. Retrying in '+Math.ceil((C.retryMs?.()||60000)/1000)+'s.':'Retrying microphone…');
           resume(callEpoch,reason==='full'?(C.retryMs?.()||60000):1800);
         }else if(state==='ended')typed('Microphone interrupted by the device. Tap to reconnect.');
