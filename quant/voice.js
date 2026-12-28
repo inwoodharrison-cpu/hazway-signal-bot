@@ -185,39 +185,103 @@ const Voice = (() => {
     for(const c of parse(text).cmds)if(['sym','tf'].includes(c.kind))await run(c);
     return quickPlan(sides,generation,true);
   }
-  function listen() { if (!D) return false; D.start().then(() => { show('cstate', 'Listening'); $('#call').classList.remove('off'); }).catch(e => typed(e.code === 'not_granted' ? 'The microphone was not allowed' : 'The microphone did not start')); return true; }
-  function typed(why) { $('#call').classList.add('off'); show('cstate', why); $('#ctext').hidden = false; $('#ctext').focus(); }
-  function open() { if (on) return; on = true; done = new Set(); used = 0; $('#call').hidden = false; $('#callBtn').textContent = 'On call'; $('#ctext').value = ''; last = []; show('heard', ''); show('did', 'Say a market, a timeframe or what to draw'); preload(cell().tf); if (innerWidth < 861) view('chart'); if (D) { $('#ctext').hidden = true; show('cstate', 'Starting'); listen(); } else typed('Use your keyboard mic'); }
-  function close() { interrupt();   $('#vstop').hidden=false; on = false; $('#call').hidden = true; $('#callBtn').textContent = 'Call'; D?.stop().catch(() => { }); T?.stop().catch(() => { }); clearTimeout(idle); $('#ctext').blur(); }
-  async function boot() {
-    $('#callBtn').onclick = () => on ? close() : open(); $('#cend').onclick = close; $('#vstop').onclick=interrupt;
+  let processing=false,starting=false,restart=null,callEpoch=0,chatMic=false,chatDraft='';
+  const wait = ms => new Promise(resolve=>setTimeout(resolve,ms));
+  function resume(epoch=callEpoch){
+    clearTimeout(restart);
+    if(!on||epoch!==callEpoch||processing||starting)return;
+    restart=setTimeout(()=>{if(on&&epoch===callEpoch&&!processing)listen()},350);
+  }
+  async function dispatchTurn(text,epoch){
+    text=text.trim().replace(/\balong and (?:a )?short\b/ig,'a long and short').replace(/\b(fibber nachi|fibb|phib)\b/ig,'fib');
+    if(!text)return '';
+    if(/^(?:hey |please )?(?:stop(?: speaking| talking| now)?|quiet|wait|hold on|cancel|shush|interrupt|shut up)[.!?, ]*$/i.test(text)){interrupt();return 'Listening';}
+    // Use the existing typed Jarvis command and chat paths. Do not execute
+    // provisional speech or bypass the existing trading/confirmation gates.
+    const steps=window.Jarvis?.parse?.(text) || (typeof Jarvis!=='undefined'?Jarvis.parse(text):null);
+    let action=null;
+    if(positionIntent(text).length||chartRequest(text)) action=()=>typedFast(text);
+    else if(steps&&typeof Jarvis!=='undefined') action=async()=>{const r=await Jarvis.perform(steps);return [r.head,...r.lines].join('\n')};
+    else if(fast(text)) action=()=>typedFast(text);
+    else if(window.TVCmd&&TVCmd(text,true)) action=async()=>{TVCmd(text);await Jarvis.whenIdle?.();return 'Chart command requested. Check the chart.'};
+    if(action){
+      const ch=chat(),msg={id:uid(),role:'a',text:'Reading chart…',steps:[],cards:[]};
+      ch.msgs.push({id:uid(),role:'u',text},msg);paintChat();
+      try{msg.text=await action()||'Chart command completed.'}catch(e){msg.text='That did not work: '+e.message}
+      saveChat(ch);paintChat();paintDock();return msg.text;
+    }
+    // If another message is already running, wait rather than submit twice.
+    for(let i=0;AI.busy&&i<180&&on&&epoch===callEpoch;i++)await wait(500);
+    if(!on||epoch!==callEpoch)return '';
+    if(AI.busy)return 'Chat is still busy. Please try again.';
+    const msg=await AI.send(text,[],'',{status:()=>{}});
+    return msg?.err||msg?.text||'See chat.';
+  }
+  async function finalTurn(text){
+    text=String(text||'').trim();
+    if(!on||processing||!text)return;
+    const epoch=callEpoch;processing=true;clearTimeout(restart);clearTimeout(idle);
+    $('#ctext').value='';show('heard',text);show('cstate','Working');show('did','Working…');
+    try{
+      const result=await dispatchTurn(text,epoch);
+      if(!on||epoch!==callEpoch)return;
+      show('did',result);show('cstate','Replying');
+      if(result&&result!=='Listening')await T?.speak(result.slice(0,260));
+    }catch(e){if(on&&epoch===callEpoch)show('did',e.message)}
+    finally{if(epoch===callEpoch){processing=false;if(on){if(D){show('cstate','Starting');resume(epoch)}else typed('Use your keyboard mic')}}}
+  }
+  async function listen(){
+    if(!D||!on||processing||starting)return false;
+    starting=true;const epoch=callEpoch;
+    try{await D.start();if(on&&callEpoch===epoch){show('cstate','Listening');$('#call').classList.remove('off');$('#ctext').hidden=true}}
+    catch(e){if(on&&epoch===callEpoch)typed(e.code==='not_granted'?'The microphone was not allowed':'The microphone did not start. Tap to retry.')}
+    finally{if(epoch===callEpoch)starting=false}
+    return true;
+  }
+  function typed(why){$('#call').classList.add('off');show('cstate',why);$('#ctext').hidden=false;}
+  async function open(){
+    if(on)return;on=true;const epoch=++callEpoch;processing=false;starting=false;done=new Set();used=0;
+    $('#call').hidden=false;$('#callBtn').textContent='On call';$('#ctext').value='';last=[];
+    show('heard','');show('did','Say a market, a timeframe or what to draw');preload(cell().tf);if(innerWidth<861)view('chart');
+    if(chatMic){chatMic=false;await D?.stop().catch(()=>{})}
+    if(!on||epoch!==callEpoch)return;
+    if(D){$('#ctext').hidden=true;show('cstate','Starting');listen()}else typed('Use your keyboard mic');
+  }
+  function close(){
+    on=false;callEpoch++;processing=false;starting=false;clearTimeout(restart);clearTimeout(idle);
+    interrupt();$('#vstop').hidden=false;$('#call').hidden=true;$('#callBtn').textContent='Call';
+    D?.stop().catch(()=>{});T?.stop().catch(()=>{});$('#ctext').blur();
+  }
+  async function boot(){
+    $('#callBtn').onclick=()=>on?close():open();$('#cend').onclick=close;$('#vstop').onclick=()=>{interrupt();T?.stop().catch(()=>{})};
     document.addEventListener('keydown',e=>{if(on&&e.key==='Escape')interrupt()});
     $('#bothNow').onclick=()=>{T?.stop();typedPlan('long and short',[1,-1]).then(r=>{if(on)show('did',r);else toast(r.split('\n').slice(1,3).join(' · '))}).catch(e=>toast(e.message))};
     const choice=$('#vchoice');
-    function refreshVoices(){
-      choice.length=3;
-      for(const v of window.speechSynthesis?.getVoices()||[])if(/^en/i.test(v.lang))choice.add(new Option(v.name,v.voiceURI));
-      choice.value=localStorage.hqVoiceV3??'studio';
-    }
+    function refreshVoices(){choice.length=3;for(const v of window.speechSynthesis?.getVoices()||[])if(/^en/i.test(v.lang))choice.add(new Option(v.name,v.voiceURI));choice.value=localStorage.hqVoiceV3??'studio'}
     refreshVoices();window.speechSynthesis?.addEventListener('voiceschanged',refreshVoices);
-    choice.onchange=()=>{localStorage.hqVoiceV3=choice.value;T?.stop();T?.speak('Ready when you are.')};
-    /* keyboard dictation types into the box as you speak, so read it on every change */
-    $('#ctext').oninput = () => { const v = $('#ctext').value; if (v.length < used || !v) { used = 0; done = new Set(); } hear(v.slice(used), false); clearTimeout(idle); idle = setTimeout(() => { const x = $('#ctext').value; hear(x.slice(used), true); used = x.length; if (used > 200) { $('#ctext').value = ''; used = 0; } }, 1400); };
-    $('#ctext').onkeydown = e => { if (e.key === 'Enter') { clearTimeout(idle); const x = $('#ctext').value; hear(x.slice(used), true); $('#ctext').value = ''; used = 0; } };
-    try { T = await window.hazLocal?.use('tts') || null; } catch { }
-    try { D = await window.hazLocal?.use('dictation') || null; } catch { } if (!D) return;
-    const mic = $('#mic'); mic.hidden = false; let base0 = '';
-    let fragment='',at=0;
-    D.onPartial(({ text }) => { if (on) hear(text, false); else { $('#say').value = base0 + text; grow(); } });
-    D.onFinal(({ text }) => { if (on) {
-      if(Date.now()-at<1600&&/^(and |a |or )?(short|long|sell|buy)/i.test(text.trim())&&positionIntent(fragment).length===1)text=fragment+' '+text;
-      fragment=text;at=Date.now();hear(text,true);
-    } else if(!base0.trim()&&(positionIntent(text).length||chartRequest(text))&&!extended(text)){
-      D.stop().catch(()=>{});$('#say').value=text;submit();
-    } else { base0 = (base0 + text).trimStart() + ' '; $('#say').value = base0; grow(); } });
-    D.onState(({ state, reason }) => { wasDictating = state === 'listening'; mic.classList.toggle('on', wasDictating && !on); if (on && state === 'idle' && reason !== 'stopped') { $('#call').classList.add('off'); show('cstate', 'Paused. Tap here to carry on'); } });
-    $('#cstate').onclick = () => { if ($('#call').classList.contains('off')) listen(); };
-    mic.onclick = () => { if (on) return; if (wasDictating) return D.stop(); base0 = $('#say').value ? $('#say').value.trimEnd() + ' ' : ''; D.start().catch(e => { if (e.code === 'not_granted') mic.hidden = true; }); };
+    choice.onchange=()=>{localStorage.hqVoiceV3=choice.value;T?.stop()};
+    // iOS keyboard mic fallback: send one completed phrase after silence.
+    $('#ctext').oninput=()=>{clearTimeout(idle);idle=setTimeout(()=>{const t=$('#ctext').value.trim();if(t)finalTurn(t)},1400)};
+    $('#ctext').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();clearTimeout(idle);finalTurn($('#ctext').value)}};
+    try{T=await window.hazLocal?.use('tts')||null}catch{}
+    try{D=await window.hazLocal?.use('dictation')||null}catch{}if(!D)return;
+    const mic=$('#mic');mic.hidden=false;
+    D.onPartial(({text})=>{if(on&&!processing)show('heard',text);else if(chatMic){$('#say').value=chatDraft+text;grow()}});
+    D.onFinal(({text})=>{
+      if(on){finalTurn(text);return}
+      if(!chatMic)return;chatMic=false;
+      $('#say').value=chatDraft+text;grow();submit();
+    });
+    D.onState(({state,reason})=>{
+      wasDictating=state==='listening';mic.classList.toggle('on',wasDictating&&!on);
+      if(!on){if(state==='idle')chatMic=false;return}
+      if(state==='idle'&&!processing){
+        if(reason==='ended')resume();
+        else if(reason!=='stopped')typed(reason==='not_granted'?'The microphone was not allowed':'Microphone paused. Tap to retry.');
+      }
+    });
+    $('#cstate').onclick=()=>{if($('#call').classList.contains('off'))listen()};
+    mic.onclick=()=>{if(on)return;if(chatMic){chatMic=false;D.stop();return}chatMic=true;chatDraft=$('#say').value?$('#say').value.trimEnd()+' ':'';D.start().catch(e=>{chatMic=false;if(e.code==='not_granted')mic.hidden=true})};
   }
-  return { boot, open, close, parse, hear, typedPlan, fast, typedFast };
+  return {boot,open,close,parse,hear,typedPlan,fast,typedFast,finalTurn};
 })();
