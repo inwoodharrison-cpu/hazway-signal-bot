@@ -355,7 +355,14 @@ const Voice = (() => {
     finally{if(epoch===callEpoch)starting=false}
     return true;
   }
-  function typed(why){keyboardFallback=true;$('#call').classList.add('off');show('cstate',why);$('#ctext').hidden=false;}
+  function callDetails(expand){
+    const panel=$('#call'),details=$('#callDetails'),button=$('#callExpand');
+    if(!panel||!details||!button)return;
+    panel.dataset.expanded=String(!!expand);details.hidden=!expand;
+    button.setAttribute?.('aria-expanded',String(!!expand));button.setAttribute?.('aria-label',expand?'Hide call details':'Show call details');
+  }
+  function compactCall(){return innerWidth<861||(innerWidth<1001&&window.matchMedia?.('(pointer: coarse)').matches)}
+  function typed(why){keyboardFallback=true;callDetails(true);$('#call').classList.add('off');show('cstate',why);$('#ctext').hidden=false;}
   async function startPersistent(epoch){
     persistentCall=true;starting=true;keyboardFallback=false;$('#ctext').hidden=true;show('cstate','Connecting microphone');
     try{
@@ -374,7 +381,7 @@ const Voice = (() => {
   }
   async function open(){
     if(on)return;on=true;const epoch=++callEpoch;processing=false;acceptNext=false;pendingTurns=[];spokenReplyId=null;spokenReplies.clear();previousChartRequest='';starting=false;done=new Set();used=0;keyboardFallback=false;
-    $('#call').hidden=false;$('#callBtn').textContent='On call';$('#ctext').value='';last=[];
+    $('#call').hidden=false;callDetails(!compactCall());$('#callBtn').textContent='On call';$('#ctext').value='';last=[];
     const mic=$('#mic');if(mic){mic.setAttribute?.('aria-label','End Jarvis call');mic.classList.add('on')}
     show('heard','');show('did','Speak naturally. I will reply, then listen again.');preload(cell().tf);if(innerWidth<861)view('chart');
     if(chatMic){chatMic=false;D?.stop().catch(()=>{})}
@@ -387,11 +394,12 @@ const Voice = (() => {
   }
   function close(){
     on=false;turnCtl?.abort();if(voiceAI&&AI.busy===voiceAI)AI.stop?.();callEpoch++;processing=false;acceptNext=false;pendingTurns=[];spokenReplyId=null;spokenReplies.clear();C?.setReplying?.(null);starting=false;clearTimeout(restart);clearTimeout(idle);
-    interrupt();$('#vstop').hidden=false;$('#call').hidden=true;$('#callBtn').textContent='Call';
+    interrupt();$('#vstop').hidden=false;$('#call').hidden=true;callDetails(false);$('#callBtn').textContent='Call';
     const mic=$('#mic');if(mic){mic.setAttribute?.('aria-label','Start Jarvis call');mic.classList.remove('on')}
     C?.stop().catch(()=>{});D?.stop().catch(()=>{});T?.stop().catch(()=>{});persistentCall=false;$('#ctext').blur();
   }
   async function boot(){
+    $('#callExpand').onclick=()=>callDetails($('#call').dataset.expanded!=='true');
     $('#callBtn').onclick=()=>on?close():open();$('#cend').onclick=close;$('#vstop').onclick=()=>{pendingTurns=[];if(voiceAI&&AI.busy===voiceAI)AI.stop?.();turnCtl?.abort();interrupt();T?.stop().catch(()=>{})};
     document.addEventListener('keydown',e=>{if(on&&e.key==='Escape')interrupt()});
     $('#bothNow').onclick=()=>{T?.stop();typedPlan('long and short',[1,-1]).then(r=>{if(on)show('did',r);else toast(r.split('\n').slice(1,3).join(' · '))}).catch(e=>toast(e.message))};
@@ -441,7 +449,7 @@ if(quality&&$('#voiceQualityText'))show('voiceQualityText',quality.path+' · '+q
         else if(state==='listening')show('cstate',spokenReplyId!=null?'Replying · listening':processing?'Updating chart · listening':'Listening');
         else if(state==='transcribing')show('cstate',processing?'Updating · understanding next':'Understanding · listening');
         else if(state==='busy')show('did','Several voice instructions are queued.');
-        else if(state==='unclear'){show('did','I could not hear that clearly enough. Still listening.');const q=C.quality?.();if(q&&$('#voiceQualityText'))show('voiceQualityText',q.path+' · '+(q.recogniser||'Whisper')+' · '+(q.seconds||0)+'s · mic peak '+Math.round((q.peak||0)*100)+'%'+(q.noise_reduced?' · noise reduced':''));}
+        else if(state==='unclear'){show('did','I could not hear that clearly enough. Still listening.');show('cstate','Speech unclear · listening');const q=C.quality?.();if(q&&$('#voiceQualityText'))show('voiceQualityText',q.path+' · '+(q.recogniser||'Whisper')+' · '+(q.seconds||0)+'s · mic peak '+Math.round((q.peak||0)*100)+'%'+(q.noise_reduced?' · noise reduced':''));}
         else if(state==='retry'){
           if(['sign_in','key','off'].includes(reason)){typed('Voice transcription unavailable. Sign in or use the keyboard.');return}
           show('cstate',reason==='full'?'Voice service rate limited. Retrying in a minute.':'Retrying microphone…');
@@ -455,7 +463,7 @@ if(quality&&$('#voiceQualityText'))show('voiceQualityText',quality.path+' · '+q
       });
     }
     $('#cstate').onclick=()=>{
-      if(!$('#call').classList.contains('off'))return;
+      if(!$('#call').classList.contains('off')){callDetails($('#call').dataset.expanded!=='true');return;}
       if(C){C.stop().catch(()=>{});startPersistent(callEpoch)}
       else listen();
     };
