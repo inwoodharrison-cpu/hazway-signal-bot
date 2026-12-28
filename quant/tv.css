@@ -290,6 +290,7 @@ body :is(.hb,.q,.sec,.irow,.symrow,#tfs button,#foot button,#wl td){font-family:
  #top :is(#indBtn,#penBtn,#dotBtn) span{display:inline}
  #top :is(#symBtn,#indBtn,#penBtn,#dotBtn){height:44px;padding-inline:clamp(6px,2vw,14px);font-size:14px}
  body.drawing #top #penBtn{color:white;background:#2962ff}
+ #wl{top:104px;bottom:calc(52px + env(safe-area-inset-bottom))}
  #foot{height:44px;overflow:hidden}
  #foot #mobileRange,#foot #goDate{display:inline-flex;align-items:center;height:44px;font-size:13px}
  #foot #hstat{overflow:hidden;text-overflow:ellipsis;min-width:0}
