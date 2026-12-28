@@ -185,7 +185,7 @@ const Voice = (() => {
     for(const c of parse(text).cmds)if(['sym','tf'].includes(c.kind))await run(c);
     return quickPlan(sides,generation,true);
   }
-  let processing=false,starting=false,restart=null,callEpoch=0,chatMic=false,chatDraft='';
+  let processing=false,starting=false,restart=null,callEpoch=0,chatMic=false,chatDraft='',keyboardFallback=false;
   const wait = ms => new Promise(resolve=>setTimeout(resolve,ms));
   function resume(epoch=callEpoch){
     clearTimeout(restart);
@@ -228,17 +228,17 @@ const Voice = (() => {
       show('did',result);show('cstate','Replying');
       if(result&&result!=='Listening')await T?.speak(result.slice(0,260));
     }catch(e){if(on&&epoch===callEpoch)show('did',e.message)}
-    finally{if(epoch===callEpoch){processing=false;if(on){if(D){show('cstate','Starting');resume(epoch)}else typed('Use your keyboard mic')}}}
+    finally{if(epoch===callEpoch){processing=false;if(on){if(D&&!keyboardFallback){show('cstate','Starting');resume(epoch)}else typed('Use your keyboard mic')}}}
   }
   async function listen(){
     if(!D||!on||processing||starting)return false;
-    starting=true;const epoch=callEpoch;
+    starting=true;keyboardFallback=false;const epoch=callEpoch;
     try{await D.start();if(on&&callEpoch===epoch){show('cstate','Listening');$('#call').classList.remove('off');$('#ctext').hidden=true}}
     catch(e){if(on&&epoch===callEpoch)typed(e.code==='not_granted'?'The microphone was not allowed':'The microphone did not start. Tap to retry.')}
     finally{if(epoch===callEpoch)starting=false}
     return true;
   }
-  function typed(why){$('#call').classList.add('off');show('cstate',why);$('#ctext').hidden=false;}
+  function typed(why){keyboardFallback=true;$('#call').classList.add('off');show('cstate',why);$('#ctext').hidden=false;}
   async function open(){
     if(on)return;on=true;const epoch=++callEpoch;processing=false;starting=false;done=new Set();used=0;
     $('#call').hidden=false;$('#callBtn').textContent='On call';$('#ctext').value='';last=[];
