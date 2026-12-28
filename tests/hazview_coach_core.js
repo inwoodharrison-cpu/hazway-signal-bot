@@ -1,0 +1,31 @@
+const assert=require('node:assert/strict'),C=require('../quant/coach-core.js');
+const p=C.plan({side:'BUY',entry:100,stop:95,target:110,spread:1,account:1000,riskPct:1});
+assert.equal(p.rr,2);assert.equal(p.netRR,1.5);assert.equal(p.breakEven,.4);assert.equal(p.budget,10);
+assert.equal(C.plan({side:'SELL',entry:100,stop:105,target:90,spread:1}).netRR,1.5);
+assert.equal(C.plan({side:'BUY',entry:100,stop:101,target:110,spread:0}).ok,false);
+assert.equal(C.plan({side:'BUY',entry:100,stop:95,target:'',spread:0}).ok,false);
+assert.equal(C.plan({side:'BUY',entry:100,stop:95,target:100.5,spread:1}).breakEven,null);
+function bar(t,o,h,l,c){return {t,o,h,l,c}}
+const data={t:[],o:[],h:[],l:[],c:[],complete:[]};
+for(let i=0;i<80;i++){data.t.push(i*60);data.o.push(100);data.h.push(102);data.l.push(98);data.c.push(101);data.complete.push(i!==79);}
+const d=C.scenario(data,80,1,()=>.999);assert.equal(d.context.length,36);assert.equal(d.future.length,12);assert(d.context.at(-1).t<d.future[0].t);assert(d.future.at(-1).t<data.t.at(-1));
+assert.equal(C.scenario(data,47,1),null);assert.equal(C.rows({...data,complete:undefined},80).length,0);
+const gaps={...data,t:data.t.map((t,i)=>t+Math.floor(i/24)*600)};assert.equal(C.scenario(gaps,80,1),null);
+const base={side:'BUY',entry:100,stop:95,target:110,spread:1};
+const trade=C.lock(base,bar(60,101,103,99,102));assert.equal(trade.entry,101.5);assert.equal(trade.risk,7);
+assert.equal(C.advance(trade,bar(60,101,112,94,105)).result.r,-1);
+assert(C.advance(trade,bar(60,101,112,94,105)).result.ambiguous);
+assert.equal(C.advance(trade,bar(60,101,112,99,105)).result.r,8/7);
+assert.equal(C.advance(trade,bar(60,101,105,99,104),true).result.r,2/7);
+assert(C.advance(trade,bar(120,92,95,90,92)).result.r<-1);
+assert(C.lock(base,bar(60,111,112,110,111)).cancelled);
+const sell=C.lock({side:'SELL',entry:100,stop:105,target:90,spread:1},bar(60,100,101,99,100));
+assert.equal(C.advance(sell,bar(60,100,107,89,100)).result.r,-1);
+assert(C.advance(sell,bar(60,100,103,89,90)).result.r>0);
+const s=C.summarize([{r:2,followed:'no',mistakes:['chase','chase'],setup:'Zone'},{r:-1,followed:'yes',mistakes:['chase'],setup:'Zone'},{r:0},{r:null,status:'planned'},{r:null,status:'passed'}]);
+assert.equal(s.n,3);assert.equal(s.avg,1/3);assert.equal(s.winRate,1/3);assert.equal(s.reviewed,2);assert.equal(s.followed,1);assert.equal(s.pending,1);assert.equal(s.passed,1);assert.deepEqual(s.mistakes,[['chase',2]]);
+assert.deepEqual(C.entryOffset({side:'BUY',entry:100,stop:95,actualEntry:101}),{delta:1,r:.2});
+assert.deepEqual(C.entryOffset({side:'SELL',entry:100,stop:105,actualEntry:99}),{delta:1,r:.2});
+assert.equal(C.entryOffset({side:'BUY',entry:100,stop:101,actualEntry:101}),null);
+assert.equal(C.LESSONS.length,8);
+console.log('Coach: side-aware risk, spread, chronology, missing data, conservative fills, gap risk, journal metrics and quiz passed');

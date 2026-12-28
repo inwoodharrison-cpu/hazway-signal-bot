@@ -1,0 +1,206 @@
+/* Trading Coach: a private on-device learning log and blind candle drills.
+   Deliberately independent of live orders, Paper.approve, and strategy gates. */
+const Coach = (() => {
+ const C=CoachCore, KEY='hazviewCoachV1', root=()=>document.querySelector('#coach'), q=(s)=>root()?.querySelector(s);
+ const E=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+ const number=(v,d=2)=>C.finite(v)?Number(v).toFixed(d):'—', r=v=>C.finite(v)?(v>0?'+':'')+number(v)+'R':'—';
+ const date=t=>C.finite(t)?new Date(Number(t)*1000).toLocaleString('en-GB',{timeZone:'Europe/London',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'—';
+ const id=()=>crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
+ const blank=()=>({version:1,entries:[],lessons:{}});
+ let state=blank(),storageError='',tabName='plan',draft=null,drill=null,reviewSource='manual',journalSource='all',lessonIndex=0,reviewId=null;
+ try{const raw=JSON.parse(localStorage.getItem(KEY)||'null');if(raw?.version===1&&Array.isArray(raw.entries)&&raw.lessons&&typeof raw.lessons==='object')state=raw;}catch{storageError='Stored journal could not be read. Export any new entries before closing.'}
+ function persist(next){
+  state=next;
+  try{localStorage.setItem(KEY,JSON.stringify(state));storageError='';return true;}
+  catch{storageError='Could not save on this device. Your current session still has the records; export them before leaving.';return false;}
+ }
+ function append(entry){
+  if(state.entries.some(e=>e.id===entry.id))return storageError?persist(state):true;
+  if(state.entries.length>=1000){storageError='Journal is full (1,000 records). Export it before starting a new log.';return false;}
+  return persist({...state,entries:[entry,...state.entries]});
+ }
+ function change(entry){return persist({...state,entries:state.entries.map(e=>e.id===entry.id?entry:e)});}
+ function chart(){
+  try{const c=cell(),d=c.chart.d,n=Math.min(c.chart.n??d.t.length,d.t.length),rows=C.rows(d,n);
+   return {sym:c.sym,tf:c.tf,rows,d,n,last:rows.at(-1),dg:MK[c.sym]?.dg??2,spread:sp(c.sym),replay:!!Rep.on};}
+  catch{return null;}
+ }
+ const tabs=[['plan','Plan'],['practice','Practice'],['journal','Journal'],['review','Review'],['lessons','Learn']];
+ const options=(list,val)=>list.map(x=>'<option'+(x===val?' selected':'')+'>'+E(x)+'</option>').join('');
+ const checks=(list,selected,prefix)=>list.map(([key,label])=>'<label class="cc-check"><input type="checkbox" name="'+prefix+'" value="'+key+'"'+((selected||[]).includes(key)?' checked':'')+'> <span>'+E(label)+'</span></label>').join('');
+ const field=(name,label,v='',step='any',extra='')=>'<label class="cc-field">'+E(label)+'<input name="'+name+'" type="number" inputmode="decimal" step="'+step+'" value="'+E(v??'')+'" '+extra+'></label>';
+ const readChecks=(name)=>[...root().querySelectorAll('input[name="'+name+'"]:checked')].map(e=>e.value);
+ function contextLine(x){
+  return x?E(x.sym)+' · '+E(tfName(x.tf))+(x.replay?' · chart replay':'')+(x.last?' · closed bar '+E(date(x.last.t)):' · waiting for confirmed candles'):'Waiting for chart data';
+ }
+ function initDraft(){const x=chart();return {sym:x?.sym||'XAUUSD',tf:x?.tf||15,entry:x?.last?number(x.last.c,x.dg):'',stop:'',target:'',spread:x?.spread??'',side:'BUY',setup:C.SETUPS[0],account:'',riskPct:'',reason:'',checks:[]};}
+ function render(){
+  const el=root();if(!el)return;el.oninput=null;el.onchange=null;
+  el.innerHTML='<div class="cc-header"><div><div class="cc-kicker">HAZVIEW / TRADER DEVELOPMENT</div><h2>Trading coach</h2><small>'+contextLine(chart())+'</small></div><button type="button" class="q" id="coachClose" aria-label="Close trading coach">Close</button></div>'+
+    '<nav class="cc-tabs" aria-label="Trading coach sections">'+tabs.map(([k,t])=>'<button type="button" data-cc-tab="'+k+'" aria-pressed="'+(k===tabName)+'">'+t+'</button>').join('')+'</nav>'+
+    (storageError?'<p class="cc-warn" role="status">'+E(storageError)+'</p>':'')+
+    '<section id="ccBody">'+({plan:planHtml,practice:practiceHtml,journal:journalHtml,review:reviewHtml,lessons:lessonHtml}[tabName])()+'</section>'+
+    '<p class="cc-foot">Educational simulation and personal notes only. Never sends an order. Journal stays in this browser; export it to keep a backup.</p>';
+  q('#coachClose').onclick=()=>$('#dlg').close();
+  root().querySelectorAll('[data-cc-tab]').forEach(b=>b.onclick=()=>{tabName=b.dataset.ccTab;reviewId=null;render()});
+  ({plan:bindPlan,practice:bindPractice,journal:bindJournal,review:bindReview,lessons:bindLesson}[tabName])();
+ }
+ function planHtml(){
+  draft ||= initDraft();const d=draft,x=chart();
+  return '<div class="cc-intro"><h3>Plan before price moves</h3><p>Write the reason and invalidation before judging the outcome. This is a journal plan, not an order or recommendation.</p></div>'+
+   '<div class="cc-grid"><label class="cc-field">Market<input disabled value="'+E(d.sym)+' · '+E(tfName(d.tf))+'"></label><label class="cc-field">Side<select name="side"><option'+(d.side==='BUY'?' selected':'')+'>BUY</option><option'+(d.side==='SELL'?' selected':'')+'>SELL</option></select></label><label class="cc-field cc-wide">Setup<select name="setup">'+options(C.SETUPS,d.setup)+'</select></label>'+
+   field('entry','Planned entry (mid price)',d.entry)+field('stop','Stop / invalidation',d.stop)+field('target','Target',d.target)+field('spread','Estimated round-trip spread (price units)',d.spread,'any','min="0"')+
+   '<button class="sec cc-wide" type="button" id="ccUseClose">Use last confirmed candle / active market</button></div><div id="ccMath" class="cc-metrics"></div>'+
+   '<details class="cc-detail"><summary>Optional risk budget calculator</summary><p class="note">Hypothetical budget in your chosen account currency. This is not a broker quantity or guarantee of maximum loss.</p><div class="cc-grid">'+field('account','Example account amount',d.account,'any','min="0"')+field('riskPct','Your chosen risk (%)',d.riskPct,'any','min="0" max="100"')+'</div></details>'+
+   '<h3>Pre-trade checklist <span id="ccCheckCount"></span></h3><div class="cc-checklist">'+checks(C.CHECKS,d.checks,'check')+'</div>'+
+   '<label class="cc-field">What is your trigger and what would invalidate the idea?<textarea name="reason" maxlength="1200" placeholder="Example: wait for the next candle after zone rejection; invalidate below the far edge.">'+E(d.reason)+'</textarea></label>'+
+   '<button class="go cc-action" type="button" id="ccSavePlan">Save plan to journal</button><p class="cc-msg" id="ccMsg" role="status"></p>';
+ }
+ function bindPlan(){
+  const d=draft;
+  function sync(){
+   for(const k of ['side','setup','entry','stop','target','spread','account','riskPct','reason'])d[k]=q('[name="'+k+'"]').value;
+   d.checks=readChecks('check');q('#ccCheckCount').textContent=d.checks.length+'/'+C.CHECKS.length+' recorded';
+   const p=C.plan(d),box=q('#ccMath');
+   if(!p.ok){box.innerHTML='<p class="note">'+E(p.error)+'</p>';return;}
+   const breakEven=p.breakEven!=null?number(p.breakEven*100,1)+'%':'No positive net target';
+   box.innerHTML='<div><small>Gross reward/risk</small><b>'+number(p.rr)+'R</b></div><div><small>After assumed spread</small><b>'+number(p.netRR)+'R</b></div><div><small>Stop distance'+(d.sym==='XAUUSD'?' / gold pips':'')+'</small><b>'+number(p.risk)+(d.sym==='XAUUSD'?' / '+number(p.risk/.1,1):'')+'</b></div><div><small>Break-even win rate¹</small><b>'+breakEven+'</b></div>'+(p.budget!=null?'<div><small>Example risk budget</small><b>'+number(p.budget)+'</b></div>':'')+'<small class="cc-wide">¹ If every win/loss hits these same levels. No slippage, gaps, commission or partials included.</small>';
+  }
+  root().oninput=sync;root().onchange=sync;sync();
+  q('#ccUseClose').onclick=()=>{const x=chart();if(!x?.last){q('#ccMsg').textContent='No confirmed candle available. Wait for prices to load.';return;}const changed=d.sym!==x.sym||d.tf!==x.tf;draft={...d,sym:x.sym,tf:x.tf,entry:number(x.last.c,x.dg),spread:x.spread,stop:changed?'':d.stop,target:changed?'':d.target};render();};
+  q('#ccSavePlan').onclick=()=>{sync();const p=C.plan(d);if(!p.ok){q('#ccMsg').textContent=p.error;return;}if(!d.reason.trim()){q('#ccMsg').textContent='Write your reason or invalidation before saving.';return;}
+   const e={id:id(),source:'manual',status:'planned',at:Date.now()/1000,sym:d.sym,tf:d.tf,side:d.side,setup:d.setup,entry:+d.entry,stop:+d.stop,target:+d.target,spread:+d.spread,plannedRR:p.netRR,reason:d.reason.trim(),checks:d.checks.slice(),r:null,mistakes:[]};
+   const ok=append(e);if(!ok&&!state.entries.some(x=>x.id===e.id)){q('#ccMsg').textContent=storageError;return;}draft=initDraft();tabName='journal';journalSource='manual';reviewId=e.id;render();
+  };
+ }
+ function makeDrill(){
+  const x=chart();if(!x?.d||!x.last)return {error:'Wait for confirmed chart candles to load.'};
+  if(x.replay)return {error:'Exit the main chart replay first. This is an independent blind drill.'};
+  const avoid=state.entries.filter(e=>e.source==='drill'&&e.sym===x.sym&&e.tf===x.tf).map(e=>e.scenarioAt);
+  const s=C.scenario(x.d,x.n,x.tf,Math.random,36,12,avoid);
+  if(!s)return {error:'Not enough unused contiguous confirmed candles on this timeframe. Try 1m, 5m or 15m, or load more history.'};
+  return {...s,id:id(),sym:x.sym,tf:x.tf,dg:x.dg,spread:x.spread,side:'BUY',setup:C.SETUPS[0],reason:'',stop:'',target:'',revealed:0,trade:null,passed:false,recorded:false};
+ }
+ function candleSvg(d){
+  const bars=d.context.concat(d.future.slice(0,d.revealed)),W=580,H=218,pad=12,right=62,lo=Math.min(...bars.map(b=>b.l)),hi=Math.max(...bars.map(b=>b.h)),range=hi-lo||1;
+  const X=i=>pad+(i+.5)*(W-right-pad)/48,Y=v=>pad+(hi-v)/range*(H-2*pad),w=Math.max(2,(W-right-pad)/48*.57);
+  const candles=bars.map((b,i)=>{const color=b.c>=b.o?'#089981':'#f23645',y=Math.min(Y(b.o),Y(b.c)),h=Math.max(1,Math.abs(Y(b.o)-Y(b.c)));return '<path stroke="'+color+'" stroke-width="1" d="M'+X(i)+' '+Y(b.h)+'V'+Y(b.l)+'"/><rect x="'+(X(i)-w/2)+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+color+'"/>';}).join('');
+  let lines='';for(let i=0;i<5;i++){const v=lo+range*i/4,y=Y(v);lines+='<path d="M0 '+y+'H'+(W-right)+'" stroke="var(--ln)" stroke-width=".7"/><text x="'+(W-right+4)+'" y="'+(y+4)+'" fill="currentColor" font-size="11">'+number(v,d.dg)+'</text>';}
+  if(d.trade?.ok&&!d.trade.cancelled){for(const [v,label,color] of [[d.trade.stop,'SL','#f23645'],[d.trade.target,'TP','#089981'],[d.trade.entryMid,'Entry','#9aa4b5']])if(v>=lo&&v<=hi)lines+='<path d="M'+X(35)+' '+Y(v)+'H'+(W-right)+'" stroke="'+color+'" stroke-dasharray="4 4"/><text x="'+(X(35)+2)+'" y="'+(Y(v)-3)+'" fill="'+color+'" font-size="10">'+label+'</text>';}
+  return '<svg class="cc-candles" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Historical practice chart: '+bars.length+' revealed candles, future candles hidden">'+lines+'<path d="M'+(X(35)+(X(36)-X(35))/2)+' 0V'+H+'" stroke="var(--acc)" stroke-dasharray="3 4"/>'+candles+'</svg>';
+ }
+ function practiceHtml(){
+  if(!drill)return '<div class="cc-intro"><h3>Blind candle practice</h3><p>Random historical setup from the current chart. Only confirmed earlier candles are shown. Decide buy, sell or pass, then reveal the next 12 candles one at a time.</p></div><button class="go cc-action" id="ccNewDrill">Start a drill</button><p class="note">Entry uses the next candle open with assumed spread. Both stop and target in a candle? Stop first. No broker orders, no live P&amp;L.</p>';
+  if(drill.error)return '<p class="cc-warn">'+E(drill.error)+'</p><button class="go cc-action" id="ccNewDrill">Try again</button>';
+  const d=drill,done=d.passed||!!d.trade?.result||d.trade?.cancelled,locked=!!d.trade||d.passed;
+  const outcome=d.trade?.result;
+  return '<div class="cc-intro"><h3>'+E(d.sym)+' · '+E(tfName(d.tf))+' blind drill</h3><p>'+(!locked?'Date hidden until you commit. Decide from the candles only.':'Decision locked. '+d.revealed+'/'+d.horizon+' future candles revealed.')+'</p></div>'+candleSvg(d)+
+   '<p class="cc-caption">Last decision close '+number(d.context.at(-1).c,d.dg)+' · '+d.context.length+' confirmed candles'+(locked?' · '+E(date(d.at))+' UK':'')+'</p>'+
+   (!locked?'<div class="cc-grid"><label class="cc-field">Decision<select name="drillSide"><option'+(d.side==='BUY'?' selected':'')+'>BUY</option><option'+(d.side==='SELL'?' selected':'')+'>SELL</option></select></label><label class="cc-field">Setup<select name="drillSetup">'+options(C.SETUPS,d.setup)+'</select></label>'+field('drillStop','Stop level (chart price)',d.stop)+field('drillTarget','Target level (chart price)',d.target)+'</div><label class="cc-field">Reason (or why you will pass)<textarea name="drillReason" maxlength="1200" placeholder="Zone, trigger, invalidation…">'+E(d.reason)+'</textarea></label><p class="note">Spread assumption '+number(d.spread,d.dg)+'. Entry is not the decision close: it is the next candle open.</p><div class="cc-actions"><button class="go" id="ccLock">Lock trade decision</button><button class="sec" id="ccPass">Pass</button></div><p class="cc-msg" id="ccMsg" role="status"></p>':
+    '<div class="cc-outcome"><b>'+(d.passed?'Passed setup (no simulated trade)':d.trade.cancelled?'No fill':outcome?r(outcome.r)+' · '+E(outcome.why):d.revealed?'Trade still open':'Ready to reveal the next candle')+'</b><p>'+E(d.reason)+'</p>'+(d.trade?.cancelled?'<p>'+E(d.trade.why)+'</p>':!d.passed&&d.revealed?'<small>Simulated fill '+number(d.trade.entry,d.dg)+' · planned SL '+number(d.trade.stop,d.dg)+' · TP '+number(d.trade.target,d.dg)+'</small>':'')+'</div>'+
+    (d.revealed<d.horizon&&!d.trade?.result&&!d.trade?.cancelled?'<button class="go cc-action" id="ccNext">Reveal next candle</button>':'')+
+    (done?'<div class="cc-actions"><button class="sec" id="ccReviewDrill">Review decision</button><button class="go" id="ccNewDrill">Next blind drill</button></div>':''));
+ }
+ function saveDrill(){
+  const d=drill;if(d.recorded)return;
+  const result=d.trade?.result;
+  const entry={id:d.id,source:'drill',status:d.passed?'passed':d.trade?.cancelled?'cancelled':'closed',at:Date.now()/1000,scenarioAt:d.at,sym:d.sym,tf:d.tf,side:d.passed?'PASS':d.side,setup:d.setup,reason:d.reason,checks:[],r:result?.r??null,exitReason:result?.why||d.trade?.why||'No trade',entry:d.trade?.entry??null,stop:C.finite(d.stop)?+d.stop:null,target:C.finite(d.target)?+d.target:null,spread:d.spread,mistakes:[]};
+  d.recorded=append(entry);
+ }
+ function bindPractice(){
+  q('#ccNewDrill')?.addEventListener('click',()=>{drill=makeDrill();render()});
+  if(!drill||drill.error)return;
+  const d=drill,read=()=>{d.side=q('[name=drillSide]').value;d.setup=q('[name=drillSetup]').value;d.stop=q('[name=drillStop]').value;d.target=q('[name=drillTarget]').value;d.reason=q('[name=drillReason]').value.trim();};
+  if(q('#ccLock')){
+   root().oninput=read;root().onchange=read;
+   q('#ccLock').onclick=()=>{read();if(!d.reason){q('#ccMsg').textContent='Record your reason before locking the decision.';return;}const t=C.lock({side:d.side,entry:d.context.at(-1).c,stop:d.stop,target:d.target,spread:d.spread},d.future[0]);if(!t.ok){q('#ccMsg').textContent=t.error;return;}d.trade=t;if(t.cancelled){d.revealed=1;saveDrill();}render();};
+   q('#ccPass').onclick=()=>{read();if(!d.reason){q('#ccMsg').textContent='Record why you are passing.';return;}d.passed=true;saveDrill();render();};
+  }
+  q('#ccNext')?.addEventListener('click',()=>{if(d.revealed>=d.horizon)return;const b=d.future[d.revealed++];if(!d.passed){d.trade=C.advance(d.trade,b,d.revealed===d.horizon);if(d.trade.result)saveDrill();}render();});
+  q('#ccReviewDrill')?.addEventListener('click',()=>{if(!d.recorded)saveDrill();tabName='journal';journalSource='drill';reviewId=d.id;render()});
+ }
+ const sourceName=s=>({manual:'Your plans',drill:'Blind drills',scanner:'Scanner paper'})[s]||s;
+ function entryHtml(e){
+  const selected=reviewId===e.id;
+  return '<article class="cc-entry"><button class="cc-entry-head" type="button" data-entry="'+E(e.id)+'" aria-expanded="'+selected+'"><span><b>'+E(e.sym)+' · '+E(e.side)+' · '+E(e.setup)+'</b><small>'+sourceName(e.source)+' · '+E(date(e.at))+' UK</small></span><span><b>'+ (C.finite(e.r)?r(e.r):E(e.status))+'</b><small>'+ (e.followed==='yes'?'Followed plan':e.followed==='no'?'Rule breach':'Review')+'</small></span></button>'+
+  (selected?'<div class="cc-entry-detail"><p><b>Original decision:</b> '+E(e.reason||'No pre-entry reason was recorded (imported result).')+'</p><p class="note">'+(C.finite(e.entry)?'Entry '+number(e.entry)+' · SL '+number(e.stop)+' · TP '+number(e.target)+' · ':'')+E(e.exitReason||'')+'</p>'+
+  (e.source==='manual'?'<button type="button" class="sec cc-action" id="ccPlotPlan">Plot saved plan on chart (no order)</button><p class="note">Recorded before outcome: '+(e.checks||[]).length+'/'+C.CHECKS.length+' checklist items · assumed reward/risk '+number(e.plannedRR)+'R</p><label class="cc-field">Actual closed result (R, including costs)<input type="number" step="any" name="reviewR" value="'+E(e.r??'')+'" placeholder="Leave blank if still open"></label><label class="cc-check"><input type="checkbox" name="reviewNoFill"'+(e.status==='passed'?' checked':'')+'> No trade taken (passed or cancelled)</label><div class="cc-grid">'+field('actualEntry','Actual entry fill (optional)',e.actualEntry??'','any','min="0"')+field('actualExit','Actual exit fill (optional)',e.actualExit??'','any','min="0"')+'</div><p class="note">'+(C.entryOffset(e)?'Entry offset: '+number(C.entryOffset(e).delta)+' price units '+(C.entryOffset(e).delta>0?'adverse':'relative to plan')+' ('+r(C.entryOffset(e).r)+'). ':'')+'Entry comparison includes spread because the plan uses chart mid price. Enter actual net R yourself for partial exits.</p>':'')+
+  '<label class="cc-field">Did you follow your rules?<select name="followed"><option value=""'+(!e.followed?' selected':'')+'>Not assessed</option><option value="yes"'+(e.followed==='yes'?' selected':'')+'>Yes</option><option value="no"'+(e.followed==='no'?' selected':'')+'>No</option></select></label>'+
+  '<h4>What went wrong? (optional)</h4><div class="cc-checklist">'+checks(C.MISTAKES,e.mistakes,'mistake')+'</div><label class="cc-field">Lesson for next time<textarea name="reviewNote" maxlength="1200">'+E(e.review||'')+'</textarea></label><button class="go cc-action" id="ccSaveReview">Save review</button><p id="ccMsg" class="cc-msg" role="status"></p></div>':'')+'</article>';
+ }
+ function journalHtml(){
+  const a=state.entries.filter(e=>journalSource==='all'||e.source===journalSource);
+  return '<div class="cc-intro"><h3>Decision journal</h3><p>Record the process separately from the result. Import scanner paper history only if you want to review those setups; it is not your manual trading history.</p></div><div class="cc-actions"><button class="sec" id="ccImport">Import closed scanner paper trades</button><button class="sec" id="ccExport">Export journal JSON</button><button type="button" class="sec" id="ccRestore">Restore journal backup</button><input type="file" id="ccRestoreFile" accept=".json,application/json" hidden></div><p class="cc-msg" id="ccMsgTop" role="status"></p>'+
+   '<label class="cc-field">Records<select id="ccJournalSource"><option value="all">All sources</option>'+['manual','drill','scanner'].map(k=>'<option value="'+k+'"'+(journalSource===k?' selected':'')+'>'+sourceName(k)+'</option>').join('')+'</select></label>'+
+   (a.length?a.map(entryHtml).join(''):'<p class="note">No entries yet. Save a plan or complete a blind drill to start.</p>');
+ }
+ async function importScanner(){
+  const x=chart();if(!x)return 'Select a market first.';
+  const response=await fetch('/api/chart-trades?sym='+encodeURIComponent(x.sym),{cache:'no-store',credentials:'same-origin'});
+  if(!response.ok)throw Error('Could not read scanner paper history.');
+  const data=await response.json();if(data.positions_private!==false)throw Error('Sign in as the owner to import scanner paper history.');
+  const known=new Set(state.entries.map(e=>e.id)),add=[];
+  for(const t of data.trades||[]){const key='scanner:'+x.sym+':'+t.id;if(t.id==null||known.has(key)||t.status==='OPEN'||!C.finite(t.closed_at)||!C.finite(t.auto_r)||!['BUY','SELL'].includes(t.side))continue;
+   known.add(key);add.push({id:key,source:'scanner',status:'closed',sym:x.sym,tf:null,side:t.side,setup:String(t.setup||'Scanner setup').slice(0,150),at:Number(t.opened)||Number(t.closed_at),closedAt:Number(t.closed_at),entry:C.finite(t.entry)?+t.entry:null,stop:C.finite(t.sl)?+t.sl:null,target:C.finite(t.tp1)?+t.tp1:null,r:+t.auto_r,exitReason:String(t.status),checks:[],mistakes:[],reason:''});}
+  if(!add.length)return 'No new closed paper trades to import for '+x.sym+'.';
+  if(add.length+state.entries.length>1000)return 'Journal capacity reached; export first.';
+  if(!persist({...state,entries:[...add,...state.entries]}))return storageError;
+  journalSource='scanner';return 'Imported '+add.length+' recorded paper trades. No open positions or real money imported.';
+ }
+ function bindJournal(){
+  q('#ccJournalSource').value=journalSource;q('#ccJournalSource').onchange=e=>{journalSource=e.target.value;reviewId=null;render()};
+  root().querySelectorAll('[data-entry]').forEach(b=>b.onclick=()=>{reviewId=reviewId===b.dataset.entry?null:b.dataset.entry;render()});
+  q('#ccPlotPlan')?.addEventListener('click',()=>{
+   const e=state.entries.find(x=>x.id===reviewId),x=chart(),p=C.plan(e||{});
+   if(!x?.last||!p.ok||e.sym!==x.sym){q('#ccMsg').textContent='Open '+(e?.sym||'the planned market')+' with confirmed candles first.';return;}
+   if(x.replay){q('#ccMsg').textContent='End chart replay before plotting a saved plan.';return;}
+   const c=cell(),t=x.last.t,t2=c.chart.tOf(c.chart.idx(t)+24);
+   const existing=(Draw.everything()[e.sym]||[]).find(z=>z.by==='coach'&&z.tag===e.id);
+   if(!existing)Draw.add(e.sym,e.side==='BUY'?'long':'short',[{t,p:e.entry},{t:t2,p:e.stop},{t:t2,p:e.target}],{by:'coach',tag:e.id,text:'Journal plan (not an order)'});
+   $('#dlg').close();view('chart');toast(existing?'Saved plan is already plotted.':'Journal plan plotted. No order placed.');
+  });
+  q('#ccSaveReview')?.addEventListener('click',()=>{const e=state.entries.find(x=>x.id===reviewId);if(!e)return;let out={...e,followed:q('[name=followed]').value,mistakes:readChecks('mistake'),review:q('[name=reviewNote]').value.trim(),reviewedAt:Date.now()/1000};
+   if(e.source==='manual'){const v=q('[name=reviewR]').value;if(v!==''&&!C.finite(v)){q('#ccMsg').textContent='Enter a numeric R result.';return;}const passed=q('[name=reviewNoFill]').checked;if(passed&&v!==''){q('#ccMsg').textContent='A passed setup cannot have a realised R result. Clear the result.';return;}
+    for(const k of ['actualEntry','actualExit']){const raw=q('[name='+k+']').value;if(raw!==''&&(!C.finite(raw)||+raw<=0)){q('#ccMsg').textContent='Fill prices must be positive numbers.';return;}out[k]=raw!==''?+raw:null;}
+    if(passed&&(out.actualEntry!=null||out.actualExit!=null)){q('#ccMsg').textContent='A passed setup cannot have fill prices.';return;}
+    out.r=v===''?null:Number(v);out.status=passed?'passed':v===''?'planned':'closed';}
+   const ok=change(out);render();q('#ccMsg').textContent=ok?'Review saved.':'Not saved on device. Export the current journal.';});
+  q('#ccImport').onclick=async()=>{const b=q('#ccImport');b.disabled=true;q('#ccMsgTop').textContent='Reading recorded scanner paper trades…';try{const msg=await importScanner();if(root()&&tabName==='journal'){render();q('#ccMsgTop').textContent=msg;}}catch(e){if(q('#ccMsgTop'))q('#ccMsgTop').textContent=e.message;}finally{if(b.isConnected)b.disabled=false;}};
+  q('#ccRestore').onclick=()=>q('#ccRestoreFile').click();
+  q('#ccRestoreFile').onchange=async e=>{const f=e.target.files?.[0];if(!f)return;try{
+   if(f.size>3000000)throw Error('Backup is too large.');const data=JSON.parse(await f.text());
+   if(data.version!==1||!Array.isArray(data.entries)||data.entries.length>1000)throw Error('Not a HazView coach backup.');
+   const known=new Set(state.entries.map(x=>x.id)),add=[];
+   for(const v of data.entries){
+    if(!v||typeof v.id!=='string'||v.id.length>200||!['manual','drill','scanner'].includes(v.source)||!['planned','closed','passed','cancelled'].includes(v.status)||!['BUY','SELL','PASS'].includes(v.side)||!Object.hasOwn(MK,v.sym)||!C.finite(v.at)||(v.r!==null&&v.r!==undefined&&!C.finite(v.r)))throw Error('Invalid record in backup.');
+    if(known.has(v.id))continue;
+    const clean={id:v.id,source:v.source,status:v.status,sym:v.sym,side:v.side,at:+v.at,tf:C.finite(v.tf)?+v.tf:null,setup:String(v.setup||'Other').slice(0,150),r:C.finite(v.r)?+v.r:null,reason:String(v.reason||'').slice(0,1200),review:String(v.review||'').slice(0,1200),exitReason:String(v.exitReason||'').slice(0,300),followed:['yes','no'].includes(v.followed)?v.followed:'',checks:C.CHECKS.filter(x=>Array.isArray(v.checks)&&v.checks.includes(x[0])).map(x=>x[0]),mistakes:C.MISTAKES.filter(x=>Array.isArray(v.mistakes)&&v.mistakes.includes(x[0])).map(x=>x[0])};
+    for(const k of ['entry','stop','target','spread','plannedRR','scenarioAt','closedAt','reviewedAt','actualEntry','actualExit'])if(C.finite(v[k]))clean[k]=+v[k];known.add(v.id);add.push(clean);
+   }
+   if(add.length+state.entries.length>1000)throw Error('Backup would exceed the 1,000-record limit.');
+   const lessons={...state.lessons};for(const l of C.LESSONS){const v=data.lessons?.[l.id];if(typeof v?.correct==='boolean'&&C.finite(v.at)&&(!lessons[l.id]||v.at>lessons[l.id].at))lessons[l.id]={correct:v.correct,at:+v.at};}
+   const ok=persist({...state,entries:[...add,...state.entries],lessons});journalSource='all';render();q('#ccMsgTop').textContent=ok?'Restored '+add.length+' new records; existing records kept.':storageError;
+  }catch(err){if(q('#ccMsgTop'))q('#ccMsgTop').textContent=err.message;}};
+  q('#ccExport').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({...state,exportedAt:new Date().toISOString()},null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='hazview-trading-journal.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+ }
+ function reviewHtml(){
+  const a=state.entries.filter(e=>e.source===reviewSource),s=C.summarize(a),top=s.mistakes[0],focus=top?C.MISTAKES.find(x=>x[0]===top[0])?.[1]:'Record your reasons, then review one repeated mistake.';
+  const stats=[['Closed outcomes',s.n],['Win rate',s.winRate==null?'—':number(s.winRate*100,1)+'%'],['Average outcome',r(s.avg)],['Total',s.n?r(s.total):'—'],['Rule adherence',s.reviewed?number(s.followed/s.reviewed*100,0)+'%':'—'],['Reviewed decisions',s.reviewed],['Passed setups',s.passed],['Plans pending',s.pending]];
+  return '<div class="cc-intro"><h3>Review your process</h3><p>Manual, drill and scanner results stay separate. A profitable rule breach is still a rule breach.</p></div><label class="cc-field">Review source<select id="ccReviewSource">'+['manual','drill','scanner'].map(k=>'<option value="'+k+'"'+(k===reviewSource?' selected':'')+'>'+sourceName(k)+'</option>').join('')+'</select></label><div class="cc-metrics">'+stats.map(([k,v])=>'<div><small>'+E(k)+'</small><b>'+E(v)+'</b></div>').join('')+'</div>'+
+   '<p class="note">'+(s.n<20?'Small sample: do not infer a reliable edge from '+s.n+' closed results.':'Descriptive results only, not a validated strategy or future win-rate prediction.')+' Break-even trades are included in total closed results.</p>'+
+   '<div class="cc-focus"><small>NEXT PRACTICE FOCUS</small><h3>'+E(focus)+'</h3><p>'+ (top?'You tagged this '+top[1]+' time'+(top[1]===1?'':'s')+'. Practise addressing it on a blind drill, then review your decision.':'No mistake tags recorded for this source yet.')+'</p></div>'+
+   '<h3>Entry execution</h3><p class="note">'+(s.offsetN?'Average signed entry offset: '+r(s.offsetAvg)+' of planned risk across '+s.offsetN+' manual fills. Positive means a worse entry than planned; this includes spread.':'Record actual entry fills in manual reviews to compare them with your original planned prices.')+'</p><h3>Most frequent mistakes</h3>'+(s.mistakes.length?s.mistakes.map(([k,n])=>'<div class="cc-line"><span>'+E(C.MISTAKES.find(x=>x[0]===k)[1])+'</span><b>'+n+'</b></div>').join(''):'<p class="note">Add mistake tags when reviewing an entry.</p>')+
+   '<h3>By setup</h3>'+(s.by.length?s.by.map(x=>'<div class="cc-line"><span>'+E(x.setup)+' <small>'+x.n+' closed</small></span><b>'+r(x.avg)+' avg</b></div>').join(''):'<p class="note">No closed outcomes to compare.</p>')+'<button class="sec cc-action" id="ccTrain">Practise another decision</button>';
+ }
+ function bindReview(){q('#ccReviewSource').onchange=e=>{reviewSource=e.target.value;render()};q('#ccTrain').onclick=()=>{tabName='practice';if(!drill||drill.recorded||drill.error)drill=null;render()};}
+ function lessonHtml(){
+  const l=C.LESSONS[lessonIndex],answered=state.lessons[l.id],n=C.LESSONS.filter(x=>state.lessons[x.id]?.correct===true).length;
+  return '<div class="cc-intro"><h3>Trading foundations</h3><p>'+n+'/'+C.LESSONS.length+' concepts answered correctly. Revisit any lesson; these are educational scenarios, not signals.</p></div><label class="cc-field">Topic<select id="ccLesson">'+C.LESSONS.map((x,i)=>'<option value="'+i+'"'+(i===lessonIndex?' selected':'')+'>'+E(x.title)+'</option>').join('')+'</select></label><div class="cc-focus"><small>QUESTION '+(lessonIndex+1)+' OF '+C.LESSONS.length+'</small><h3>'+E(l.q)+'</h3></div><div class="cc-quiz">'+l.a.map((a,i)=>'<button type="button" class="sec" data-answer="'+i+'">'+E(a)+'</button>').join('')+'</div>'+(answered?'<p class="cc-outcome"><b>'+(answered.correct?'Correct':'Not quite')+'</b> '+E(l.why)+'</p>':'')+
+  '<div class="cc-actions"><button class="sec" id="ccPrev" '+(!lessonIndex?'disabled':'')+'>Previous</button><button class="go" id="ccNextLesson" '+(lessonIndex===C.LESSONS.length-1?'disabled':'')+'>Next lesson</button></div><p class="note">Further reading: <a href="https://www.cmegroup.com/education/courses/trade-and-risk-management/proper-position-size" target="_blank" rel="noopener noreferrer">CME risk and position sizing</a> · <a href="https://www.fca.org.uk/firms/contract-for-differences" target="_blank" rel="noopener noreferrer">FCA CFD risk information</a>.</p>';
+ }
+ function bindLesson(){q('#ccLesson').onchange=e=>{lessonIndex=+e.target.value;render()};root().querySelectorAll('[data-answer]').forEach(b=>b.onclick=()=>{const l=C.LESSONS[lessonIndex];persist({...state,lessons:{...state.lessons,[l.id]:{correct:+b.dataset.answer===l.correct,at:Date.now()/1000}}});render()});q('#ccPrev').onclick=()=>{lessonIndex=Math.max(0,lessonIndex-1);render()};q('#ccNextLesson').onclick=()=>{lessonIndex=Math.min(C.LESSONS.length-1,lessonIndex+1);render()};}
+ function open(which='plan'){
+  tabName=tabs.some(t=>t[0]===which)?which:'plan';reviewId=null;dlg('<div id="coach"></div>');render();
+ }
+ return {open};
+})();
