@@ -19,6 +19,34 @@ class LiveStream(unittest.TestCase):
             quote["received_at"] -= 60
             self.assertIsNone(server.stream_quote(True, "NAS100"))
 
+    def test_gold_never_falls_back_to_secondary_stream(self):
+        from types import SimpleNamespace as N
+        q = {"mid": 3500, "ts": time.time(), "received_at": time.time(), "streaming": True, "tradeable": True}
+        scanner = N(src=N(markets={"XAUUSD": N(source="oanda", quote=q)}))
+        with mock.patch.object(server, "SCANNER", scanner, create=True):
+            self.assertIsNone(self.quote(True, broker=None))
+            self.assertIsNone(self.quote(True, self.row(3500), state="connecting"))
+
+    def test_recent_reception_does_not_make_an_old_tick_fresh(self):
+        q = self.row(3500, age=60)
+        q["received_at"] = time.time()
+        self.assertIsNone(self.quote(True, q))
+        q = self.row(float("nan"))
+        self.assertIsNone(self.quote(True, q))
+
+    def test_secondary_markets_are_oanda_only_and_strictly_fresh(self):
+        from types import SimpleNamespace as N
+        q = {"mid": 25000, "ts": time.time(), "received_at": time.time(), "streaming": True, "tradeable": True}
+        market = N(source="kraken", quote=q)
+        scanner = N(src=N(markets={"NAS100": market}))
+        with mock.patch.object(server, "SCANNER", scanner, create=True), mock.patch.object(server, "broker_display_enabled", lambda: True):
+            self.assertIsNone(server.stream_quote(True, "NAS100"))
+            market.source = "oanda"
+            q["ts"] -= 60
+            self.assertIsNone(server.stream_quote(True, "NAS100"))
+        with mock.patch.object(server, "broker_display_enabled", lambda: False):
+            self.assertIsNone(server.stream_quote(True, "NAS100"))
+
     def test_the_stream_sends_each_change_once(self):
         import asyncio, json
         prices = iter([{"sym": "XAUUSD", "price": p, "timestamp": t} for p, t in ((1, 1), (1, 1), (2, 2), (2, 2), (3, 3))])

@@ -1921,21 +1921,31 @@ async def live_quote(request: Request, display: bool = False, tf: int = 5):
                          headers={"Cache-Control":"no-store"})
 
 def stream_quote(owner, sym="XAUUSD"):
-    """The newest price held in memory for a market, for HazView. Licensed broker prices go to the owner only."""
+    """Owner-only OANDA live prices. Gold must use the primary broker stream, never a substitute."""
+    if not owner or not broker_display_enabled():
+        return None
     now = _time.time()
-    if owner:
-        if sym == "XAUUSD" and broker_display_enabled():
-            q = BROKER.quote
-            if q and BROKER.state == "connected" and now - q["received_at"] <= 15:
-                return {"sym": sym, "price": q["price"], "timestamp": q["timestamp"], "source": "OANDA"}
-        # the scanner holds its own streaming sockets for every market it watches
+    if sym == "XAUUSD":
+        q = BROKER.quote
+        if not q or BROKER.state != "connected":
+            return None
+        price_key, time_key = "price", "timestamp"
+    else:
         sc = globals().get("SCANNER")
         m = sc.src.markets.get(sym) if sc else None
         q = (m.quote if m else None) or {}
-        if (m and q.get("streaming") and q.get("tradeable", True) and now - q.get("received_at", 0) <= 20
-                and (m.source != "oanda" or broker_display_enabled())):
-            return {"sym": sym, "price": q["mid"], "timestamp": q["ts"], "source": m.source}
-    return None
+        if not m or m.source != "oanda" or not q.get("streaming") or not q.get("tradeable"):
+            return None
+        price_key, time_key = "mid", "ts"
+    try:
+        price, timestamp, received = (float(q[k]) for k in (price_key, time_key, "received_at"))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if not all(map(math.isfinite, (price, timestamp, received))) or price <= 0:
+        return None
+    if not (-3 <= now - timestamp <= 15 and 0 <= now - received <= 15):
+        return None
+    return {"sym": sym, "price": price, "timestamp": timestamp, "source": "OANDA"}
 
 @app.get("/api/live-stream")
 async def live_stream(request: Request, syms: str = "XAUUSD"):

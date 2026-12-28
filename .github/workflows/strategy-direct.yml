@@ -1,7 +1,7 @@
 name: Strategy Direct regression
 on:
   push:
-    branches: [strategy-direct-paper, hazway-quality-policy-v1]
+    branches: [main, strategy-direct-paper, hazway-quality-policy-v1]
   pull_request:
 jobs:
   safety:
@@ -13,4 +13,5 @@ jobs:
           python-version: '3.11'
       - run: pip install -r requirements.txt
       - run: python -m compileall -q agents.py server.py strategy_direct.py strategies.py go_live.py
-      - run: python -m unittest discover -s tests -p 'test_*.py' -v
+      - run: python -m unittest discover -s tests
+      - run: python -m unittest discover -s . -p 'test_*.py'
