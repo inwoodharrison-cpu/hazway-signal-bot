@@ -147,17 +147,18 @@ const TV = (() => {
   }
   function addSpread(a, op, b) { const id = `${a}${op}${b}`; if (!MK[id]) { MK[id] = { name: id, dg: op === '/' ? 4 : 2, tick: op === '/' ? .0001 : .01, spread: 0, spreadOf: [a, op, b] }; $('#sym').add(new Option(id, id)); } setSym(id).catch(e => toast(e.message)); }
 
-  const redrawPending=new Set(), paintPending=new Set();
-  let redrawBusy=false, redrawFrame=0, refreshScripts=false, paintFrame=0;
+  const redrawPending=new Set();
+  let redrawBusy=false, redrawFrame=0, refreshScripts=false;
   function paintQuotes(sym) {
-    paintPending.add(sym);
-    if(paintFrame)return;
-    paintFrame=requestAnimationFrame(()=>{
-      paintFrame=0; const wanted=new Set(paintPending);paintPending.clear();
-      for(const c of cells) if(wanted.has(c.sym)){
-        c.chart.ha=null; c.chart.paint(); if(!c.chart.hover)legend(c,null);
-      }
-    });
+    // Chart.paint already coalesces quotes into one animation frame.
+    for(const c of cells) if(c.sym===sym){
+      c.chart.paint();
+      if(c.chart.hover || c.legendFrame)continue;
+      c.legendFrame=requestAnimationFrame(()=>{
+        c.legendFrame=0;
+        if(!c.chart.hover && c.el.isConnected)legend(c,null);
+      });
+    }
   }
   function queueRedraw(sym,scripts=false) {
     redrawPending.add(sym); refreshScripts ||= scripts;

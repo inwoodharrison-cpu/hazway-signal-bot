@@ -76,6 +76,61 @@ def click_menu(page, name, group=None):
         expect(page.locator("#pop")).to_be_visible()
     page.locator("#pop").get_by_role("button", name=name, exact=True).click()
 
+def responsive_fit(browser):
+    # Reuse each page through orientation and window changes to catch stale dimensions.
+    for touch,sizes in [(True,[(320,568),(568,320),(375,667),(667,375),(390,844),(844,390),(430,932),(932,430),(768,1024)]),
+                        (False,[(861,650),(1024,768),(1081,720),(1152,720),(1280,720),(1366,768),(1440,900),(1920,1080)])]:
+        page=browser.new_page(viewport=dict(zip(("width","height"),sizes[0])),is_mobile=touch,has_touch=touch)
+        errors=load(page)
+        page.evaluate("document.fonts.ready.then(()=>true)")
+        issues=[]
+        for w,h in sizes:
+            page.set_viewport_size({"width":w,"height":h})
+            page.wait_for_timeout(250)
+            result=page.evaluate("""() => {
+                const out=[], chart=document.querySelector('#cells').getBoundingClientRect();
+                if(chart.height<innerHeight*(innerHeight<=500?.46:.52)||chart.width<innerWidth*.46)out.push(['chart',chart.width,chart.height]);
+                for(const b of document.querySelectorAll('#top button:not(#tfs button),#mob button,#foot button,#foot #lstat')){
+                  const r=b.getBoundingClientRect();
+                  if(!r.width||!r.height||getComputedStyle(b).visibility==='hidden')continue;
+                  if(r.left<-.5||r.right>innerWidth+.5||r.bottom>innerHeight+.5||r.top<-.5)out.push([b.id||b.textContent,r.left,r.right,r.bottom]);
+                  if(b.closest('#mob')&&(r.width<44||r.height<44||b.scrollWidth>b.clientWidth+1))out.push(['tab',b.textContent,r.width,b.scrollWidth]);
+                }
+                return out;
+            }""")
+            if result: issues.append((w,h,result))
+        # Exercise the actual plot path with a known price on a fixed candle.
+        page.evaluate("""() => {
+            const c=cell(), ch=c.chart, d=ch.d;
+            const i=ch.n-12, t=d.t[i], value=d.c[i];
+            const plot={style:'line',color:'#2962ff',width:1,data:[value,value]};
+            const r={key:c.sym+':'+c.tf+':old',T:[t,d.t[i+1]],from:0,plots:[plot]};
+            const check=()=>{
+                ch.draw();
+                const aligned=displayStudy(r,c,d);
+                if(aligned?.from!==i)throw Error('Wrong time anchor');
+                const ctx=ch.x, old=ctx.moveTo;
+                let point;
+                try{
+                    ctx.moveTo=(x,y)=>{point??=[x,y]};
+                    ch.plots({res:aligned},i,i+1,p=>ch.y(p));
+                } finally {ctx.moveTo=old}
+                if(!point || Math.abs(point[0]-ch.xOf(ch.idx(t)))>.51 || Math.abs(point[1]-ch.y(value))>.01)
+                    throw Error('Plot drift');
+            };
+            check();ch.off-=5;check();ch.zoom(1.4,ch.xOf(i));check();
+            if(displayStudy(r,c,{t:[t,t+1,d.t[i+1]]}))throw Error('Unaligned plot accepted');
+            const ha=ch.heikin(), prior=d.c.at(-1);
+            d.c[d.c.length-1]=prior+1;
+            const next=ch.heikin();
+            if(next!==ha || Math.abs(next.c.at(-1)-(d.o.at(-1)+d.h.at(-1)+d.l.at(-1)+prior+1)/4)>1e-6)
+                throw Error('Heikin tail did not refresh');
+            d.c[d.c.length-1]=prior;ch.ha=null;
+        }""")
+        print("FIT REPORT",issues,flush=True)
+        assert not issues and not errors,(issues,errors)
+        page.close()
+
 def mobile(browser, width):
     page = browser.new_page(viewport={"width":width,"height":844}, is_mobile=True, has_touch=True, device_scale_factor=2)
     errors = load(page)
@@ -287,6 +342,7 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(**({"executable_path":exe} if exe else {}), args=["--no-sandbox"])
         for width in (390, 320):
             mobile(browser, width)
+        responsive_fit(browser)
         gap_recovery(browser)
         desktop=browser.new_page(viewport={"width":1440,"height":900})
         errors=load(desktop)

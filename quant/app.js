@@ -53,9 +53,10 @@ async function runCode(code, tf, o = {}) {
   if (/^\s*strategy\s*\(/m.test(code)) while (to > from && !confirmed(to - 1)) to--;
   if (o.bars) from = Math.max(from, to - o.bars);
   if (to - from < 30) throw new Error('That period has too few candles');
-  const completion = d.t.slice(from, to).map((_, i) => confirmed(from + i));
+  const times = d.t.slice(from,to);
+  const completion = times.map((_, i) => confirmed(from + i));
   const r = await call({ op: 'run', key, tf, code, from, to, opt: { params: o.params, sym, confirmed: completion, tick: MK[sym].tick, broker: { tick: MK[sym].tick, capital: +S.set.cap, spread: sp(sym), risk: +S.set.risk, sizing: S.set.sizing, fx: +S.set.fx || 1 } } });
-  r.T = d.t.slice(from, to); r.sym = sym; r.key = key; r.to = to;
+  r.T = times; r.sym = sym; r.key = key; r.to = to;
   if (r.bt) r.bt._T = r.T;
   return r;
 }
@@ -75,7 +76,20 @@ function legend(c, i) { const d = c.chart.d; if (!d) return; if (i == null) i = 
   if (c.lastBare !== bare) { c.el.querySelector('.leg').classList.toggle('bare', bare); c.lastBare = bare; } }
 const LI = { eye: '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/>', eyeoff: '<path d="M4 4l16 16M9.9 6.2A11 11 0 0 1 12 6c6.4 0 10 6 10 6a17 17 0 0 1-3 3.6M6.2 7.7A17 17 0 0 0 2 12s3.6 6 10 6a10 10 0 0 0 3.6-.7"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>', more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>' };
 const lb = (a, id, label, icon) => `<button class="li" data-a="${a}" data-id="${id}" title="${label}" aria-label="${label}"><svg viewBox="0 0 24 24">${LI[icon]}</svg></button>`;
-async function drawCell(c) { const sym = c.sym, tf = c.tf, d = await series(sym, tf); if (c.sym !== sym || c.tf !== tf) return; c.chart.dg = O.dg ?? MK[sym].dg; if (c.shown !== sym) { c.shown = sym; c.chart.pz = 1; c.chart.po = 0; c.chart.off = 6; c.chart.notes = []; } c.chart.setData(d, tf); c.chart.end = Rep.on ? nOf(c.tf, d) : null; c.chart.scripts = c.scripts.map(id => S.scripts.find(s => s.id === id)).filter(Boolean).map(s => ({ name: s.name, hide: s.hide, res: s.res && s.res.key === c.sym + ':' + c.tf + ':' + ver ? s.res : null })); c.chart.draws = S.draws.filter(x => (x.sym || GOLD) === c.sym && (!x.quick || x.quick===c.tf) && (!x.studyTf || x.studyTf===c.tf)); c.chart.pos = Paper.lines(c.sym); c.chart.mark = sym + ' ' + tfName(tf); TV.botApply(c); c.chart.paint(); legend(c, null); const studyLabels = c.scripts.map(id => { const s = S.scripts.find(x => x.id === id); return s ? `<div class="sc${s.hide ? ' off' : ''}"><span>${esc(s.name)}${s.busy ? ' <i class="mu">running</i>' : s.err ? ' <i class="bad">error</i>' : ''}</span>${lb('eye', id, (s.hide ? 'Show ' : 'Hide ') + esc(s.name), s.hide ? 'eyeoff' : 'eye')}${lb('inputs', id, 'Settings for ' + esc(s.name), 'gear')}${lb('off', id, 'Remove ' + esc(s.name), 'x')}${lb('smenu', id, 'More for ' + esc(s.name), 'more')}</div>` : ''; }).join('');
+// Keep the previous plot on screen during an asynchronous refresh only
+// when its time axis still matches. Adjust the origin after a history prepend.
+// Never reuse these presentation copies for alerts or backtests.
+function displayStudy(r,c,d){
+  const prefix=c.sym+':'+c.tf+':';
+  if(!r?.key?.startsWith(prefix))return null;
+  if(r.key===prefix+ver)return r;
+  if(Rep.on || r.bt || !r.T?.length)return null;
+  const first=idxOf(d,r.T[0]);
+  if(first+r.T.length>d.t.length)return null;
+  for(let i=0;i<r.T.length;i++)if(d.t[first+i]!==r.T[i])return null;
+  return {...r,from:first,to:first+r.T.length};
+}
+async function drawCell(c) { const sym = c.sym, tf = c.tf, d = await series(sym, tf); if (c.sym !== sym || c.tf !== tf) return; c.chart.dg = O.dg ?? MK[sym].dg; if (c.shown !== sym) { c.shown = sym; c.chart.pz = 1; c.chart.po = 0; c.chart.off = 6; c.chart.notes = []; } c.chart.setData(d, tf); c.chart.end = Rep.on ? nOf(c.tf, d) : null; c.chart.scripts = c.scripts.map(id => S.scripts.find(s => s.id === id)).filter(Boolean).map(s => ({ name: s.name, hide: s.hide, res: displayStudy(s.res,c,d) })); c.chart.draws = S.draws.filter(x => (x.sym || GOLD) === c.sym && (!x.quick || x.quick===c.tf) && (!x.studyTf || x.studyTf===c.tf)); c.chart.pos = Paper.lines(c.sym); c.chart.mark = sym + ' ' + tfName(tf); TV.botApply(c); c.chart.paint(); legend(c, null); const studyLabels = c.scripts.map(id => { const s = S.scripts.find(x => x.id === id); return s ? `<div class="sc${s.hide ? ' off' : ''}"><span>${esc(s.name)}${s.busy ? ' <i class="mu">running</i>' : s.err ? ' <i class="bad">error</i>' : ''}</span>${lb('eye', id, (s.hide ? 'Show ' : 'Hide ') + esc(s.name), s.hide ? 'eyeoff' : 'eye')}${lb('inputs', id, 'Settings for ' + esc(s.name), 'gear')}${lb('off', id, 'Remove ' + esc(s.name), 'x')}${lb('smenu', id, 'More for ' + esc(s.name), 'more')}</div>` : ''; }).join('');
   if (c.studyLabels !== studyLabels) { c.el.querySelector('.sl').innerHTML = studyLabels; c.studyLabels = studyLabels; }
 }
 const refresh = () => { cells.forEach(c => drawCell(c)); };
@@ -93,7 +107,29 @@ function setLayout(n) { $('#layout').value = n; while (cells.length < n) { const
 
 /* ── scripts ── */
 function newScript(name, code, by = 'me') { const s = { id: uid(), name: String(name || 'New script').slice(0, 70), code, by, params: {}, at: Date.now() }; S.scripts.push(s); return s; }
-async function rerun(s, c) { if (!s) return; s.busy = true; drawCell(c); try { const kind = /^\s*strategy\s*\(/m.test(s.code); s.res = await runCode(s.code, c.tf, { sym: c.sym, params: s.params, from: s.from, to: s.till, bars: kind ? 0 : s.code.length > 20000 ? 6000 : 20000 }); if (s.res.bt) s.res.bt._T = s.res.T; s.err = null; s.line = null; if (/^(New script|Imported script)$/.test(s.name)) s.name = s.res.meta.title.slice(0, 70); } catch (e) { s.err = e.message; s.line = e.line; s.res = null; } s.busy = false; await drawCell(c); if (s.err) throw Object.assign(new Error(s.err), { line: s.line }); }
+const studyRuns=new WeakMap();
+async function rerun(s,c) {
+  if(!s)return;
+  const run=Symbol(), sym=c.sym, tf=c.tf;
+  studyRuns.set(s,run);
+  s.busy=true;
+  try {
+    const kind=/^\s*strategy\s*\(/m.test(s.code);
+    const result=await runCode(s.code,tf,{sym,params:s.params,from:s.from,to:s.till,bars:kind?0:s.code.length>20000?6000:20000});
+    if(studyRuns.get(s)!==run || c.sym!==sym || c.tf!==tf)return;
+    s.res=result;
+    if(s.res.bt)s.res.bt._T=s.res.T;
+    s.err=null; s.line=null;
+    if(/^(New script|Imported script)$/.test(s.name))s.name=s.res.meta.title.slice(0,70);
+  } catch(e) {
+    if(studyRuns.get(s)!==run || c.sym!==sym || c.tf!==tf)return;
+    s.err=e.message; s.line=e.line; s.res=null;
+  } finally {
+    if(studyRuns.get(s)===run)s.busy=false;
+  }
+  await drawCell(c);
+  if(s.err)throw Object.assign(new Error(s.err),{line:s.line});
+}
 async function attach(s) { const c = cells.find(x => x.scripts.includes(s.id)) || cell(); if (!c.scripts.includes(s.id)) c.scripts.push(s.id); s.hide = false; S.sel = s.id; save('scripts', s.id); save('ui'); try { await rerun(s, c); if (s.res.bt) S.tab = 'results'; } finally { tab(); } return s; }
 const detach = s => { cells.forEach(c => c.scripts = c.scripts.filter(i => i !== s.id)); refresh(); tab(); save('ui'); };
 /* A ready-made script nobody has edited picks up its newest version. */
