@@ -441,3 +441,9 @@ body :is(.hb,.q,.sec,.irow,.symrow,#tfs button,#foot button,#wl td){font-family:
 #botPl .open-levels{font-size:11px;color:var(--hv-secondary);grid-column:1/-1;white-space:normal}
 #botPl:has(.open-position) .log{grid-column:1/-1;font-size:11px}
 @media(max-width:520px){#botPl:has(.open-position){gap:3px 5px;max-width:calc(100% - 70px);padding:6px 8px}#botPl .open-levels{font-size:10px}#botPl .open-position,#botPl .open-result{font-size:10px}}
+
+/* Actual document build, compact enough for the smallest mobile nav. */
+.build-badge{font:600 10px/1.2 var(--hv-ui);font-variant-numeric:tabular-nums;color:var(--hv-secondary);white-space:nowrap;user-select:text;flex:none;letter-spacing:.01em}
+#mob .build-badge{order:99;align-self:center;padding:0 6px 0 4px;max-width:94px;text-align:right}
+#foot .build-badge{margin-left:7px}
+@media(max-width:860px){#mob button{min-width:0;padding-inline:3px}#foot .build-badge{display:none}}

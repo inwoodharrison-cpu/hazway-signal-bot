@@ -11,18 +11,23 @@ const HazCallMic = (() => {
     return !!(env.navigator?.mediaDevices?.getUserMedia&&(env.AudioContext||env.webkitAudioContext));
   }
   function create(env=window){
-    let stream=null,ctx=null,src=null,proc=null,gain=null,det=null,enabled=false,running=false,epoch=0,abort=null,capture=0,path="none",lastQuality=null,watchdog=null,lastHeartbeat=0,speaking=false;const pendingAudio=[];
+    let stream=null,ctx=null,src=null,proc=null,gain=null,det=null,enabled=false,running=false,epoch=0,abort=null,capture=0,path="none",lastQuality=null,watchdog=null,lastHeartbeat=0,speaking=false,reduceNoise=true,replyId=null,clipReplyId=null,echoCancellation=true;const pendingAudio=[];
     const cb={},state=(s,why)=>cb.state?.({state:s,reason:why});
     const clear=()=>det?.clear();
-    const setCapture=v=>{capture++;speaking=false;if(proc?.port){lastHeartbeat=Date.now();proc.port.postMessage({type:'capture',enabled:v,generation:capture});}else clear();};
+    const setCapture=v=>{capture++;speaking=false;clipReplyId=null;if(proc?.port){lastHeartbeat=Date.now();proc.port.postMessage({type:'capture',enabled:v,generation:capture});}else clear();};
+    function speechState(active){
+      if(active&&!speaking){clipReplyId=replyId;cb.speech?.({replyId:clipReplyId})}
+      if(!active&&speaking)clipReplyId=null;
+      speaking=active;
+    }
     function stopWatchdog(){if(watchdog!==null){clearInterval(watchdog);watchdog=null}}
     function useLegacy(session){
       if(!ctx||!running||session!==epoch)return;
       try{src?.disconnect();proc?.disconnect();}catch{}
       stopWatchdog();
       proc=ctx.createScriptProcessor(2048,1,1);path='legacy-capture';
-      det=DSP.detector(ctx.sampleRate,samples=>{const b=DSP.encode(samples,ctx.sampleRate);submit(b.buffer,session,b.stats)});
-      proc.onaudioprocess=e=>{if(running&&enabled&&session===epoch){det.push(e.inputBuffer.getChannelData(0));speaking=det.active()}};
+      det=DSP.detector(ctx.sampleRate,samples=>{const b=DSP.encode(samples,ctx.sampleRate,{reduceNoise});submit(b.buffer,session,b.stats)});
+      proc.onaudioprocess=e=>{if(running&&enabled&&session===epoch){det.push(e.inputBuffer.getChannelData(0));speechState(det.active())}};
       src.connect(proc);proc.connect(gain);
     }
     const setTrack=v=>stream?.getAudioTracks().forEach(t=>{t.enabled=v});
@@ -30,14 +35,14 @@ const HazCallMic = (() => {
       enabled=false;setCapture(false);
       if(!keepDevice){setTrack(false);pendingAudio.length=0;const old=abort;abort=null;old?.abort();}
     }
-    function cleanup(){pause();stopWatchdog();pendingAudio.length=0;if(abort){abort.abort();abort=null}try{proc?.disconnect();src?.disconnect();gain?.disconnect()}catch{};stream?.getTracks().forEach(t=>t.stop());stream=null;proc=null;src=null;gain=null;det=null;const old=ctx;ctx=null;old?.close?.().catch(()=>{});}
+    function cleanup(){replyId=null;clipReplyId=null;pause();stopWatchdog();pendingAudio.length=0;if(abort){abort.abort();abort=null}try{proc?.disconnect();src?.disconnect();gain?.disconnect()}catch{};stream?.getTracks().forEach(t=>t.stop());stream=null;proc=null;src=null;gain=null;det=null;const old=ctx;ctx=null;old?.close?.().catch(()=>{});}
     // Keep recording while transcription is in flight. Completed utterances
     // are sent FIFO, one request at a time, so a follow-up is not lost in
     // the gap between speech recognition and a chart update.
     function submit(buffer,session,quality){
       if(!running||!enabled||session!==epoch)return;
       if(pendingAudio.length>=8){state('busy','voice_queue_full');return;}
-      lastQuality={...quality,path};pendingAudio.push({buffer,session,quality});drain();
+      quality={...quality,replyId:clipReplyId};lastQuality={...quality,path};pendingAudio.push({buffer,session,quality});drain();
     }
     async function drain(){
       if(!running||!enabled||abort||!pendingAudio.length)return;
@@ -77,9 +82,16 @@ const HazCallMic = (() => {
       try{
         // Invoke both permission and audio activation from the initial tap.
         ctx=new AC();const activeContext=ctx,activation=ctx.resume().catch(()=>{});
-        const granted=await env.navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1},video:false});
+        const deviceAudio={echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1};
+        // Prefer native voice isolation only on platforms that actually expose
+        // it; this is an ideal constraint and never blocks microphone access.
+        if(env.navigator.mediaDevices.getSupportedConstraints?.()?.voiceIsolation)deviceAudio.voiceIsolation={ideal:true};
+        const granted=await env.navigator.mediaDevices.getUserMedia({audio:deviceAudio,video:false});
         if(!running||session!==epoch){granted.getTracks().forEach(t=>t.stop());return false}
-        stream=granted;await activation;
+        stream=granted;
+        const micSettings=stream.getAudioTracks()[0]?.getSettings?.()||{};
+        echoCancellation=micSettings.echoCancellation!==false;
+        await activation;
         if(activeContext.state==='suspended')await activeContext.resume();
         if(!running||session!==epoch)return false;
         if(activeContext.state!=='running')throw Object.assign(Error('Audio input paused'),{code:'suspended'});
@@ -94,10 +106,10 @@ const HazCallMic = (() => {
             path='audio-worklet';
             proc.port.onmessage=({data})=>{
               if(!running||!enabled||session!==epoch||data?.generation!==capture)return;
-              if(data.type==='speech'){speaking=!!data.active;return;}
+              if(data.type==='speech'){speechState(!!data.active);return;}
               if(data.type==='heartbeat'){lastHeartbeat=Date.now();return;}
               if(data.type!=='utterance')return;
-              const b=DSP.encode(data.samples,data.rate);submit(b.buffer,session,b.stats);
+              const b=DSP.encode(data.samples,data.rate,{reduceNoise});submit(b.buffer,session,b.stats);
             };
             proc.onprocessorerror=()=>{if(running&&session===epoch&&path==='audio-worklet'){try{useLegacy(session)}catch{state('ended','capture_failed')}}};
             watchdog=setInterval(()=>{if(running&&enabled&&session===epoch&&path==='audio-worklet'&&Date.now()-lastHeartbeat>4200){try{useLegacy(session)}catch{state('ended','capture_failed')}}},1500);
@@ -122,7 +134,7 @@ const HazCallMic = (() => {
       drain();return true;
     }
     async function stop(){running=false;epoch++;cleanup();state('idle','stopped');}
-    return {startCall,resume,pause,stop,onFinal:f=>cb.final=f,onState:f=>cb.state=f,active:()=>running,hasPending:()=>speaking||!!abort||pendingAudio.length>0,quality:()=>lastQuality?{...lastQuality}: {path}};
+    return {startCall,resume,pause,stop,onFinal:f=>cb.final=f,onState:f=>cb.state=f,onSpeech:f=>cb.speech=f,setReplying:id=>{replyId=id},canInterrupt:()=>echoCancellation,active:()=>running,hasPending:()=>speaking||!!abort||pendingAudio.length>0,setNoiseReduction:v=>{reduceNoise=!!v},quality:()=>lastQuality?{...lastQuality}: {path}};
   }
   return {supported,create,detector,wav};
 })();

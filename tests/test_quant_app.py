@@ -1,4 +1,5 @@
 import unittest
+import os
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -17,10 +18,28 @@ class QuantAppTest(unittest.TestCase):
         page = self.client.get("/quant")
         self.assertEqual(page.status_code, 200)
         import re
-        for name in re.findall(r'(?:src|href)="([a-z]+\.(?:js|css))"', page.text):
+        for name in re.findall(r'(?:src|href)="([a-z0-9._-]+\.(?:js|css))(?:\?v=[a-z0-9]+)?"', page.text):
             self.assertEqual(self.client.get("/quant/" + name).status_code, 200, name)
         for name in ("lib/sdp-levels.txt", "lib/sdp-v7.txt", "worker.js"):
             self.assertEqual(self.client.get("/quant/" + name).status_code, 200, name)
+
+    def test_document_version_tracks_actual_deployed_commit_and_cache(self):
+        with patch.dict(os.environ, {"RAILWAY_GIT_COMMIT_SHA": "abcdef0123456789",
+                                     "RAILWAY_GIT_COMMIT_MESSAGE": "Add compact release (#223)"}):
+            for route in ("/quant", "/quant/", "/quant/index.html"):
+                r = self.client.get(route)
+                self.assertEqual(r.headers["X-HazView-Version"], "V1.223")
+                self.assertEqual(r.headers["X-HazView-Build"], "abcdef0")
+                self.assertIn("no-store", r.headers["cache-control"])
+                self.assertIn('data-build="abcdef0" title="Build abcdef0">V1.223</span>', r.text)
+                self.assertIn('src="voice.js?v=abcdef0"', r.text)
+                self.assertIn('href="tv.css?v=abcdef0"', r.text)
+            self.assertEqual(self.client.get("/quant/voice.js?v=abcdef0").status_code, 200)
+            with patch.dict(os.environ, {"RAILWAY_GIT_COMMIT_SHA": "123456789abcdef",
+                                         "RAILWAY_GIT_COMMIT_MESSAGE": "Direct deployment"}):
+                self.assertEqual(self.client.get("/quant").headers["X-HazView-Version"], "V1.1234567")
+        with patch.dict(os.environ, {"RAILWAY_GIT_COMMIT_SHA": '<script>', "RAILWAY_GIT_COMMIT_MESSAGE": 'bad (#223)'}):
+            self.assertEqual(self.client.get("/quant").headers["X-HazView-Version"], "V1.dev")
 
     def test_nothing_outside_the_app_folder_is_served(self):
         for name in ("..%2Fserver.py", "%2E%2E/server.py", "lib/..%2F..%2Fserver.py", "quant_app.py"):
