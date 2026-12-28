@@ -1162,7 +1162,7 @@ const TV = (() => {
       for(const side of sides)(P.colors||={})[side]=to;saveP();applyColours();
       return (sides.length>1?'All candles':sides[0]==='up'?'Bullish candles':'Bearish candles')+' are now '+(candle[2])+'.';
     };
-    const color=/^(?:set|change|make) (?:the )?(bullish candles?|rising candles?|bearish candles?|falling candles?|background|crosshair|vertical grid lines|horizontal grid lines)(?: colo[u]?r)? (?:to )?(#[0-9a-f]{6}|red|green|blue|white|black|orange|purple|yellow|grey|gray|pink)$/.exec(q);
+    const color=/^(?:set|change|make|turn|switch|paint) (?:the |my )?(?:chart )?(bullish candles?|rising candles?|bearish candles?|falling candles?|background|crosshair|vertical grid lines|horizontal grid lines)(?: colo[u]?r)? (?:to |into |as )?(#[0-9a-f]{6}|red|green|blue|white|black|orange|purple|yellow|grey|gray|pink)$/.exec(q);
     if(color)return()=>{
       const keys={'bullish candle':'up','bullish candles':'up','rising candle':'up','rising candles':'up','bearish candle':'dn','bearish candles':'dn','falling candle':'dn','falling candles':'dn',background:'bg',crosshair:'cross','vertical grid lines':'gridV','horizontal grid lines':'gridH'},palette={red:'#f23645',green:'#089981',blue:'#2962ff',white:'#ffffff',black:'#000000',orange:'#ff9800',purple:'#ab47bc',yellow:'#f1bf56',grey:'#787b86',gray:'#787b86',pink:'#ff66aa'};
       (P.colors||={})[keys[color[1]]]=palette[color[2]]||color[2];saveP();applyColours();return 'Chart colour changed.';

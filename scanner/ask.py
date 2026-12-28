@@ -188,10 +188,11 @@ open chart | open chat | open tests | open results | open scripts | open reports
 open chart settings | open chart type | open layouts | open object tree | show data window | hide data window | open indicator templates |
 open drawing tools | open compare markets | open gold call markers | show current positions | open trade log | open history | go to date |
 open testing settings | open market search | open scanner | close dialog | show volume | hide volume | daily volume profile | visible range volume profile | tpo | hide volume profile | hide patterns |
-snap to candles | enable magnet | disable magnet | lock drawings | unlock drawings | hide drawings | show drawings | show scanner zones | hide scanner zones | show live zones | hide live zones | show research labels | hide research labels | show rejected markers | hide rejected markers.
+set bullish candles to COLOUR | set bearish candles to COLOUR | change the COLOUR candles to COLOUR | make all candles COLOUR | set background to COLOUR | set crosshair to COLOUR | snap to candles | enable magnet | disable magnet | lock drawings | unlock drawings | hide drawings | show drawings | show scanner zones | hide scanner zones | show live zones | hide live zones | show research labels | hide research labels | show rejected markers | hide rejected markers.
 "Get rid of the stuff apart from candles" -> clear chart.
 "Take my study off the graph" -> remove my indicator.
 "Put the R S eye on" -> add rsi.
+"Turn the white candles black" -> change the white candles to black. "Make the up candles orange" -> set bullish candles to orange. "Make the chart background blue" -> set background to blue.
 "What's a fair value gap?" -> none. "Don't clear the chart" -> none.
 "No, I said five minutes, not fifteen" -> switch to 5 minute.
 If multiple requests are given, preserve them all. Never invent a price not explicitly supplied.
