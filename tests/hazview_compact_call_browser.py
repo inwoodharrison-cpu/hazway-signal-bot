@@ -18,8 +18,10 @@ def run(browser,width,height):
     errors=load(page,configure)
     before=page.locator("#cells").bounding_box()["height"]
     page.locator("#mob [data-v=chat]").click()
-    page.locator("#mic").click()
     expect(page.locator("#cstate")).to_have_text("Listening")
+    expect(page.locator("#chat")).to_be_hidden()
+    page.locator("#mob [data-v=chat]").click()
+    assert page.evaluate("window.__micStarts")==1
     call=page.locator("#call");details=page.locator("#callDetails")
     expect(call).to_be_visible();expect(details).to_be_hidden()
     expect(page.locator("#callExpand")).to_be_hidden()

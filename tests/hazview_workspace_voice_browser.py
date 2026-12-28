@@ -52,7 +52,7 @@ def run(browser):
     # Make sure real zone algorithms see known valid structure on fixture.
     assert page.evaluate("Marks.best(cell().chart.d,['ob'],3).some(z=>z.side===1)")
     assert page.evaluate("Marks.trendlines(cell().chart.d,cell().chart.d.t.length-2,Marks.atrSeries(cell().chart.d)).length>0")
-    page.locator("#mob [data-v=chat]").click();page.locator("#mic").click()
+    page.locator("#mob [data-v=chat]").click()
     expect(page.locator("#cstate")).to_have_text("Listening")
     def say(check):
         n=len(heard)+1

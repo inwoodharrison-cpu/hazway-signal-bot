@@ -65,7 +65,7 @@ svg{stroke-linejoin:round}
 .set select,#dstyle2 select{height:32px;border-radius:7px;border:1px solid var(--ln);background:var(--up2);color:var(--ink);padding:0 8px;font-size:13px}
 .setf{border-top:1px solid var(--ln);margin-top:12px;padding-top:12px;display:flex;justify-content:flex-end}
 .cchip{width:34px;height:30px;padding:3px;border:1px solid var(--ln);border-radius:7px;flex:none;background:repeating-conic-gradient(#8884 0 25%,#0000 0 50%) 0 0/10px 10px}.cchip:hover{border-color:var(--mu)}.cchip span{display:block;width:100%;height:100%;border-radius:4px}
-.sw1{position:relative;width:36px;height:20px;flex:none;cursor:pointer}.sw1 input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}.sw1 i{position:absolute;inset:0;border-radius:10px;background:var(--ln);pointer-events:none;transition:background .15s}.sw1 i:after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s}.sw1 input:checked+i{background:var(--acc)}.sw1 input:checked+i:after{transform:translateX(16px)}.sw1 input:focus-visible+i{outline:2px solid var(--acc);outline-offset:2px}
+.sw1{position:relative;width:36px;height:20px;flex:none;cursor:pointer}.sw1 input{position:absolute;inset:0;opacity:.38;margin:0;cursor:pointer}.sw1 i{position:absolute;inset:0;border-radius:10px;background:var(--ln);pointer-events:none;transition:background .15s}.sw1 i:after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s}.sw1 input:checked+i{background:var(--acc)}.sw1 input:checked+i:after{transform:translateX(16px)}.sw1 input:focus-visible+i{outline:2px solid var(--acc);outline-offset:2px}
 
 /* colour picker */
 #cpk{border:1px solid var(--ln);border-radius:12px;background:var(--pan);color:var(--ink);padding:14px;width:min(330px,calc(100vw - 16px));box-shadow:0 24px 70px #000b}#cpk::backdrop{background:#0005}
@@ -601,4 +601,15 @@ body {
   #top #symBtn {min-width:78px;padding-inline:4px}
   #top #symBtn svg {display:none}
   #top .hb {min-width:28px;padding-inline:4px}
+}
+
+/* One entry point for voice. Keep call state visible without a second toolbar. */
+#top #callBtn {display:none}
+#top #quantBtn {background:#2962ff;box-shadow:none}
+body:has(#call:not([hidden])) #mob button[data-v=chat] {color:#36bc98}
+html[data-theme=light] body:has(#call:not([hidden])) #mob button[data-v=chat] {color:#08765c}
+#cells .leg .sc {border-color:transparent;background:transparent}
+#cells .leg .sc:is(:hover,:focus-within) {background:var(--hv-overlay)}
+@media(hover:hover) and (min-width:861px){
+  #cells .leg .sc:not(:hover):not(:focus-within) button.li:not([data-a=smenu]) {opacity:0}
 }
