@@ -122,12 +122,21 @@ const TV = (() => {
   function aggregate(b, tf) { return HZFeed.aggregate(b, tf, tfName(tf), resOf(tf)); }
   const SPECIAL = { '1T': { ticks: 1 }, '10T': { ticks: 10 }, '100T': { ticks: 100 }, '1000T': { ticks: 1000 }, '1s': { secs: 1 }, '5s': { secs: 5 }, '10s': { secs: 10 }, '15s': { secs: 15 }, '30s': { secs: 30 } };
   const special = tf => tf < 1 ? SPECIAL[tfName(tf)] : null;
-  async function ticks(sym) { const have = ticksRaw[sym] ||= []; const r = await fetch(`ticks?sym=${sym}&since=${have.length ? have[have.length - 1][0] : 0}`); if (r.ok) have.push(...(await r.json()).rows); if (have.length > 30000) have.splice(0, have.length - 30000); return have; }
+  const tickRequests = new Map();
+  function ticks(sym) {
+    if (!tickRequests.has(sym)) {
+      tickRequests.set(sym, fetchTicks(sym).finally(() => tickRequests.delete(sym)));
+    }
+    return tickRequests.get(sym);
+  }
+  async function fetchTicks(sym) { const have = ticksRaw[sym] ||= []; const r = await fetch(`ticks?sym=${sym}&since=${have.length ? have[have.length - 1][0] : 0}`); if (r.ok) have.push(...(await r.json()).rows); if (have.length > 30000) have.splice(0, have.length - 30000); return have; }
   series = async function (sym, tf) {
     const key = sym + ':' + tf; if (cacheS[key]) return cacheS[key];
     if (MK[sym].spreadOf) return cacheS[key] = await spread(MK[sym].spreadOf, tf);
     if (special(tf)) { const d = Types.group(await ticks(sym), special(tf)); d.complete=d.t.map(()=>false); if (!d.t.length) throw new Error('No ticks in the last hour. The market is probably closed.'); return cacheS[key] = d; }
     const res = resOf(tf), b = await raw(sym, res);
+    // Another pane may have built this aggregate during the same fetch.
+    if (cacheS[key]) return cacheS[key];
     return cacheS[key] = tf === res ? { ...b } : aggregate(b, tf);
   };
   async function spread([a, op, b], tf) {
@@ -177,13 +186,16 @@ const TV = (() => {
       redrawBusy=false;if(redrawPending.size&&!redrawFrame)redrawFrame=requestAnimationFrame(flushRedraw);
     }
   }
-  async function live() {
+  async function live(targets=cells) {
     if (document.hidden || Rep.on) return;
     const done = new Set();
-    for (const c of cells) {
+    for (const c of targets) {
       const sym=c.sym;
       if (MK[sym].spreadOf) continue;
       if (special(c.tf)) {
+        const tickKey = sym + ':ticks';
+        if (done.has(tickKey)) continue;
+        done.add(tickKey);
         const n=ticksRaw[sym]?.at(-1)?.[0];await ticks(sym);
         if(ticksRaw[sym]?.at(-1)?.[0]!==n){dropCache(sym);queueRedraw(sym);}
         continue;
@@ -208,9 +220,11 @@ const TV = (() => {
   const typeOf = () => P.types.main || 'candles';
   const baseDraw = drawCell;
   drawCell = async function (c) {
+    const sym=c.sym, tf=c.tf;
     await baseDraw(c);
+    if (sym!==c.sym || tf!==c.tf) return;
     const type = typeOf(), ch = c.chart;
-    if (Types.RECAST.includes(type)) { const d = await series(c.sym, c.tf); ch.setData(Types.transform(d, type, P.box?.[c.sym]), c.tf); ch.end = null; ch.scripts = []; ch.paint(); legend(c, null); }
+    if (Types.RECAST.includes(type)) { const d = await series(sym, tf); if(sym!==c.sym || tf!==c.tf || type!==typeOf())return; ch.setData(Types.transform(d, type, P.box?.[c.sym]), c.tf); ch.end = null; ch.scripts = []; ch.paint(); legend(c, null); }
   };
   const chartDraw = Chart.prototype.draw;
   Chart.prototype.draw = function () {
@@ -466,7 +480,7 @@ const TV = (() => {
   const moreItems = () => [
     ['Trading coach', () => Coach.open()], ['Lot size calculator', () => Coach.open('lots')],
     ['Pine editor', () => Editor.open()], ['Full screen', fullScreen],
-    innerWidth < 1081 ? ['Bot trades', botDlg] : null, innerWidth < 861 ? ['Alerts', alertsDlg] : null, innerWidth < 1081 ? ['Screener', screener] : null, innerWidth < 861 ? ['Layouts', layouts] : null, innerWidth < 861 ? ['Replay', () => $('#replayBtn').click()] : null, innerWidth < 861 ? ['Watchlist', () => toggleWatch()] : null, ['Gold call markers', markersDlg], ['Load older history', historyMenu],
+    innerWidth < 1081 ? ['Bot trades', botDlg] : null, innerWidth < 861 ? ['Alerts', alertsDlg] : null, innerWidth < 1081 ? ['Screener', screener] : null, innerWidth < 861 ? ['Layouts', layouts] : null, innerWidth < 861 ? ['Replay', () => $('#replayBtn').click()] : null, innerWidth < 861 ? ['Watchlist', () => toggleWatch()] : null, ['Gold call markers', markersDlg], ['Visible range stats', rangeStats], ['Load older history', historyMenu],
     ['Chart settings', () => Pro.settings()], ['Save a picture of the chart', () => Pro.snapshot()], [P.volume ? 'Hide volume' : 'Show volume', () => { P.volume = !P.volume; saveP(); cells.forEach(c => c.chart.paint()); }], ['Volume profile: visible range', () => setVp('visible')], ['Volume profile: each day', () => setVp('session')], ['Time price opportunity (TPO)', () => setVp('tpo')], P.vp ? ['Turn profile off', () => setVp('')] : null, [P.patterns ? 'Turn chart patterns off' : 'Auto chart patterns', () => { P.patterns = !P.patterns; saveP(); cells.forEach(c => c.chart.paint()); }], ...More.items(), ['Spread chart', compare], ['Back to Hazway Auto', () => { location.href = '/scanner'; }], ['Download chart data', () => exportData().catch(x => toast(x.message))], ['Long and short levels', () => $('#bothNow').click()], [P.theme === 'dark' ? 'Light theme' : 'Dark theme', () => theme(P.theme === 'dark' ? 'light' : 'dark')], [(innerWidth < 861 ? document.body.dataset.v !== 'tray' : document.body.classList.contains('notray')) ? 'Show Pine editor and tester' : 'Hide Pine editor and tester', () => openTray()], ['Testing settings', () => $('#setBtn').click()], ['Full screen', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()]];
   const chartTypeDlg = () => Pro.settings('symbol');
   function symbolSearch(first) {
@@ -493,7 +507,7 @@ const TV = (() => {
       seen.add(name);
       const group = /history|replay|testing|tester/i.test(name) ? 'History & replay'
         : /theme|layout|chart settings|full screen|picture/i.test(name) ? 'Chart'
-        : /volume|profile|patterns|spread chart|opportunity|levels|screener/i.test(name) ? 'Analysis' : 'Workspace';
+        : /visible range|volume|profile|patterns|spread chart|opportunity|levels|screener/i.test(name) ? 'Analysis' : 'Workspace';
       buckets.get(group).push(item);
     }
     buckets.get('Chart').unshift(['Chart type', chartTypeDlg]);
@@ -567,6 +581,29 @@ const TV = (() => {
       } finally { delete BUSYH[k]; status(''); }
       return added;
     })();
+  }
+  function rangeStats() {
+    const c=cell(), ch=c.chart, d=ch.d;
+    if (!d?.t.length || !ch.pw) return toast('Wait for the chart to load.');
+    const a=Math.max(0,Math.ceil(ch.indexAt(0))), b=Math.min(ch.n-1,Math.floor(ch.indexAt(ch.pw)));
+    if (b<a) return toast('Move the chart back to the candles.');
+    let hi=a, lo=a, up=0, down=0, confirmed=0;
+    for (let i=a;i<=b;i++) {
+      if (d.h[i]>d.h[hi]) hi=i;
+      if (d.l[i]<d.l[lo]) lo=i;
+      if (d.c[i]>d.o[i]) up++;
+      if (d.c[i]<d.o[i]) down++;
+      if (d.complete?.[i]===true) confirmed++;
+    }
+    const px=v=>v.toFixed(ch.dg), stamp=i=>esc(fmtT(d.t[i],c.tf));
+    const delta=d.c[b]-d.o[a], pct=d.o[a] ? (100*delta/d.o[a]).toFixed(2)+'%' : '—';
+    panel('Visible range stats', `<p class="note">${esc(c.sym)} · ${esc(tfName(c.tf))} · ${b-a+1} bars<br>${stamp(a)} – ${stamp(b)}</p>
+      <p>Open to close <b>${px(delta)} (${pct})</b></p>
+      <p>High <b>${px(d.h[hi])}</b> · ${stamp(hi)}</p>
+      <p>Low <b>${px(d.l[lo])}</b> · ${stamp(lo)}</p>
+      <p>Range <b>${px(d.h[hi]-d.l[lo])}</b></p>
+      <p>${up} up · ${down} down · ${b-a+1-up-down} flat</p>
+      <p class="note">Snapshot of chart data including forming bars. ${Array.isArray(d.complete)?confirmed+' confirmed.':'Confirmation unavailable.'}</p>`);
   }
   function historyMenu() {
     const c = cell(), now = Date.now() / 1000, opts = [['1 year', 1], ['3 years', 3], ['5 years', 5], ['10 years', 10], ['Everything available', 40]];
@@ -788,6 +825,7 @@ const TV = (() => {
   const result=(t,sym)=>t.kind==='mt5'?(Number.isFinite(t.profit)?`${t.profit>0?'+':''}${t.profit.toFixed(2)} ${esc(t.currency||'')}`:'—'):(Number.isFinite(t.live_r)?`${cash(t.live_r,sym)} · ${t.live_r>=0?'+':''}${t.live_r.toFixed(2)}R`:'—');
   const nextTarget=t=>t.exit_plan?.mode==='partials'?t.exit_plan.partial?.targets?.find(q=>!q.filled)?.price:t.tp1;
   function botPl(){
+    if(document.hidden)return;
     const c=cell();if(!c)return;let el=$('#botPl');const sym=c.sym,b=BOOK[sym],open=openRows(sym);
     if(suppressed(sym,"positions"))return void el?.remove();
     if(!b&&!open.length)return void el?.remove();
@@ -1080,7 +1118,19 @@ const TV = (() => {
     pollQuotes(); setInterval(() => pollQuotes().catch(() => { }), 15000);
     let busy = false; setInterval(async () => { if (busy) return; busy = true; try { await live(); } catch (e) { console.warn('live', e.message); } busy = false; }, 5000);
   }
-  return { pins, ui: { goTf, P, saveP, apply: () => applyColours(), theme, typeOf, chartType, PRESETS, search: symbolSearch, ring, goTo, alerts: alertsDlg }, start, ensureBack, setRange, goTo, onTick, botApply, volume, command, clearChart, removeIndicators, theme, addIndicator, P, findPatterns, bins, openTray };
+  async function refreshAnalysis(sym, tfs) {
+    if (Rep.on || MK[sym].spreadOf) return;
+    const now=Date.now()/1000;
+    const due=tfs.filter(tf=>{
+      if(special(tf))return false;
+      const res=resOf(tf), d=RAW[sym+':'+res];
+      if(!d?.t.length)return false;
+      const i=d.complete.lastIndexOf(true);
+      return i<0 || now>=d.t[i]+2*res*60;
+    });
+    if(due.length)await live(due.map(tf=>({sym,tf})));
+  }
+  return { refreshAnalysis, pins, ui: { goTf, P, saveP, apply: () => applyColours(), theme, typeOf, chartType, PRESETS, search: symbolSearch, ring, goTo, alerts: alertsDlg }, start, ensureBack, setRange, goTo, onTick, botApply, volume, command, clearChart, removeIndicators, theme, addIndicator, P, findPatterns, bins, openTray };
 })();
 window.TV = TV;
 
