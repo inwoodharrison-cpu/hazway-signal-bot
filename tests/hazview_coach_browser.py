@@ -14,6 +14,8 @@ def run(browser,w,h):
     if w<600:click_menu(page,"Trading coach")
     else:page.evaluate("Coach.open()")
     expect(page.locator("#coach")).to_be_visible()
+    expect(page.locator(".cc-tool-card")).to_have_count(6)
+    page.locator("[data-cc-tab=plan]").click()
     assert page.locator("#dlg").bounding_box()["width"]<=w
     page.locator("#coach [name=entry]").fill("2700")
     page.locator("#coach [name=stop]").fill("2694")
@@ -41,7 +43,7 @@ def run(browser,w,h):
     expect(page.locator("#coach")).to_contain_text("Entered before confirmation")
     expect(page.locator("#coach")).to_contain_text("-1.00R")
     expect(page.locator("#coach")).to_contain_text("+0.17R of planned risk across 1 manual fills")
-    page.locator("[data-cc-tab=practice]").click()
+    page.locator("#coachNav").select_option("practice")
     page.locator("#ccNewDrill").click()
     expect(page.locator(".cc-candles")).to_have_attribute("aria-label","Historical practice chart: 36 revealed candles, future candles hidden")
     price=float(re.search(r"Last decision close ([0-9.]+)",page.locator(".cc-caption").inner_text()).group(1))
@@ -67,7 +69,7 @@ def run(browser,w,h):
     assert len(data["entries"])==3 and {x["source"] for x in data["entries"]}=={"manual","drill","scanner"}
     page.locator("#ccRestoreFile").set_input_files(download.value.path())
     expect(page.locator("#ccMsgTop")).to_contain_text("Restored 0 new records")
-    page.locator("[data-cc-tab=lessons]").click()
+    page.locator("#coachNav").select_option("lessons")
     page.locator("[data-answer='1']").click()
     expect(page.locator(".cc-outcome")).to_contain_text("Correct")
     expect(page.locator("#coach")).to_contain_text("1/8 concepts")
