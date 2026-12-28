@@ -104,7 +104,7 @@ class Chart {
       // no fixed target: the green side shows only what the trade has made so far, and the stop is where it sits now
       const stop = open && t.trail_stop != null ? t.trail_stop : t.sl, won = (buy ? 1 : -1) * (r || 0) * risk, reach = t.tp1 ?? t.entry + (buy ? 1 : -1) * Math.max(0, won);
       Draw.position(this.x, { x1, x2, ye: this.y(t.entry), ys: this.y(stop), yt: this.y(reach), w: this.pw, sel: full,
-        top: t.tp1 == null ? 'No fixed target: trailing exit' : `Target: ${f(t.tp1)}  (${f(Math.abs(t.tp1 - t.entry))})`, bottom: `Stop: ${f(stop)}  (${f(Math.abs(t.entry - stop))})`,
+        top: t.tp1 == null ? (t.exit_plan?.mode === 'time_or_rule' ? 'No fixed target: rule/time exit' : 'No fixed target: trailing stop') : `Target: ${f(t.tp1)}  (${f(Math.abs(t.tp1 - t.entry))})`, bottom: `Stop: ${f(stop)}  (${f(Math.abs(t.entry - stop))})`,
         mid: full ? `${open ? 'Open' : 'Closed'} ${buy ? 'long' : 'short'} ${f(t.entry)}  ${rt}${t.tp1 == null ? '' : `  R/R ${(Math.abs(t.tp1 - t.entry) / risk).toFixed(2)}`}` : `${buy ? 'L' : 'S'} ${rt}`,
         midFill: r > 0 ? '#089981' : r < 0 ? '#f23645' : '#434651' }); } }
   teach(a, b) { const x = this.x; this.notes.forEach((n, k) => { const i = this.idx(n.t); if (i < a || i > b || i >= this.n) return; const X = this.xOf(i), y = this.y(this.d.h[i]) - 18; x.fillStyle = K.gold; x.beginPath(); x.arc(X, y, 9, 0, 7); x.fill(); x.fillStyle = '#14212b'; x.textAlign = 'center'; x.fillText(String(k + 1), X, y + .5); }); }

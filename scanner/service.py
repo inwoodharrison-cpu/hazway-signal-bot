@@ -986,11 +986,11 @@ class Scanner:
             "dropped": R["dropped"], "missing": s["missing"], "verdicts": verdicts, "blocked": sum(not v["pass"] for v in verdicts),
             "rules": {k: rl[k] for k in ("risk_pct", "daily_stop_pct", "weekly_stop_pct", "max_open", "min_score", "proof_trades", "live")},
             "proof": B.proof(self.S.db, rl["proof_trades"]), "paper": B.paper_account(self.S.db, rl["risk_pct"]),
-            "paper_open": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["live_r"] or 0, 2), "rr": t["rr"], "opened": t["opened"], "trail": bool(t.get("trail")), "px": [f"{x:.{self.digits(t['sym'])}f}" for x in (t["entry"], B.stop_now(t))] + ["none" if B.open_ended(t) else f"{t['target']:.{self.digits(t['sym'])}f}"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' ORDER BY id DESC LIMIT 40")],
+            "paper_open": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["live_r"] or 0, 2), "rr": t["rr"], "opened": t["opened"], "trail": bool(t.get("trail")), "exit_plan": B.exit_plan(t), "px": [f"{x:.{self.digits(t['sym'])}f}" for x in (t["entry"], B.stop_now(t))] + ["none" if B.open_ended(t) else f"{B.target_now(t):.{self.digits(t['sym'])}f}"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' ORDER BY id DESC LIMIT 40")],
             "paper_closed": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["r"], 2), "status": t["status"], "closed": t["closed"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status!='OPEN' ORDER BY closed DESC LIMIT 30")],
             "breadth": [[t["ts"], t["bull"], t["bear"]] for t in reversed(B.rows(self.S.db, "SELECT ts,bull,bear FROM scanner_scans ORDER BY ts DESC LIMIT 90"))]})
         if not private:
-            for trade in base["paper_open"]: trade.pop("px", None)
+            for trade in base["paper_open"]: trade.pop("px", None); trade.pop("exit_plan", None)
         base["agents"] = self.crew()
         base["lab"] = self.lab.view(base["proof"], rl["proof_trades"])
         if private: base["lab"]["lined"] = self.drivers.view(); base["lab"]["writer"] = self.lab.writing(base["proof"], rl["proof_trades"])
@@ -1173,6 +1173,20 @@ def install(S):
     def scanner_live(request: Request):
         role = scanner_role(request)
         return JSONResponse(LV.snapshot(sc, role == "owner", time.time(), role), headers=no_store)
+
+    @app.post("/api/scanner/paper-action")
+    async def scanner_paper_action(request: Request):
+        data=await owner(request)
+        try:
+            trade_id=data["trade_id"]
+            if type(trade_id) is not int or trade_id<1: raise ValueError("Invalid paper trade")
+            action=data.get("action")
+            if action not in ("target","close") or data.get("confirm") is not True: raise ValueError("Explicit paper confirmation required")
+            target=float(data["target"]) if action=="target" else None
+            with sc.paper_lock:
+                result=B.manual_paper(S.db,sc.src.markets,time.time(),trade_id,action,target)
+            return JSONResponse(result,headers=no_store)
+        except (KeyError,TypeError,ValueError,OverflowError) as exc: raise HTTPException(409,str(exc))
 
     @app.get("/scanner/join", response_class=HTMLResponse)
     def scanner_join_page():

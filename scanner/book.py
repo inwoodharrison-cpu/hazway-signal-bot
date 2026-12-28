@@ -130,8 +130,9 @@ def init(db):
         if "lined" not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute("ALTER TABLE scanner_paper ADD COLUMN lined INTEGER")
         if "entry_ref" not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute("ALTER TABLE scanner_paper ADD COLUMN entry_ref TEXT")
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS gold_paper_entry_ref ON scanner_paper(entry_ref) WHERE origin='gold' AND entry_ref IS NOT NULL")
-        for col in ("trail", "best", "lock"):                                    # trailing stop: distance, and the best price seen
+        for col in ("trail", "best", "lock", "manual_target", "manual_at"):                                    # trailing stop: distance, and the best price seen
             if col not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute(f"ALTER TABLE scanner_paper ADD COLUMN {col} REAL")
+        con.execute("CREATE TABLE IF NOT EXISTS scanner_paper_manual(id INTEGER PRIMARY KEY, trade_id INTEGER, at REAL, action TEXT, target REAL, price REAL, r REAL)")
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS scanner_paper_one ON scanner_paper(sym,side,setup) WHERE status='OPEN'")
         con.execute("""CREATE TABLE IF NOT EXISTS scanner_ideas(id TEXT PRIMARY KEY, created REAL, expires REAL, origin TEXT, sym TEXT, side TEXT,
             setup TEXT, score REAL, plan TEXT, kind TEXT, state TEXT, reason TEXT, decided REAL, decided_by TEXT, sent REAL, ticket TEXT, fill TEXT, ref TEXT, account TEXT)""")
@@ -271,8 +272,22 @@ def cap_gold(p, side):
 def open_ended(t):
     """True when a trade has no real profit target: it leaves on a trailing stop, a time or a trend change. The far price
     such a trade carries (10 or 20 times the risk) is only there because an MT5 order wants one, so it is never shown."""
+    if t.get("manual_target") is not None: return False
     if t.get("lock"): return False                              # capped, so the target is real
     return bool(t.get("trail")) or float(t.get("rr") or 0) >= 10
+
+
+def target_now(t):
+    return t["manual_target"] if t.get("manual_target") is not None else t["target"]
+
+
+def exit_plan(t):
+    """Describe the stored paper exit settings without changing their behavior."""
+    trail = t.get("trail") or 0
+    mode = "fixed" if not open_ended(t) else ("trailing" if trail else "time_or_rule")
+    return {"mode": mode, "trail_distance": trail or None,
+            "close_by": t.get("close_by") or t["opened"] + PAPER_MAX_AGE,
+            "profit_lock": t.get("lock") or None, "manual": t.get("manual_at") is not None}
 
 
 PAPER_RESET_KEY = "paper_reset_20261228"
@@ -321,25 +336,27 @@ def paper_step(t, bars15, quote, now):
         stop = stop_now(t)
 
     for b in bars15:
+        target = target_now(t) if t.get("manual_at") is None or b[0] >= t["manual_at"] else t["target"]
         if b[0] < last or b[0] < t["opened"]: continue
         o, worst, best = b[1] - s * half, (b[3] if s > 0 else b[2]) - s * half, (b[2] if s > 0 else b[3]) - s * half
         if b[0] >= deadline:
             # After a missed deadline only the first executable open is known.
             if s * (o - stop) <= 0:
                 return "STOP", o, r_at(o), b[0], r_at(o)
-            if s * (o - t["target"]) >= 0:
-                return "TARGET", t["target"], r_at(t["target"]), b[0], r_at(t["target"])
+            if s * (o - target) >= 0:
+                return "TARGET", target, r_at(target), b[0], r_at(target)
             return "TIME", o, r_at(o), b[0], r_at(o)
         if s * (worst - stop) <= 0:
             px = o if s * (o - stop) < 0 else stop
             return "STOP", px, r_at(px), b[0] + 900, r_at(px)
-        if s * (best - t["target"]) >= 0: return "TARGET", t["target"], r_at(t["target"]), b[0] + 900, r_at(t["target"])
+        if s * (best - target) >= 0: return "TARGET", target, r_at(target), b[0] + 900, r_at(target)
         follow(best); last = b[0] + 900
     live = t["live_r"]
     if quote_live(quote, now):
+        target = target_now(t)
         px = quote["bid"] if s > 0 else quote["ask"]; live = r_at(px)
         if s * (px - stop) <= 0: return "STOP", px, live, last, live
-        if s * (px - t["target"]) >= 0: return "TARGET", t["target"], r_at(t["target"]), last, r_at(t["target"])
+        if s * (px - target) >= 0: return "TARGET", target, r_at(target), last, r_at(target)
         if now >= deadline and quote["ts"] >= deadline: return "TIME", px, live, last, live
         follow(px)
     return "OPEN", None, None, last, live
@@ -357,6 +374,35 @@ def track_paper(db, markets, now):
                 con.execute("UPDATE scanner_paper SET status=?,exit=?,r=?,closed=?,last_bar=?,live_r=? WHERE id=? AND status='OPEN'", (st, px, r, now, last, r, t["id"]))
                 closed.append({**t, "status": st, "r": r})
     return closed
+
+
+def manual_paper(db, markets, now, trade_id, action, target=None):
+    """Owner-only endpoint calls under paper_lock; never invokes a broker."""
+    with db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        cur=con.execute("SELECT * FROM scanner_paper WHERE id=? AND status='OPEN' AND sym='XAUUSD' AND source='oanda'",(trade_id,))
+        row=cur.fetchone()
+        if not row: raise ValueError("Open gold paper trade not found")
+        t=dict(zip([d[0] for d in cur.description],row))
+        m=markets.get(t["sym"])
+        q=m.quote if m and m.source==t["source"] else None
+        if not quote_live(q, now, 15) or not q.get("ask") or q["ask"]<q["bid"] or not -2 <= now-float(q["ts"]) <=15: raise ValueError("Fresh OANDA quote required")
+        s=1 if t["side"]=="BUY" else -1
+        px=float(q["bid"] if s>0 else q["ask"])
+        risk=abs(t["entry"]-t["stop"])
+        if not math.isfinite(px) or px<=0 or risk<=0: raise ValueError("Invalid quote or risk")
+        if action=="target":
+            if t.get("manual_target") is not None: raise ValueError("A manual target was already set for this trade")
+            if target is None or not math.isfinite(target) or target<=0 or s*(target-px)<=0 or s*(target-t["entry"])<=0:
+                raise ValueError("Target must be beyond the live exit quote and entry on the profit side")
+            con.execute("UPDATE scanner_paper SET manual_target=?,manual_at=? WHERE id=? AND status='OPEN'",(target,now,trade_id))
+            r=None
+        elif action=="close":
+            r=s*(px-t["entry"])/risk
+            con.execute("UPDATE scanner_paper SET manual_at=COALESCE(manual_at,?),status='MANUAL',exit=?,closed=?,r=?,live_r=? WHERE id=? AND status='OPEN'",(now,px,now,r,r,trade_id))
+        else: raise ValueError("Unknown paper action")
+        con.execute("INSERT INTO scanner_paper_manual(trade_id,at,action,target,price,r) VALUES(?,?,?,?,?,?)",(trade_id,now,action,target,px,r))
+        return {"id":trade_id,"action":action,"target":target,"price":px,"r":r}
 
 
 def stats(rs):
@@ -388,7 +434,7 @@ def judge(trades, need):
 
 def proof(db, need):
     by = {}
-    for t in rows(db, "SELECT setup,closed,r FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL ORDER BY closed,id"): by.setdefault(t["setup"], []).append((t["closed"], t["r"]))
+    for t in rows(db, "SELECT setup,closed,r FROM scanner_paper WHERE status!='OPEN' AND manual_at IS NULL AND r IS NOT NULL ORDER BY closed,id"): by.setdefault(t["setup"], []).append((t["closed"], t["r"]))
     results = {k: judge(v, need) for k, v in by.items()}
     # Open gains cannot earn clearance. Open losses can veto the last completed exam.
     for row in rows(db, "SELECT setup, SUM(MIN(live_r,0)) AS losses, COUNT(*)-COUNT(live_r) AS missing FROM scanner_paper WHERE status='OPEN' GROUP BY setup"):
@@ -403,7 +449,7 @@ def proof(db, need):
 def proof_pairs(db, need):
     """Paper proof for each (strategy, market) pair. Keys are 'setup|SYM'."""
     by = {}
-    for t in rows(db, "SELECT setup,sym,closed,r FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL ORDER BY closed,id"):
+    for t in rows(db, "SELECT setup,sym,closed,r FROM scanner_paper WHERE status!='OPEN' AND manual_at IS NULL AND r IS NOT NULL ORDER BY closed,id"):
         by.setdefault(f"{t['setup']}|{t['sym']}", []).append((t["closed"], t["r"]))
     return {k: judge(v, need) for k, v in by.items()}
 
@@ -415,7 +461,7 @@ EDGE_WINDOW = 30
 def rolling_edge(db, setup, now=None, window=EDGE_WINDOW):
     """Average R of the last `window` closed paper trades for this setup. None until EDGE_NEED trades."""
     if not setup: return {"n": 0, "avg": None, "ready": False, "positive": False}
-    args, sql = [setup], "SELECT r FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL AND setup=?"
+    args, sql = [setup], "SELECT r FROM scanner_paper WHERE status!='OPEN' AND manual_at IS NULL AND r IS NOT NULL AND setup=?"
     if now is not None:
         sql += " AND closed<=?"; args.append(now)
     sql += " ORDER BY closed"

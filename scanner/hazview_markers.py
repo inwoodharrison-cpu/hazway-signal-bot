@@ -79,9 +79,12 @@ def projection(db, since=0):
                 m = marker(r, table, "paper", r.get("opened"), source="Hazway Auto paper")
                 if m:
                     # A live trailing exit carries a distant placeholder TP.
-                    from .book import open_ended
+                    from .book import open_ended, target_now
                     if open_ended(r):
                         m["target"] = None
+                    elif r.get("manual_target") is not None:
+                        m["target"] = target_now(r)
+                        m["reason"] = "Owner target override"
                     out.append(m)
         for table in SIGNAL_TABLES:
             for r in rows(con, table, tables):

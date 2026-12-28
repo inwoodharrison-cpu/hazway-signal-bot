@@ -2044,7 +2044,7 @@ def trade_quality_api():
 def chart_trades_api(request: Request, sym: str = "XAUUSD"):
     """Hazway Auto's paper trades for one market, for HazView. Prices of an open trade are for the owner only."""
     import mainframe
-    keys = ("id", "side", "status", "setup", "entry", "sl", "tp1", "opened", "closed_at", "auto_r", "live_r", "trail_stop")
+    keys = ("id", "side", "status", "setup", "entry", "sl", "tp1", "opened", "closed_at", "auto_r", "live_r", "trail_stop", "exit_plan")
     private = broker_authorized(request)
     rows = [{k: r.get(k) for k in keys} for r in mainframe.trades(sys.modules[__name__], private) if r["symbol"] == sym][:200]
     if not private:
