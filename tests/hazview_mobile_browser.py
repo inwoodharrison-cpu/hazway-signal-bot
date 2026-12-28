@@ -281,45 +281,10 @@ def gap_recovery(browser):
     page.close()
     print("PASS missed candles restored even after a newer streamed tick")
 
-def preview_screens(browser):
-    # Capture only the isolated synthetic fixture with an empty account.
-    import base64, random
-    rand=random.Random(91)
-    def demo(route):
-        path=urlparse(route.request.url).path
-        if path=="/quant/quotes":
-            values=[2704,21700,5900,43120,2290,19120,8150,31,72,104,1.07,1.26,151,92000,3300]
-            symbols="XAUUSD NAS100 SPX500 US30 US2000 GER40 UK100 XAGUSD USOIL DXY EURUSD GBPUSD USDJPY BTCUSD ETHUSD".split()
-            return route.fulfill(json={s:dict(price=v,prev=v*(1.004 if i%3 else .992),time=NOW) for i,(v,s) in enumerate(zip(values,symbols))})
-        if path=="/api/chart-markers":return route.fulfill(json={})
-        if path.startswith("/quant/data/"):
-            data=["time,open,high,low,close,volume"]
-            p=2670
-            for i in range(600):
-                o=p
-                p+=rand.gauss(.08+math.sin(i/10)*.34,1)
-                data.append(f"{NOW//900*900-(599-i)*900},{o},{max(p,o)+rand.random()},{min(o,p)-rand.random()},{p},{rand.randrange(50,450)}")
-            return route.fulfill(content_type="text/csv",body="\n".join(data),headers={"X-Completed-Through":str(NOW-900)})
-        return route.fallback()
-    for w,h in [(390,844),(1440,900)]:
-        page=browser.new_page(viewport={"width":w,"height":h})
-        load(page,lambda p:p.route("**/*",demo))
-        for mode in ("dark","light","markets"):
-            if mode=="light": page.evaluate("TV.ui.theme('light')")
-            if mode=="markets":
-                if w>860:break
-                page.locator("#hvMarkets").click()
-            page.mouse.move(0,0)
-            page.wait_for_timeout(800)
-            raw=base64.b64encode(page.screenshot()).decode()
-            for i in range(0,len(raw),6000):print(f"HVSHOT {w}{mode} {i} {raw[i:i+6000]}")
-        page.close()
-
 if __name__ == "__main__":
     with sync_playwright() as pw:
         exe = os.environ.get("HAZVIEW_CHROMIUM")
         browser = pw.chromium.launch(**({"executable_path":exe} if exe else {}), args=["--no-sandbox"])
-        preview_screens(browser)
         for width in (390, 320):
             mobile(browser, width)
         gap_recovery(browser)
