@@ -57,6 +57,7 @@ jobs:
       - run: node tests/hazview_jarvis_hands_free.js
       - run: node tests/hazview_persistent_call.js
       - run: node tests/hazview_jarvis_paraphrases.js
+      - run: node tests/hazview_jarvis_chains.js
       - run: node tests/hazview_feed_accuracy.js
       - run: python -m pip install playwright
       - run: python -m playwright install --with-deps chromium
@@ -64,3 +65,4 @@ jobs:
       - run: python tests/hazview_visual_layout.py
       - run: python tests/hazview_open_positions.py
       - run: python tests/hazview_call_flow_browser.py
+      - run: python tests/hazview_jarvis_batch_browser.py

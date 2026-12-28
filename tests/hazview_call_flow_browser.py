@@ -45,13 +45,13 @@ def run(b):
     page.wait_for_function("cell().tf===5",timeout=15000)
     expect(page.locator("#cstate")).to_have_text("Listening",timeout=15000)
     assert len(sent)==2 and page.evaluate("window.__micStarts")==1
-    assert len(page.evaluate("window.__spoken"))==2
+    assert len(page.evaluate("window.__spoken"))==0
     page.evaluate("window.__phrase()")
     page.wait_for_function("Draw.list('XAUUSD').some(s=>s.kind==='hline'&&s.pts[0].p===2700)",timeout=15000)
     expect(page.locator("#cstate")).to_have_text("Listening",timeout=15000)
     assert len(sent)==3 and page.evaluate("window.__micStarts")==1
     page.evaluate("window.__phrase()")
-    page.wait_for_function("window.__spoken.length>=4",timeout=15000)
+    page.wait_for_function("window.__spoken.length>=1",timeout=15000)
     expect(page.locator("#cstate")).to_have_text("Listening",timeout=15000)
     assert not page.evaluate("Draw.list('XAUUSD').some(s=>s.pts?.[0]?.p===2705)")
     assert len(sent)==4 and page.evaluate("window.__micStarts")==1
@@ -60,7 +60,7 @@ def run(b):
     assert page.evaluate("window.__micStops")==1
     assert not errors,errors
     page.close()
-    print("PASS mobile chat mic starts one call, three differently phrased chart actions and a non-mutating question, automatic replies/resume, single mic permission, End releases track")
+    print("PASS mobile chat mic starts one call, three differently phrased chart actions and a non-mutating question, instant chart actions and spoken Q&A/resume, single mic permission, End releases track")
 
 if __name__=="__main__":
     with sync_playwright() as p:

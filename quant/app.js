@@ -188,7 +188,14 @@ const view = v => { document.body.dataset.v = v; document.querySelectorAll('#mob
 const copy = t => navigator.clipboard.writeText(t).then(() => toast('Copied'), () => toast('Copying was blocked. Select the text and copy it by hand.'));
 let DL; const fileOut = async (n, d) => { try { DL ||= await window.hazLocal?.use('downloads'); if (!DL) return copy(d); await DL.save({ filename: n, data: d }); } catch (e) { if (e?.code !== 'cancelled') copy(d); } };
 const QUEUE = [];
-async function submit() { const t = $('#say'); let v = t.value.trim(); if(v&&window.TVCmd&&!S.atts.length&&TVCmd(v)){t.value='';grow();return}if(v&&!v.startsWith('/')&&!S.atts.length&&!S.area&&!AI.busy&&!Voice.fast(v)&&await Jarvis.translate(v)){t.value='';grow();return}if(t.value.trim()!==v)return;if(v&&!v.startsWith('/')&&!S.atts.length&&!S.area&&Voice.fast(v)){
+async function submit() { const t = $('#say'); let v = t.value.trim();
+ if(v&&!S.atts.length&&!S.area&&Jarvis.splitCommands?.(v).length>1&&Jarvis.splitCommands(v).some(p=>Jarvis.actionAllowed(p))){
+  t.value='';grow();const ch=chat(),msg={id:uid(),role:'a',text:'Checking chart actions…',steps:[],cards:[]};ch.msgs.push({id:uid(),role:'u',text:v},msg);paintChat();
+  try{const plan=await Jarvis.planCompound(v,{fast:Voice.fastClause});msg.text=plan?.error||await Jarvis.executeCompound(plan,{runFast:Voice.typedFast});}
+  catch(e){msg.text='That did not work: '+e.message;}
+  saveChat(ch);paintChat();paintDock();return;
+ }
+ if(v&&window.TVCmd&&!S.atts.length&&TVCmd(v)){t.value='';grow();return}if(v&&!v.startsWith('/')&&!S.atts.length&&!S.area&&!AI.busy&&!Voice.fast(v)&&await Jarvis.translate(v)){t.value='';grow();return}if(t.value.trim()!==v)return;if(v&&!v.startsWith('/')&&!S.atts.length&&!S.area&&Voice.fast(v)){
  t.value='';grow();const ch=chat(),msg={id:uid(),role:'a',text:'Reading chart…',steps:[],cards:[]};
  ch.msgs.push({id:uid(),role:'u',text:v},msg);paintChat();
  Voice.typedFast(v).then(r=>msg.text=r||'Chart updated').catch(e=>msg.text=e.message).finally(()=>{saveChat(ch);paintChat();paintDock()});return;

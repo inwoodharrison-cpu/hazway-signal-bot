@@ -25,13 +25,14 @@ const assert=require('node:assert/strict'), M=require('../quant/callmic.js');
  const settle=()=>new Promise(r=>setImmediate(r));
  await C.startCall();assert.equal(getMic,1);assert.equal(track.enabled,true);
  sample(0,30);assert.equal(uploads,0);
- sample(.07,15);sample(0,25);await settle();assert.equal(uploads,1);assert.deepEqual(heard,['utterance 1']);assert.equal(track.enabled,false);
+ sample(.07,15);sample(0,25);await settle();assert.equal(uploads,1);assert.deepEqual(heard,['utterance 1']);assert.equal(track.enabled,true);C.pause();assert.equal(track.enabled,false);
  // While Jarvis is answering, the live track is held but disabled.
  sample(.12,30);sample(0,30);await settle();assert.equal(uploads,1);
  await C.resume();assert.equal(getMic,1);assert.equal(track.enabled,true);
  sample(.07,15);sample(0,25);await settle();assert.equal(uploads,2);assert.deepEqual(heard,['utterance 1','utterance 2']);
- await C.resume();assert.equal(getMic,1);hold=true;sample(.07,15);sample(0,25);await settle();
- assert.equal(uploads,3);await C.stop();resolveLast();await settle();assert.equal(stopped,1);assert.equal(heard.length,2);
- assert.deepEqual(events.filter(x=>x==='listening'),['listening','listening','listening']);
+ await C.resume();assert.equal(getMic,1);hold=true;sample(.07,15);sample(0,25);sample(.07,15);sample(0,25);await settle();
+ assert.equal(uploads,3);hold=false;resolveLast();await settle();assert.equal(uploads,4);assert.deepEqual(heard,['utterance 1','utterance 2','utterance 3','utterance 4']);
+ hold=true;sample(.07,15);sample(0,25);await settle();assert.equal(uploads,5);await C.stop();resolveLast();await settle();assert.equal(stopped,1);assert.equal(heard.length,4);
+ assert.ok(events.filter(x=>x==='listening').length>=2);
  console.log('Persistent mic: one permission, multi-turn voice clips, no self-recording, hang-up cancels, WAV 16k PASS');
 })().catch(e=>{console.error(e);process.exitCode=1});

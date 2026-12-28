@@ -723,9 +723,9 @@ const TV = (() => {
       q('#markMore').hidden = visible.length<=page;
     };
     markerListRefresh=render;
-    d.querySelector('#markExactZones').onclick=()=>{P.exactScannerZones=P.exactScannerZones===false;saveP();markerPaint();render();};
-    d.querySelector('#markZones').onclick=()=>{P.liveZoneMarks=P.liveZoneMarks===false;saveP();markerPaint();render();};
-    d.querySelector('#markPaper').onclick=()=>{P.bot=P.bot===false;saveP();markerPaint();render();};
+    d.querySelector('#markExactZones').onclick=()=>{P.exactScannerZones=suppressed(c.sym,"zones")||P.exactScannerZones===false;restoreLayer(c.sym,"zones");saveP();markerPaint();render();};
+    d.querySelector('#markZones').onclick=()=>{P.liveZoneMarks=suppressed(c.sym,"research")||P.liveZoneMarks===false;restoreLayer(c.sym,"research");saveP();markerPaint();render();};
+    d.querySelector('#markPaper').onclick=()=>{P.bot=suppressed(c.sym,"positions")||P.bot===false;restoreLayer(c.sym,"positions");saveP();markerPaint();render();};
     d.querySelector('#markResearch').onclick=()=>{P.algorithmResearchMarks=P.algorithmResearchMarks!==true;saveP();markerPaint();render();};
     d.querySelector('#markReplay').onclick=()=>{P.replayMarks=P.replayMarks===false;saveP();markerPaint();render();};
     d.querySelector('#markSkip').onclick=()=>{P.skippedMarks=P.skippedMarks!==true;saveP();markerPaint();render();};
@@ -749,8 +749,19 @@ const TV = (() => {
     };
     render(); await pollMarkers(true); render();
   }
+  const suppressed=(sym,kind)=>!!P.clearedOverlays?.[sym]?.[kind];
+  function restoreLayer(sym,...kinds){
+    if(!P.clearedOverlays?.[sym])return;
+    for(const kind of kinds)delete P.clearedOverlays[sym][kind];
+    saveP();
+  }
   function botApply(c) {
-    const rows=(BOT[c.sym]||[]).filter(t=>t.status==="OPEN"||P.bot!==false); c.chart.bot=[...rows,...(Date.now()-(BOT_CHECKED[c.sym]||0)<=20000?(BROKER_POS[c.sym]?.positions||[]):[])]; c.chart.callMarkers = c.sym==='XAUUSD' ? markerRows().filter(markerShown) : []; c.chart.scannerZones=c.sym==='XAUUSD'&&P.exactScannerZones!==false?SCANNER_ZONES:[]; c.chart.scannerZoneStale=ZONES_CHECKED_AT==null||Date.now()/1000-ZONES_CHECKED_AT>30;
+    const rows=(BOT[c.sym]||[]).filter(t=>t.status==="OPEN"||P.bot!==false);
+    c.chart.bot=suppressed(c.sym,'positions')?[]:[...rows,...(Date.now()-(BOT_CHECKED[c.sym]||0)<=20000?(BROKER_POS[c.sym]?.positions||[]):[])];
+    if(suppressed(c.sym,'positions'))c.chart.pos=[];
+    c.chart.callMarkers=c.sym==='XAUUSD'?markerRows().filter(m=>markerShown(m)&&!suppressed(c.sym,m.kind==='paper'||m.kind==='signal'?'positions':'research')):[];
+    c.chart.scannerZones=c.sym==='XAUUSD'&&P.exactScannerZones!==false&&!suppressed(c.sym,'zones')?SCANNER_ZONES:[];
+    c.chart.scannerZoneStale=ZONES_CHECKED_AT==null||Date.now()/1000-ZONES_CHECKED_AT>30;
   }
   async function pollBot() {
     if (document.hidden||botBusy) return;
@@ -777,6 +788,7 @@ const TV = (() => {
   const nextTarget=t=>t.exit_plan?.mode==='partials'?t.exit_plan.partial?.targets?.find(q=>!q.filled)?.price:t.tp1;
   function botPl(){
     const c=cell();if(!c)return;let el=$('#botPl');const sym=c.sym,b=BOOK[sym],open=openRows(sym);
+    if(suppressed(sym,"positions"))return void el?.remove();
     if(!b&&!open.length)return void el?.remove();
     if(!open.length&&P.bot===false)return void el?.remove();
     if(Date.now()-(BOT_CHECKED[sym]||0)>20000&&c.chart.bot.some(t=>t.kind==="mt5")){botApply(c);c.chart.paint();}
@@ -786,10 +798,10 @@ const TV = (() => {
     if(el._h!==h)el.innerHTML=el._h=h;
   }
   setInterval(botPl,500);
-  const botShow=v=>{P.bot=v;saveP();cells.forEach(c=>{botApply(c);c.chart.paint();});$('#botBtn')?.setAttribute('aria-pressed',v);};
+  const botShow=v=>{if(v)restoreLayer(cell().sym,"positions");P.bot=v;saveP();cells.forEach(c=>{botApply(c);c.chart.paint();});$('#botBtn')?.setAttribute('aria-pressed',v);};
   async function focusPosition(t){
     if(Rep.on){toast('End replay to view the current position.');return;}
-    const c=cell();await drawCell(c);
+    const c=cell();restoreLayer(c.sym,"positions");await drawCell(c);
     c.chart.off=6;c.chart.pz=1;c.chart.po=0;c.chart.positionFocus=t.id;c.chart.paint();
   }
   async function showBot(){
@@ -851,9 +863,61 @@ const TV = (() => {
 
   /* ── spoken or typed commands: act straight away ── */
   const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, fifteen: 15, thirty: 30, forty: 45 };
+  const IND_ALIASES={rsi:'b-rsi',macd:'b-macd','bollinger':'b-bb','bollinger bands':'b-bb',ema:'b-emas',emas:'b-emas',supertrend:'b-st','super trend':'b-st',ichimoku:'b-ichi',atr:'b-atr',stochastic:'b-stoch',sdp:'b-sdp','sdp levels':'b-sdp','hazway sdp levels':'b-sdp','key levels indicator':'b-sdp','online boss':'b-sdp','xau map':'b-map','support and resistance':'b-swing','fair value gaps':'b-fvg',sessions:'b-sess','pivot points':'b-pivots'};
+  const clearChartIntent=q=>/^(?:(?:clear|wipe|clean|reset)(?: up)? (?:the |my |this )?chart(?: (?:of everything|completely|apart from (?:the )?candles|except (?:the )?candles))?|(?:remove|hide|delete|clear) everything(?: (?:from|on) (?:the )?chart)?(?: (?:apart from|except) (?:the )?candles)?|(?:just|only) (?:show )?(?:the )?candles|(?:leave|keep|show) (?:me )?(?:just|only) (?:the )?candles)$/i.test(q);
+  const commandWords=t=>String(t).toLowerCase().replace(/^(?:right[, ]+|hey |ok |okay )?(?:quant|jarvis)[, ]*/,'').replace(/^right[, ]+|^okay[, ]+|^please\s+/,'').replace(/^(?:can|could|would|will) you(?: please)?\s+/,'').replace(/ please[.!?]*$/,'').replace(/[.!?]+$/,'').trim();
+  function removeIndicatorIntent(q){
+    const m=/^(?:remove|hide|delete|take off|get rid of|turn off|clear)\s+(.+?)(?:\s+(?:off|from|on) (?:the |my )?chart)?$/.exec(q);
+    if(!m)return null;
+    const name=m[1].replace(/^(?:the|my|this|that|all|both)\s+/,'').trim(), active=cell()?.scripts?.map(id=>S.scripts.find(s=>s.id===id)).filter(Boolean)||[];
+    if(/^(?:indicator|indicators|all indicators|both indicators|study|studies)$/.test(name)){
+      return {all:/\b(?:all|both|indicators|studies)\b/.test(m[1]),mine:/\bmy\b/.test(m[1]),name:null};
+    }
+    const named=name.replace(/\s+indicator$/,'').trim();
+    if(name.endsWith(' indicator')||IND_ALIASES[named]||active.some(s=>s.name.toLowerCase()===named||s.name.toLowerCase().includes(named)))return {all:false,name:named};
+    return null;
+  }
+  async function removeIndicators(intent){
+    const c=cell(),active=c.scripts.map(id=>S.scripts.find(s=>s.id===id)).filter(Boolean);
+    let matched;
+    if(intent.all)matched=active;
+    else if(intent.name){
+      const alias=IND_ALIASES[intent.name], exact=active.filter(s=>s.name.toLowerCase()===intent.name||s.lib===alias);
+      const broad=active.filter(s=>s.name.toLowerCase().includes(intent.name));
+      matched=exact.length?exact:broad.length===1?broad:[];
+      if(!matched.length)return 'No matching indicator is attached to this chart.';
+    }else{
+      const selected=active.find(s=>s.id===S.sel),hazway=active.find(s=>s.lib==='b-sdp'||/hazway|sdp/i.test(s.name));
+      matched=[(intent.mine?hazway||selected:selected||hazway)||active.at(-1)].filter(Boolean);
+    }
+    if(!matched.length)return 'There are no indicators on this chart.';
+    const ids=new Set(matched.map(s=>s.id));c.scripts=c.scripts.filter(id=>!ids.has(id));
+    if(ids.has(S.sel))S.sel=c.scripts.at(-1)||null;
+    c.chart.scripts=c.chart.scripts.filter(s=>!matched.some(x=>x.name===s.name));c.chart.paint();
+    save('ui');await drawCell(c);tab();
+    return 'Removed '+matched.map(s=>s.name).join(', ')+' from the chart. Saved scripts kept.';
+  }
+  async function clearChart(){
+    const c=cell(),sym=c.sym;
+    c.scripts=[];if(S.sel&&!cells.some(x=>x.scripts.includes(S.sel)))S.sel=null;
+    c.chart.scripts=[];c.chart.cmp=[];c.chart.notes=[];c.chart.positionFocus=null;c.chart.sel=null;
+    c.chart.pz=1;c.chart.po=0;Draw.pick(null);Draw.clear(sym);S.draws=S.draws.filter(d=>(d.sym||GOLD)!==sym);syncDraws();
+    Jarvis.stop(sym);P.clearedOverlays||={};P.clearedOverlays[sym]={positions:true,zones:true,research:true};
+    P.types.main='candles';P.volume=false;P.vp='';P.patterns=false;O.sessions=false;O.prevDay=false;O.watermark=false;
+    $('#ctype').value='candles';c.chart.type='candles';botApply(c);botPl();c.chart.paint();saveP();save('ui');await drawCell(c);tab();
+    return 'Chart cleared. Only candles and price axes remain. Saved scripts and actual trades are unchanged.';
+  }
+  async function restoreOverlays(){
+    const c=cell();restoreLayer(c.sym,'positions','zones','research');await drawCell(c);botPl();
+    return 'Position and zone overlays restored. Add saved indicators from Indicators.';
+  }
+  const basicPriority=text=>{const q=commandWords(text);return clearChartIntent(q)||!!removeIndicatorIntent(q)||/^(restore|show) (?:the )?(?:chart )?overlays$/.test(q);};
   function command(text, dry, waitForAction=false) {
-    const q = text.toLowerCase().replace(/^(hey |ok |okay )?(quant|jarvis)[, ]*/, '').replace(/[.!?]+$/, '').trim(); if (!q || q.length > 70) return false;
-    const go=f=>{if(dry)return true;if(waitForAction)return Promise.resolve().then(f).then(()=>true);f();return true;};let m;
+    const q=commandWords(text);if(!q||q.length>180)return false;
+    const go=f=>{if(dry)return true;if(waitForAction)return Promise.resolve().then(f).then(r=>r??true);try{Promise.resolve(f()).catch(e=>toast(e.message))}catch(e){toast(e.message)}return true;};let m;
+    if(clearChartIntent(q))return go(clearChart);
+    if(/^(restore|show) (?:the )?(?:chart )?overlays$/.test(q))return go(restoreOverlays);
+    const removal=removeIndicatorIntent(q);if(removal)return go(()=>removeIndicators(removal));
     if (/^(show |turn on |put (up |on )?|add )?(the |my )?(bot|hazway( auto)?) trades?( on( the)? chart)?$/.test(q)) return go(showBot);
     if (q === 'toggle bot trades') return go(() => P.bot === false || !Object.values(BOT).some(r => r.length) ? showBot() : botShow(false));
     if (/^(hide|remove|clear|turn off) (the |my )?(bot|hazway( auto)?) trades?$/.test(q)) return go(() => botShow(false));
@@ -861,7 +925,6 @@ const TV = (() => {
     if ((m = /^(?:new|create|make)(?: an?| a new)? (indicator|strategy)$/.exec(q))) return go(() => Editor.create(m[1]));
     if (/^(go )?full ?screen$/.test(q)) return go(fullScreen);
     if ((m = /^(?:add|show|put on) (?:the )?(.+?)(?: indicator)?$/.exec(q))) { const alias = { rsi: 'b-rsi', macd: 'b-macd', 'bollinger': 'b-bb', 'bollinger bands': 'b-bb', 'ema': 'b-emas', 'emas': 'b-emas', 'supertrend': 'b-st', 'super trend': 'b-st', ichimoku: 'b-ichi', atr: 'b-atr', stochastic: 'b-stoch', 'sdp': 'b-sdp', 'sdp levels': 'b-sdp', 'key levels indicator': 'b-sdp', 'online boss': 'b-sdp', 'xau map': 'b-map', 'support and resistance': 'b-swing', 'fair value gaps': 'b-fvg', sessions: 'b-sess', 'pivot points': 'b-pivots' }, id = alias[m[1]]; if (id) return go(() => addIndicator(INDICATORS.find(i => i.id === id)).catch(e => toast(e.message))); }
-    if (/^(remove|clear|hide) (all )?(the )?indicators$/.test(q)) return go(() => { cells.forEach(c => c.scripts = []); refresh(); tab(); save('ui'); });
     if (/^(remove|clear|delete) (all )?(the |my )?drawings$/.test(q)) return go(() => { Draw.clear(cell().sym); toast('Drawings removed. Undo brings them back.'); });
     if (/^(open |show )?(the )?indicators$/.test(q)) return go(indicators);
     if (/^(open |show )?(the )?alerts?$/.test(q)) return go(alertsDlg);
@@ -879,7 +942,7 @@ const TV = (() => {
     if (/^(show |hide |toggle )?(the )?watch ?list$/.test(q)) return go(() => toggleWatch());
     return false;
   }
-  window.TVBasic = command;
+  window.TVBasic=command;window.TVBasicPriority=basicPriority;
   window.TVCmd = (text, dry) => Jarvis.handle(text, dry, command);
 
   setTimeout(() => document.querySelector('#boot')?.remove(), 25000);
@@ -899,7 +962,7 @@ const TV = (() => {
     pollQuotes(); setInterval(() => pollQuotes().catch(() => { }), 15000);
     let busy = false; setInterval(async () => { if (busy) return; busy = true; try { await live(); } catch (e) { console.warn('live', e.message); } busy = false; }, 5000);
   }
-  return { pins, ui: { goTf, P, saveP, apply: () => applyColours(), theme, typeOf, chartType, PRESETS, search: symbolSearch, ring, goTo, alerts: alertsDlg }, start, ensureBack, setRange, goTo, onTick, botApply, volume, command, theme, addIndicator, P, findPatterns, bins, openTray };
+  return { pins, ui: { goTf, P, saveP, apply: () => applyColours(), theme, typeOf, chartType, PRESETS, search: symbolSearch, ring, goTo, alerts: alertsDlg }, start, ensureBack, setRange, goTo, onTick, botApply, volume, command, clearChart, removeIndicators, theme, addIndicator, P, findPatterns, bins, openTray };
 })();
 window.TV = TV;
 

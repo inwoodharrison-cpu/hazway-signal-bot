@@ -187,58 +187,93 @@ const Voice = (() => {
     for(const c of parse(text).cmds)if(['sym','tf'].includes(c.kind))await run(c);
     return quickPlan(sides,generation,true);
   }
-  let processing=false,starting=false,restart=null,callEpoch=0,chatMic=false,chatDraft='',keyboardFallback=false,C=null,persistentCall=false;
+  let processing=false,starting=false,restart=null,callEpoch=0,chatMic=false,chatDraft='',keyboardFallback=false,C=null,persistentCall=false,acceptNext=false,pendingTurns=[];
   const wait = ms => new Promise(resolve=>setTimeout(resolve,ms));
   function resume(epoch=callEpoch,delay=350){
     clearTimeout(restart);
     if(!on||epoch!==callEpoch||processing||starting||document.hidden)return;
     restart=setTimeout(()=>{if(on&&epoch===callEpoch&&!processing&&!document.hidden)listen()},delay);
   }
+  const fastClause=text=>allowed(text)&&(positionIntent(text).length||['fib-entry','best'].includes(chartRequest(text))||(!Jarvis.parse(text)&&!!chartRequest(text)));
+  function prepareNext(epoch){
+    if(!persistentCall||!on||epoch!==callEpoch||document.hidden||keyboardFallback)return;
+    acceptNext=true;
+    // Chart actions do not wait for a spoken acknowledgement before
+    // accepting the next command. Preserve FIFO if a slow chart action runs.
+    C.resume().catch(()=>{acceptNext=false});
+  }
   async function dispatchTurn(text,epoch){
     text=text.trim().replace(/\balong and (?:a )?short\b/ig,'a long and short').replace(/\b(fibber nachi|fibb|phib)\b/ig,'fib');
-    if(!text)return '';
-    if(/^(?:hey |please )?(?:stop(?: speaking| talking| now)?|quiet|wait|hold on|cancel|shush|interrupt|shut up)[.!?, ]*$/i.test(text)){interrupt();return 'Listening';}
-    // Use the existing typed Jarvis command and chat paths. Do not execute
-    // provisional speech or bypass the existing trading/confirmation gates.
-    const canAct=allowed(text);
-    const steps=canAct?(window.Jarvis?.parse?.(text) || (typeof Jarvis!=='undefined'?Jarvis.parse(text):null)):null;
+    if(!text)return {text:'',chart:false};
+    if(/^(?:hey |please )?(?:stop(?: speaking| talking| now)?|quiet|wait|hold on|cancel|shush|interrupt|shut up)[.!?, ]*$/i.test(text)){interrupt();return {text:'Listening',chart:true};}
     let action=null;
-    if(canAct&&(positionIntent(text).length||chartRequest(text))) action=()=>typedFast(text);
-    else if(steps&&typeof Jarvis!=='undefined') action=async()=>{const r=await Jarvis.perform(steps);return [r.head,...r.lines].join('\n')};
-    else if(fast(text)) action=()=>typedFast(text);
-    else if(canAct&&window.TVBasic?.(text,true)&&Jarvis.performVoiceCommands)action=()=>Jarvis.performVoiceCommands([text]);
-    else if(canAct&&window.TVCmd&&TVCmd(text,true)) action=async()=>{TVCmd(text);await Jarvis.whenIdle?.();return 'Chart command requested. Check the chart.'};
-    else if(canAct&&typeof Jarvis!=='undefined'&&Jarvis.translatePlan){
-      const plan=await Jarvis.translatePlan(text);
-      if(!on||epoch!==callEpoch)return '';
-      if(plan)action=()=>Jarvis.performVoiceCommands(plan);
+    // Validate the entire utterance as a single ordered chart plan before
+    // any local drawing/navigation shortcut can consume only its first clause.
+    if(Jarvis.splitCommands?.(text)?.length>1){
+      const plan=await Jarvis.planCompound(text,{fast:fastClause});
+      if(!on||epoch!==callEpoch)return {text:'',chart:false};
+      if(plan?.error)return {text:plan.error,chart:false};
+      if(plan)action=()=>Jarvis.executeCompound(plan,{runFast:typedFast});
+    }else if(allowed(text)){
+      if(Jarvis.classifyClause){
+        const p=Jarvis.classifyClause(text,{fast:fastClause});
+        if(p)action=()=>Jarvis.executeCompound({plans:[p]},{runFast:typedFast});
+      }else {
+        const steps=Jarvis.parse?.(text);
+        if(window.TVBasicPriority?.(text)&&Jarvis.performVoiceCommands)action=()=>Jarvis.performVoiceCommands([text]);
+        else if(positionIntent(text).length||chartRequest(text))action=()=>typedFast(text);
+        else if(steps)action=async()=>{const r=await Jarvis.perform(steps);return [r.head,...r.lines].join('\n')};
+        else if(fast(text))action=()=>typedFast(text);
+      }
+      if(!action&&Jarvis.translatePlan){
+        const plan=await Jarvis.translatePlan(text);
+        if(!on||epoch!==callEpoch)return {text:'',chart:false};
+        if(plan)action=()=>Jarvis.performVoiceCommands(plan);
+      }
     }
     if(action){
-      const ch=chat(),msg={id:uid(),role:'a',text:'Reading chart…',steps:[],cards:[]};
+      prepareNext(epoch);
+      const ch=chat(),msg={id:uid(),role:'a',text:'Updating chart…',steps:[],cards:[]};
       ch.msgs.push({id:uid(),role:'u',text},msg);paintChat();
-      try{msg.text=await action()||'Chart command completed.'}catch(e){msg.text='That did not work: '+e.message}
-      saveChat(ch);paintChat();paintDock();return msg.text;
+      try{msg.text=await action()||'Chart updated.'}catch(e){msg.text='That did not work: '+e.message}
+      saveChat(ch);paintChat();paintDock();return {text:msg.text,chart:true};
     }
-    // If another message is already running, wait rather than submit twice.
     for(let i=0;AI.busy&&i<180&&on&&epoch===callEpoch;i++)await wait(500);
-    if(!on||epoch!==callEpoch)return '';
-    if(AI.busy)return 'Chat is still busy. Please try again.';
+    if(!on||epoch!==callEpoch)return {text:'',chart:false};
+    if(AI.busy)return {text:'Chat is still busy. Please try again.',chart:false};
     const msg=await AI.send(text,[],'',{status:()=>{}});
-    return msg?.err||msg?.text||'See chat.';
+    return {text:msg?.err||msg?.text||'See chat.',chart:false};
   }
   async function finalTurn(text){
     text=String(text||'').trim();
-    if(!on||processing||!text)return;
-    const epoch=callEpoch;processing=true;clearTimeout(restart);clearTimeout(idle);
-    if(persistentCall)C?.pause();
+    if(!on||!text)return;
+    if(processing){
+      // Only the persistent-mic chart path permits barge-in; keep separate
+      // user turns in order without duplicating actions or transcribing TTS.
+      if(persistentCall&&pendingTurns.length<8){pendingTurns.push(text);if(acceptNext)C.resume().catch(()=>{});}
+      return;
+    }
+    const epoch=callEpoch;processing=true;acceptNext=persistentCall;clearTimeout(restart);clearTimeout(idle);
     $('#ctext').value='';show('heard',text);show('cstate','Working');show('did','Working…');
+    let quick=false;
     try{
       const result=await dispatchTurn(text,epoch);
       if(!on||epoch!==callEpoch)return;
-      show('did',result);show('cstate','Replying');
-      if(result&&result!=='Listening')await T?.speak(result.slice(0,260));
+      quick=!!(persistentCall&&result.chart);
+      show('did',result.text);
+      if(!quick){acceptNext=false;if(persistentCall)C?.pause();show('cstate','Replying');if(result.text&&result.text!=='Listening')await T?.speak(result.text.slice(0,260));}
     }catch(e){if(on&&epoch===callEpoch)show('did',e.message)}
-    finally{if(epoch===callEpoch){processing=false;if(on){if((persistentCall||D)&&!keyboardFallback){show('cstate','Listening again…');resume(epoch)}else typed('Use your keyboard mic')}}}
+    finally{
+      if(epoch===callEpoch){
+        processing=false;acceptNext=false;
+        if(on){
+          const next=pendingTurns.shift();
+          if(next){finalTurn(next);}
+          else if((persistentCall||D)&&!keyboardFallback){show('cstate','Listening again…');resume(epoch,quick?0:350);}
+          else typed('Use your keyboard mic');
+        }
+      }
+    }
   }
   async function listen(){
     if(!on||processing||starting||document.hidden||(!persistentCall&&!D))return false;
@@ -269,7 +304,7 @@ const Voice = (() => {
     }finally{if(epoch===callEpoch)starting=false}
   }
   async function open(){
-    if(on)return;on=true;const epoch=++callEpoch;processing=false;starting=false;done=new Set();used=0;keyboardFallback=false;
+    if(on)return;on=true;const epoch=++callEpoch;processing=false;acceptNext=false;pendingTurns=[];starting=false;done=new Set();used=0;keyboardFallback=false;
     $('#call').hidden=false;$('#callBtn').textContent='On call';$('#ctext').value='';last=[];
     const mic=$('#mic');if(mic){mic.setAttribute?.('aria-label','End Jarvis call');mic.classList.add('on')}
     show('heard','');show('did','Speak naturally. I will reply, then listen again.');preload(cell().tf);if(innerWidth<861)view('chart');
@@ -282,7 +317,7 @@ const Voice = (() => {
     if(D){$('#ctext').hidden=true;show('cstate','Starting');listen()}else typed('Use your keyboard mic');
   }
   function close(){
-    on=false;callEpoch++;processing=false;starting=false;clearTimeout(restart);clearTimeout(idle);
+    on=false;callEpoch++;processing=false;acceptNext=false;pendingTurns=[];starting=false;clearTimeout(restart);clearTimeout(idle);
     interrupt();$('#vstop').hidden=false;$('#call').hidden=true;$('#callBtn').textContent='Call';
     const mic=$('#mic');if(mic){mic.setAttribute?.('aria-label','Start Jarvis call');mic.classList.remove('on')}
     C?.stop().catch(()=>{});D?.stop().catch(()=>{});T?.stop().catch(()=>{});persistentCall=false;$('#ctext').blur();
@@ -321,8 +356,9 @@ const Voice = (() => {
       C.onFinal(({text})=>{if(on&&persistentCall)finalTurn(text)});
       C.onState(({state,reason})=>{
         if(!on||!persistentCall)return;
-        if(state==='listening')show('cstate','Listening');
-        else if(state==='transcribing')show('cstate','Understanding…');
+        if(state==='listening')show('cstate',processing?'Updating chart · listening':'Listening');
+        else if(state==='transcribing')show('cstate',processing?'Updating · understanding next':'Understanding · listening');
+        else if(state==='busy')show('did','Several voice instructions are queued.');
         else if(state==='retry'){
           if(['sign_in','key','off'].includes(reason)){typed('Voice transcription unavailable. Sign in or use the keyboard.');return}
           show('cstate',reason==='full'?'Voice service rate limited. Retrying in a minute.':'Retrying microphone…');
@@ -342,5 +378,5 @@ const Voice = (() => {
     };
 
   }
-  return {boot,open,close,parse,hear,typedPlan,fast,typedFast,finalTurn};
+  return {boot,open,close,parse,hear,typedPlan,fast,fastClause,typedFast,finalTurn};
 })();

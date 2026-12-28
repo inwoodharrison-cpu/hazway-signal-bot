@@ -3,7 +3,7 @@
  * transcription endpoint; only speech clips are sent. No background uploads,
  * no repeated getUserMedia/recognition permission requests between turns. */
 const HazCallMic = (() => {
-  const MAX_SEC=24, PRE_SEC=.38, SILENCE_SEC=.85, MIN_VOICE=.14;
+  const MAX_SEC=24, PRE_SEC=.38, SILENCE_SEC=.68, MIN_VOICE=.14;
   function wav(chunks, rate) {
     const n=chunks.reduce((s,c)=>s+c.length,0), mono=new Float32Array(n);let pos=0;
     for(const c of chunks){mono.set(c,pos);pos+=c.length}
@@ -41,25 +41,35 @@ const HazCallMic = (() => {
     return !!(env.navigator?.mediaDevices?.getUserMedia&&(env.AudioContext||env.webkitAudioContext));
   }
   function create(env=window){
-    let stream=null,ctx=null,src=null,proc=null,gain=null,det=null,enabled=false,running=false,epoch=0,abort=null;
+    let stream=null,ctx=null,src=null,proc=null,gain=null,det=null,enabled=false,running=false,epoch=0,abort=null;const pendingAudio=[];
     const cb={},state=(s,why)=>cb.state?.({state:s,reason:why});
     const clear=()=>det?.clear();
     const setTrack=v=>stream?.getAudioTracks().forEach(t=>{t.enabled=v});
     function pause(){enabled=false;clear();setTrack(false)}
-    function cleanup(){pause();if(abort){abort.abort();abort=null}try{proc?.disconnect();src?.disconnect();gain?.disconnect()}catch{};stream?.getTracks().forEach(t=>t.stop());stream=null;proc=null;src=null;gain=null;det=null;const old=ctx;ctx=null;old?.close?.().catch(()=>{});}
-    async function submit(buffer, session){
+    function cleanup(){pause();pendingAudio.length=0;if(abort){abort.abort();abort=null}try{proc?.disconnect();src?.disconnect();gain?.disconnect()}catch{};stream?.getTracks().forEach(t=>t.stop());stream=null;proc=null;src=null;gain=null;det=null;const old=ctx;ctx=null;old?.close?.().catch(()=>{});}
+    // Keep recording while transcription is in flight. Completed utterances
+    // are sent FIFO, one request at a time, so a follow-up is not lost in
+    // the gap between speech recognition and a chart update.
+    function submit(buffer,session){
       if(!running||!enabled||session!==epoch)return;
-      pause();state('transcribing');const ctl=abort=new AbortController();
-      let response;
+      if(pendingAudio.length>=8){state('busy','voice_queue_full');return;}
+      pendingAudio.push({buffer,session});drain();
+    }
+    async function drain(){
+      if(!running||!enabled||abort||!pendingAudio.length)return;
+      const {buffer,session}=pendingAudio.shift();
+      if(session!==epoch)return;
+      state('transcribing');const ctl=abort=new AbortController();
       try{
-        response=await env.fetch('/api/scanner/ask/voice',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'audio/wav','X-Hazway-Request':'1'},body:buffer,signal:ctl.signal});
+        const response=await env.fetch('/api/scanner/ask/voice',{method:'POST',credentials:'same-origin',
+          headers:{'Content-Type':'audio/wav','X-Hazway-Request':'1'},body:buffer,signal:ctl.signal});
         const j=response.ok?await response.json():{};
         if(!running||session!==epoch||ctl.signal.aborted)return;
         const text=typeof j.text==='string'?j.text.trim():'';
-        if(j.ok&&text){cb.final?.({text});return}
-        state('retry',response.status===401?'sign_in':j.why||'broken');
-      }catch(e){if(running&&session===epoch&&!ctl.signal.aborted)state('retry','network')}
-      finally{if(abort===ctl)abort=null}
+        if(j.ok&&text){cb.final?.({text});}
+        else {pause();pendingAudio.length=0;state('retry',response.status===401?'sign_in':j.why||'broken');}
+      }catch(e){if(running&&session===epoch&&!ctl.signal.aborted){pause();pendingAudio.length=0;state('retry','network')}}
+      finally{if(abort===ctl){abort=null;if(running&&session===epoch&&enabled){if(pendingAudio.length)drain();else state('listening')}}}
     }
     async function startCall(){
       if(running)return resume();
@@ -88,7 +98,8 @@ const HazCallMic = (() => {
       if(ctx.state!=='running'){try{await ctx.resume()}catch{}}
       if(!running||!ctx)return false;
       if(ctx.state!=='running'){state('ended','suspended');return false}
-      clear();enabled=true;setTrack(true);state('listening');return true;
+      if(!enabled){clear();enabled=true;setTrack(true);state('listening');}
+      drain();return true;
     }
     async function stop(){running=false;epoch++;cleanup();state('idle','stopped');}
     return {startCall,resume,pause,stop,onFinal:f=>cb.final=f,onState:f=>cb.state=f,active:()=>running};
