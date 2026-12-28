@@ -668,7 +668,7 @@ const TV = (() => {
   let MARKERS = [], REPLAY_MARKERS = [], SCANNER_ZONES = [], ZONES_AS_OF = null, ZONES_CHECKED_AT = null, markerState = 'loading', markerBusy = false, lastMarkers = 0, lastMarkerHistory = 0, markerListRefresh = null;
   const markerLabel = {paper:'PAPER',signal:'SIGNAL',research:'RESEARCH',skipped:'SKIP',research_replay:'REPLAY',zone_watch:'WATCH',zone_entry:'LIVE TEST'};
   const markerShown = m => m.kind === 'paper' || m.kind === 'signal' ? P.bot !== false :
-    m.kind === 'skipped' ? P.skippedMarks === true : (m.kind==='zone_watch'||m.kind==='zone_entry') ? P.liveZoneMarks !== false : P.researchMarks !== false;
+    m.kind === 'skipped' ? P.skippedMarks === true : (m.kind==='zone_watch'||m.kind==='zone_entry') ? P.liveZoneMarks !== false : m.kind==='research_replay' ? P.replayMarks !== false : P.algorithmResearchMarks === true;
   function markerPaint() { for (const c of cells) { botApply(c); c.chart.paint(); } }
   async function pollMarkers(force = false) {
     if (document.hidden || markerBusy || (!force && Date.now()-lastMarkers < 1900) || !cells.some(c => c.sym==='XAUUSD')) return;
@@ -696,7 +696,7 @@ const TV = (() => {
   async function markersDlg() {
     const c = cell();
     if (c.sym !== 'XAUUSD') { toast('Gold call markers are available on XAUUSD'); return; }
-    const d = panel('Gold call markers', '<p class="note">PAPER = recorded paper trade. SIGNAL = recorded gold call. WATCH = observed zone touch, not an entry. LIVE TEST = confirmed live zone paper research. RESEARCH = other hypothetical observations. REPLAY = imported historical simulation. None are real-money fills.</p><div class="row"><button id="markPaper"></button><button id="markZones"></button><button id="markExactZones"></button><button id="markResearch"></button><button id="markSkip"></button></div><p class="note" id="markerStatus"></p><p class="note" id="exactZoneStatus"></p><div class="row"><label class="note">Import private historical replay <input type="file" id="markerImport" accept=".json,application/json"></label><button id="markClear">Clear replay</button></div><div id="markerRows"></div><button class="go" id="markMore">Load more entries</button>');
+    const d = panel('Gold call markers', '<p class="note">PAPER = recorded paper trade. SIGNAL = recorded gold call. WATCH = observed zone touch, not an entry. LIVE TEST = confirmed live zone paper research. RESEARCH = algorithm diagnostics, not a verified live zone reaction (hidden by default). REPLAY = imported historical simulation. None are real-money fills.</p><div class="row"><button id="markPaper"></button><button id="markZones"></button><button id="markExactZones"></button><button id="markResearch"></button><button id="markReplay"></button><button id="markSkip"></button></div><p class="note" id="markerStatus"></p><p class="note" id="exactZoneStatus"></p><div class="row"><label class="note">Import private historical replay <input type="file" id="markerImport" accept=".json,application/json"></label><button id="markClear">Clear replay</button></div><div id="markerRows"></div><button class="go" id="markMore">Load more entries</button>');
     let page = 100;
     const render = () => {
       if (!d.open || !d.querySelector('#markerRows')) return;
@@ -705,7 +705,8 @@ const TV = (() => {
       q('#markExactZones').textContent='Exact scanner zones: '+(P.exactScannerZones===false?'Off':'On');
       q('#exactZoneStatus').textContent=ZONES_AS_OF===null?'No scanner zone snapshot available yet.':SCANNER_ZONES.length+' directional scanner levels · M5 orange / M15 blue / M10 weekly purple. Last scan '+new Date(ZONES_CHECKED_AT*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'})+' UK. '+(Date.now()/1000-ZONES_CHECKED_AT>30?'Stale/paused snapshot. ':'')+'Your Pine chart may differ by timeframe/settings.';
       q('#markZones').textContent = 'Live zones: '+(P.liveZoneMarks===false?'Off':'On');
-      q('#markResearch').textContent = 'Research & replay: '+(P.researchMarks===false?'Off':'On');
+      q('#markResearch').textContent = 'Algorithm diagnostics: '+(P.algorithmResearchMarks===true?'On':'Off');
+      q('#markReplay').textContent = 'Imported replay: '+(P.replayMarks===false?'Off':'On');
       q('#markSkip').textContent = 'Rejected: '+(P.skippedMarks===true?'On':'Off');
       q('#markerImport').disabled = markerState !== 'ready';
       const rows = markerRows(), visible = rows.filter(markerShown);
@@ -716,8 +717,8 @@ const TV = (() => {
         const title = document.createElement('span'), time = document.createElement('small'), detail = document.createElement('small');
         title.textContent = markerLabel[m.kind]+' '+m.side+' · '+m.setup+(m.count>1?' ('+m.count+' variants)':'');
         time.textContent = new Date(m.opened*1000).toLocaleString('en-GB',{timeZone:'Europe/London'})+' · '+m.status;
-        detail.textContent = (m.kind==='zone_watch'?'Observed touch ':'Entry ')+m.entry.toFixed(c.chart.dg)+(m.zone_color?' · '+m.zone_color+' zone':'')+(m.zone!=null?' · Edge '+m.zone.toFixed(c.chart.dg):'')+(m.latency_s!=null?' · Detected '+m.latency_s+'s after close':'')+(m.stop!=null?' · Stop '+m.stop.toFixed(c.chart.dg):'')+(m.target!=null?' · Target '+m.target.toFixed(c.chart.dg):'')+(m.archived?' · Archived':'')+(m.reason?' · '+m.reason:'');
-        b.append(title,time,detail); b.onclick=()=>{ d.close(); goTo(m.opened).then(()=>{if(c.chart.d.t[0]>m.opened) toast('Recorded entry predates available chart candles');}).catch(e=>toast(e.message)); }; q('#markerRows').append(b);
+        detail.textContent = (m.kind==='zone_watch'?'Observed touch ':'Entry ')+m.entry.toFixed(c.chart.dg)+(m.zone_color?' · '+m.zone_color+' zone':'')+(m.zone!=null?' · Zone '+Math.min(m.zone,m.zone_far).toFixed(c.chart.dg)+'–'+Math.max(m.zone,m.zone_far).toFixed(c.chart.dg):'')+(m.confirmation_at?' · Closed '+new Date(m.confirmation_at*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'}):'')+(m.confirmation_price!=null?' at '+m.confirmation_price.toFixed(c.chart.dg):'')+(m.kind==='zone_entry'?' · '+(m.quote_at?'Quote '+new Date(m.quote_at*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'}):'Older record: quote timestamp unavailable'):'')+(m.latency_s!=null?' · Detected '+m.latency_s+'s after close':'')+(m.stop!=null?' · Stop '+m.stop.toFixed(c.chart.dg):'')+(m.target!=null?' · Target '+m.target.toFixed(c.chart.dg):'')+(m.archived?' · Archived':'')+(m.reason?' · '+m.reason:'');
+        b.append(title,time,detail); b.onclick=()=>{ d.close(); goTo(m.plot_at||m.opened).then(()=>{if(c.chart.d.t[0]>m.opened) toast('Recorded entry predates available chart candles');}).catch(e=>toast(e.message)); }; q('#markerRows').append(b);
       }
       q('#markMore').hidden = visible.length<=page;
     };
@@ -725,7 +726,8 @@ const TV = (() => {
     d.querySelector('#markExactZones').onclick=()=>{P.exactScannerZones=P.exactScannerZones===false;saveP();markerPaint();render();};
     d.querySelector('#markZones').onclick=()=>{P.liveZoneMarks=P.liveZoneMarks===false;saveP();markerPaint();render();};
     d.querySelector('#markPaper').onclick=()=>{P.bot=P.bot===false;saveP();markerPaint();render();};
-    d.querySelector('#markResearch').onclick=()=>{P.researchMarks=P.researchMarks===false;saveP();markerPaint();render();};
+    d.querySelector('#markResearch').onclick=()=>{P.algorithmResearchMarks=P.algorithmResearchMarks!==true;saveP();markerPaint();render();};
+    d.querySelector('#markReplay').onclick=()=>{P.replayMarks=P.replayMarks===false;saveP();markerPaint();render();};
     d.querySelector('#markSkip').onclick=()=>{P.skippedMarks=P.skippedMarks!==true;saveP();markerPaint();render();};
     d.querySelector('#markMore').onclick=()=>{page+=100;render();};
     d.querySelector('#markClear').onclick=()=>{REPLAY_MARKERS=[];markerPaint();render();};
@@ -742,7 +744,7 @@ const TV = (() => {
           return {id:'replay:'+m.id,kind:'research_replay',side:m.side,opened:m.opened,entry:m.entry,stop:Number.isFinite(m.sl)?m.sl:null,target:Number.isFinite(m.tp1)?m.tp1:null,setup:String(m.setup||m.variant||'Historical simulation'),status:Number.isFinite(m.result_r)?m.result_r.toFixed(2)+'R simulated':'Simulated',count:1};
         });
         if(markerState!=='ready') return;
-        REPLAY_MARKERS=parsed; P.researchMarks=true;saveP();markerPaint();render();
+        REPLAY_MARKERS=parsed; P.replayMarks=true;saveP();markerPaint();render();
       } catch(err) { toast(err.message); } finally { e.target.value=''; }
     };
     render(); await pollMarkers(true); render();
