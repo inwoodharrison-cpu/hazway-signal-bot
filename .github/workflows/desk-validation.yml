@@ -63,6 +63,7 @@ jobs:
       - run: node tests/hazview_jarvis_chains.js
       - run: node tests/hazview_chart_dictionary.js
       - run: node tests/hazview_feed_accuracy.js
+      - run: node tests/scanner_overview.js
       - run: python -m pip install playwright
       - run: python -m playwright install --with-deps chromium
       - run: python tests/hazview_mobile_browser.py
