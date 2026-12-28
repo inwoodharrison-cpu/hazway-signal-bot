@@ -220,3 +220,41 @@ body.pine #toast{z-index:80}
 #botPl b{font-variant-numeric:tabular-nums;color:#d1d4dc}#botPl .log{color:#5b8cff}
 #botPl b.up,.trow b.up,#dlg b.up{color:#089981}#botPl b.dn,.trow b.dn,#dlg b.dn{color:#f23645}
 .trow{display:grid!important;grid-template-columns:1fr auto;gap:2px 10px;text-align:left}.trow small{grid-column:1/-1}.trow b{font-variant-numeric:tabular-nums;text-align:right}
+
+/* Interval picker and chart favourites */
+#dlg:has(#tfMenu){width:min(680px,calc(100vw - 16px));border-radius:16px}
+#tfMenu .tfGrid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px}
+#tfMenu .sec{padding:0 2px;min-height:46px;font-size:15px;overflow-wrap:anywhere}
+#tfMenu summary,#tfMenu #editPins{cursor:pointer;line-height:44px;min-height:44px}
+#tfMenu details{margin-top:12px;border-top:1px solid var(--ln)}
+#tfMenu #editPins{float:right;color:var(--acc)}
+#tfMenu h3{line-height:44px;margin:4px 0;color:var(--mu)}
+#pinHelp:not(:empty){display:block;clear:both;color:var(--mu)}
+#tfMenu button[aria-pressed=true],#top #tfs button[aria-pressed=true]{background:#2962ff;color:white}
+#top #tfs{gap:4px}
+#top #tfs button{background:var(--up2);color:var(--ink);border-radius:8px}
+@media(max-width:640px){#tfMenu .tfGrid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:860px){
+ #top{position:relative;height:100px;min-height:100px;padding-bottom:48px;box-sizing:border-box}
+ #top #tfs{position:absolute;bottom:2px;left:5px;right:51px;overflow-x:auto;scrollbar-width:none;flex-wrap:nowrap}
+ #top #tfs button{display:block;flex:1 0 42px;min-height:44px;padding:0 3px}
+ #top #moreTf{position:absolute;bottom:2px;right:4px;width:44px;height:44px}
+}
+
+/* Keep shared panel controls consistent without recolouring trading data. */
+#dlg{border-radius:16px;padding:clamp(14px,2vw,22px)}
+#dlg .tvh{gap:12px;padding-bottom:12px;margin-bottom:14px}
+#dlg .tvh h2{font-size:20px;line-height:1.25}
+#dlg .tvh .q{color:var(--acc);min-height:44px}
+#dlg :is(.sec,.go,.f2,.symrow,.irow),#tray :is(.sec,.go),#wl .sec{border-radius:8px;min-height:44px}
+#dlg :is(.irow,.symrow){background:var(--up2);margin-block:6px;padding:12px 14px}
+#dlg :is(.irow,.symrow):hover{box-shadow:inset 0 0 0 1px var(--acc)}
+#dlg .chips{gap:8px}
+#dlg .chips .sec[aria-pressed=true],#dlg .irow.on,#tools button[aria-pressed=true]{background:#2962ff;color:white}
+#dlg .irow.on small{color:white}
+#tools button,#top .hb,#foot button{border-radius:8px}
+#wl,#tray{background:var(--pan)}
+#wl td,#tray td{font-variant-numeric:tabular-nums}
+#wl td{padding-block:11px}
+#dlg :is(button,input,select):focus-visible,#top button:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+@media(max-width:860px){#wl{top:104px}#dlg .row{flex-wrap:wrap}#dlg .f2{max-width:100%}}
