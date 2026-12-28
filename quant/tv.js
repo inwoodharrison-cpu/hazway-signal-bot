@@ -408,16 +408,28 @@ const TV = (() => {
   function setVp(v) { P.vp = v; saveP(); cells.forEach(c => c.chart.paint()); }
 
   /* ── Hazway Auto's own paper trades on the chart ── */
-  const BOT = {};
+  const BOT = {}, BOOK = {};
   function botApply(c) {
     const rows = P.bot === false ? [] : BOT[c.sym] || []; c.chart.bot = rows;
-    for (const r of rows) if (r.status === 'OPEN' && r.entry != null) c.chart.pos = c.chart.pos.concat([{ price: r.entry, color: '#2962ff', text: `Bot ${r.side === 'BUY' ? 'buy' : 'sell'}` }, { price: r.sl, color: '#f23645', text: 'Bot stop' }, { price: r.tp1, color: '#089981', text: 'Bot target' }]);
   }
   async function pollBot() {
     if (document.hidden) return; let changed = false;
-    for (const sym of new Set(cells.map(c => c.sym))) { const r = await fetch(`/api/chart-trades?sym=${sym}`).catch(() => null); if (!r?.ok) continue; const rows = (await r.json()).trades, was = JSON.stringify(BOT[sym] || []); if (JSON.stringify(rows) !== was) { BOT[sym] = rows; changed = true; } }
+    for (const sym of new Set(cells.map(c => c.sym))) { const r = await fetch(`/api/chart-trades?sym=${sym}`).catch(() => null); if (!r?.ok) continue; const got = await r.json(), rows = got.trades; if (got.book) BOOK[sym] = got.book; const was = JSON.stringify(BOT[sym] || []); if (JSON.stringify(rows) !== was) { BOT[sym] = rows; changed = true; } }
     if (changed) for (const c of cells) await drawCell(c);
   }
+  /* paper money: one R is the amount the bot risks on a trade */
+  const cash = (r, sym) => { const v = r * (BOOK[sym]?.per || 0); return `${v > 0 ? '+' : v < 0 ? '−' : ''}£${Math.abs(v).toFixed(2)}`; };
+  const tone = r => r > 0 ? 'up' : r < 0 ? 'dn' : '';
+  function botPl() {
+    const c = cell(); if (!c) return; let el = $('#botPl');
+    const sym = c.sym, b = BOOK[sym], rows = BOT[sym] || [];
+    if (!b || P.bot === false) return void el?.remove();
+    if (!el) { el = document.createElement('button'); el.id = 'botPl'; el.type = 'button'; el.onclick = botDlg; $('#cells').append(el); }
+    const open = rows.filter(t => t.status === 'OPEN'), now = open.reduce((s, t) => s + (c.chart.liveR(t) ?? 0), 0);
+    const h = `<span>Paper P&amp;L</span><span>Open <b class="${tone(now)}">${open.length ? cash(now, sym) : '£0.00'}</b></span><span>Today <b class="${tone(b.today_r)}">${cash(b.today_r, sym)}</b></span><span>All <b class="${tone(b.total_r)}">${cash(b.total_r, sym)}</b></span><span class="log">Trade log</span>`;
+    if (el._h !== h) el.innerHTML = el._h = h;
+  }
+  setInterval(botPl, 500);
   const botShow = v => { P.bot = v; saveP(); cells.forEach(c => drawCell(c)); $('#botBtn')?.setAttribute('aria-pressed', v); };
   /* "bot trades": turn them on, fetch the latest, and take the chart to the newest one */
   async function showBot() {
@@ -435,10 +447,13 @@ const TV = (() => {
     dlg('<h2>Make HazView its own app</h2><p class="note">On an iPhone: open this page in Safari, tap Share, then Add to Home Screen. It opens full screen with its own icon.</p><form><div class="row"><button class="go">OK</button></div></form>', () => { });
   }
   function botDlg() {
-    const sym = cell().sym, rows = BOT[sym] || [], when = t => new Date(t * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
-    const d = panel('Bot trades', `<p class="note">Hazway Auto's paper trades on ${MK[sym].name}. Tap one to see it on the chart.</p><div class="row"><button class="go" id="botTg">${P.bot === false ? 'Show on chart' : 'Hide from chart'}</button></div>` + (rows.length ? rows.slice(0, 60).map(r => `<button class="irow" data-t="${r.opened}">${r.side === 'BUY' ? 'Buy' : 'Sell'} · ${esc(r.setup)}<small>${when(r.opened)} · ${r.status === 'OPEN' ? 'still open' : r.auto_r == null ? r.status : (r.auto_r > 0 ? '+' : '') + r.auto_r.toFixed(2) + 'R'}</small></button>`).join('') : '<p class="note">No bot trades on this market yet. They appear here as soon as it takes one.</p>'));
+    const c = cell(), sym = c.sym, rows = BOT[sym] || [], b = BOOK[sym], when = t => new Date(t * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
+    const px = v => v == null ? '·' : (+v).toFixed(c.chart.dg);
+    const line = t => { const open = t.status === 'OPEN', r = open ? c.chart.liveR(t) : t.auto_r;
+      return `<button class="irow trow" data-t="${t.opened}"><span>${t.side === 'BUY' ? 'Long' : 'Short'} · ${esc(t.setup)}</span><b class="${tone(r)}">${r == null ? esc(t.status) : `${cash(r, sym)} (${r > 0 ? '+' : ''}${r.toFixed(2)}R)`}</b><small>${open ? 'Open since' : ''} ${when(t.opened)}${open ? '' : ` to ${when(t.closed_at)}`}</small><small>${t.entry == null ? 'Sign in to see the prices' : `Entry ${px(t.entry)} · Stop ${px(open && t.trail_stop != null ? t.trail_stop : t.sl)} · ${t.tp1 == null ? 'Trailing exit, no fixed target' : `Target ${px(t.tp1)}`}`}</small></button>`; };
+    const d = panel('Trade log', `<p class="note">Every trade Hazway Auto has taken on ${MK[sym].name}. These are paper trades, not real money. Tap one to see it on the chart.</p>${b ? `<p class="note">${b.closed} closed, ${b.wins} won. Total <b class="${tone(b.total_r)}">${cash(b.total_r, sym)}</b></p>` : ''}<div class="row"><button class="go" id="botTg">${P.bot === false ? 'Show on chart' : 'Hide from chart'}</button></div>` + (rows.length ? rows.slice(0, 100).map(line).join('') : '<p class="note">No bot trades on this market yet. They appear here as soon as it takes one.</p>'));
     $('#botTg').onclick = () => { d.close(); botShow(P.bot === false); };
-    d.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { d.close(); botShow(true); goTo(+b.dataset.t).catch(e => toast(e.message)); });
+    d.querySelectorAll('[data-t]').forEach(x => x.onclick = () => { d.close(); botShow(true); goTo(+x.dataset.t).catch(e => toast(e.message)); });
   }
 
   /* ── spoken or typed commands: act straight away ── */
@@ -486,7 +501,7 @@ const TV = (() => {
     header(); toolbar(); theme(P.theme); document.body.classList.add('notray');
     if (innerWidth >= 861) { S.set.nochat = true; document.body.classList.add('nochat'); } else view('chart');
     const code = $('#tabs'); code?.addEventListener('click', () => openTray(true));
-    setInterval(tickLoop, 500); stream(); setInterval(stream, 2000); document.addEventListener('visibilitychange', stream); Pro.init(); More.init(); applyColours(); document.querySelector('#boot')?.remove(); setTimeout(openFromLink, 800); addEventListener('hashchange', openFromLink); pollBot().catch(() => { }); setInterval(() => pollBot().catch(() => { }), 15000);
+    setInterval(tickLoop, 500); stream(); setInterval(stream, 2000); document.addEventListener('visibilitychange', stream); Pro.init(); More.init(); applyColours(); document.querySelector('#boot')?.remove(); setTimeout(openFromLink, 800); addEventListener('hashchange', openFromLink); pollBot().catch(() => { }); setInterval(() => pollBot().catch(() => { }), 5000); setTimeout(() => pollBot().catch(() => { }), 2500);
     pollQuotes(); setInterval(() => pollQuotes().catch(() => { }), 15000);
     let busy = false; setInterval(async () => { if (busy) return; busy = true; try { await live(); } catch (e) { console.warn('live', e.message); } busy = false; }, 5000);
   }

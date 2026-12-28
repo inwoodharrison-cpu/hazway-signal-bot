@@ -33,12 +33,15 @@ class CityChartTests(unittest.TestCase):
         for app in APPS:
             m=manifest(app)
             self.assertIn(app, m["icons"][0]["src"])
-            self.assertIn("<polyline",svg(app))
-            self.assertIn("#D7BB80",svg(app))
+            if app!="scanner":       # the Trading Bot's icon is a picture of its 3D H and brain
+                self.assertIn("<polyline",svg(app))
+                self.assertIn("#D7BB80",svg(app))
             self.assertIn("/brand/"+app,page("<head></head>",app))
         self.assertEqual(len({svg(app) for app in APPS}),len(APPS))
         self.assertEqual(manifest("alerts")["id"],"/notifications/")
         self.assertEqual(manifest("alerts")["scope"],"/notifications/")
+        self.assertEqual(manifest("scanner")["name"],"Hazway Trading Bot")
+        self.assertEqual(struct.unpack(">2I",png("scanner",512)[16:24]),(512,512))
         data=png("alerts",180)
         self.assertEqual(data[:8],b"\x89PNG\r\n\x1a\n")
         self.assertEqual(struct.unpack(">2I",data[16:24]),(180,180))

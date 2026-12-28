@@ -426,7 +426,7 @@
     let audio = null, pending = "", gate = createGate(), gen = 0, lastSpeak = "", echoUntil = 0, chartSym = null;
     const cursor = createCursor();
     const blobs = new Map();
-    try { armed = localStorage.getItem(KEY) === "armed"; } catch (e) {}
+    // never listening on its own: every visit starts off, and only a tap turns the microphone on
     try { loud = localStorage.getItem(MUTE) !== "off"; } catch (e) { loud = true; }
     const SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
     let actx = null, player = null, source = null;
@@ -788,10 +788,9 @@
       if (/INPUT|TEXTAREA|SELECT/.test((document.activeElement && document.activeElement.tagName) || "")) return;
       e.preventDefault(); tap();
     });
-    document.addEventListener("visibilitychange", () => { if (armed && !document.hidden) listen(); });
+    document.addEventListener("visibilitychange", () => { if (armed && document.hidden) disarm(); });   // leaving the page ends it
 
     paint();
-    if (armed) setTimeout(() => arm(false), 400);
 
     return {
       arm, disarm, tap, parse, wake, run, consider,

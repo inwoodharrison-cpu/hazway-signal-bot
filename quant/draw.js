@@ -124,10 +124,24 @@ const Draw = (() => {
       case 'text': x.font = `${12 + (s.width || 2) * 2}px "Schibsted Grotesk",system-ui,sans-serif`; tag(x, s.text || 'Text', a.x, a.y, col); s.tw = x.measureText(s.text || 'Text').width; x.font = '12px "Schibsted Grotesk",system-ui,sans-serif'; break;
       case 'fib': if (b) { const l = Math.min(a.x, b.x), r = Math.max(a.x, b.x, l + 60); const lv = s.levels || FIB; if (lv.includes(.618) && lv.includes(.65)) { const y1 = Y(ch, b.p + (a.p - b.p) * .618), y2 = Y(ch, b.p + (a.p - b.p) * .65); x.globalAlpha = .18; x.fillStyle = '#f0b90b'; x.fillRect(l, Math.min(y1, y2), r - l, Math.abs(y2 - y1)); x.globalAlpha = 1; x.fillStyle = col; } for (const k of s.levels || FIB) { const p = b.p + (a.p - b.p) * k, y = Y(ch, p); x.strokeStyle = k === .618 || k === .65 ? '#f0b90b' : col; x.lineWidth = 1; seg(x, { x: l, y }, { x: r, y }); tag(x, `${+(k * 100).toFixed(1)}  ${f(p)}`, r + 6, y, x.strokeStyle); } x.setLineDash([4, 4]); x.strokeStyle = col; seg(x, a, b); x.setLineDash([]); } break;
       case 'fibext': if (b) { x.lineWidth = 1; seg(x, a, b); if (c) { seg(x, b, c); for (const k of s.levels || EXTL) { const p = c.p + (b.p - a.p) * k, y = Y(ch, p); seg(x, { x: c.x, y }, { x: c.x + 130, y }); tag(x, `${k}  ${f(p)}`, c.x + 136, y, col); } } } break;
-      case 'long': case 'short': { const [e, sl, tp] = P, r = Math.max(tp.x, e.x + 40), rr = Math.abs(tp.p - e.p) / (Math.abs(e.p - sl.p) || 1); x.globalAlpha = .2; x.fillStyle = '#089981'; x.fillRect(e.x, Math.min(e.y, tp.y), r - e.x, Math.abs(tp.y - e.y)); x.fillStyle = '#f23645'; x.fillRect(e.x, Math.min(e.y, sl.y), r - e.x, Math.abs(sl.y - e.y)); x.globalAlpha = 1; x.lineWidth = 1.5; x.strokeStyle = '#787b86'; seg(x, { x: e.x, y: e.y }, { x: r, y: e.y }); tag(x, `Target ${f(tp.p)}  (${f(Math.abs(tp.p - e.p))})`, e.x + 5, tp.y + (tp.y < e.y ? -8 : 9), '#089981'); tag(x, `Stop ${f(sl.p)}  (${f(Math.abs(e.p - sl.p))})`, e.x + 5, sl.y + (sl.y > e.y ? 9 : -8), '#f23645'); tag(x, `Entry ${f(e.p)}   R:R ${rr.toFixed(2)}`, e.x + 5, e.y - 8, K.ink); break; }
+      case 'long': case 'short': { const [e, sl, tp] = P, r = Math.max(tp.x, e.x + 40), risk = Math.abs(e.p - sl.p) || 1, gain = Math.abs(tp.p - e.p), pc = v => (v / e.p * 100).toFixed(2);
+        position(x, { x1: e.x, x2: r, ye: e.y, ys: sl.y, yt: tp.y, w: ch.pw, sel: true, top: `Target: ${f(tp.p)}  (${f(gain)}, ${pc(gain)}%)`, bottom: `Stop: ${f(sl.p)}  (${f(risk)}, ${pc(risk)}%)`, mid: `${s.kind === 'long' ? 'Long' : 'Short'} ${f(e.p)}   Risk/reward ${(gain / risk).toFixed(2)}` }); break; }
       case 'prange': case 'drange': case 'measure': if (b) { const up = b.p >= a.p, cc = s.kind === 'measure' ? (up ? '#089981' : '#f23645') : col; x.fillStyle = x.strokeStyle = cc; x.beginPath(); x.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y)); fill(.16); const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2; if (s.kind !== 'drange') seg(x, { x: mx, y: a.y }, { x: mx, y: b.y }); if (s.kind !== 'prange') seg(x, { x: a.x, y: my }, { x: b.x, y: my }); const bars = ch.idx(b.t) - ch.idx(a.t), mins = Math.round((b.t - a.t) / 60), dur = Math.abs(mins) >= 1440 ? (mins / 1440).toFixed(1) + 'd' : Math.abs(mins) >= 60 ? Math.floor(mins / 60) + 'h ' + Math.abs(mins % 60) + 'm' : mins + 'm'; const price = `${up ? '+' : ''}${f(b.p - a.p)} (${((b.p - a.p) / a.p * 100).toFixed(2)}%)`, time = `${bars} bars, ${dur}`; tag(x, s.kind === 'prange' ? price : s.kind === 'drange' ? time : price + '   ' + time, mx, Math.min(a.y, b.y) - 10, K.ink, 'center'); } break;
     }
     if (sel) for (const q of FREE(s.kind) ? [a, P[P.length - 1]] : P) { x.beginPath(); x.arc(q.x, q.y, 5.5, 0, 7); x.fillStyle = K.bg; x.fill(); x.strokeStyle = '#2962ff'; x.lineWidth = 2; x.stroke(); }
+  }
+
+  /* One long / short position: green to the target, red to the stop, the entry line, and a label pill on each */
+  function position(x, o) {
+    const w = o.x2 - o.x1, cx = Math.max(o.x1 + w / 2, 4), up = o.yt < o.ye;
+    x.save(); x.font = '12px "Schibsted Grotesk",system-ui,sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillStyle = 'rgba(8,153,129,.22)'; x.fillRect(o.x1, Math.min(o.ye, o.yt), w, Math.abs(o.yt - o.ye));
+    x.fillStyle = 'rgba(242,54,69,.22)'; x.fillRect(o.x1, Math.min(o.ye, o.ys), w, Math.abs(o.ys - o.ye));
+    x.strokeStyle = '#787b86'; x.lineWidth = 1; x.beginPath(); x.moveTo(o.x1, Math.round(o.ye) + .5); x.lineTo(o.x2, Math.round(o.ye) + .5); x.stroke();
+    const pill = (text, y, fill) => { const tw = x.measureText(text).width + 16, l = Math.max(2, Math.min(cx - tw / 2, (o.w || 1e9) - tw - 2)); x.fillStyle = fill; x.beginPath(); x.roundRect(l, y - 10, tw, 20, 4); x.fill(); x.fillStyle = '#fff'; x.fillText(text, l + tw / 2, y + .5); };
+    if (o.sel !== false) { pill(o.top, o.yt + (up ? -12 : 12) - (Math.abs(o.yt - o.ye) < 16 ? (o.ys > o.ye ? 14 : -14) : 0), '#089981'); pill(o.bottom, o.ys + (up ? 12 : -12), '#f23645'); }
+    pill(o.mid, o.ye, o.midFill || '#434651');
+    x.restore();
   }
 
   function render(ch) {
@@ -283,7 +297,7 @@ const Draw = (() => {
   }, { capture: true });
 
   const api = {
-    TOOLS, COLORS, st, REC, pickAt: (ch, x, y) => { const h = hit(ch, x, y, 10); if (h) { st.sel = h.s; emit(); repaint(); } return h?.s || null; },
+    TOOLS, COLORS, st, REC, position, pickAt: (ch, x, y) => { const h = hit(ch, x, y, 10); if (h) { st.sel = h.s; emit(); repaint(); } return h?.s || null; },
     create(ch, sym, kind, pts) { snapshot(); const s = make(ch, kind, pts); (all[sym] ||= []).push(s); st.sel = s; store(); emit(); repaint(); if (WORDY.includes(kind)) editText(s, true); return s; }, saveDefault, reset, editText, onChange: f => listeners.push(f),
     copy(s = st.sel) { if (s) { clip = JSON.stringify(s); } },
     paste() { if (typeof cell !== 'function') return; if (!clip) return void toast('Copy a drawing first, then paste it'); const c = cell(), s = JSON.parse(clip), ch = c.chart; snapshot(); s.id = 'x' + Date.now().toString(36); const shift = ch.price(ch.sc.h / 2 - 24) - ch.price(ch.sc.h / 2); s.pts = s.pts.map(p => ({ t: p.t, p: +(p.p + shift).toFixed(ch.dg + 1) })); (all[c.sym] ||= []).push(s); st.sel = s; store(); emit(); repaint(); },

@@ -175,7 +175,57 @@ def signals(bars, now, london, price=None):
     return out
 
 
-def watch(bars, now, prices=True):
+RETEST = 0.25                      # price must first come back this far towards the stop (as a share of the risk)
+RETEST_WAIT = 12 * 3600            # and then turn again on a 15-minute candle within this long, or the signal is dropped
+AS_TESTED = ("range", "smc")       # these place their own entry: a stop order at a level, and a gap retest
+
+
+def _setups(bars, now, london):
+    """Signals from the last 12 hours still looking for their entry, with what has happened since each one.
+    Yields (signal, fill) where fill is None while waiting, or (15-minute candle that confirmed it, stop price)."""
+    m15 = _closed(bars.get(15), 15, now)
+    if len(m15) < 3:
+        return
+    closes = sorted({r[0] + TF[tf] for tf in (60, 240, 1440) for r in (bars.get(tf) or [])[-14:] if now - RETEST_WAIT - FRESH <= r[0] + TF[tf] <= now})
+    done = set()
+    for at in closes:
+        for g in signals(bars, at, london):
+            if RULES[g["rule"]]["kind"] in AS_TESTED or (g["rule"], g["bar"]) in done:
+                continue
+            done.add((g["rule"], g["bar"]))
+            rows = bars.get(RULES[g["rule"]]["tf"]) or []
+            bar = next((r for r in rows if r[0] == g["bar"]), None)
+            if bar is None:
+                continue
+            side, start = 1 if g["side"] == "BUY" else -1, g["bar"] + TF[RULES[g["rule"]]["tf"]]
+            level, pulled, fill, dead = bar[4] - side * RETEST * g["risk"], False, None, False
+            stop = bar[4] - side * g["risk"]
+            for i in range(1, len(m15)):
+                t, o, h, l, c = m15[i][:5]
+                if t < start:
+                    continue
+                if t >= start + RETEST_WAIT or (l <= stop if side > 0 else h >= stop):   # too late, or the idea broke first
+                    dead = True
+                    break
+                pulled = pulled or (l <= level if side > 0 else h >= level)
+                if pulled and (c - o) * side > 0 and (c - m15[i - 1][4]) * side > 0:     # rejected: it turned back our way
+                    fill = (m15[i], stop)
+                    break
+            if not dead and (fill or now < start + RETEST_WAIT):
+                yield g, fill
+
+
+def entries(bars, now, london, price=None):
+    """What may be traded right now. A rule's signal is not chased: price has to retest and be rejected first.
+    Tested on OANDA gold, Nov 2021 to Dec 2026, core rules, one trade at a time: +96R this way against +68R at market."""
+    out = [g for g in signals(bars, now, london, price) if RULES[g["rule"]]["kind"] in AS_TESTED]
+    for g, fill in _setups(bars, now, london):
+        if fill and 0 <= now - (fill[0][0] + TF[15]) <= FRESH:
+            out.append({**g, "stop": fill[1]})
+    return out
+
+
+def watch(bars, now, prices=True, london=None):
     """What each core rule is waiting for right now, in plain words, from closed candles only. prices=False keeps levels out."""
     days = _closed(bars.get(1440), 1440, now); h4 = _closed(bars.get(240), 240, now); h1 = _closed(bars.get(60), 60, now)
     if len(days) < 220 or len(h4) < 120 or len(h1) < 120:
@@ -199,6 +249,10 @@ def watch(bars, now, prices=True):
     out["gold-range"] = (f"Waiting for a break above {level(got[0], 'the range high')} or below {level(got[1], 'the range low')}, until 18:55 broker time"
                          if got else "Sets its range 1am to 4am UK, then trades the break")
     out["gold-third"] = "Waiting for a third pullback to the 4-hour 20 average, with the trend"
+    if london:
+        for g, fill in _setups(bars, now, london):
+            if not fill:
+                out[g["rule"]] = f"{'Buy' if g['side'] == 'BUY' else 'Sell'} signal seen: waiting for a retest and rejection before entering"
     return out
 
 

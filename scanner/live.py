@@ -198,7 +198,7 @@ def snapshot(sc, private, now=None, role=None):
         trades.append({
             "k": "p" + str(t["id"]), "kind": "paper", "src": "PAPER", "sym": t["sym"], "side": side,
             "setup": t["setup"], "tf": _tf_name((score.get(t["sym"]) or {}).get("tf")) or "M15",
-            "entry": t["entry"], "sl": t["stop"], "tp": t["target"], "tp2": None, "be": None, "now": px,
+            "entry": t["entry"], "sl": B.stop_now(t), "tp": None if B.open_ended(t) else t["target"], "tp2": None, "be": None, "now": px,
             "r": None if r is None else round(float(r), 3), "cash": None if r is None else round(float(r) * per, 2),
             "c": "GBP", "lots": None, "risk": rules["risk_pct"], "opened": t["opened"], "digits": dg,
             "path": path_of(m, px), "bot": "Paper", "origin": t.get("origin"),

@@ -1740,7 +1740,7 @@ async def run(S):
             probe = {"side": "BUY", "risk_pips": 50.0, "time": c[-1]["time"]}
             gate = hedge(S, {**probe}, st)
             S.record_transfer("listener", "risk", f"Market-state risk probe evaluated: {gate or 'clear'}", "risk_check")
-            S.mark("risk", "failed" if gate else "ok", f"right now: {'blocked: ' + gate if gate else 'clear to trade'}", feed=False)
+            S.mark("risk", "ok", f"right now: {'holding, ' + gate if gate else 'clear to trade'}", feed=False)   # a hold is the job working, not a fault
             sb, buy_parts = quant_score(probe, c, daily_above); ss, sell_parts = quant_score({**probe, "side": "SELL"}, c, daily_above)
             S.record_transfer("listener", "analyst", f"Spot data consumed for diagnostic BUY {sb}/10 and SELL {ss}/10; not trade calls", "market_data")
             for name, component in (("macro","Macro"),("etf","ETF flows"),("news","News")):
