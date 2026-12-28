@@ -8,7 +8,7 @@ const fmtT = (t, tf) => { const d = lon(t); return `${d.getUTCDate()} ${MON[d.ge
 class Chart {
   constructor(el, on) {
     this.el = el; this.on = on; this.cv = document.createElement('canvas'); this.cv.tabIndex = 0; this.cv.setAttribute('role', 'img'); this.cv.setAttribute('aria-label', 'Price chart. Drag to move, scroll or pinch to zoom.'); el.append(this.cv); this.x = this.cv.getContext('2d');
-    this.d = null; this.tf = 15; this.w = 7; this.off = 6; this.scripts = []; this.draws = []; this.bot = []; this.notes = []; this.type = 'candles'; this.log = false; this.pz = 1; this.po = 0; this.hover = null; this.tool = null; this.sel = null; this.pt = new Map(); this.end = null; this.pos = [];
+    this.d = null; this.tf = 15; this.w = 7; this.off = 6; this.scripts = []; this.draws = []; this.bot = []; this.callMarkers = []; this.notes = []; this.type = 'candles'; this.log = false; this.pz = 1; this.po = 0; this.hover = null; this.tool = null; this.sel = null; this.pt = new Map(); this.end = null; this.pos = [];
     this.dg = 2; this.ro = new ResizeObserver(() => this.size()); this.ro.observe(el); this.bind();
   }
   size() { const r = this.el.getBoundingClientRect(), q = Math.min(devicePixelRatio || 1, 2.5); if (!r.width || !r.height) return; if (this.W === r.width && this.H === r.height && this.pixelRatio === q) return; this.pixelRatio = q; this.W = r.width; this.H = r.height; this.cv.width = r.width * q; this.cv.height = r.height * q; this.cv.style.width = r.width + 'px'; this.cv.style.height = r.height + 'px'; this.x.setTransform(q, 0, 0, q, 0, 0); this.paint(); }
@@ -43,7 +43,7 @@ class Chart {
     }
     if (this.type === 'line' || this.type === 'area') { x.beginPath(); for (let i = a; i <= b; i++) { const X = this.xOf(i), Y = this.y(d.c[i]); i === a ? x.moveTo(X, Y) : x.lineTo(X, Y); } x.strokeStyle = K.gold; x.lineWidth = 1.6; x.stroke(); if (this.type === 'area') { x.lineTo(this.xOf(b), mh); x.lineTo(this.xOf(a), mh); x.fillStyle = '#d7bb8022'; x.fill(); } }
     else for (let i = a; i <= b; i++) { const up = d.c[i] >= d.o[i], X = Math.round(this.xOf(i)), c = paint[i] || (up ? K.up : K.dn), yo = this.y(d.o[i]), yc = this.y(d.c[i]); x.fillStyle = x.strokeStyle = c; x.lineWidth = 1; if (this.type === 'bars') { x.fillRect(X, this.y(d.h[i]), 1, this.y(d.l[i]) - this.y(d.h[i]) || 1); x.fillRect(X - bw / 2, yo, bw / 2, 1); x.fillRect(X, yc, bw / 2, 1); continue; } x.fillStyle = paint[i] || (up ? K.wu : K.wd) || c; x.fillRect(X, this.y(d.h[i]), 1, Math.max(1, this.y(d.l[i]) - this.y(d.h[i]))); x.fillStyle = c; if (this.w > 2) { const t = Math.min(yo, yc), hh = Math.max(1, Math.abs(yc - yo)); if (this.type === 'hollow' && up) { x.fillStyle = K.bg; x.fillRect(X - (bw >> 1), t, bw, hh); x.strokeRect(X - (bw >> 1) + .5, t + .5, Math.max(1, bw - 1), Math.max(1, hh - 1)); } else { x.fillRect(X - (bw >> 1), t, bw, hh); const edge = paint[i] || (up ? K.bu : K.bd); if (edge && this.w > 4) { x.strokeStyle = edge; x.strokeRect(X - (bw >> 1) + .5, t + .5, Math.max(1, bw - 1), Math.max(1, hh - 1)); } } } }
-    for (const s of this.scripts) if (s.res && !s.hide && s.res.meta.overlay) { this.plots(s, a, b, p => this.y(p)); for (const h of s.res.hlines) this.hl(h.price, h.color, h.title); } this.marks(a, b); this.trades(a, b); this.drawCmp(cmp); this.objects(a, b, true); this.shapes(true); drawPaperBoxes(this); this.botMarks(a, b); this.teach(a, b);
+    for (const s of this.scripts) if (s.res && !s.hide && s.res.meta.overlay) { this.plots(s, a, b, p => this.y(p)); for (const h of s.res.hlines) this.hl(h.price, h.color, h.title); } this.marks(a, b); this.trades(a, b); this.drawCmp(cmp); this.objects(a, b, true); this.shapes(true); drawPaperBoxes(this); this.botMarks(a, b); this.callMarks(a, b); this.teach(a, b);
     for (const p of this.pos) this.hl(p.price, p.color, p.text, true); x.restore();
     subs.forEach((s, k) => this.sub(s, a, b, mh + k * sh, sh)); x.fillStyle = back; x.fillRect(pw, 0, 62, ph); x.strokeStyle = K.line; x.beginPath(); x.moveTo(pw + .5, 0); x.lineTo(pw + .5, ph); x.moveTo(0, ph + .5); x.lineTo(W, ph + .5); x.stroke(); x.textAlign = 'left'; x.fillStyle = K.mute; for (let p = Math.ceil(lo / st) * st; p < hi; p += st) x.fillText(O.percent ? this.pct(p, a) : O.indexed ? (p / d.c[Math.max(0, a)] * 100).toFixed(2) : p.toFixed(Math.max(0, Math.min(this.dg, Math.ceil(-Math.log10(st)) + (st % 1 ? 1 : 0)))), pw + 7, this.y(p));
     subs.forEach((s, k) => { x.fillStyle = K.mute; const q = s._s; if (q) { x.fillText(sig(q[1]), pw + 7, mh + k * sh + 16); x.fillText(sig(q[0]), pw + 7, mh + k * sh + sh - 9); } });
@@ -71,6 +71,30 @@ class Chart {
   shapes(top) { const x = this.x; for (const s of this.draws) { if(s.paperBox)continue; const zone = s.kind === 'zone'; if (zone === top) continue; if (this.end != null && s.t1 && this.idx(s.t1) >= this.n) continue; const X = this.xOf(this.idx(s.t1 ?? this.d.t[0])), Z = s.t2 ? this.xOf(this.idx(s.t2)) : this.pw, c = s.color || (s.by === 'ai' ? K.ai : K.me), y = this.y(s.p1), z = s.p2 != null ? this.y(s.p2) : y; x.strokeStyle = x.fillStyle = c; x.lineWidth = this.sel === s ? 2.5 : 1.4; if (zone) { x.globalAlpha = .17; x.fillRect(X, Math.min(y, z), Z - X, Math.abs(z - y)); x.globalAlpha = 1; if (this.sel === s) x.strokeRect(X, Math.min(y, z), Z - X, Math.abs(z - y)); } else if (s.kind === 'text') { } else { x.setLineDash(s.dash ? [5, 4] : []); x.beginPath(); x.moveTo(s.kind === 'level' ? Math.max(0, X) : X, y); x.lineTo(Z, s.kind === 'level' ? y : z); x.stroke(); x.setLineDash([]); if (s.kind === 'fib') for (const r of [.236, .382, .5, .618, .786]) { const f = this.y(s.p2 + (s.p1-s.p2)*r); x.globalAlpha = .6; x.beginPath(); x.moveTo(X, f); x.lineTo(this.pw, f); x.stroke(); x.globalAlpha = 1; x.textAlign = 'left'; x.fillText(String(r), Math.max(4, X), f - 7); } } if (s.text) { x.fillStyle = c; x.textAlign = 'left'; const w = x.measureText(s.text).width; const tx = Math.max(6, Math.min(this.pw - w - 6, s.quick && s.color === '#ff8289' ? 8 : zone ? Math.max(X, 0) + 6 : s.kind === 'text' ? X : Z - w - 6)); const ty = zone ? Math.min(y, z) + 10 : y - 8; if (this.sel === s || !this.tags.some(q => Math.abs(q[2] - ty) < 13 && tx < q[1] + 6 && tx + w > q[0] - 6)) { this.tags.push([tx, tx + w, ty]); x.fillText(s.text, tx, ty); } } } }
   /* what an open bot trade is worth right now, in R, from the last price on this chart */
   liveR(t) { const last = this.end == null ? this.d?.c[this.n - 1] : null; if (last == null || t.entry == null || t.sl == null) return t.live_r; return (t.side === 'BUY' ? 1 : -1) * (last - t.entry) / (Math.abs(t.entry - t.sl) || 1); }
+  callMarks(a,b) {
+    const d=this.d, x=this.x, kinds={paper:'PAPER',signal:'SIGNAL',research:'RESEARCH',skipped:'SKIP',research_replay:'REPLAY'};
+    const span=this.tf*60, groups=new Map(), min=d.t[a], max=d.t[b]+span;
+    for(const m of this.callMarkers||[]) {
+      if(m.opened<min||m.opened>=max) continue;
+      const i=Math.min(b,this.idx(m.opened));
+      if(i<a||i>=this.n||m.opened<d.t[i]||m.opened>=d.t[i]+span) continue;
+      const key=i+':'+m.kind+':'+m.side;
+      if(groups.has(key)) { groups.get(key).count+=(m.count||1); continue; }
+      groups.set(key,{...m,i,count:m.count||1});
+    }
+    x.save(); x.font='bold 10px HV,sans-serif'; x.textBaseline='middle'; x.textAlign='center';
+    const occupied=new Map();
+    for(const m of groups.values()) {
+      const X=this.xOf(m.i), Y=this.y(m.entry); if(Y<2||Y>this.sc.top+this.sc.h-2) continue;
+      const buy=m.side==='BUY', clr=m.kind==='paper'?(buy?K.up:K.dn):m.kind==='signal'?K.me:m.kind==='skipped'?K.gold:K.ai;
+      const key=m.i+':'+m.side, n=occupied.get(key)||0; occupied.set(key,n+1);
+      const label=kinds[m.kind]+' '+m.side+(m.count>1?' ×'+m.count:'');
+      const w=x.measureText(label).width+8, lx=Math.max(w/2,Math.min(this.pw-w/2,X)), ly=Math.max(9,Math.min(this.sc.top+this.sc.h-9,Y+(buy?1:-1)*(14+n*14)));
+      x.strokeStyle=clr; x.fillStyle=clr; x.beginPath(); x.moveTo(X,Y); x.lineTo(X-4,Y+(buy?6:-6)); x.lineTo(X+4,Y+(buy?6:-6)); x.closePath(); if(m.kind==='paper') x.fill();else x.stroke();
+      if(this.w>=3) { x.beginPath();x.moveTo(X,Y);x.lineTo(lx,ly);x.stroke();x.fillStyle=K.bg;x.fillRect(lx-w/2,ly-7,w,14);x.strokeRect(lx-w/2,ly-7,w,14);x.fillStyle=clr;x.fillText(label,lx,ly); }
+    }
+    x.restore();
+  }
   botMarks(a, b) { const d = this.d, t0 = d.t[0], rows = (this.bot || []).filter(t => t.opened >= t0); if (!rows.length || typeof Draw === 'undefined') return;
     const newest = rows.reduce((m, t) => t.opened > m.opened ? t : m), f = v => v.toFixed(this.dg);
     for (const t of [...rows].reverse()) { const i = this.idx(t.opened), open = !t.closed_at, j = open ? this.n - 1 : this.idx(t.closed_at); if (j + (open ? 12 : 0) < a || i > b || i >= this.n) continue;

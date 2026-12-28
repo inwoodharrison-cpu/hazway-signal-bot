@@ -39,6 +39,8 @@ def fixture(route):
         return route.fulfill(json={"chunks": []})
     if path == "/api/live-stream":
         return route.fulfill(content_type="text/event-stream", body="")
+    if path == "/api/chart-markers":
+        return route.fulfill(json={"markers":[{"id":"fixture:1","kind":"research","side":"SELL","opened":NOW-60,"entry":2700,"stop":2706,"target":2690,"setup":"Test next candle","status":"OPEN","count":1}]})
     if path == "/api/chart-trades":
         return route.fulfill(json={"trades": []})
     if path.startswith("/api/") or path == "/quant/quotes":
@@ -111,6 +113,19 @@ def mobile(browser, width):
     page.wait_for_function("cell().chart.scripts.some(s=>s.name.match(/relative strength index/i)&&!s.hide)")
     rsi.get_by_role("button", name="Remove", exact=False).click()
     page.wait_for_function("!cell().chart.scripts.some(s=>s.name.match(/relative strength index/i))")
+    # Recorded and imported signals are visible on the actual chart, independently of paper P&L.
+    click_menu(page,"Gold call markers")
+    expect(page.locator("#markerRows")).to_contain_text("RESEARCH SELL")
+    page.wait_for_function("cell().chart.callMarkers.some(m=>m.kind==='research'&&m.side==='SELL')")
+    page.locator("#markResearch").click()
+    page.wait_for_function("!cell().chart.callMarkers.some(m=>m.kind==='research')")
+    page.locator("#markResearch").click()
+    page.locator("#markerImport").set_input_files({"name":"replay.json","mimeType":"application/json","buffer":__import__("json").dumps({"schema":"hazway-research-replay-v1","symbol":"XAUUSD","trades":[{"id":"test","sym":"XAUUSD","side":"BUY","opened":NOW-900,"entry":2700,"sl":2695,"tp1":2710,"setup":"Test replay","result_r":2}]}).encode()})
+    expect(page.locator("#markerRows")).to_contain_text("REPLAY BUY")
+    page.wait_for_function("cell().chart.callMarkers.some(m=>m.kind==='research_replay')")
+    page.locator("#markClear").click()
+    page.wait_for_function("!cell().chart.callMarkers.some(m=>m.kind==='research_replay')")
+    page.locator("#tvx").click()
     # Every submenu can open and return without disappearing mid-click.
     for group in ("Chart", "Analysis", "History & replay", "Workspace"):
         page.locator("#dotBtn").click()
