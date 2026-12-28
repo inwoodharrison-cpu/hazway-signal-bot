@@ -57,8 +57,69 @@ def run(browser,w,h):
     assert not orders,orders
     page.close();print(f"PASS {w}×{h}: six-tool home, risk calculator, min-lot warning, FX freshness, tick values, plan transfer, local voice navigation",flush=True)
 
+def run_market_isolation(browser):
+    """Plan transfers must not inherit another instrument's broker specs."""
+    page=browser.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+    errors=load(page)
+    def change_market(sym):
+        page.evaluate("s=>setSym(s)",sym)
+        page.wait_for_function("s=>cell().sym===s && cell().chart.d?.complete?.some(Boolean)",arg=sym)
+    def plan(sym,entry,stop):
+        page.evaluate("Coach.open('plan')")
+        page.locator("#ccUseClose").click()
+        expect(page.locator("#coach input[disabled]")).to_have_value(__import__('re').compile(sym))
+        page.locator("[name=entry]").fill(str(entry));page.locator("[name=stop]").fill(str(stop))
+        page.locator("[name=spread]").fill(".02")
+        page.locator("#ccPlanLots").click()
+    def fill(k,value):page.locator('[data-lot="'+k+'"]').fill(str(value))
+    def specs():
+        if not page.locator("#lotSpecs").evaluate("e=>e.open"):page.locator("#lotSpecs summary").click()
+    def blank_specs():
+        specs()
+        for k in ("contract","min","step","max"):expect(page.locator('[data-lot="'+k+'"]')).to_have_value("")
+        expect(page.locator("[data-lot=profitCcy]")).to_have_value("OTHER")
+        expect(page.locator("#lotUseFx")).to_have_count(0)
+    change_market("USDJPY")
+    page.evaluate("Coach.open('lots')")
+    expect(page.locator("[data-lot=symbol]")).to_have_value("USDJPY")
+    blank_specs()
+    # Regression: prior custom preset used to enter gold's default branch.
+    plan("USDJPY",150,149.5);blank_specs()
+    plan("USDJPY",150,149.5);blank_specs()
+    page.locator("[data-lot=profitCcy]").select_option("JPY")
+    fill("fx",.005);fill("equity",1000);fill("riskPct",1);specs()
+    for k,value in [("contract",100000),("min",.01),("step",.01),("max",1),("slippage",.01),("commission",2)]:fill(k,value)
+    page.locator("[data-lot=verified]").check()
+    expect(page.locator("#lotResult")).to_contain_text("0.03 lots")
+    plan("USDJPY",150,149.5);specs()
+    for k,value in [("contract","100000"),("min","0.01"),("step","0.01"),("max","1"),("fx","0.005"),("slippage","0.01"),("commission","2")]:expect(page.locator('[data-lot="'+k+'"]')).to_have_value(value)
+    expect(page.locator("[data-lot=profitCcy]")).to_have_value("JPY")
+    expect(page.locator("[data-lot=verified]")).to_be_checked()
+    expect(page.locator("#lotResult")).to_contain_text("0.03 lots")
+    # Direct symbol edits also invalidate the previous instrument's assumptions.
+    fill("symbol","USDCHF")
+    expect(page.locator("#lotResult")).to_contain_text("Confirm the custom symbol")
+    page.locator("[data-lot=symbol]").blur()
+    blank_specs()
+    expect(page.locator("[data-lot=verified]")).not_to_be_checked()
+    change_market("EURUSD")
+    plan("EURUSD",1.1,1.09);blank_specs()
+    change_market("XAUUSD")
+    plan("XAUUSD",2750,2740);specs()
+    expect(page.locator("[data-lot=preset]")).to_have_value("gold")
+    expect(page.locator("[data-lot=contract]")).to_have_value("100")
+    expect(page.locator("[data-lot=min]")).to_have_value(".01")
+    expect(page.locator("[data-lot=step]")).to_have_value(".01")
+    expect(page.locator("[data-lot=max]")).to_have_value("")
+    expect(page.locator("[data-lot=slippage]")).to_have_value("0")
+    expect(page.locator("[data-lot=commission]")).to_have_value("0")
+    assert not errors,errors
+    page.close()
+    print("PASS market isolation: repeat USDJPY plan keeps blank/custom specs; manual symbol and EURUSD reset; XAUUSD uses only gold example",flush=True)
+
 if __name__=="__main__":
     with sync_playwright() as p:
         b=p.chromium.launch(executable_path=os.environ.get("HAZVIEW_CHROMIUM") or None,args=["--no-sandbox","--disable-dev-shm-usage"])
         for w,h in [(320,640),(390,844),(1280,800)]:run(b,w,h)
+        run_market_isolation(b)
         b.close()
