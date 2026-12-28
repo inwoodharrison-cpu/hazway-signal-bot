@@ -15,6 +15,47 @@
   return {ok:true,risk,reward,rr:reward/risk,netRisk,netReward,netRR:netReward/netRisk,breakEven:netReward>0?netRisk/(netRisk+netReward):null,
    budget:finite(p.account)&&finite(p.riskPct)&&+p.account>0&&+p.riskPct>=0&&+p.riskPct<=100?+p.account*+p.riskPct/100:null};
  }
+ // Risk-budget sizing for linear CFDs or a broker-supplied loss tick value.
+ // All costs are explicit assumptions. Volume is aligned DOWN on the broker
+ // minimum + increment grid; below-minimum risk never rounds up.
+ function lotSize(p){
+  const positive=x=>finite(x)&&+x>0, nonneg=x=>finite(x)&&+x>=0;
+  if(!positive(p.equity)||!positive(p.riskPct)||+p.riskPct>100)return {ok:false,error:'Enter account equity and a risk percentage greater than zero (up to 100%).'};
+  if(!positive(p.min)||!positive(p.step)||(+p.step<1e-8)||(+p.min<1e-8)||Math.abs(+p.min-Number((+p.min).toFixed(8)))>1e-12||Math.abs(+p.step-Number((+p.step).toFixed(8)))>1e-12||((p.max!==''&&p.max!=null)&&(!positive(p.max)||+p.max<+p.min)))return {ok:false,error:'Check the broker minimum, increment and optional maximum lot.'};
+  let distance;
+  if(p.stopMode==='prices'){
+   if(!positive(p.entry)||!positive(p.stop)||+p.entry===+p.stop)return {ok:false,error:'Enter different, positive entry and stop prices.'};
+   distance=Math.abs(+p.entry-+p.stop);
+  }else if(p.stopMode==='pips'){
+   if(!positive(p.distance)||!positive(p.pipSize))return {ok:false,error:'Enter stop pips and the price value of one pip.'};
+   distance=+p.distance*+p.pipSize;
+  }else{
+   if(!positive(p.distance))return {ok:false,error:'Enter a positive stop distance in price units.'};
+   distance=+p.distance;
+  }
+  if(!nonneg(p.spread)||!nonneg(p.slippage)||!nonneg(p.commission))return {ok:false,error:'Enter non-negative spread, slippage buffer and commission (zero if not applicable).'};
+  let unit;
+  if(p.method==='tick'){
+   if(!positive(p.tickSize)||!positive(p.tickLoss))return {ok:false,error:'Enter MT5 trade tick size and loss tick value in account currency per lot.'};
+   unit=+p.tickLoss/+p.tickSize;
+  }else{
+   if(!positive(p.contract)||!positive(p.fx))return {ok:false,error:'Enter the broker contract size and profit-to-account currency conversion.'};
+   unit=+p.contract*+p.fx;
+  }
+  const effective=distance+ +p.spread+ +p.slippage, budget=+p.equity*+p.riskPct/100, lossLot=effective*unit+ +p.commission;
+  const raw=budget/lossLot,min=+p.min,step=+p.step,max=p.max===''||p.max==null?Infinity:+p.max;
+  if(![effective,budget,lossLot,raw].every(Number.isFinite)||lossLot<=0||budget<=0)return {ok:false,error:'The calculation is outside the supported numeric range.'};
+  let lots=0;
+  if(Math.min(raw,max)>=min){
+   const n=Math.floor((Math.min(raw,max)-min)/step+1e-10);
+   if(!Number.isSafeInteger(n))return {ok:false,error:'Volume exceeds the supported precision.'};
+   lots=Number((min+n*step).toFixed(8));
+   // Never return a size that exceeds the budget, including rounding noise.
+   if(lots>max+1e-12||lots*lossLot>budget+Math.max(1e-12,budget*1e-12))lots=n>0?Number((min+(n-1)*step).toFixed(8)):0;
+   if(lots<min||lots>max+1e-12||lots*lossLot>budget+Math.max(1e-12,budget*1e-12))lots=0;
+  }
+  return {ok:true,distance,effective,budget,lossLot,raw,lots,risk:lots*lossLot,riskPct:lots*lossLot/+p.equity*100,minRisk:min*lossLot,minRiskPct:min*lossLot/+p.equity*100,requiredEquity:min*lossLot/(+p.riskPct/100),belowMinimum:lots===0,pipValue:positive(p.pipSize)?+p.pipSize*unit:null};
+ }
  function rows(d,n){
   if(!d||!Array.isArray(d.t)||!Array.isArray(d.complete))return [];
   const r=[];
@@ -85,5 +126,5 @@
   {id:'discipline',title:'Process vs profit',q:'You ignore your entry rule and the trade wins. How should you journal it?',a:['A winning outcome and a rule violation','A perfect trade because it won','Delete it'],correct:0,why:'Outcome and decision quality are different. A winning rule breach can reinforce a bad habit. Keep the evidence and work on repeatable decisions.'},
   {id:'risk',title:'Capital protection',q:'A stop is set at a particular price. Can a loss exceed the planned amount?',a:['No, a stop guarantees exact execution','Yes, gaps and slippage can worsen fills','No if I use leverage'],correct:1,why:'Ordinary stops are not guarantees of execution price. Leverage magnifies risk. Practise with simulated funds and check costs and broker terms.'}
  ];
- return {CHECKS,MISTAKES,SETUPS,LESSONS,finite,plan,rows,scenario,lock,advance,entryOffset,summarize};
+ return {CHECKS,MISTAKES,SETUPS,LESSONS,finite,plan,lotSize,rows,scenario,lock,advance,entryOffset,summarize};
 });

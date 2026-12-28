@@ -7,7 +7,7 @@ const Coach = (() => {
  const date=t=>C.finite(t)?new Date(Number(t)*1000).toLocaleString('en-GB',{timeZone:'Europe/London',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'—';
  const id=()=>crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
  const blank=()=>({version:1,entries:[],lessons:{}});
- let state=blank(),storageError='',tabName='plan',draft=null,drill=null,reviewSource='manual',journalSource='all',lessonIndex=0,reviewId=null;
+ let state=blank(),storageError='',tabName='home',draft=null,drill=null,reviewSource='manual',journalSource='all',lessonIndex=0,reviewId=null;
  try{const raw=JSON.parse(localStorage.getItem(KEY)||'null');if(raw?.version===1&&Array.isArray(raw.entries)&&raw.lessons&&typeof raw.lessons==='object')state=raw;}catch{storageError='Stored journal could not be read. Export any new entries before closing.'}
  function persist(next){
   state=next;
@@ -25,7 +25,20 @@ const Coach = (() => {
    return {sym:c.sym,tf:c.tf,rows,d,n,last:rows.at(-1),dg:MK[c.sym]?.dg??2,spread:sp(c.sym),replay:!!Rep.on};}
   catch{return null;}
  }
- const tabs=[['plan','Plan'],['practice','Practice'],['journal','Journal'],['review','Review'],['lessons','Learn']];
+ const tabs=[['home','All tools'],['lots','Lot size calculator'],['plan','Plan a trade'],['practice','Blind practice'],['journal','Trading journal'],['review','Performance review'],['lessons','Learn trading']];
+ const toolCards=[
+  ['lots','Lot size calculator','Work out lot size from your stop and risk.','M5 5h14v14H5zM8 8h8M8 12h2m4 0h2m-8 4h2m4 0h2'],
+  ['plan','Plan a trade','Set entry, stop and target before the move.','M7 4h10l3 3v13H4V4h3m3 1v4h4V5M8 13h8m-8 4h6'],
+  ['practice','Blind practice','Take or pass a historical setup, then reveal the move.','M6 3v18m0-14h4v10H6m8-14v18m0-13h4v7h-4'],
+  ['journal','Trading journal','Record and review the decisions you made.','M5 4h14v16H5zM9 4v16m3-11h4m-4 4h4m-4 4h4'],
+  ['review','Performance review','See repeated mistakes, outcomes and entry quality.','M4 19V5m0 14h16M7 16l4-5 4 2 5-7'],
+  ['lessons','Learn trading','Short questions with explanations on trading fundamentals.','M3 6l9-3 9 3-9 4-9-4zm3 3v6l6 3 6-3V9M21 6v9']
+ ];
+ function homeHtml(){
+  const saved=state.entries.length,learned=C.LESSONS.filter(x=>state.lessons[x.id]?.correct).length;
+  return '<div class="cc-home-intro"><div class="cc-kicker">YOUR NEXT SESSION</div><h3>What are you working on today?</h3><p>Choose one tool. Start with a plan, practise the decision, then review it.</p></div><div class="cc-tool-grid">'+toolCards.map(([k,title,desc,path])=>'<button type="button" class="cc-tool-card'+(k==='lots'?' cc-highlight':'')+'" data-cc-tab="'+k+'"><span class="cc-tool-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+path+'"/></svg></span><span><b>'+title+'</b><small>'+desc+'</small></span><span class="cc-tool-arrow" aria-hidden="true">›</span></button>').join('')+'</div><div class="cc-home-progress"><span><b>'+saved+'</b> journal records</span><span><b>'+learned+'/'+C.LESSONS.length+'</b> lessons correct</span></div>';
+ }
+ function bindHome(){}
  const options=(list,val)=>list.map(x=>'<option'+(x===val?' selected':'')+'>'+E(x)+'</option>').join('');
  const checks=(list,selected,prefix)=>list.map(([key,label])=>'<label class="cc-check"><input type="checkbox" name="'+prefix+'" value="'+key+'"'+((selected||[]).includes(key)?' checked':'')+'> <span>'+E(label)+'</span></label>').join('');
  const field=(name,label,v='',step='any',extra='')=>'<label class="cc-field">'+E(label)+'<input name="'+name+'" type="number" inputmode="decimal" step="'+step+'" value="'+E(v??'')+'" '+extra+'></label>';
@@ -36,22 +49,23 @@ const Coach = (() => {
  function initDraft(){const x=chart();return {sym:x?.sym||'XAUUSD',tf:x?.tf||15,entry:x?.last?number(x.last.c,x.dg):'',stop:'',target:'',spread:x?.spread??'',side:'BUY',setup:C.SETUPS[0],account:'',riskPct:'',reason:'',checks:[]};}
  function render(){
   const el=root();if(!el)return;el.oninput=null;el.onchange=null;
-  el.innerHTML='<div class="cc-header"><div><div class="cc-kicker">HAZVIEW / TRADER DEVELOPMENT</div><h2>Trading coach</h2><small>'+contextLine(chart())+'</small></div><button type="button" class="q" id="coachClose" aria-label="Close trading coach">Close</button></div>'+
-    '<nav class="cc-tabs" aria-label="Trading coach sections">'+tabs.map(([k,t])=>'<button type="button" data-cc-tab="'+k+'" aria-pressed="'+(k===tabName)+'">'+t+'</button>').join('')+'</nav>'+
+  el.innerHTML='<div class="cc-header"><div><div class="cc-kicker">HAZVIEW</div><h2>Trading coach</h2><small>'+contextLine(chart())+'</small></div>'+(tabName==='home'?'<button type="button" class="q" id="coachClose" aria-label="Close trading coach">Close</button>':'')+'</div>'+
+    (tabName==='home'?'':'<nav class="cc-tool-nav" aria-label="Trading coach navigation"><button type="button" class="sec" data-cc-tab="home">‹ All tools</button><label><span class="sr-only">Switch tool</span><select id="coachNav" aria-label="Switch trading coach tool">'+tabs.filter(([k])=>k!=='home').map(([k,t])=>'<option value="'+k+'"'+(k===tabName?' selected':'')+'>'+t+'</option>').join('')+'</select></label><button type="button" class="sec cc-nav-close" id="coachClose" aria-label="Close trading coach">×</button>'+(tabName==='lots'?'<div id="lotMini" class="lot-mini" aria-live="polite">— lots</div>':'')+'</nav>')+
     (storageError?'<p class="cc-warn" role="status">'+E(storageError)+'</p>':'')+
-    '<section id="ccBody">'+({plan:planHtml,practice:practiceHtml,journal:journalHtml,review:reviewHtml,lessons:lessonHtml}[tabName])()+'</section>'+
+    '<section id="ccBody">'+({home:homeHtml,lots:()=>CoachLots.html(chart()),plan:planHtml,practice:practiceHtml,journal:journalHtml,review:reviewHtml,lessons:lessonHtml}[tabName])()+'</section>'+
     '<p class="cc-foot">Educational simulation and personal notes only. Never sends an order. Journal stays in this browser; export it to keep a backup.</p>';
   q('#coachClose').onclick=()=>$('#dlg').close();
-  root().querySelectorAll('[data-cc-tab]').forEach(b=>b.onclick=()=>{tabName=b.dataset.ccTab;reviewId=null;render()});
-  ({plan:bindPlan,practice:bindPractice,journal:bindJournal,review:bindReview,lessons:bindLesson}[tabName])();
+  root().querySelectorAll('[data-cc-tab]').forEach(b=>b.onclick=()=>{tabName=b.dataset.ccTab;reviewId=null;render();$('#dlg').scrollTop=0});
+  const nav=q('#coachNav');if(nav)nav.onchange=()=>{tabName=nav.value;reviewId=null;render();$('#dlg').scrollTop=0};
+  ({home:bindHome,lots:()=>CoachLots.bind(root(),render),plan:bindPlan,practice:bindPractice,journal:bindJournal,review:bindReview,lessons:bindLesson}[tabName])();
  }
  function planHtml(){
   draft ||= initDraft();const d=draft,x=chart();
-  return '<div class="cc-intro"><h3>Plan before price moves</h3><p>Write the reason and invalidation before judging the outcome. This is a journal plan, not an order or recommendation.</p></div>'+
+  return '<div class="cc-intro"><h3>Plan before price moves</h3><p>Choose prices, check the idea, then save it. 1R is your planned loss at the stop. Nothing sends an order.</p></div>'+
    '<div class="cc-grid"><label class="cc-field">Market<input disabled value="'+E(d.sym)+' · '+E(tfName(d.tf))+'"></label><label class="cc-field">Side<select name="side"><option'+(d.side==='BUY'?' selected':'')+'>BUY</option><option'+(d.side==='SELL'?' selected':'')+'>SELL</option></select></label><label class="cc-field cc-wide">Setup<select name="setup">'+options(C.SETUPS,d.setup)+'</select></label>'+
    field('entry','Planned entry (mid price)',d.entry)+field('stop','Stop / invalidation',d.stop)+field('target','Target',d.target)+field('spread','Estimated round-trip spread (price units)',d.spread,'any','min="0"')+
    '<button class="sec cc-wide" type="button" id="ccUseClose">Use last confirmed candle / active market</button></div><div id="ccMath" class="cc-metrics"></div>'+
-   '<details class="cc-detail"><summary>Optional risk budget calculator</summary><p class="note">Hypothetical budget in your chosen account currency. This is not a broker quantity or guarantee of maximum loss.</p><div class="cc-grid">'+field('account','Example account amount',d.account,'any','min="0"')+field('riskPct','Your chosen risk (%)',d.riskPct,'any','min="0" max="100"')+'</div></details>'+
+   '<details class="cc-detail"><summary>Optional risk budget</summary><p class="note">Hypothetical budget in your chosen account currency. This is not a broker quantity or guarantee of maximum loss.</p><div class="cc-grid">'+field('account','Example account amount',d.account,'any','min="0"')+field('riskPct','Your chosen risk (%)',d.riskPct,'any','min="0" max="100"')+'</div></details><button type="button" class="sec cc-action" id="ccPlanLots">Calculate lot size from this plan</button>'+
    '<h3>Pre-trade checklist <span id="ccCheckCount"></span></h3><div class="cc-checklist">'+checks(C.CHECKS,d.checks,'check')+'</div>'+
    '<label class="cc-field">What is your trigger and what would invalidate the idea?<textarea name="reason" maxlength="1200" placeholder="Example: wait for the next candle after zone rejection; invalidate below the far edge.">'+E(d.reason)+'</textarea></label>'+
    '<button class="go cc-action" type="button" id="ccSavePlan">Save plan to journal</button><p class="cc-msg" id="ccMsg" role="status"></p>';
@@ -68,6 +82,7 @@ const Coach = (() => {
   }
   root().oninput=sync;root().onchange=sync;sync();
   q('#ccUseClose').onclick=()=>{const x=chart();if(!x?.last){q('#ccMsg').textContent='No confirmed candle available. Wait for prices to load.';return;}const changed=d.sym!==x.sym||d.tf!==x.tf;draft={...d,sym:x.sym,tf:x.tf,entry:number(x.last.c,x.dg),spread:x.spread,stop:changed?'':d.stop,target:changed?'':d.target};render();};
+  q('#ccPlanLots').onclick=()=>{sync();const dir=d.side==='BUY'?1:-1;if(!C.finite(d.entry)||!C.finite(d.stop)||+d.entry<=0||+d.stop<=0||dir*(d.entry-d.stop)<=0||!C.finite(d.spread)||+d.spread<0){q('#ccMsg').textContent='Enter a valid entry and stop on the correct side, and a spread estimate.';return;}CoachLots.fromPlan(d);tabName='lots';render();$('#dlg').scrollTop=0;};
   q('#ccSavePlan').onclick=()=>{sync();const p=C.plan(d);if(!p.ok){q('#ccMsg').textContent=p.error;return;}if(!d.reason.trim()){q('#ccMsg').textContent='Write your reason or invalidation before saving.';return;}
    const e={id:id(),source:'manual',status:'planned',at:Date.now()/1000,sym:d.sym,tf:d.tf,side:d.side,setup:d.setup,entry:+d.entry,stop:+d.stop,target:+d.target,spread:+d.spread,plannedRR:p.netRR,reason:d.reason.trim(),checks:d.checks.slice(),r:null,mistakes:[]};
    const ok=append(e);if(!ok&&!state.entries.some(x=>x.id===e.id)){q('#ccMsg').textContent=storageError;return;}draft=initDraft();tabName='journal';journalSource='manual';reviewId=e.id;render();
@@ -199,8 +214,8 @@ const Coach = (() => {
   '<div class="cc-actions"><button class="sec" id="ccPrev" '+(!lessonIndex?'disabled':'')+'>Previous</button><button class="go" id="ccNextLesson" '+(lessonIndex===C.LESSONS.length-1?'disabled':'')+'>Next lesson</button></div><p class="note">Further reading: <a href="https://www.cmegroup.com/education/courses/trade-and-risk-management/proper-position-size" target="_blank" rel="noopener noreferrer">CME risk and position sizing</a> · <a href="https://www.fca.org.uk/firms/contract-for-differences" target="_blank" rel="noopener noreferrer">FCA CFD risk information</a>.</p>';
  }
  function bindLesson(){q('#ccLesson').onchange=e=>{lessonIndex=+e.target.value;render()};root().querySelectorAll('[data-answer]').forEach(b=>b.onclick=()=>{const l=C.LESSONS[lessonIndex];persist({...state,lessons:{...state.lessons,[l.id]:{correct:+b.dataset.answer===l.correct,at:Date.now()/1000}}});render()});q('#ccPrev').onclick=()=>{lessonIndex=Math.max(0,lessonIndex-1);render()};q('#ccNextLesson').onclick=()=>{lessonIndex=Math.min(C.LESSONS.length-1,lessonIndex+1);render()};}
- function open(which='plan'){
-  tabName=tabs.some(t=>t[0]===which)?which:'plan';reviewId=null;dlg('<div id="coach"></div>');render();
+ function open(which='home'){
+  tabName=tabs.some(t=>t[0]===which)?which:'home';reviewId=null;dlg('<div id="coach"></div>');render();
  }
  return {open};
 })();
