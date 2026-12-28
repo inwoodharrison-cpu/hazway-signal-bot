@@ -240,11 +240,27 @@ const TV = (() => {
     for (const a of alerts) { if (!a.on) continue; const syms = a.sym === '*' ? Object.keys(quotes) : [a.sym]; for (const sym of syms) { const now = price(sym); if (!(now > 0)) continue; const was = (a.was ||= {})[sym]; a.was[sym] = now; if (a.conds.every(c => met(c, sym, was, now)) && !(a.fired?.[sym] && Date.now() - a.fired[sym] < (a.repeat ? 300000 : 1e15))) { (a.fired ||= {})[sym] = Date.now(); if (!a.repeat && a.sym !== '*') a.on = false; changed = true; ring(`${sym}: ${a.label} (now ${now.toFixed(MK[sym]?.dg ?? 2)})`); } } }
     if (changed) saveA();
   }
-  const rung = {};
   function scriptAlerts(s, c) {
-    if (!load('hzScriptAlerts', []).includes(s.id) || !s.res?.alerts) return;
-    const last = s.res.T.length - 2;
-    for (const a of s.res.alerts) { if (!a.hits.includes(last) && !a.hits.includes(last + 1)) continue; const key = s.id + a.title + s.res.T[last]; if (rung[key]) continue; rung[key] = 1; ring(`${c.sym} ${tfName(c.tf)}: ${a.message || a.title} (${s.name})`); }
+    const r = s.res, d = c.chart.d;
+    if (Rep.on || !load('hzScriptAlerts', []).includes(s.id) || !r?.alerts || r.sym !== c.sym || r.tf !== c.tf || !d?.t.length) return;
+    // Only the latest provider-confirmed candle is eligible. A backdated
+    // indicator test, forming candle, or a result for another chart cannot ring.
+    let latest = d.t.length - 1;
+    while (latest >= 0 && !(Array.isArray(d.complete) ? d.complete[latest] === true : latest < d.t.length - 1)) latest--;
+    if (latest < 0) return;
+    const time = d.t[latest], hit = r.T.lastIndexOf(time);
+    if (hit < 0 || r.confirmed?.[hit] !== true) return;
+    const rung = load('hzScriptAlertRung', {});
+    for (let i = 0; i < r.alerts.length; i++) {
+      const a = r.alerts[i];
+      if (!a.hits.includes(hit)) continue;
+      const key = JSON.stringify([s.id, c.sym, c.tf, a.id ?? i, a.title]);
+      if ((rung[key] || 0) >= time) continue;
+      rung[key] = time;
+      // Write before ringing, so tab refresh cannot repeat the same alert.
+      keep('hzScriptAlertRung', rung);
+      ring(`${c.sym} ${tfName(c.tf)}: ${a.messages?.[hit] || a.message || a.title} (${s.name})`);
+    }
   }
   function alertsDlg() {
     const c = cell(), now = price(c.sym), log = load('hzAlertLog', []), SA = load('hzScriptAlerts', []), here = onChart().map(id => S.scripts.find(s => s.id === id)).filter(Boolean);

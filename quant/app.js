@@ -43,7 +43,22 @@ const nOf = (tf, d) => Rep.on ? idxOf(d, Rep.t - (tf - Math.min(tf, Rep.tf)) * 6
 function call(m) { if (!wk) { wk = new Worker('worker.js'); wk.onmessage = ({ data: r }) => { const q = wq[r.id]; delete wq[r.id]; if (!q) return; if (r.err) { const e = new Error(r.err); e.line = r.line; q[1](e); } else q[0](r.r); }; wk.onerror = e => { for (const k in wq) { wq[k][1](new Error('The test engine did not start. Reload the page.')); delete wq[k]; } }; } const id = ++wid; return new Promise((a, b) => { wq[id] = [a, b]; wk.postMessage({ ...m, id }); }); }
 const sent = {};
 async function feed(sym, tf) { const d = await series(sym, tf), key = sym + ':' + tf + ':' + ver; if (!sent[key]) sent[key] = call({ op: 'data', key, d: { t: d.t, o: d.o, h: d.h, l: d.l, c: d.c } }); await sent[key]; return [d, key]; }
-async function runCode(code, tf, o = {}) { const sym = o.sym || cell().sym, [d, key] = await feed(sym, tf), N = o.n || nOf(tf, d); let from = o.from ? idxOf(d, o.from) : 0, to = o.to ? Math.min(N, idxOf(d, o.to)) : N; if (o.bars) from = Math.max(from, to - o.bars); if (to - from < 30) throw new Error('That period has too few candles'); const r = await call({ op: 'run', key, tf, code, from, to, opt: { params: o.params, sym, tick: MK[sym].tick, broker: { tick: MK[sym].tick, capital: +S.set.cap, spread: sp(sym), risk: +S.set.risk, sizing: S.set.sizing, fx: +S.set.fx || 1 } } }); r.T = d.t.slice(from, to); r.sym = sym; r.key = key; r.to = to; if (r.bt) r.bt._T = r.T; return r; }
+async function runCode(code, tf, o = {}) {
+  const sym = o.sym || cell().sym, [d, key] = await feed(sym, tf), N = o.n || nOf(tf, d);
+  let from = o.from ? idxOf(d, o.from) : 0, to = o.to ? Math.min(N, idxOf(d, o.to)) : N;
+  // Provider completion is authoritative when present. Legacy data may
+  // establish earlier bars by the following timestamp, but never its last.
+  const confirmed = i => Array.isArray(d.complete) ? d.complete[i] === true : i < d.t.length - 1;
+  // Backtests must not fill against the still-changing last candle.
+  if (/^\s*strategy\s*\(/m.test(code)) while (to > from && !confirmed(to - 1)) to--;
+  if (o.bars) from = Math.max(from, to - o.bars);
+  if (to - from < 30) throw new Error('That period has too few candles');
+  const completion = d.t.slice(from, to).map((_, i) => confirmed(from + i));
+  const r = await call({ op: 'run', key, tf, code, from, to, opt: { params: o.params, sym, confirmed: completion, tick: MK[sym].tick, broker: { tick: MK[sym].tick, capital: +S.set.cap, spread: sp(sym), risk: +S.set.risk, sizing: S.set.sizing, fx: +S.set.fx || 1 } } });
+  r.T = d.t.slice(from, to); r.sym = sym; r.key = key; r.to = to;
+  if (r.bt) r.bt._T = r.T;
+  return r;
+}
 const study = r => call({ op: 'study', key: r.key, from: r.from, to: r.to, trades: r.bt.trades, cap: r.bt.cap, rule: S.set.rule });
 function splitStats(b) { const n = b.eq.length, k = Math.floor(n * .7); if (b.trades.length < 10) return null; const T = b.T || curT(b); if (!T) return null; const a = b.trades.filter(t => t.i < k), z = b.trades.filter(t => t.i >= k), c = b.eq[k - 1]; return [HQ.stats(a, b.eq.slice(0, k), b.cap, T.slice(0, k)), HQ.stats(z, b.eq.slice(k), c, T.slice(k))]; }
 const curT = b => { const s = S.scripts.find(x => x.res?.bt === b); return s?.res.T || b._T; };
