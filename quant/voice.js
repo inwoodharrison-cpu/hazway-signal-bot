@@ -210,6 +210,20 @@ const Voice = (() => {
     text=Jarvis.speechText?.(text)||text.trim();
     if(!text)return {text:'',chart:false};
     if(/^(?:hey |please )?(?:stop(?: speaking| talking| now)?|quiet|wait|hold on|cancel|shush|interrupt|shut up)[.!?, ]*$/i.test(text)){interrupt();return {text:'Listening',chart:true};}
+    // A direction question is an explanation of the actual visible market,
+    // not a request to place an order, switch markets or draw a trade box.
+    const biasTalk=!/^(?:what (?:does|is|are)|explain|define|how)\b/i.test(text)&&/\b(bullish|bearish|market bias|trend direction|uptrend|downtrend)\b/i.test(text)&&
+      !/\b(draw|mark|plot|add|remove|clear|switch|change|place|buy|sell|enter|execute)\b/i.test(text)&&
+      /\b(we|it|chart|market|looking|bias|trend direction|uptrend|downtrend)\b/i.test(text);
+    if(biasTalk&&typeof siteChartSnapshot==='function'){
+      const snap=siteChartSnapshot(),b=snap?.bias;
+      if(b){
+        const stale=!snap.replay&&Date.now()/1000-b.at>Math.max(180,snap.timeframe*60*3);
+        const reply=b.direction==='unknown'?b.reason:('The '+snap.market+' '+tfName(snap.timeframe)+' '+(snap.replay?'replay chart':'chart')+' looks '+b.direction+' on confirmed candles. '+b.reason+(stale?' The last confirmed candle is not current.':'')+' This is a chart read, not a trade signal.');
+        const ch=chat();ch.msgs.push({id:uid(),role:'u',text},{id:uid(),role:'a',text:reply,steps:[],cards:[]});saveChat(ch);paintChat();paintDock();
+        return {text:reply,chart:false};
+      }
+    }
     let action=null;
     // Validate the entire utterance as a single ordered chart plan before
     // any local drawing/navigation shortcut can consume only its first clause.

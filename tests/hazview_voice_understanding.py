@@ -19,6 +19,7 @@ def run(b):
         {"ok":True,"text":"don't clear the chart"},
         {"ok":True,"text":"what is the last displayed candle close?"},
         {"ok":True,"text":"why is that relevant?"},
+        {"ok":True,"text":"we looking bullish or bearish"},
     ]
     uploads=[]; requests=[]; conversation=[]
     def configure(pg):
@@ -87,9 +88,21 @@ def run(b):
     assert any(m["role"]=="assistant" and "last displayed close" in m["text"] for m in conversation[-1]["past"])
     assert not any("You are HazView" in m["text"] for m in conversation[-1]["past"])
     assert page.evaluate("window.__micStarts===1")
+    assert page.evaluate("""() => {
+      const test=side=>{
+        const c=Array.from({length:41},(_,i)=>i===40?10000:2700+i*side), d={t:c.map((_,i)=>i*60),h:c.map(p=>p+.5),l:c.map(p=>p-.5),c,complete:c.map((_,i)=>i<40)};
+        return chartBias(d,41).direction
+      };
+      return test(1)==='bullish'&&test(-1)==='bearish'&&test(0)==='mixed';
+    }""")
+    say()
+    page.wait_for_function("window.__spoken.some(x=>/looks (bullish|bearish|mixed) on confirmed candles/.test(x))",timeout=15000)
+    expect(page.locator("#cstate")).to_have_text("Listening",timeout=15000)
+    assert page.evaluate("!S.draws.some(x=>x.paperBox)")
+    assert page.evaluate("window.__micStarts===1")
     assert not errors,errors
     page.close()
-    print("PASS reported mishearing, spelling repair, context-aware follow-up, uncertain speech/silence ignored, liquidity not position, negation preserved, actual answer field and contextual conversation")
+    print("PASS reported mishearing, spelling repair, context-aware follow-up, uncertain speech/silence ignored, liquidity not position, negation preserved, actual answer field, contextual conversation, chart bias from confirmed candles")
 
 
 if __name__=="__main__":

@@ -1,6 +1,25 @@
 // On the website there is no Ollama: questions go to the site's own Jarvis (owner sign-in needed).
 // Share only the displayed public market-bar data, not the local settings,
 // account, scripts' source or the private trading ledger.
+// Read the confirmed candles only. Trend is a description, never a signal.
+function chartBias(d,n){
+ const rows=[];
+ for(let i=Math.max(0,n-100);i<n;i++)if((Array.isArray(d.complete)?d.complete[i]===true:i<n-1)&&[d.t[i],d.c[i],d.h[i],d.l[i]].every(Number.isFinite))rows.push({t:d.t[i],c:d.c[i],h:d.h[i],l:d.l[i]});
+ if(rows.length<20)return {direction:'unknown',reason:'Fewer than 20 confirmed candles on this timeframe.'};
+ const avg=a=>a.reduce((s,b)=>s+b.c,0)/a.length, last=rows.at(-1),fast=avg(rows.slice(-10)),slow=avg(rows.slice(-20)),move=last.c-rows.at(-11).c;
+ const atr=rows.slice(-14).reduce((s,b)=>s+b.h-b.l,0)/14;
+ const high=[],low=[];
+ for(let i=2;i<rows.length-2;i++){
+  if(rows.slice(i-2,i+3).every((b,j)=>j===2||rows[i].h>b.h))high.push(rows[i].h);
+  if(rows.slice(i-2,i+3).every((b,j)=>j===2||rows[i].l<b.l))low.push(rows[i].l);
+ }
+ const structure=high.length>=2&&low.length>=2?(high.at(-1)>high.at(-2)&&low.at(-1)>low.at(-2)?1:high.at(-1)<high.at(-2)&&low.at(-1)<low.at(-2)?-1:0):null;
+ const momentum=fast-slow>atr*.12&&move>atr*.25?1:slow-fast>atr*.12&&move<-atr*.25?-1:0;
+ const side=momentum&&(structure==null||structure===momentum)?momentum:0;
+ const direction=side>0?'bullish':side<0?'bearish':'mixed';
+ const reason=direction==='mixed'?'Recent momentum and confirmed swing structure are weak or disagree.':structure===side?(side>0?'Higher confirmed highs and lows, with rising short-term closes.':'Lower confirmed highs and lows, with falling short-term closes.'):(side>0?'Recent closes are rising, but there are not enough confirmed swing pairs to establish structure.':'Recent closes are falling, but there are not enough confirmed swing pairs to establish structure.');
+ return {direction,reason,at:last.t,close:last.c};
+}
 function siteChartSnapshot(){
  try{
   const c=cell(),d=c.chart.d,n=Math.min(c.chart.n,d.t.length);
@@ -10,7 +29,7 @@ function siteChartSnapshot(){
    const b=[d.t[i],d.o[i],d.h[i],d.l[i],d.c[i]];
    if(b.every(Number.isFinite))bars.push(b);
   }
-  return {market:c.sym,timeframe:c.tf,replay:!!Rep.on,bars};
+  return {market:c.sym,timeframe:c.tf,replay:!!Rep.on,bars,bias:chartBias(d,n)};
  }catch{return null}
 }
 async function siteReply(input,o) {
