@@ -128,6 +128,8 @@ def init(db):
             score REAL, entry REAL, stop REAL, target REAL, rr REAL, level REAL, spread REAL, source TEXT, origin TEXT, close_by REAL, status TEXT DEFAULT 'OPEN',
             closed REAL, exit REAL, r REAL, last_bar INTEGER, live_r REAL)""")
         if "lined" not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute("ALTER TABLE scanner_paper ADD COLUMN lined INTEGER")
+        if "entry_ref" not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute("ALTER TABLE scanner_paper ADD COLUMN entry_ref TEXT")
+        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS gold_paper_entry_ref ON scanner_paper(entry_ref) WHERE origin='gold' AND entry_ref IS NOT NULL")
         for col in ("trail", "best", "lock"):                                    # trailing stop: distance, and the best price seen
             if col not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute(f"ALTER TABLE scanner_paper ADD COLUMN {col} REAL")
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS scanner_paper_one ON scanner_paper(sym,side,setup) WHERE status='OPEN'")
@@ -239,8 +241,8 @@ def open_paper(db, card, now):
         if con.execute("SELECT 1 FROM scanner_paper WHERE sym=? AND side=? AND setup=? AND (status='OPEN' OR closed>?)", (card["sym"], card["side"], p["tag"], now - 4 * 3600)).fetchone():
             return False
         close_by = cap_close_by(p.get("close_by") or (now + PAPER_MAX_AGE), now, card.get("always_open"), card["sym"])
-        cur = con.execute("INSERT OR IGNORE INTO scanner_paper(opened,sym,side,setup,score,entry,stop,target,rr,level,spread,source,origin,close_by,last_bar,lined,live_r) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
-                          (now, card["sym"], card["side"], p["tag"], card["strength"], p["entry"], p["stop"], p["target"], p["rr"], p["level"], card["spread"], card["source"], card["origin"], close_by, int(now), card.get("lined")))
+        cur = con.execute("INSERT OR IGNORE INTO scanner_paper(opened,sym,side,setup,score,entry,stop,target,rr,level,spread,source,origin,close_by,last_bar,lined,entry_ref,live_r) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
+                          (now, card["sym"], card["side"], p["tag"], card["strength"], p["entry"], p["stop"], p["target"], p["rr"], p["level"], card["spread"], card["source"], card["origin"], close_by, int(now), card.get("lined"), card.get("ref") if card["origin"]=="gold" else None))
         if cur.rowcount == 1 and p.get("trail"): con.execute("UPDATE scanner_paper SET trail=?,best=? WHERE id=?", (p["trail"], p["entry"], cur.lastrowid))
         if cur.rowcount == 1 and p.get("lock"): con.execute("UPDATE scanner_paper SET lock=?,best=? WHERE id=?", (p["lock"], p["entry"], cur.lastrowid))
         return cur.rowcount == 1

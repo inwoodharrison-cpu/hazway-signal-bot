@@ -19,6 +19,7 @@ from . import universe as U
 
 TF_OANDA = {5: "M5", 15: "M15", 60: "H1", 240: "H4", 1440: "D"}
 DEEP, TOP_UP, KEEP = 320, 12, 400
+GOLD_M5_KEEP = 3500       # enough complete M5 bars for last week's M10 volume profile
 SETTLE = 6                # seconds after a bar closes before asking for it
 OANDA_RETRY = 300
 STREAM_IDLE = 30          # OANDA heartbeats every 5 s; reconnect if the stream goes quiet
@@ -45,7 +46,8 @@ def merge(m, tf, rows, now):
     closed = [r for r in clean(rows) if r[0] + tf * 60 <= now]
     have = {r[0]: r for r in m.bars.get(tf, [])}
     have.update({r[0]: r for r in closed})
-    m.bars[tf] = [have[t] for t in sorted(have)][-KEEP:]
+    keep = GOLD_M5_KEEP if getattr(m,"sym",None)=="XAUUSD" and tf==5 else KEEP
+    m.bars[tf] = [have[t] for t in sorted(have)][-keep:]
     return len(closed)
 
 
@@ -232,8 +234,9 @@ class Sources:
         due, edge = self.due(m, tf, now)
         if not due: return
         rows = m.bars.get(tf) or []
-        deep = KEEP if m.sym == "XAUUSD" else DEEP                 # gold's 200-day average wants the longer history
+        deep = GOLD_M5_KEEP if m.sym == "XAUUSD" and tf == 5 else KEEP if m.sym == "XAUUSD" else DEEP                 # gold's 200-day average wants the longer history
         gap = int((now - rows[-1][0]) // (tf * 60)) + 3 if rows else deep
+        if m.sym == "XAUUSD" and tf==5 and len(rows)<KEEP+100: gap=deep
         r = await client.get(f"{cfg[0]}/instruments/{m.code}/candles", headers={"Authorization": "Bearer " + cfg[1]},
                              params={"price": "M", "granularity": TF_OANDA[tf], "count": min(deep, max(TOP_UP, gap)), "alignmentTimezone": "UTC", "dailyAlignment": 0})
         r.raise_for_status()
