@@ -19,7 +19,7 @@ import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
-from . import goldrules, sdp_entry_research
+from . import goldrules, sdp_entry_research, gold_score_research
 from . import alerts, gold_guard as G
 from . import ask
 from . import jarvis
@@ -150,7 +150,7 @@ class Scanner:
         self.S, self.src, self.news = S, Sources(intermarket.oanda_cfg), NewsGuard()
         self.state, self.rets, self.bridge, self.cmds = None, {}, None, []
         self.last_error, self.bad_keys, self.ctx = None, [], None
-        B.init(S.db); G.init(S.db); desk.init(S.db); collab.init(S.db)
+        B.init(S.db); G.init(S.db); gold_score_research.init(S.db); desk.init(S.db); collab.init(S.db)
         B.reset_paper_once(S.db)
         self.seen_verdicts = {}
         self.whales = {"available": False, "moves": [], "why": "On-chain feed has not been read yet."}
@@ -337,6 +337,23 @@ class Scanner:
                 hist = self.mids.setdefault(sym, [])
                 hist.append((now, m.quote["mid"]))
                 self.mids[sym] = hist[-6:]
+        # Score ablation observes both XAU sides even if the rank floor or
+        # correlation filter omitted one. Keep the production cards untouched.
+        if paper_gold and gold and G.SYM in sc and styles["scanner"] and G.feed(gold, now) is None:
+            try:
+                q=gold.quote; raw=sc[G.SYM]["raw"]
+                for side in ("BUY","SELL"):
+                    p=E.plan(gold.bars,side,q["bid"],q["ask"])
+                    p["close_by"]=B.cap_close_by(now+B.PAPER_MAX_AGE,now,False,G.SYM)
+                    B.cap_gold(p,side)
+                    candidate={"sym":G.SYM,"side":side,"origin":"scanner","strength":round(raw if side=="BUY" else 100-raw,1),
+                               "plan":p,"source":gold.source,"spread":spreads[G.SYM][0],
+                               "spread_atr":scored[G.SYM]["spread_atr"],"held":held(gold),
+                               "verify":E.verify(gold.bars,sc[G.SYM]),"live":quote_live(q,now,LIVE_AGE),"always_open":False}
+                    sizing.apply(candidate,gold,self.mids.get(G.SYM),bridge,S.db,ctx["rules"],paper_now,now)
+                    execution.apply(candidate,gold)
+                    gold_score_research.observe(S.db,candidate,gold,ctx,self.gold_status,paper_now,G.SYM in R["longs" if side=="BUY" else "shorts"])
+            except Exception as exc: print("GOLD_SCORE_RESEARCH_ERROR",type(exc).__name__,flush=True)
         fresh = []
         for c in sorted(cards, key=lambda c: (("gold", "lab", "signal-bot", "scanner").index(c["origin"]), -c["strength"])):
             if c["sym"] == G.SYM and c["origin"] != "signal-bot": B.cap_gold(c["plan"], c["side"])
@@ -548,6 +565,7 @@ class Scanner:
         out = {"core": core, "daily": {"rules": len(extra), **record({r["tag"] for r in extra})}, "shut": shut, "needs": []}
         if private:
             research=G.entry_research_view(self.S.db)
+            out["score_research"]=gold_score_research.view(self.S.db,rl["proof_trades"])
             out["entry_research"]={"mode":research["mode"],"methods":len(research["variants"]),
                 "observed":sum(x["observed"] for x in research["variants"].values()),
                 "closed":sum(x["closed"] for x in research["variants"].values()),
@@ -582,6 +600,8 @@ class Scanner:
             except Exception as exc: print("GOLD_REVIEW_ERROR", type(exc).__name__, flush=True)
             try: G.advance_entry_candidates(self.S.db, gold, now)
             except Exception as exc: print("GOLD_ENTRY_RESEARCH_ERROR", type(exc).__name__, flush=True)
+            try: gold_score_research.advance(self.S.db, gold, now)
+            except Exception as exc: print("GOLD_SCORE_RESEARCH_ERROR",type(exc).__name__,flush=True)
             return closed
 
     async def mark_loop(self):
@@ -639,6 +659,11 @@ class Scanner:
                               tg_last_accepted=getattr(self.S,"TG_HEALTH",{}).get("last_delivery_ok"),
                               paper_profile=not B.rules()["live"])
                 self.gold_health = status
+                # Aggregate only, no private prices, credentials or trade IDs.
+                try:
+                    score_summary=gold_score_research.view(self.S.db,B.rules()["proof_trades"])
+                    print("HAZWAY_GOLD_SCORE_RESEARCH",json.dumps(score_summary,default=str),flush=True)
+                except Exception as exc: print("GOLD_SCORE_RESEARCH_ERROR",type(exc).__name__,flush=True)
                 print("HAZWAY_GOLD_HEALTH", json.dumps(status, default=str), flush=True)
             except asyncio.CancelledError: raise
             except Exception as exc: print("GOLD_WATCH_ERROR", type(exc).__name__, flush=True)
@@ -1225,7 +1250,8 @@ def install(S):
                                                        OR text LIKE 'XAUUSD SELL opened on paper:%')
                                   ORDER BY t DESC LIMIT 100"""),
                              "observations": B.rows(S.db, "SELECT * FROM gold_review ORDER BY at DESC LIMIT 100"),
-                             "entry_research": G.entry_research_view(S.db)},
+                             "entry_research": G.entry_research_view(S.db),
+                             "score_research": gold_score_research.view(S.db, B.rules()["proof_trades"])},
                             headers=no_store)
 
     @app.get("/api/scanner/gold")

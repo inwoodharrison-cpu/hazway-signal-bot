@@ -11,7 +11,8 @@ from collections import defaultdict
 from . import goldrules as R
 
 VARIANTS=("sdp_zone_flip","sdp_zone_next_close","sdp_zone_sweep_structure",
-          "sdp_purple_flip","sdp_purple_next_close","sdp_purple_sweep_structure")
+          "sdp_purple_flip","sdp_purple_next_close","sdp_purple_sweep_structure",
+          "sdp_nested_m5_reclaim","sdp_nested_m5_next_close")
 RULE="hazway-sdp-levels-zones"
 TF=600
 
@@ -154,11 +155,62 @@ def signals(b5,b15,now):
                     _,zone,distal=min(candidates)
                     emit(i,s,zone,distal,ext,prefix+"_flip",t+TF)
                     flips[key]=(i,ext,zone,h if s>0 else l,t+TF,distal)
+    return out+nested_signals(b5,b15,now)
+
+def nested_signals(b5,b15,now):
+    """Refine a larger confirmed blue zone with a genuine M5 child zone.
+    Child orange/FVG geometry is independently created, completely inside
+    the parent, and the entry candle must touch and reclaim it. We are not
+    shrinking the parent stop by fiat. Rejected child setups stay research."""
+    rows=R._closed(list(b5),5,now)
+    if len(rows)<20:return []
+    t,o,h,l,c=R._cols(rows);atr=R.atr(h,l,c)
+    parents=zone_events(b15,15,"blue",now)
+    children=sorted(zone_events(b5,5,"orange",now)+zone_events(b5,5,"blue",now))
+    a=b=0;pa=defaultdict(list);ch=defaultdict(list);pending={};out=[]
+    def entry(i,s,parent,child,extreme,variant,first):
+        _,_,_,top,bot,_=child
+        distal=bot if s>0 else top
+        anchor=min(extreme,distal) if s>0 else max(extreme,distal)
+        stop=anchor-s*.5;risk=max(6.,s*(c[i]-stop));stop=c[i]-s*risk
+        if not risk>0:return
+        out.append(dict(rule=RULE,bar=int(first),side="BUY" if s>0 else "SELL",variant=variant,
+            setup_at=first,confirmation_at=t[i]+300,confirmation_price=c[i],zone=top if s>0 else bot,
+            zone_far=distal,invalidation=anchor,atr10=float(atr[i]),structural_stop=stop,
+            risk=risk,rr=2.,trail=0.,hold=12*3600,frame_seconds=300))
+    for i in range(len(t)):
+        while a<len(parents) and parents[a][0]<=t[i]:
+            z=parents[a];a+=1;pa[z[2]].append(z);pa[z[2]]=pa[z[2]][-8:]
+        while b<len(children) and children[b][0]<=t[i]:
+            z=children[b];b+=1;ch[z[2]].append(z);ch[z[2]]=ch[z[2]][-8:]
+        if i<15 or t[i]-t[i-1]!=300:continue
+        for s in (1,-1):
+            pa[s]=[z for z in pa[s] if (c[i]>=z[4] if s>0 else c[i]<=z[3])]
+            ch[s]=[z for z in ch[s] if (c[i]>=z[4] if s>0 else c[i]<=z[3])]
+            prior=pending.pop(s,None)
+            if prior:
+                j,p,z,ext=prior
+                if i==j+1 and t[i]==t[j]+300 and (c[i]-(h[j] if s>0 else l[j]))*s>0 and p in pa[s] and z in ch[s]:
+                    if not (l[i]<z[4] if s>0 else h[i]>z[3]):
+                        entry(i,s,p,z,min(ext,l[i]) if s>0 else max(ext,h[i]),"sdp_nested_m5_next_close",t[j]+300)
+            ext=l[i] if s>0 else h[i]
+            candidates=[]
+            for p in pa[s]:
+                if not p[5]:continue
+                for z in ch[s]:
+                    if not z[5] or z[0]<p[0] or not (p[4]<=z[4]<z[3]<=p[3]):continue
+                    edge=z[3] if s>0 else z[4]
+                    if z[4]-.5<=ext<=z[3]+.5 and (c[i]-edge)*s>0 and (c[i]-o[i])*s>0 and (c[i]-c[i-1])*s>0:
+                        candidates.append((abs(edge-ext),p,z))
+            if candidates:
+                _,p,z=min(candidates)
+                entry(i,s,p,z,ext,"sdp_nested_m5_reclaim",t[i]+300)
+                pending[s]=(i,p,z,ext)
     return out
 
 def live_candidates(bars,now,price):
     for g in signals(bars.get(5,[]),bars.get(15,[]),now):
-        if not 0<=now-g["confirmation_at"]<=TF:continue
+        if not 0<=now-g["confirmation_at"]<=g.get("frame_seconds",TF):continue
         bid,ask=price;s=1 if g["side"]=="BUY" else -1
         if any((r[3]<=g["structural_stop"] if s>0 else r[2]>=g["structural_stop"]) for r in R._closed(bars.get(5),5,now) if r[0]>=g["confirmation_at"]):continue
         entry,exit_quote=(ask,bid) if s>0 else (bid,ask)
