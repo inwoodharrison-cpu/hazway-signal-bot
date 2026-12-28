@@ -16,6 +16,7 @@ CASES={
     "bias":("are we looking bullish or bearish on the five minute chart",("bullish","bearish","minute","chart")),
     "noisy_isolated":("clear the chart and remove my indicator",("clear","chart","remove","indicator")),
     "noisy_dsp":("clear the chart and remove my indicator",("clear","chart","remove","indicator")),
+    "order_blocks":("draw the bullish order blocks and a trend line",("draw","bullish","order","blocks","trend","line")),
     "draw":("draw support and resistance and then switch to gold",("draw","support","resistance","gold")),
 }
 REPORT={"state":"not_run","synthetic_only":True}
@@ -32,7 +33,7 @@ def wer(reference,heard):
 async def run():
     global REPORT
     # CI/local servers don't burn provider quota. Railway starts one canary
-    # for this deployed process, after startup, with a bounded five-clip corpus.
+    # for this deployed process, after startup, with a bounded six-clip corpus.
     if not os.getenv("RAILWAY_DEPLOYMENT_ID") or not ask.ready():return
     if REPORT["state"]!="not_run":return
     REPORT={"state":"running","synthetic_only":True,"cases":[]}
@@ -50,7 +51,7 @@ async def run():
             error=wer(expected,heard)
             results.append({"case":label,"expected":expected,"heard":heard,"wer":error,
                 "passed":all(x in words for x in essential) and error<=.32,
-                "recogniser":result.get("recogniser"),"agreement":result.get("agreement"),"browser_captured":label in ("clear","noisy_isolated"),
+                "recogniser":result.get("recogniser"),"agreement":result.get("agreement"),"browser_captured":label in ("clear","noisy_isolated","order_blocks"),
                 "issue":result.get("why") or result.get("discarded"),"seconds":round(time.monotonic()-started,2)})
         except Exception as exc:results.append({"case":label,"passed":False,"issue":type(exc).__name__})
     REPORT={"state":"complete","synthetic_only":True,"cases":results,"passed":sum(bool(x["passed"]) for x in results),"total":len(CASES)}

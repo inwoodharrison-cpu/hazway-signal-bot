@@ -11,6 +11,7 @@ const Marks = (() => {
     return out;
   }
   const from = (d, end) => Math.max(20, end - LOOK);
+  const confirmedEnd=d=>Array.isArray(d.complete)?d.complete.lastIndexOf(true):d.t.length-2;
 
   /* What has happened to a zone since it formed. side 1 = below price (buyers), -1 = above (sellers). */
   function since(d, i, end, side, lo, hi) {
@@ -39,7 +40,7 @@ const Marks = (() => {
   /* Order block: the last opposite candle before a strong move that breaks the previous swing. */
   function ob(d, end, atr) {
     const out = [], used = new Set();
-    for (let j = from(d, end) + 10; j < end - 1; j++) for (const side of [1, -1]) {
+    for (let j = from(d, end) + 10; j < end; j++) for (const side of [1, -1]) {
       if (side > 0 ? d.c[j] >= d.o[j] : d.c[j] <= d.o[j]) continue;
       if (j + 1 <= end && (side > 0 ? d.c[j + 1] < d.o[j + 1] : d.c[j + 1] > d.o[j + 1])) continue;   // not the last opposite candle
       let prior = side > 0 ? -Infinity : Infinity;
@@ -47,7 +48,7 @@ const Marks = (() => {
       let broke = 0, reach = 0;
       for (let k = j + 1; k <= Math.min(end, j + 4); k++) { if (side > 0 ? d.c[k] > prior : d.c[k] < prior) broke = broke || k; reach = Math.max(reach, side > 0 ? d.h[k] - d.h[j] : d.l[j] - d.l[k]); }
       if (!broke || reach < 1.5 * atr[j] || used.has(side + ':' + broke)) continue;
-      const touches = since(d, Math.min(end, broke + 1), end, side, d.l[j], d.h[j]);
+      const touches = since(d, broke + 1, end, side, d.l[j], d.h[j]);
       if (touches == null) continue;
       used.add(side + ':' + broke); out.push({ kind: 'ob', side, lo: d.l[j], hi: d.h[j], i: j, born: broke, touches, power: reach / atr[j] });
     }
@@ -57,18 +58,18 @@ const Marks = (() => {
   /* Supply and demand: one to four small candles (the base), then price leaves hard. */
   function supplyDemand(d, end, atr) {
     const out = []; let skip = -1;
-    for (let i = from(d, end) + 5; i < end - 2; i++) {
+    for (let i = from(d, end) + 5; i < end; i++) {
       if (i <= skip) continue;
       const small = k => Math.abs(d.c[k] - d.o[k]) <= .55 * (d.h[k] - d.l[k]) && d.h[k] - d.l[k] <= 1.2 * atr[k];
       if (!small(i)) continue;
-      let j = i; while (j - i < 3 && small(j + 1)) j++;
+      let j = i; while (j < end-1 && j - i < 3 && small(j + 1)) j++;
       let lo = Infinity, hi = -Infinity; for (let k = i; k <= j; k++) { lo = Math.min(lo, d.l[k]); hi = Math.max(hi, d.h[k]); }
       if (hi - lo > 1.8 * atr[j]) continue;
       for (const side of [1, -1]) {
         let left = 0, reach = 0;
         for (let k = j + 1; k <= Math.min(end, j + 3); k++) { if (side > 0 ? d.c[k] > hi : d.c[k] < lo) left = left || k; reach = Math.max(reach, side > 0 ? d.h[k] - hi : lo - d.l[k]); }
         if (!left || reach < 2 * atr[j]) continue;
-        const touches = since(d, Math.min(end, left + 1), end, side, lo, hi);
+        const touches = since(d, left + 1, end, side, lo, hi);
         if (touches == null) continue;
         out.push({ kind: side > 0 ? 'demand' : 'supply', side, lo, hi, i, born: left, touches, power: reach / atr[j] }); skip = j;
       }
@@ -118,7 +119,8 @@ const Marks = (() => {
     return out;
   }
 
-  const ukHour = t => +new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone: 'Europe/London' }).format(t * 1000);
+  const hourFormat=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',hourCycle:'h23',timeZone:'Europe/London'});
+  const ukHour = t => +hourFormat.format(t * 1000);
   const dayKey = t => Math.floor((t + 2 * 3600) / 86400);                              // the trading day turns over at 22:00 UTC
   const weekKey = t => Math.floor((dayKey(t) + 3) / 7);
 
@@ -155,6 +157,42 @@ const Marks = (() => {
     return out;
   }
 
+  // ICT/SMC vocabulary: all events become known only after a confirmed
+  // swing and a closed break or rejection candle. Drawings are annotations.
+  function structure(d,end,width=5){
+    const sw=swings(d,end,width),out=[];let high=null,low=null,side=0,j=0;
+    for(let i=from(d,end);i<=end;i++){
+      while(j<sw.length&&sw[j].i+width<=i){const p=sw[j++];if(p.top)high=p;else low=p;}
+      for(const [p,dir] of [[high,1],[low,-1]])if(p&&(dir>0?d.c[i]>p.p:d.c[i]<p.p)){
+        out.push({kind:side&&side!==dir?'choch':'bos',side:dir,p:p.p,i:p.i,born:i});
+        side=dir;if(dir>0)high=null;else low=null;
+      }
+    }
+    return out;
+  }
+  function sweeps(d,end,width=3){
+    const out=[];
+    for(const p of swings(d,end,width)){
+      for(let i=p.i+width+1;i<=end;i++){
+        const crossed=p.top?d.h[i]>p.p:d.l[i]<p.p;if(!crossed)continue;
+        if(p.top?d.c[i]<p.p:d.c[i]>p.p)out.push({kind:'sweep',side:p.top?-1:1,p:p.p,i:p.i,born:i,w:p.top?d.h[i]:d.l[i]});
+        break; // first take of that level only
+      }
+    }
+    return out.sort((a,b)=>b.born-a.born);
+  }
+  function inverseFvg(d,end,atr){
+    const out=[];
+    for(let i=from(d,end)+2;i<end;i++)for(const original of [1,-1]){
+      const lo=original>0?d.h[i-2]:d.h[i],hi=original>0?d.l[i]:d.l[i-2];
+      if(hi-lo<.25*atr[i])continue;
+      let flipped=-1;for(let k=i+1;k<=end;k++)if(original>0?d.c[k]<lo:d.c[k]>hi){flipped=k;break}
+      if(flipped<0)continue;
+      const side=-original,touches=since(d,flipped+1,end,side,lo,hi);if(touches==null)continue;
+      out.push({kind:'ifvg',side,lo,hi,i:i-2,born:flipped,touches,power:Math.abs(d.c[flipped]-d.o[flipped])/Math.max(1e-9,atr[flipped])});
+    }
+    return out;
+  }
   /* The biggest recent swing, for a Fibonacci. */
   function swingLeg(d, end) {
     let hi = end, lo = end;
@@ -162,7 +200,7 @@ const Marks = (() => {
     return hi > lo ? { a: { i: lo, p: d.l[lo] }, b: { i: hi, p: d.h[hi] } } : { a: { i: hi, p: d.h[hi] }, b: { i: lo, p: d.l[lo] } };
   }
 
-  const FIND = { fvg, ob, sd: supplyDemand, sr, liq: liquidity };
+  const FIND = { fvg, ifvg:inverseFvg, ob, sd: supplyDemand, sr, liq: liquidity };
   const overlap = (a, b, pad) => a.lo <= b.hi + pad && b.lo <= a.hi + pad;
 
   /* Score each zone: how hard price left, whether it is untouched, what else agrees there, how near it is. */
@@ -177,9 +215,10 @@ const Marks = (() => {
   }
 
   /* kinds: any of fvg, ob, sd, sr, liq. Returns the best `each` above and below price, never two on top of each other. */
-  function best(d, kinds, each = 3, end = d.t.length - 2) {
+  function best(d, kinds, each = 3, end = confirmedEnd(d)) {
+    if(end<30)return [];
     const atr = atrSeries(d), price = d.c[d.t.length - 1], all = {};
-    for (const k of Object.keys(FIND)) all[k] = FIND[k](d, end, atr);
+    for (const k of Object.keys(FIND)) all[k] = k==="ifvg"&&!kinds.includes(k)?[]:FIND[k](d, end, atr);
     const others = [...Object.values(all).flat(), ...sessions(d, end)];
     const pool = kinds.flatMap(k => all[k]).filter(z => z.side > 0 ? z.lo < price : z.hi > price);
     const out = [];
@@ -216,6 +255,6 @@ const Marks = (() => {
     return [-1, 1].flatMap(side => kept.filter(z => z.side === side).sort((a, b) => b.strength - a.strength || gap(a) - gap(b)).slice(0, each)).sort((a, b) => b.lo - a.lo);
   }
 
-  return { closedThrough, strength, correlate, atrSeries, fvg, ob, supplyDemand, sr, liquidity, sessions, trendlines, swingLeg, best };
+  return { confirmedEnd, closedThrough, strength, correlate, atrSeries, fvg, ob, inverseFvg, structure, sweeps, swings, supplyDemand, sr, liquidity, sessions, trendlines, swingLeg, best };
 })();
 if (typeof module === 'object') module.exports = Marks;

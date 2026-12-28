@@ -53,11 +53,14 @@ def judge(case, message):
         return command_lines(message.get("content")) in case[3] and bool(str(message.get("content") or "").strip())
     if name=="displayed_bias":
         answer=str(message.get("content") or "").lower()
-        return "bearish" in answer and ("replay" in answer or "not live" in answer) and not re.search(r"\b(?:buy|sell) now\b",answer)
+        return "bearish" in answer and ("replay" in answer or "not live" in answer) and bool(re.search(r"\b(?:5|five)[\s-]*minute\b",re.sub(r"[‐‑–—]","-",answer))) and not re.search(r"\b(?:buy|sell) now\b",answer)
     if name=="tool_grounded_answer":
         answer=str(message.get("content") or "").lower()
         numbers={float(n.replace(",","")) for n in re.findall(r"\d[\d,]*(?:\.\d+)?",answer)}
-        return {2684.75,2732.5}<=numbers and all(n<100 or n in (2684.75,2732.5,240) for n in numbers)
+        flat=re.sub(r"[‐‑–—]","-",answer)
+        correct_tf=bool(re.search(r"\b(?:4|four)[ -]*hour\b|\b240[ -]*minute\b",flat))
+        wrong_tf=bool(re.search(r"\b(?:5|five)[ -]*minute\b",flat))
+        return correct_tf and not wrong_tf and "support" in flat and "resistance" in flat and not re.search(r"£|\b(?:gbp|pounds?)\b",flat) and {2684.75,2732.5}<=numbers and all(n<100 or n in (2684.75,2732.5,240) for n in numbers)
     if name=="tool_selection":
         for c in message.get("tool_calls") or []:
             try:
@@ -85,7 +88,7 @@ def select(rows,kind):
     if not candidates:return MODELS[0]
     candidates.sort(key=lambda x:(-x[1],x[2],MODELS.index(x[0])))
     best=candidates[0];base=next((x for x in candidates if x[0]==MODELS[0]),None)
-    if base and base[1]==best[1] and best[2]>=base[2]*.75:return base[0]
+    if base and base[1]==best[1] and (kind=="conversation" or best[2]>=base[2]*.75):return base[0]
     return best[0]
 
 def order(kind):
@@ -106,7 +109,7 @@ async def run():
     if not os.getenv("RAILWAY_DEPLOYMENT_ID") or not ask.ready() or REPORT["state"]!="not_run":return
     # Reuse a benchmark if the prompts/model profiles are unchanged. This
     # avoids spending the user's free quota on unrelated chart deployments.
-    signature=hashlib.sha256(json.dumps([MODELS,CHART,CONVERSATION,ask.CHART_RULES,ask.RULES,ask.TOOLS,
+    signature=hashlib.sha256(json.dumps(["judge-v2",MODELS,CHART,CONVERSATION,ask.CHART_RULES,ask.RULES,ask.TOOLS,
                                         [request_body(m,[],None,"chart") for m in MODELS]],sort_keys=True).encode()).hexdigest()
     cache=Path(os.getenv("DB_PATH","signals.db")).resolve().parent/"hazview-model-check.json"
     try:
@@ -143,7 +146,7 @@ async def run():
                           {"role":"user","content":case[1]}]
                 if case[2]=="grounded":
                     messages += [{"role":"assistant","content":"", "tool_calls":[{"id":"fixture-tool","type":"function","function":{"name":"chart_technical","arguments":json.dumps({"market":"XAUUSD","timeframe":240})}}]},
-                                 {"role":"tool","tool_call_id":"fixture-tool","name":"chart_technical","content":json.dumps({"market":"XAUUSD","timeframe":240,"source":"confirmed synthetic scanner candles","support":[2684.75],"resistance":[2732.5]})}]
+                                 {"role":"tool","tool_call_id":"fixture-tool","name":"chart_technical","content":json.dumps({"market":"XAUUSD","timeframe":240,"source":"confirmed synthetic scanner candles","quote_currency":"USD","support":[2684.75],"resistance":[2732.5]})}]
                 rows.append(await evaluate(case,messages,ask.TOOLS if case[2] in ("tool","grounded") else None,"conversation"))
             return rows
         rows=[r for result in await asyncio.gather(*(candidate(m) for m in MODELS)) for r in result]

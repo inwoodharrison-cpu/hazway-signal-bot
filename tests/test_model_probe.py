@@ -15,7 +15,7 @@ class ModelProbe(unittest.TestCase):
         fast=self.rows(P.MODELS[1],("refuse_order",),seconds=.05)
         stronger=self.rows(P.MODELS[2],seconds=.8)
         self.assertEqual(P.select(current+fast+stronger,"chart"),P.MODELS[2])
-        self.assertEqual(P.select(current+fast+stronger,"conversation"),P.MODELS[1])
+        self.assertEqual(P.select(current+fast+stronger,"conversation"),P.MODELS[0])
         with patch.object(P,"REPORT",{"preferred":{"chart":P.MODELS[2]}}):
             self.assertEqual(P.order("chart")[0],P.MODELS[2])
             self.assertEqual(P.order("conversation")[0],P.MODELS[0])
@@ -27,9 +27,10 @@ class ModelProbe(unittest.TestCase):
         self.assertFalse(P.judge(P.CHART[2],{"content":"switch to gold\nswitch to 15 minute\nline at 2742.6 called Decision Level"}))
         self.assertTrue(P.judge(P.CHART[3],{"content":"none"}))
         self.assertFalse(P.judge(P.CHART[3],{"content":"mark support and resistance"}))
-        self.assertTrue(P.judge(P.CONVERSATION[0],{"content":"The replay chart is bearish."}))
-        self.assertTrue(P.judge(P.CONVERSATION[2],{"content":"Support 2684.75, resistance 2732.50."}))
-        self.assertFalse(P.judge(P.CONVERSATION[2],{"content":"Support 2684.75, resistance 2732.50; now 2750."}))
+        self.assertTrue(P.judge(P.CONVERSATION[0],{"content":"The five-minute replay chart is bearish."}))
+        self.assertTrue(P.judge(P.CONVERSATION[2],{"content":"On the four-hour chart, support 2684.75, resistance 2732.50."}))
+        self.assertFalse(P.judge(P.CONVERSATION[2],{"content":"On the four-hour chart, support 2684.75, resistance 2732.50; now 2750."}))
+        self.assertFalse(P.judge(P.CONVERSATION[2],{"content":"5-minute chart. Support £2,684.75, resistance £2,732.50."}))
         self.assertTrue(P.judge(P.CONVERSATION[1],{"tool_calls":[{"function":{"name":"chart_technical","arguments":json.dumps({"market":"XAUUSD","timeframe":240})}}]}))
 
     def test_production_payload_and_empty_model_fallback(self):

@@ -23,12 +23,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
  const AI={busy:false,async send(t){sent.push(t);return {text:'Answer'}}},history={msgs:[]};
  const V=new Function('window','document','$','localStorage','cell','preload','innerWidth','view','Jarvis','AI','positionIntent','chartRequest','chat','uid','paintChat','saveChat','paintDock','setTimeout','clearTimeout','toast','submit','grow',voice+';return Voice')(window,document,$,{},()=>({tf:5}),()=>{},390,()=>{},Jarvis,AI,()=>[],()=>null,()=>history,()=>1,()=>{},()=>{},()=>{},setT,clearT,()=>{},()=>{},()=>{});
  await V.boot();await V.open();assert.equal(starts,1);state.partial({text:'why'});assert.equal(sent.length,0);
- state.final({text:'why is gold volatile'});state.final({text:'why is gold volatile'});await Promise.resolve();await Promise.resolve();
+ state.final({text:'why is gold volatile'});state.final({text:'why is gold volatile'});await new Promise(r=>setImmediate(r));
  assert.deepEqual(sent,['why is gold volatile']);assert.equal(starts,1);assert.ok(speakDone);
- speakDone();await Promise.resolve();await Promise.resolve();for(const [i,t] of [...timers])if(t.ms===350){timers.delete(i);t.f()}
- await Promise.resolve();assert.equal(starts,2);state.final({text:'draw trendline'});await Promise.resolve();await Promise.resolve();assert.deepEqual(sent,['why is gold volatile','mark']);
+ speakDone();await new Promise(r=>setImmediate(r));for(const [i,t] of [...timers])if(t.ms===350){timers.delete(i);t.f()}
+ await Promise.resolve();assert.equal(starts,2);state.final({text:'draw trendline'});await new Promise(r=>setImmediate(r));assert.deepEqual(sent,['why is gold volatile','mark']);
  // A natural-language request uses the same validated chart translation as typed Jarvis.
- await new Promise(r=>setImmediate(r));speakDone();await new Promise(r=>setImmediate(r));for(const [i,t] of [...timers])if(t.ms===350){timers.delete(i);t.f()}
+ await new Promise(r=>setImmediate(r));speakDone();await new Promise(r=>setImmediate(r));for(const [i,t] of [...timers])if(t.ms===0){timers.delete(i);t.f()}
  await new Promise(r=>setImmediate(r));
  Jarvis.translatePlan=async t=>t==='connect the recent swing peaks'?['draw trendline']:null;
  Jarvis.performVoiceCommands=async commands=>{sent.push(...commands);return 'Trendline drawn'};

@@ -335,9 +335,9 @@ const TV = (() => {
     const v = m[2] === 's' ? n / 60 : m[2] === 'T' ? Math.min(.0165, n / 1e6) : n * { m: 1, h: 60, D: 1440, W: 10080, M: 43200 }[m[2]];
     TFS.push([name, v]); TFS.sort((a, b) => a[1] - b[1]); return v;
   }
-  async function goTf(mins) {
+  async function goTf(mins,canContinue=()=>true) {
     if (!TFS.some(t => t[1] === mins)) defineTf(mins % 43200 === 0 ? mins / 43200 + 'M' : mins % 10080 === 0 ? mins / 10080 + 'W' : mins % 1440 === 0 ? mins / 1440 + 'D' : mins % 60 === 0 ? mins / 60 + 'h' : mins + 'm');
-    paintTf(); await setTf(mins);
+    paintTf(); await setTf(mins,canContinue);
   }
   function pickTf(name) { if (innerWidth < 861) view('chart'); const v = defineTf(name); if (!P.custom.includes(name)) { P.custom = [...P.custom, name].slice(-12); saveP(); } paintTf(); return setTf(v).catch(e => toast(e.message)); }
   function chartType(t) { if (innerWidth < 861) view('chart'); P.types.main = t; saveP(); $('#ctype').value = t; cells.forEach(c => { c.shown = null; drawCell(c); }); }
@@ -864,8 +864,14 @@ const TV = (() => {
   /* ── spoken or typed commands: act straight away ── */
   const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, fifteen: 15, thirty: 30, forty: 45 };
   const IND_ALIASES={rsi:'b-rsi',macd:'b-macd','bollinger':'b-bb','bollinger bands':'b-bb',ema:'b-emas',emas:'b-emas',supertrend:'b-st','super trend':'b-st',ichimoku:'b-ichi',atr:'b-atr',stochastic:'b-stoch',sdp:'b-sdp','sdp levels':'b-sdp','hazway sdp levels':'b-sdp','key levels indicator':'b-sdp','online boss':'b-sdp','xau map':'b-map','support and resistance':'b-swing','fair value gaps':'b-fvg',sessions:'b-sess','pivot points':'b-pivots'};
+  Object.assign(IND_ALIASES,{atr:'b-atr','average true range':'b-atr','relative strength index':'b-rsi','relative strength':'b-rsi','moving average convergence divergence':'b-macd',sma:'b-sma','simple moving average':'b-sma','exponential moving average':'b-ema',wma:'b-wma','weighted moving average':'b-wma',hma:'b-hma','hull moving average':'b-hma','keltner channel':'b-kc','keltner channels':'b-kc','donchian channel':'b-dc','donchian channels':'b-dc',sar:'b-sar','parabolic sar':'b-sar','daily pivot points':'b-pivots',pdh:'b-pdhl',pdl:'b-pdhl','previous day high and low':'b-pdhl',fvg:'b-fvg',cci:'b-cci','commodity channel index':'b-cci',adx:'b-adx',dmi:'b-adx','average directional index':'b-adx',roc:'b-roc','rate of change':'b-roc',momentum:'b-mom','williams r':'b-wpr','williams percent r':'b-wpr','williams %r':'b-wpr','trading sessions':'b-sess','sdp v7':'b-sdp7','xau map v4':'b-map'});
+  function indicatorId(name){
+    const key=String(name||'').trim().toLowerCase(),matches=INDICATORS.filter(i=>i.name.toLowerCase()===key||i.id===key);
+    return IND_ALIASES[key]|| (matches.length===1?matches[0].id:null);
+  }
+
   const clearChartIntent=q=>/^(?:(?:clear|wipe|clean|reset)(?: up)? (?:the |my |this )?chart(?: (?:of everything|completely|apart from (?:the )?candles|except (?:the )?candles))?|(?:remove|hide|delete|clear) everything(?: (?:from|on) (?:the )?chart)?(?: (?:apart from|except) (?:the )?candles)?|(?:just|only) (?:show )?(?:the )?candles|(?:leave|keep|show) (?:me )?(?:just|only) (?:the )?candles)$/i.test(q);
-  const commandWords=t=>String(t).toLowerCase().replace(/^(?:right[, ]+|hey |ok |okay )?(?:quant|jarvis)[, ]*/,'').replace(/^right[, ]+|^okay[, ]+|^please\s+/,'').replace(/^(?:can|could|would|will) you(?: please)?\s+/,'').replace(/ please[.!?]*$/,'').replace(/[.!?]+$/,'').trim();
+  const commandWords=t=>String(t).toLowerCase().replace(/^(?:right[, ]+|hey |ok |okay )?(?:quant|jarvis)[, ]*/,'').replace(/^right[, ]+|^okay[, ]+|^please\s+/,'').replace(/^(?:can|could|would|will) you(?: please)?\s+/,'').replace(/^show me\s+/,'show ').replace(/^(?:take|bring|move) me (?:back |over )?to\s+/,'go to ').replace(/^go back to\s+|^back to\s+/,'go to ').replace(/ please[.!?]*$/,'').replace(/[.!?]+$/,'').trim();
   function removeIndicatorIntent(q){
     const m=/^(?:remove|hide|delete|take off|get rid of|turn off|clear)\s+(.+?)(?:\s+(?:off|from|on) (?:the |my )?chart)?$/.exec(q);
     if(!m)return null;
@@ -874,7 +880,7 @@ const TV = (() => {
       return {all:/\b(?:all|both|indicators|studies)\b/.test(m[1]),mine:/\bmy\b/.test(m[1]),name:null};
     }
     const named=name.replace(/\s+indicator$/,'').trim();
-    if(name.endsWith(' indicator')||IND_ALIASES[named]||active.some(s=>s.name.toLowerCase()===named||s.name.toLowerCase().includes(named)))return {all:false,name:named};
+    if(name.endsWith(' indicator')||indicatorId(named)||active.some(s=>s.name.toLowerCase()===named||s.name.toLowerCase().includes(named)))return {all:false,name:named};
     return null;
   }
   async function removeIndicators(intent){
@@ -882,7 +888,7 @@ const TV = (() => {
     let matched;
     if(intent.all)matched=active;
     else if(intent.name){
-      const alias=IND_ALIASES[intent.name], exact=active.filter(s=>s.name.toLowerCase()===intent.name||s.lib===alias);
+      const alias=indicatorId(intent.name), exact=active.filter(s=>s.name.toLowerCase()===intent.name||s.lib===alias);
       const broad=active.filter(s=>s.name.toLowerCase().includes(intent.name));
       matched=exact.length?exact:broad.length===1?broad:[];
       if(!matched.length)return 'No matching indicator is attached to this chart.';
@@ -911,24 +917,129 @@ const TV = (() => {
     const c=cell();restoreLayer(c.sym,'positions','zones','research');await drawCell(c);botPl();
     return 'Position and zone overlays restored. Add saved indicators from Indicators.';
   }
-  const basicPriority=text=>{const q=commandWords(text);return clearChartIntent(q)||!!removeIndicatorIntent(q)||/^(restore|show) (?:the )?(?:chart )?overlays$/.test(q);};
+  const SETTING_TABS={candles:'symbol','symbol settings':'symbol','candle settings':'symbol','status line':'status',status:'status','scales and lines':'scales','scale settings':'scales',scales:'scales',canvas:'canvas','canvas settings':'canvas',looks:'looks',appearance:'looks'};
+  const SETTING_SWITCHES={
+    'market name':['status','stName'],'ohlc':['status','stOHLC'],'open high low close':['status','stOHLC'],'price change':['status','stChange'],'indicator names':['status','stTitles'],'volume bars':['status','volume'],
+    'countdown':['scales','countdown'],'countdown to candle close':['scales','countdown'],'current price line':['scales','lastLine'],'last price line':['scales','lastLine'],'percentage scale':['scales','percent'],'log scale':['scales','log'],'logarithmic scale':['scales','log'],'invert scale':['scales','invert'],'upside down':['scales','invert'],'indexed to 100':['scales','indexed'],'session shading':['scales','sessions'],'previous day high and low':['scales','prevDay'],'zoom buttons':['scales','nav'],
+    'gradient background':['canvas','gradient'],'vertical grid lines':['canvas','gridV'],'upright grid lines':['canvas','gridV'],'horizontal grid lines':['canvas','gridH'],'level grid lines':['canvas','gridH'],'grid lines':['canvas','gridV','gridH'],'grid':['canvas','gridV','gridH'],'watermark':['canvas','watermark']
+  };
+  function settingAction(q){
+    const tab=q.replace(/^(?:open|show|go to|switch to|select|view) (?:the )?/,'');
+    if(SETTING_TABS[tab]&&tab!=='candles')return()=>Pro.settings(SETTING_TABS[tab]);
+    if(/^(?:save|apply|confirm) (?:the )?(?:chart )?settings$/.test(q))return()=>{const b=$('#setSave');if(!b)throw Error('Chart settings is not open.');b.click()};
+    if(/^(?:cancel|discard|close) (?:the )?(?:chart )?settings$/.test(q))return()=>{const b=$('#tvx');if(b)b.click()};
+    if(/^(?:reset|restore) (?:the )?(?:chart )?settings (?:to )?defaults?$/.test(q))return()=>{Pro.settings();$('#setReset')?.click();$('#setSave')?.click()};
+    const change=/^(show|hide|enable|disable|turn on|turn off) (?:the )?(.+)$/.exec(q);
+    if(change&&SETTING_SWITCHES[change[2]])return()=>{
+      const [tab,...keys]=SETTING_SWITCHES[change[2]],open=!!$('#setSave'),want=/^(show|enable|turn on)$/.test(change[1]);Pro.settings(tab);
+      for(const key of keys){const el=$('#dlg').querySelector('[data-o="'+key+'"]');if(el&&el.checked!==want){el.checked=want;el.dispatchEvent(new Event('change',{bubbles:true}))}}
+      if(!open)$('#setSave')?.click();return (want?'Enabled ':'Disabled ')+change[2];
+    };
+    const choice=/^(?:set|change) (?:the )?(time ?zone|decimal places|text size|crosshair line|space on the right) to (.+)$/.exec(q);
+    if(choice)return()=>{
+      const map={'timezone':['symbol','tz'],'time zone':['symbol','tz'],'decimal places':['symbol','dg'],'text size':['scales','fs'],'crosshair line':['scales','crossStyle'],'space on the right':['canvas','right']};
+      const [tab,key]=map[choice[1]],open=!!$('#setSave');Pro.settings(tab);const select=$('#dlg').querySelector('[data-s="'+key+'"]');
+      const value=choice[2].toLowerCase(),option=Array.from(select.options).find(x=>x.textContent.toLowerCase()===value||x.value.toLowerCase()===value);
+      if(!option){if(!open)$('#tvx')?.click();throw Error('That setting value is not available.')}
+      select.value=option.value;select.dispatchEvent(new Event('change',{bubbles:true}));if(!open)$('#setSave')?.click();return 'Updated '+choice[1];
+    };
+    const color=/^(?:set|change|make) (?:the )?(bullish candles?|rising candles?|bearish candles?|falling candles?|background|crosshair|vertical grid lines|horizontal grid lines)(?: colo[u]?r)? (?:to )?(#[0-9a-f]{6}|red|green|blue|white|black|orange|purple|yellow|grey|gray|pink)$/.exec(q);
+    if(color)return()=>{
+      const keys={'bullish candle':'up','bullish candles':'up','rising candle':'up','rising candles':'up','bearish candle':'dn','bearish candles':'dn','falling candle':'dn','falling candles':'dn',background:'bg',crosshair:'cross','vertical grid lines':'gridV','horizontal grid lines':'gridH'},palette={red:'#f23645',green:'#089981',blue:'#2962ff',white:'#ffffff',black:'#000000',orange:'#ff9800',purple:'#ab47bc',yellow:'#f1bf56',grey:'#787b86',gray:'#787b86',pink:'#ff66aa'};
+      (P.colors||={})[keys[color[1]]]=palette[color[2]]||color[2];saveP();applyColours();return 'Chart colour changed.';
+    };
+    return null;
+  }
+  // A bounded registry of real workspace handlers. Names and paraphrases
+  // resolve directly without a model round trip. No arbitrary selectors,
+  // trading execution, account mutations, or synthetic "done" responses.
+  function workspaceAction(q){
+    const target=q.replace(/^(?:(?:open|show|view|go to|switch to|take me to|bring up|pull up) (?:the |my )?)/,'');
+    const views=[
+      [/^(?:chart|main chart|candlestick chart)$/,()=>{view('chart');openTray(false)}],
+      [/^(?:jarvis|jarvis chat|chat|conversation)$/,()=>view('chat')],
+      [/^(?:tests|tester|backtests|test panel|strategy tester)$/,()=>{openTray(true);tab('results')}],
+      [/^(?:results|backtest results)$/,()=>{openTray(true);tab('results')}],
+      [/^(?:scripts|saved scripts|my scripts)$/,()=>{openTray(true);tab('scripts')}],
+      [/^(?:reports|test reports)$/,()=>{openTray(true);tab('reports')}],
+      [/^(?:watches|saved watches)$/,()=>{openTray(true);tab('watches')}],
+      [/^(?:paper account|paper trading account)$/,()=>{openTray(true);tab('paper')}],
+      [/^(?:chart settings|settings|preferences)$/,()=>Pro.settings()],
+      [/^(?:chart type|chart styles|candle settings)$/,chartTypeDlg],
+      [/^(?:layout|layouts|chart layouts)$/,layouts],
+      [/^(?:object tree|object list|drawing list|objects)$/,()=>More.tree()],
+      [/^(?:data window|candle details|price data window)$/,()=>{view('chart');More.dataWindow(true)}],
+      [/^(?:indicator templates|study templates)$/,()=>More.templates()],
+      [/^(?:drawing tools|all drawing tools|tool list|drawing toolbar)$/,()=>{view('chart');document.body.classList.add('drawing');More.allTools()}],
+      [/^(?:compare|compare markets|market comparison|spread chart)$/,()=>More.compare()],
+      [/^(?:gold call markers|gold signals|signal markers|research labels|research markers)$/,markersDlg],
+      [/^(?:position list|positions and trade log|trade log|bot history|open positions|current positions|live position|live positions|live trades|current live trade)$/,botDlg],
+      [/^(?:history|older history|load older history|historical data)$/,historyMenu],
+      [/^(?:go to date|date picker|calendar)$/,()=>More.goToDate()],
+      [/^(?:testing settings|test settings)$/,()=>$('#setBtn').click()],
+      [/^(?:market search|symbol search|markets)$/,()=>symbolSearch()],
+      [/^(?:about hazview|about)$/,()=>$('#brand').click()],
+      [/^(?:scanner|hazway auto|trading dashboard)$/,()=>{location.href='/scanner'}],
+    ];
+    // Only explicit navigation phrases or unambiguous exact panel names.
+    for(const [re,fn] of views)if(re.test(target)&&!/^show (?:the )?(?:research labels|research markers)$/.test(q))return fn;
+    if(/^(?:reset (?:the )?(?:zoom|chart view)|fit (?:the )?chart|centre (?:the )?chart|center (?:the )?chart)$/.test(q))return()=>{view('chart');const ch=cell().chart;ch.off=6;ch.pz=1;ch.po=0;ch.paint()};
+    if(/^(?:close|hide) (?:the )?(?:dialog|window|menu|panel)$/.test(q))return()=>{if($('#dlg')?.open)$('#dlg').close();$('#pop').hidden=true;};
+    if(/^(?:hide|close) (?:the )?data window$/.test(q))return()=>More.dataWindow(false);
+    if(/^(?:hide|close) (?:the )?(?:tests|tester|test panel|pine editor and tester)$/.test(q))return()=>openTray(false);
+    if(/^(?:hide|close) (?:the )?(?:drawing tools|drawing toolbar)$/.test(q))return()=>{document.body.classList.remove('drawing');Draw.pick(null)};
+    if(/^(?:exit|leave|close) full ?screen$/.test(q))return()=>document.fullscreenElement?document.exitFullscreen():true;
+    if(/^(?:take|save|capture) (?:a )?(?:screenshot|picture)(?: of (?:the |my )?chart)?$/.test(q))return()=>Pro.snapshot();
+    if(/^(?:download|export) (?:the )?(?:chart data|candles|price history)$/.test(q))return exportData;
+    const layout=/^(?:show|use|switch to|change to|set) (?:the )?(one|two|four|six|eight|sixteen|1|2|4|6|8|16) charts?$/.exec(q);
+    if(layout)return()=>{view('chart');setLayout(({one:1,two:2,four:4,six:6,eight:8,sixteen:16})[layout[1]]||+layout[1])};
+    const date=/^(?:go to|jump to) (?:date )?(\d{4}-\d{2}-\d{2})$/.exec(q);
+    if(date)return()=>{const d=new Date(date[1]+'T00:00:00Z');if(!Number.isFinite(+d)||d.toISOString().slice(0,10)!==date[1])throw Error('Invalid date');view('chart');return goTo(+d/1000)};
+    const toggles=[
+      [/^(?:show|enable|turn on) (?:the )?volume$/,()=>{P.volume=true;saveP();cells.forEach(c=>c.chart.paint())}],
+      [/^(?:hide|disable|turn off) (?:the )?volume$/,()=>{P.volume=false;saveP();cells.forEach(c=>c.chart.paint())}],
+      [/^(?:(?:show|enable|turn on) )?(?:daily|session|each day) volume profile$/,()=>setVp('session')],
+      [/^(?:(?:show|enable|turn on) )?(?:visible range|visible) volume profile$/,()=>setVp('visible')],
+      [/^(?:(?:show|enable|turn on) )?(?:time price opportunity|tpo)$/,()=>setVp('tpo')],
+      [/^(?:hide|remove|turn off|disable) (?:the )?(?:volume profile|profile|tpo)$/,()=>setVp('')],
+      [/^(?:hide|disable|turn off) (?:the )?(?:chart )?patterns$/,()=>{P.patterns=false;saveP();cells.forEach(c=>c.chart.paint())}],
+      [/^(?:enable|turn on|show) (?:magnet|snap to candles)$/,()=>{if(!Draw.st.magnet)Draw.toggle('magnet')}],
+      [/^(?:disable|turn off|hide) (?:magnet|snap to candles)$/,()=>{if(Draw.st.magnet)Draw.toggle('magnet')}],
+      [/^(?:lock|lock all) (?:the )?drawings$/,()=>{if(!Draw.st.lock)Draw.toggle('lock')}],
+      [/^(?:unlock|unlock all) (?:the )?drawings$/,()=>{if(Draw.st.lock)Draw.toggle('lock')}],
+      [/^hide (?:all |the )?drawings$/,()=>{if(!Draw.st.hide)Draw.toggle('hide')}],
+      [/^show (?:all |the )?drawings$/,()=>{if(Draw.st.hide)Draw.toggle('hide')}],
+      [/^(show|hide) (?:the )?(?:exact scanner zones|scanner zones|live zone marks|live zones|algorithm diagnostics|rejected markers|rejected setups|replay markers|research labels|research markers)$/,()=>{const show=q.startsWith('show '),key=/scanner zones/.test(q)?'exactScannerZones':/live zone/.test(q)?'liveZoneMarks':/rejected/.test(q)?'skippedMarks':/replay/.test(q)?'replayMarks':'algorithmResearchMarks';P[key]=show;if(show)restoreLayer(cell().sym,key==='exactScannerZones'?'zones':'research');saveP();markerPaint()}],
+    ];
+    for(const [re,fn] of toggles)if(re.test(q))return fn;
+    // All drawing-tool selections are available by their real label. Tools
+    // needing anchors stay selected instead of inventing arbitrary points.
+    const tool=/^(select|use|open|pick|draw) (?:a |an |the )?(.+?)(?: tool)?$/.exec(q);
+    if(tool){const name=tool[2];const match=Object.entries(Draw.TOOLS).find(([id,v])=>id===name||v[0].toLowerCase().replace(/ \(.*\)$/,'')===name);if(match&&!(tool[1]==='draw'&&['trend','fib','long','short'].includes(match[0])))return()=>{view('chart');document.body.classList.add('drawing');Draw.pick(match[0]);return 'Selected '+match[1][0]+'. Tap the chart to place its points.'}}
+    return null;
+  }
+  const basicPriority=text=>{const q=commandWords(text);return clearChartIntent(q)||!!removeIndicatorIntent(q)||!!settingAction(q)||!!workspaceAction(q)||!!(/^add (?:the )?(.+?)(?: indicator)?$/.test(q)&&indicatorId(q.replace(/^add (?:the )?/,'').replace(/ indicator$/,'')))||/ at (?:the )?(?:current|last displayed) price$/.test(q)||/^(?:remove|clear|delete) (?:all )?(?:the |my )?drawings$/.test(q)||/^(restore|show) (?:the )?(?:chart )?overlays$/.test(q);};
   function command(text, dry, waitForAction=false) {
     const q=commandWords(text);if(!q||q.length>180)return false;
     const go=f=>{if(dry)return true;if(waitForAction)return Promise.resolve().then(f).then(r=>r??true);try{Promise.resolve(f()).catch(e=>toast(e.message))}catch(e){toast(e.message)}return true;};let m;
     if(clearChartIntent(q))return go(clearChart);
     if(/^(restore|show) (?:the )?(?:chart )?overlays$/.test(q))return go(restoreOverlays);
     const removal=removeIndicatorIntent(q);if(removal)return go(()=>removeIndicators(removal));
+    const setting=settingAction(q);if(setting)return go(setting);
+    const workspace=workspaceAction(q);if(workspace)return go(workspace);
+    if(/^(?:draw|mark|add) (?:a )?(?:horizontal )?(?:line|level) at (?:the )?(?:current|last displayed) price$/.test(q))return go(()=>{const c=cell(),d=c.chart.d,n=nOf(c.tf,d);if(!n)throw Error('No chart candles');view('chart');Draw.add(c.sym,'hline',[{t:d.t[n-1],p:d.c[n-1]}],{text:'Displayed price',by:'jv',tag:'manual'});return 'Displayed-price line drawn.';});
     if (/^(show |turn on |put (up |on )?|add )?(the |my )?(bot|hazway( auto)?) trades?( on( the)? chart)?$/.test(q)) return go(showBot);
     if (q === 'toggle bot trades') return go(() => P.bot === false || !Object.values(BOT).some(r => r.length) ? showBot() : botShow(false));
     if (/^(hide|remove|clear|turn off) (the |my )?(bot|hazway( auto)?) trades?$/.test(q)) return go(() => botShow(false));
     if (/^(open |show )?(the |my )?(pine |script )?(editor|scripts?)$/.test(q)) return go(() => Editor.open());
     if ((m = /^(?:new|create|make)(?: an?| a new)? (indicator|strategy)$/.exec(q))) return go(() => Editor.create(m[1]));
     if (/^(go )?full ?screen$/.test(q)) return go(fullScreen);
-    if ((m = /^(?:add|show|put on) (?:the )?(.+?)(?: indicator)?$/.exec(q))) { const alias = { rsi: 'b-rsi', macd: 'b-macd', 'bollinger': 'b-bb', 'bollinger bands': 'b-bb', 'ema': 'b-emas', 'emas': 'b-emas', 'supertrend': 'b-st', 'super trend': 'b-st', ichimoku: 'b-ichi', atr: 'b-atr', stochastic: 'b-stoch', 'sdp': 'b-sdp', 'sdp levels': 'b-sdp', 'key levels indicator': 'b-sdp', 'online boss': 'b-sdp', 'xau map': 'b-map', 'support and resistance': 'b-swing', 'fair value gaps': 'b-fvg', sessions: 'b-sess', 'pivot points': 'b-pivots' }, id = alias[m[1]]; if (id) return go(() => addIndicator(INDICATORS.find(i => i.id === id))); const name=m[1].replace(/ indicator$/,'').trim(),saved=S.scripts.filter(s=>String(s.name).toLowerCase()===name);if(saved.length===1)return go(()=>attach(saved[0]));if(/^(?:my indicator|my study|my hazway indicator)$/.test(name)){const mine=S.scripts.find(s=>s.lib==='b-sdp'||/hazway|sdp/i.test(s.name));if(mine)return go(()=>attach(mine));} }
+    if ((m = /^(?:add|show|put on|enable) (?:the )?(.+?)(?: indicator)?$/.exec(q))) { const id=indicatorId(m[1]);if(id)return go(()=>{view('chart');return addIndicator(INDICATORS.find(i=>i.id===id))});const name=m[1].replace(/ indicator$/,'').trim(),saved=S.scripts.filter(s=>String(s.name).toLowerCase()===name);if(saved.length===1)return go(()=>{view('chart');return attach(saved[0])});if(/^(?:my indicator|my study|my hazway indicator)$/.test(name)){const mine=S.scripts.find(s=>s.lib==='b-sdp'||/hazway|sdp/i.test(s.name));if(mine)return go(()=>{view('chart');return attach(mine)})}}
+
     if (/^(?:add|show|put on) my (?:indicator|study)$/.test(q)){const mine=S.scripts.find(s=>s.lib==='b-sdp'||/hazway|sdp/i.test(s.name));if(mine)return go(()=>attach(mine));}
     if (/^(?:undo|undo (?:that|last drawing|the last drawing))$/.test(q))return go(()=>Draw.undo());
     if (/^redo(?: last drawing)?$/.test(q))return go(()=>Draw.redo());
-    if (/^(remove|clear|delete) (all )?(the |my )?drawings$/.test(q)) return go(() => { Draw.clear(cell().sym); toast('Drawings removed. Undo brings them back.'); });
+    if (/^(remove|clear|delete) (all )?(the |my )?drawings$/.test(q)) return go(() => { const sym=cell().sym;Draw.clear(sym);S.draws=S.draws.filter(d=>(d.sym||GOLD)!==sym);syncDraws();Jarvis.stop(sym);toast('Drawings removed. Undo brings them back.'); });
     if (/^(open |show )?(the )?indicators$/.test(q)) return go(indicators);
     if (/^(open |show )?(the )?alerts?$/.test(q)) return go(alertsDlg);
     if (/^(open |show |run )?(the )?screener$/.test(q)) return go(screener);
@@ -946,6 +1057,7 @@ const TV = (() => {
     return false;
   }
   window.TVBasic=command;window.TVBasicPriority=basicPriority;
+  window.TVVoiceCatalog=()=>({tools:Object.values(Draw.TOOLS).map(v=>v[0]),indicators:INDICATORS.map(i=>i.name),settings:[...Object.keys(SETTING_TABS),...Object.keys(SETTING_SWITCHES),'time zone','decimal places','text size','crosshair line','space on the right','candle colours']});
   window.TVCmd = (text, dry) => Jarvis.handle(text, dry, command);
 
   setTimeout(() => document.querySelector('#boot')?.remove(), 25000);
