@@ -659,6 +659,11 @@ class Scanner:
                               tg_last_accepted=getattr(self.S,"TG_HEALTH",{}).get("last_delivery_ok"),
                               paper_profile=not B.rules()["live"])
                 self.gold_health = status
+                # Aggregate only, no private prices, credentials or trade IDs.
+                try:
+                    score_summary=gold_score_research.view(self.S.db,B.rules()["proof_trades"])
+                    print("HAZWAY_GOLD_SCORE_RESEARCH",json.dumps(score_summary,default=str),flush=True)
+                except Exception as exc: print("GOLD_SCORE_RESEARCH_ERROR",type(exc).__name__,flush=True)
                 print("HAZWAY_GOLD_HEALTH", json.dumps(status, default=str), flush=True)
             except asyncio.CancelledError: raise
             except Exception as exc: print("GOLD_WATCH_ERROR", type(exc).__name__, flush=True)
