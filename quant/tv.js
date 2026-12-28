@@ -1103,6 +1103,7 @@ const TV = (() => {
     return 'Removed '+matched.map(s=>s.name).join(', ')+' from the chart. Saved scripts kept.';
   }
   async function clearChart(){
+    snapChart('clear chart');
     const c=cell(),sym=c.sym;
     c.scripts=[];if(S.sel&&!cells.some(x=>x.scripts.includes(S.sel)))S.sel=null;
     c.chart.scripts=[];c.chart.cmp=[];c.chart.notes=[];c.chart.positionFocus=null;c.chart.sel=null;
@@ -1257,7 +1258,7 @@ const TV = (() => {
     if ((m = /^(?:add|show|put on|enable) (?:the )?(.+?)(?: indicator)?$/.exec(q))) { const id=indicatorId(m[1]);if(id)return go(()=>{view('chart');return addIndicator(INDICATORS.find(i=>i.id===id))});const name=m[1].replace(/ indicator$/,'').trim(),saved=S.scripts.filter(s=>String(s.name).toLowerCase()===name);if(saved.length===1)return go(()=>{view('chart');return attach(saved[0])});if(/^(?:my indicator|my study|my hazway indicator)$/.test(name)){const mine=S.scripts.find(s=>s.lib==='b-sdp'||/hazway|sdp/i.test(s.name));if(mine)return go(()=>{view('chart');return attach(mine)})}}
 
     if (/^(?:add|show|put on) my (?:indicator|study)$/.test(q)){const mine=S.scripts.find(s=>s.lib==='b-sdp'||/hazway|sdp/i.test(s.name));if(mine)return go(()=>attach(mine));}
-    if (/^(?:undo|undo (?:that|last drawing|the last drawing))$/.test(q))return go(()=>Draw.undo());
+    if (/^(?:undo|undo (?:that|it|last drawing|the last drawing))$/.test(q))return go(()=>undoChart().then(m=>m||Draw.undo()));
     if (/^redo(?: last drawing)?$/.test(q))return go(()=>Draw.redo());
     if (/^(remove|clear|delete) (all )?(the |my )?drawings$/.test(q)) return go(() => { const sym=cell().sym;Draw.clear(sym);S.draws=S.draws.filter(d=>(d.sym||GOLD)!==sym);syncDraws();Jarvis.stop(sym);toast('Drawings removed. Undo brings them back.'); });
     if (/^(open |show )?(the )?indicators$/.test(q)) return go(indicators);
@@ -1278,7 +1279,7 @@ const TV = (() => {
   }
   window.TVBasic=command;window.TVBasicPriority=basicPriority;
   window.TVVoiceCatalog=()=>({tools:Object.values(Draw.TOOLS).map(v=>v[0]),indicators:INDICATORS.map(i=>i.name),settings:[...Object.keys(SETTING_TABS),...Object.keys(SETTING_SWITCHES),'time zone','decimal places','text size','crosshair line','space on the right','candle colours']});
-  window.TVCmd = (text, dry) => Jarvis.handle(text, dry, command);
+  window.TVCmd = (text, dry) => { if (!dry) snapChart('"' + String(text).slice(0, 40) + '"'); return Jarvis.handle(text, dry, command); };
 
   setTimeout(() => document.querySelector('#boot')?.remove(), 25000);
   /* links from the bot site, such as /quant#screener, open that panel straight away */
@@ -1313,6 +1314,45 @@ const TV = (() => {
     });
     if(due.length)await live(due.map(tf=>({sym,tf})));
   }
+  /* Ctrl+Z undoes the last big thing: clear chart, clear drawings, or a Jarvis command. Ctrl+Shift+Z or Ctrl+Y redoes it.
+     Drawing edits keep using the drawing tools' own undo, which takes over as soon as you draw something new. */
+  const UNDO = [], REDO = [];
+  const chartState = () => ({ P: JSON.stringify(P), O: JSON.stringify(O), scripts: cells.map(c => [...c.scripts]), sel: S.sel, draws: JSON.stringify(Draw.everything()), depth: Draw.depth() });
+  const stateKey = s => s.P + s.O + JSON.stringify(s.scripts) + s.draws;
+  function snapChart(label) { const s = chartState(); s.label = label; UNDO.push(s); if (UNDO.length > 40) UNDO.shift(); REDO.length = 0; }
+  async function restoreChart(s) {
+    for (const k of Object.keys(P)) delete P[k]; Object.assign(P, JSON.parse(s.P));
+    for (const k of Object.keys(O)) delete O[k]; Object.assign(O, JSON.parse(s.O));
+    cells.forEach((c, i) => { if (s.scripts[i]) c.scripts = [...s.scripts[i]]; });
+    S.sel = s.sel;
+    const all = Draw.everything(); for (const k of Object.keys(all)) delete all[k]; Object.assign(all, JSON.parse(s.draws)); Draw.save();
+    syncDraws(); try { applyColours(); } catch {}
+    for (const c of cells) { try { botApply(c); } catch {} await drawCell(c); }
+    botPl(); saveP(); save('ui'); tab();
+  }
+  async function undoChart() {
+    const now = chartState(), cur = stateKey(now); let s;
+    while (UNDO.length) { s = UNDO.pop(); if (stateKey(s) !== cur) break; s = null; }   // skip steps that changed nothing
+    if (!s) return '';
+    now.label = s.label; REDO.push(now); await restoreChart(s);
+    return 'Undid ' + s.label + '. Ctrl+Shift+Z puts it back.';
+  }
+  async function redoChart() {
+    const now = chartState(), cur = stateKey(now); let s;
+    while (REDO.length) { s = REDO.pop(); if (stateKey(s) !== cur) break; s = null; }
+    if (!s) return '';
+    now.label = s.label; UNDO.push(now); await restoreChart(s);
+    return 'Put back ' + s.label + '.';
+  }
+  window.addEventListener('keydown', e => {   // on window, so this runs before the drawing tools' own Ctrl+Z
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing) return;
+    const k = e.key.toLowerCase(); if (k !== 'z' && k !== 'y') return;
+    if (/INPUT|TEXTAREA|SELECT/.test(e.target?.tagName || '') || e.target?.isContentEditable) return;
+    const redo = k === 'y' || e.shiftKey, top = (redo ? REDO : UNDO).at(-1);
+    if (!top || (!redo && Draw.depth() > top.depth)) return;   // nothing big to undo, or you have drawn since: let the drawing undo handle it
+    e.preventDefault(); e.stopImmediatePropagation();
+    (redo ? redoChart : undoChart)().then(m => { if (m) toast(m); else (redo ? Draw.redo() : Draw.undo()); }).catch(x => toast(x.message || String(x)));
+  }, true);
   /* Tap the market name or timeframe in the chart's top-left legend to change them. */
   document.addEventListener('click', e => {
     const t = e.target.closest?.('#cells .leg .px b, #cells .leg .px .hvInterval'); if (!t) return;
@@ -1321,7 +1361,7 @@ const TV = (() => {
     t.tagName === 'B' ? symbolSearch() : intervals();
   }, true);
   /* Single-key shortcuts. C clears the chart, Shift+C clears only drawings, R jumps back to the latest candle, ? lists them. */
-  function clearDrawings(){const sym=cell().sym;Draw.clear(sym);S.draws=S.draws.filter(d=>(d.sym||GOLD)!==sym);syncDraws();Jarvis.stop(sym);return 'Drawings removed. Ctrl+Z brings them back.'}
+  function clearDrawings(){snapChart('clear drawings');const sym=cell().sym;Draw.clear(sym);S.draws=S.draws.filter(d=>(d.sym||GOLD)!==sym);syncDraws();Jarvis.stop(sym);return 'Drawings removed. Ctrl+Z brings them back.'}
   function shortcutKey(e){
     if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||e.repeat)return;
     if(/INPUT|TEXTAREA|SELECT/.test(e.target?.tagName||'')||e.target?.isContentEditable||$('#dlg')?.open)return;

@@ -313,6 +313,7 @@ const Draw = (() => {
     remove() { if (!st.sel) return; snapshot(); for (const k in all) all[k] = all[k].filter(s => s !== st.sel); st.sel = null; store(); emit(); repaint(); },
     clear(sym) { snapshot(); all[sym] = []; st.sel = null; st.pending = null; store(); emit(); repaint(); },
     undo() { const v = undo.pop(); if (!v) return; redo.push(JSON.stringify(all)); all = JSON.parse(v); st.sel = null; st.pending = null; store(); emit(); repaint(); },
+    depth: () => undo.length,
     count: sym => (all[sym] || []).length, list: sym => all[sym] || [],
     add(sym, kind, pts, extra) { snapshot(); (all[sym] ||= []).push({ id: 'x' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind, pts, color: st.color, width: st.width, ...extra }); store(); repaint(); }
   };

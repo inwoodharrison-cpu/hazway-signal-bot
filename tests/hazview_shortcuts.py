@@ -25,6 +25,30 @@ def run(browser):
     # the market-search key handler must not also have opened a search for c or r
     assert page.evaluate("!document.querySelector('#dlg').open")
     assert not [e for e in errors if "Error" in str(e)], errors
+    # Ctrl+Z brings back what Clear chart or a Jarvis command just did; Ctrl+Shift+Z does it again
+    page.evaluate("cell().chart.pz=1;Draw.add(cell().sym,'hline',[{t:cell().chart.d.t[8],p:2700}]);document.activeElement.blur()")
+    page.keyboard.press("c")
+    page.wait_for_function("Draw.count(cell().sym)===0")
+    page.keyboard.press("Control+z")
+    page.wait_for_function("Draw.count(cell().sym)===1")
+    page.keyboard.press("Control+Shift+z")
+    page.wait_for_function("Draw.count(cell().sym)===0")
+    page.keyboard.press("Control+z")
+    page.wait_for_function("Draw.count(cell().sym)===1")
+    colours_before = page.evaluate("JSON.stringify(TV.ui.P.colors||{})")
+    page.evaluate("TVCmd('make the bullish candles orange')")
+    page.wait_for_function("(TV.ui.P.colors||{}).up==='#ff9800'")
+    page.keyboard.press("Control+z")
+    page.wait_for_function("(TV.ui.P.colors||{}).up!=='#ff9800'")
+    assert page.evaluate("JSON.stringify(TV.ui.P.colors||{})") == colours_before
+    # drawing something new afterwards is undone first, by the drawing tools
+    page.evaluate("TVCmd('make the bullish candles orange')")
+    page.wait_for_function("(TV.ui.P.colors||{}).up==='#ff9800'")
+    page.evaluate("Draw.add(cell().sym,'hline',[{t:cell().chart.d.t[12],p:2705}])")
+    page.keyboard.press("Control+z")
+    page.wait_for_function("Draw.count(cell().sym)===1 && (TV.ui.P.colors||{}).up==='#ff9800'")
+    page.keyboard.press("Control+z")
+    page.wait_for_function("(TV.ui.P.colors||{}).up!=='#ff9800'")
     # tapping the name and the timeframe in the chart legend opens the pickers
     page.locator("#cells .leg .px b").first.click()
     page.wait_for_function("document.querySelector('#dlg').open")
