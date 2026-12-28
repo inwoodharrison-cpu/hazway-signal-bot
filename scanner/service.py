@@ -21,7 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 
 from . import goldrules, sdp_entry_research, gold_score_research, live_zone_watch, liquidity_entry
 from . import alerts, gold_guard as G
-from . import ask, voice_probe
+from . import ask, voice_probe, model_probe
 from . import jarvis
 from . import jarvis_brain
 from . import book as B
@@ -1233,6 +1233,10 @@ def install(S):
         # Fixed synthetic canary report, not a public transcription endpoint.
         return JSONResponse(voice_probe.REPORT, headers=no_store)
 
+    @app.get("/api/scanner/model-check")
+    def scanner_model_check():
+        return JSONResponse(model_probe.REPORT, headers=no_store)
+
     @app.get("/api/scanner/live")
     def scanner_live(request: Request):
         role = scanner_role(request)
@@ -1521,4 +1525,5 @@ def install(S):
             app.state.scanner_zone_task = asyncio.create_task(sc.zone_loop())
         app.state.jarvis_tts_task = asyncio.create_task(jarvis.prewarm())
         app.state.voice_probe_task = asyncio.create_task(voice_probe.run())
+        app.state.model_probe_task = asyncio.create_task(model_probe.run())
     return sc

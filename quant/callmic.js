@@ -82,7 +82,7 @@ const HazCallMic = (() => {
       try{
         // Invoke both permission and audio activation from the initial tap.
         ctx=new AC();const activeContext=ctx,activation=ctx.resume().catch(()=>{});
-        const deviceAudio={echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1};
+        const deviceAudio={echoCancellation:true,noiseSuppression:true,autoGainControl:false,channelCount:1};
         // Prefer native voice isolation only on platforms that actually expose
         // it; this is an ideal constraint and never blocks microphone access.
         if(env.navigator.mediaDevices.getSupportedConstraints?.()?.voiceIsolation)deviceAudio.voiceIsolation={ideal:true};
