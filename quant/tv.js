@@ -333,7 +333,7 @@ const TV = (() => {
     const d = panel('Timeframe','<section id="tfMenu"><button class="q" id="editPins">Edit favourites</button><small id="pinHelp" aria-live="polite"></small>'+
       groups.slice(0,3).map(row).join('')+
       '<details><summary>Ticks &amp; seconds</summary>'+groups.slice(3).map(row).join('')+
-      '<p class="note">Tick and second charts use OANDA 5-second close samples for recent history, not a full tick archive.</p></details>'+
+      '<p class="note">Tick and second charts use 5-second close samples for recent history, not a full tick archive.</p></details>'+
       '<details><summary>Custom interval</summary><div class="row"><input class="f2" id="cn" type="number" min="1" max="999999" required value="7" style="width:82px" aria-label="Number"><select class="f2" id="cu" aria-label="Unit"><option value="s">seconds</option><option value="m" selected>minutes</option><option value="h">hours</option><option value="D">days</option></select><button class="go" id="cgo">Use it</button></div></details>'+
       (extra.length ? row(['Custom',extra.join(' ')]) : '')+'</section>');
     let edit = false;
@@ -441,14 +441,13 @@ const TV = (() => {
   /* ── watchlist ── */
   function markets(){
     const dlgEl=panel('Markets',`<input class="f2" id="hvFind" type="search" aria-label="Search markets" placeholder="Search symbol or market" style="width:100%">
-      <p class="note">OANDA · Change from prior daily close · 5m times in UTC. DXY is calculated.</p>
       <div id="hvList" style="max-height:60dvh;overflow:auto;font-variant-numeric:tabular-nums"></div>
       <p id="hvEmpty" hidden>No matching markets</p>`);
     const list=$('#hvList'), search=$('#hvFind'), liveQuotes={}, sockets=[];
     const icons={XAUUSD:'Au',XAGUSD:'Ag',EURUSD:'🇪🇺',GBPUSD:'🇬🇧',USDJPY:'🇯🇵',BTCUSD:'₿',ETHUSD:'Ξ',DXY:'$',USOIL:'Oil',GER40:'40',UK100:'100',NAS100:'NQ',SPX500:'500',US30:'30',US2000:'2K'};
     const keys=NAMES().filter(k=>!MK[k].spreadOf && Object.hasOwn(icons,k));
     const rows=keys.map(k=>{
-      const b=h('button','',`<span style="display:grid;place-items:center;border-radius:50%;width:32px;height:32px;background:${k==='XAUUSD'?'#996600':k==='BTCUSD'?'#b95300':'#2447a5'};color:white">${icons[k]}</span>
+      const b=h('button','',`${logo(k)}
         <span style="flex:1;text-align:left"><strong>${esc(k)}</strong><br><small>${esc(MK[k].name)}</small></span>
         <span style="text-align:right"><strong></strong><br><small></small><br><small></small></span>`);
       b.style.cssText='width:100%;display:flex;align-items:center;gap:9px;background:transparent;color:inherit;border:0;border-bottom:1px solid var(--ln);padding:8px 1px;cursor:pointer;font-size:14px';
@@ -517,7 +516,7 @@ const TV = (() => {
   const logo = k => `<span class="lgw">${(LOGO[k] || [['#3a4150', '#fff', k.slice(0, 2)]]).map(([bg, fg, t]) => `<i class="lg" style="background:${bg};color:${fg}">${t}</i>`).join('')}</span>`;
   function watchlist() {
     const el = $('#wl'); if (!el || el.hidden) return;
-    el.querySelector('tbody').innerHTML = NAMES().filter(k => !MK[k].spreadOf).map(k => { const q = quotes[k], ch = q?.prev ? (q.price / q.prev - 1) * 100 : null; return `<tr data-s="${k}" tabindex="0" class="${cell()?.sym === k ? 'on' : ''}"><td><div class="wm">${logo(k)}<span class="wn"><b>${MK[k].name}</b><small>${k}</small></span></div></td><td>${q ? q.price.toFixed(MK[k].dg) : '…'}</td><td class="${sgn(ch)}">${ch == null ? '' : (ch > 0 ? '+' : '') + ch.toFixed(2) + '%'}</td></tr>`; }).join('');
+    el.querySelector('tbody').innerHTML = NAMES().filter(k => !MK[k].spreadOf).map(k => { const q = quotes[k], ch = q?.prev ? (q.price / q.prev - 1) * 100 : null, d = MK[k].dg, diff = q?.prev ? q.price - q.prev : null, sg = diff > 0 ? '+' : ''; return `<tr data-s="${k}" tabindex="0" class="${cell()?.sym === k ? 'on' : ''}"><td colspan="3"><div class="wr">${logo(k)}<span class="wn"><b>${k}</b><small>${MK[k].name}</small></span><span class="wp"><b>${q ? q.price.toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d }) : '…'}</b><small class="${sgn(ch)}">${diff == null ? '' : sg + diff.toFixed(d) + '  ' + sg + ch.toFixed(2) + '%'}</small></span></div></td></tr>`; }).join('');
     el.querySelectorAll('[data-s]').forEach(r => r.onclick = () => { openMarket(r.dataset.s); if (innerWidth < 861) toggleWatch(false); });
   }
   async function openMarket(k) { if (innerWidth < 861) view('chart'); if (P.sync && cells.length > 1) { for (let i = 0; i < cells.length; i++) { setActive(i); await setSym(k).catch(e => toast(e.message)); } setActive(0); } else await setSym(k).catch(e => toast(e.message)); watchlist(); }
@@ -1314,6 +1313,13 @@ const TV = (() => {
     });
     if(due.length)await live(due.map(tf=>({sym,tf})));
   }
+  /* Tap the market name or timeframe in the chart's top-left legend to change them. */
+  document.addEventListener('click', e => {
+    const t = e.target.closest?.('#cells .leg .px b, #cells .leg .px .hvInterval'); if (!t) return;
+    const c = cells.find(x => x.el.contains(t)); if (c) setActive(cells.indexOf(c));
+    e.preventDefault(); e.stopPropagation();
+    t.tagName === 'B' ? symbolSearch() : intervals();
+  }, true);
   /* Single-key shortcuts. C clears the chart, Shift+C clears only drawings, R jumps back to the latest candle, ? lists them. */
   function clearDrawings(){const sym=cell().sym;Draw.clear(sym);S.draws=S.draws.filter(d=>(d.sym||GOLD)!==sym);syncDraws();Jarvis.stop(sym);return 'Drawings removed. Ctrl+Z brings them back.'}
   function shortcutKey(e){

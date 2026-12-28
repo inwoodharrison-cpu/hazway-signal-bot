@@ -19,7 +19,7 @@ def run(b):
     page.evaluate("document.querySelector('#watchBtn,#wlBtn')?.click()")
     page.wait_for_function("document.querySelectorAll('#wl .lg').length>=15")
     names = page.evaluate("[...document.querySelectorAll('#wl .wn b')].map(e=>e.textContent)")
-    assert "Gold" in names and page.evaluate("document.querySelectorAll('#wl tr[data-s]').length")>=15
+    assert "XAUUSD" in names and page.evaluate("document.querySelectorAll('#wl tr[data-s]').length")>=15
     bg = page.evaluate("getComputedStyle(document.querySelector('#wl')).backgroundColor")
     assert bg != page.evaluate("getComputedStyle(document.querySelector('#cells')).backgroundColor"), bg
     assert not [e for e in errors if "Error" in str(e)], errors
