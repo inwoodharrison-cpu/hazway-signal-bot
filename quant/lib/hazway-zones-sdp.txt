@@ -1,0 +1,430 @@
+//@version=5
+indicator("Hazway Zones + SDP", overlay=true, max_boxes_count=100, max_labels_count=100, max_lines_count=100)
+
+// Finds supply (sell) and demand (buy) zones the way price itself marks them:
+//  - a swing high or low that price then left with a strong move (an impulse)
+//  - a fair value gap made by a strong move
+// A zone gets stronger each time price taps it and is rejected, or when two methods agree.
+// A zone dies when a candle closes through it, and then FLIPS: a broken sell zone becomes a buy zone to retest
+// (and the other way round), starting at strength 2.
+// Sweep reversals: price pokes past a recent swing high or low, then closes back inside. Marked with a triangle;
+// "Sweep+" means it also hit a strong zone. Only the nearest strong zones are drawn.
+//
+// CALLS (experimental): a SELL/BUY label with stop and target when a sweep reversal hits a strong zone,
+// or a flipped zone is retested and rejected. Settings were picked from a two year test on 15 minute gold.
+// Result on that test: roughly +0.07 to +0.12R per call after a 45 cent spread, roughly 10 to 30 calls a month.
+// That is thin and not proven. Use it on a 15 minute chart, paper trade first.
+//
+// RSI TEST (same two years, same split into earlier/later halves): an RSI level that "matches" the zones did NOT
+// hold up. Requiring higher RSI at sell zones (or lower at buy zones) made results worse or random in the later half,
+// so no RSI level is switched on by default. RSI divergence at the touch was better than no divergence in most
+// settings in the later half, but on small samples (about 25 to 85 events) and still thin, so it is a marker plus an
+// optional filter, off by default.
+// Divergence/EMA/context box: your SDP V4 file has the EMA, fibs, DXY/silver and 1h trend; it has no divergence,
+// so the divergence here is new. If your other indicator had its own divergence, tell me which one.
+// This file has not been compiled by me. If TradingView shows an error, send me the line.
+
+g1 = "Finding zones"
+swingLen = input.int(8,   "Swing strength (bars each side)", minval=2, maxval=30, group=g1)
+impulse  = input.float(2.2, "Move needed after the swing (x ATR)", minval=0.5, step=0.1, group=g1)
+minThick = input.float(0.35, "Smallest zone thickness (x ATR)", minval=0.05, step=0.05, group=g1)
+useFvg   = input.bool(true, "Also use fair value gaps", group=g1)
+useFlips = input.bool(true, "Flip broken zones", group=g1)
+minStr   = input.int(2, "Minimum strength to show (1 = all)", minval=1, maxval=8, group=g1)
+perSide  = input.int(3, "Zones shown each side", minval=1, maxval=8, group=g1)
+
+g2s = "Sweeps"
+showSw   = input.bool(true, "Show sweep reversals", group=g2s)
+needRej  = input.bool(true, "Sweep candle must close against the poke (red for highs, green for lows)", group=g2s)
+sweepAge = input.int(150, "Forget swing levels after (bars)", minval=20, maxval=500, group=g2s)
+
+g3 = "Calls (tested on 15 minute gold, see notes)"
+showCalls = input.bool(true, "Show calls", group=g3)
+callStr   = input.int(3, "Zone strength needed for a call", minval=1, maxval=8, group=g3)
+stopBuf   = input.float(0.3, "Stop distance beyond the zone or sweep (x ATR)", minval=0.0, step=0.1, group=g3)
+rewardR   = input.float(3.0, "Target (x the stop distance)", minval=1.0, step=0.5, group=g3)
+minRisk   = input.float(1.0, "Skip calls with a stop smaller than ($)", minval=0.0, step=0.5, group=g3)
+maxRisk   = input.float(8.0, "Skip calls with a stop bigger than ($, 8 = 80 pips)", minval=1.0, step=0.5, group=g3)
+
+g2 = "Look"
+sellCol  = input.color(color.new(#e5484d, 80), "Sell zone colour (red)", group=g2)
+buyCol   = input.color(color.new(#2ecc8f, 80), "Buy zone colour (green)", group=g2)
+txtCol   = input.color(color.white, "Text colour", group=g2)
+
+
+gE = "Trend lines (from your SDP V4)"
+showEma  = input.bool(true, "Show EMA", group=gE)
+emaLen   = input.int(20, "Fast EMA length", minval=2, group=gE)
+showEma2 = input.bool(true, "Show slow EMA", group=gE)
+emaLen2  = input.int(50, "Slow EMA length", minval=2, group=gE)
+showFib  = input.bool(true, "Show fib levels of the latest swing (0.5 / 0.618 / 0.786)", group=gE)
+showCtx  = input.bool(true, "Show context box (1h trend, DXY, silver, RSI)", group=gE)
+
+gR = "RSI and divergence"
+rsiLen   = input.int(14, "RSI length", minval=2, group=gR)
+showDiv  = input.bool(true, "Show RSI divergence", group=gR)
+divLen   = input.int(3, "Divergence swing strength (bars each side)", minval=2, maxval=10, group=gR)
+divMax   = input.int(40, "Max bars between the two swings", minval=10, maxval=150, group=gR)
+useDivGate = input.bool(false, "Only make calls when an RSI divergence appeared in the last 12 bars (weak edge, see notes)", group=gR)
+useRsiGate = input.bool(false, "Only make calls when RSI agrees (see level below)", group=gR)
+rsiLevel   = input.float(50.0, "RSI level: sells need RSI at or above, buys at or below (100 - level)", minval=30.0, maxval=80.0, step=1.0, group=gR)
+
+gF = "Call filters (all off by default, none proven)"
+useHtf   = input.bool(false, "Calls must agree with the 1h EMA 50 trend", group=gF)
+useDxy   = input.bool(false, "Calls must agree with DXY or silver", group=gF)
+
+gS = "Win-rate box"
+showStats = input.bool(true, "Show win-rate box for calls", group=gS)
+
+atr = ta.atr(14)
+ema1 = ta.ema(close, emaLen)
+ema2 = ta.ema(close, emaLen2)
+rsi = ta.rsi(close, rsiLen)
+[dxyC, dxyE] = request.security("TVC:DXY", timeframe.period, [close[1], ta.ema(close, 20)[1]], lookahead=barmerge.lookahead_on, ignore_invalid_symbol=true)
+[slvC, slvE] = request.security("TVC:SILVER", timeframe.period, [close[1], ta.ema(close, 20)[1]], lookahead=barmerge.lookahead_on, ignore_invalid_symbol=true)
+[htC, htE] = request.security(syminfo.tickerid, "60", [close[1], ta.ema(close, 50)[1]], lookahead=barmerge.lookahead_on)
+plot(showEma ? ema1 : na, "EMA", color=color.new(#4aa3ff, 0), linewidth=2)
+plot(showEma2 ? ema2 : na, "Slow EMA", color=color.new(#b48cff, 0), linewidth=2)
+
+type Zone
+    float top
+    float bot
+    bool  sell
+    int   str
+    int   born
+    int   left
+    bool  dead
+    bool  pk
+    bool  flip
+    int   flips
+
+var zones = array.new<Zone>()
+
+addZone(bool sell, float top, float bot, int left) =>
+    tol = 0.25 * atr
+    merged = false
+    for z in zones
+        if not z.dead and z.sell == sell and bot <= z.top + tol and top >= z.bot - tol
+            z.str += 1
+            merged := true
+            break
+    if not merged
+        zones.push(Zone.new(top, bot, sell, 1, bar_index, left, false, false, false, 0))
+    if zones.size() > 150
+        zones.shift()
+
+ph = ta.pivothigh(high, swingLen, swingLen)
+pl = ta.pivotlow(low, swingLen, swingLen)
+atrP = atr[swingLen]
+lowAfter = ta.lowest(low, swingLen)
+highAfter = ta.highest(high, swingLen)
+midRange = high[1] - low[1]
+
+if barstate.isconfirmed
+    if not na(ph) and (ph - lowAfter) >= impulse * atrP
+        bodyTop = math.max(open[swingLen], close[swingLen])
+        th = math.min(math.max(ph - bodyTop, minThick * atrP), atrP)
+        addZone(true, ph, ph - th, bar_index - swingLen)
+    if not na(pl) and (highAfter - pl) >= impulse * atrP
+        bodyBot = math.min(open[swingLen], close[swingLen])
+        th2 = math.min(math.max(bodyBot - pl, minThick * atrP), atrP)
+        addZone(false, pl + th2, pl, bar_index - swingLen)
+    if useFvg and bar_index >= 3
+        if high < low[2] and (low[2] - high) >= 0.1 * atr and midRange >= impulse * atr[1]
+            addZone(true, low[2], high, bar_index - 2)
+        if low > high[2] and (low - high[2]) >= 0.1 * atr and midRange >= impulse * atr[1]
+            addZone(false, low, high[2], bar_index - 2)
+
+var hiLv = array.new<float>()
+var hiBar = array.new<int>()
+var loLv = array.new<float>()
+var loBar = array.new<int>()
+sweepHigh = false
+sweepLow = false
+strongSweep = false
+if barstate.isconfirmed
+    if not na(ph)
+        hiLv.push(ph)
+        hiBar.push(bar_index - swingLen)
+    if not na(pl)
+        loLv.push(pl)
+        loBar.push(bar_index - swingLen)
+    if hiLv.size() > 0
+        for i = hiLv.size() - 1 to 0
+            lvl = hiLv.get(i)
+            if bar_index - hiBar.get(i) > sweepAge
+                hiLv.remove(i)
+                hiBar.remove(i)
+            else if high > lvl
+                if close < lvl and (not needRej or close < open)
+                    sweepHigh := true
+                hiLv.remove(i)
+                hiBar.remove(i)
+    if loLv.size() > 0
+        for i = loLv.size() - 1 to 0
+            lvl = loLv.get(i)
+            if bar_index - loBar.get(i) > sweepAge
+                loLv.remove(i)
+                loBar.remove(i)
+            else if low < lvl
+                if close > lvl and (not needRej or close > open)
+                    sweepLow := true
+                loLv.remove(i)
+                loBar.remove(i)
+
+enteredSell = false
+enteredBuy = false
+flippedNow = false
+hitSell = 0
+hitBuy = 0
+flipRejSell = false
+flipRejBuy = false
+float flipSellTop = na
+float flipBuyBot = na
+newFlips = array.new<Zone>()
+if barstate.isconfirmed
+    for z in zones
+        if z.dead or z.born == bar_index
+            continue
+        if z.sell
+            if close > z.top
+                z.dead := true
+                if useFlips and z.flips < 2
+                    newFlips.push(Zone.new(z.top, z.bot, false, 2, bar_index, bar_index, false, false, true, z.flips + 1))
+                    flippedNow := true
+            else if high >= z.bot
+                if high[1] < z.bot
+                    z.str += 1
+                hitSell := math.max(hitSell, z.str)
+                if z.flip and z.str >= callStr and close < z.bot and close < open
+                    flipRejSell := true
+                    flipSellTop := z.top
+                if z.str >= minStr
+                    enteredSell := true
+        else
+            if close < z.bot
+                z.dead := true
+                if useFlips and z.flips < 2
+                    newFlips.push(Zone.new(z.top, z.bot, true, 2, bar_index, bar_index, false, false, true, z.flips + 1))
+                    flippedNow := true
+            else if low <= z.top
+                if low[1] > z.top
+                    z.str += 1
+                hitBuy := math.max(hitBuy, z.str)
+                if z.flip and z.str >= callStr and close > z.top and close > open
+                    flipRejBuy := true
+                    flipBuyBot := z.bot
+                if z.str >= minStr
+                    enteredBuy := true
+
+for f in newFlips
+    zones.push(f)
+
+if barstate.isconfirmed
+    for z in zones
+        if z.dead or z.str < minStr
+            continue
+        if sweepHigh and z.sell and high >= z.bot
+            strongSweep := true
+        if sweepLow and not z.sell and low <= z.top
+            strongSweep := true
+
+// ---- Calls: one at a time, like the backtest. A call is open until its stop or target is touched.
+var int lastBearDiv = -1000
+var int lastBullDiv = -1000
+var int nWin = 0
+var int nLoss = 0
+var float sumR = 0.0
+var int aDir = 0
+var float aSl = na
+var float aTp = na
+callSell = false
+callBuy = false
+float callSl = na
+if barstate.isconfirmed
+    if aDir != 0 and (high >= math.max(aSl, aTp) or low <= math.min(aSl, aTp))
+        stopHit = aDir == 1 ? low <= aSl : high >= aSl
+        if stopHit
+            nLoss += 1
+            sumR -= 1.0
+        else
+            nWin += 1
+            sumR += rewardR
+        aDir := 0
+    if showCalls and aDir == 0
+        sellOk = (sweepHigh and hitSell >= callStr) or flipRejSell
+        buyOk = (sweepLow and hitBuy >= callStr) or flipRejBuy
+        if useDivGate
+            sellOk := sellOk and bar_index - lastBearDiv <= 12
+            buyOk := buyOk and bar_index - lastBullDiv <= 12
+        if useRsiGate
+            sellOk := sellOk and rsi >= rsiLevel
+            buyOk := buyOk and rsi <= 100.0 - rsiLevel
+        if useHtf
+            sellOk := sellOk and htC < htE
+            buyOk := buyOk and htC > htE
+        if useDxy
+            sellOk := sellOk and (dxyC > dxyE or slvC < slvE)
+            buyOk := buyOk and (dxyC < dxyE or slvC > slvE)
+        if sellOk and not buyOk
+            slS = (sweepHigh and hitSell >= callStr) ? high + stopBuf * atr : flipSellTop + stopBuf * atr
+            rk = slS - close
+            if rk >= minRisk and rk <= maxRisk
+                callSell := true
+                callSl := slS
+                aDir := -1
+                aSl := slS
+                aTp := close - rewardR * rk
+        else if buyOk and not sellOk
+            slB = (sweepLow and hitBuy >= callStr) ? low - stopBuf * atr : flipBuyBot - stopBuf * atr
+            rk2 = close - slB
+            if rk2 >= minRisk and rk2 <= maxRisk
+                callBuy := true
+                callSl := slB
+                aDir := 1
+                aSl := slB
+                aTp := close + rewardR * rk2
+
+if callSell or callBuy
+    ent = close
+    txt = (callSell ? "SELL " : "BUY ") + str.tostring(ent, "#.0") + "\nSL " + str.tostring(aSl, "#.0") + "\nTP " + str.tostring(aTp, "#.0") + "\nRSI " + str.tostring(rsi, "#")
+    label.new(bar_index, callSell ? high : low, txt, style=callSell ? label.style_label_down : label.style_label_up, color=callSell ? color.new(#c0392b, 10) : color.new(#16a085, 10), textcolor=color.white, size=size.small)
+    line.new(bar_index, aSl, bar_index + 25, aSl, color=color.new(#ff6b7d, 0), style=line.style_dashed)
+    line.new(bar_index, aTp, bar_index + 25, aTp, color=color.new(#3ee6a0, 0), style=line.style_dashed)
+    alert((callSell ? "SELL gold " : "BUY gold ") + str.tostring(ent, "#.0") + " stop " + str.tostring(aSl, "#.0") + " target " + str.tostring(aTp, "#.0"), alert.freq_once_per_bar_close)
+
+pick(bool sell) =>
+    out = array.new<Zone>()
+    for k = 1 to perSide
+        Zone best = na
+        float bestD = na
+        for z in zones
+            if z.dead or z.pk or z.sell != sell or z.str < minStr
+                continue
+            d = sell ? z.bot - close : close - z.top
+            if d < 0 and (sell ? z.top <= close : z.bot >= close)
+                continue
+            if na(best) or d < bestD
+                best := z
+                bestD := d
+        if not na(best)
+            best.pk := true
+            out.push(best)
+    out
+
+var drawnBox = array.new<box>()
+
+if barstate.islast
+    for b in drawnBox
+        box.delete(b)
+    drawnBox.clear()
+    for z in zones
+        z.pk := false
+    shown = array.new<Zone>()
+    for z in pick(true)
+        shown.push(z)
+    for z in pick(false)
+        shown.push(z)
+    for z in shown
+        edge = z.sell ? z.bot : z.top
+        name = str.tostring(math.floor(edge)) + (z.sell ? " SELL ZONE" : " BUY ZONE") + (z.flip ? " (FLIP)" : "")
+        col = z.sell ? sellCol : buyCol
+        lft = math.max(z.left, bar_index - 450)
+        bx = box.new(lft, z.top, bar_index, z.bot, border_color=color.new(col, 0), border_width=z.str >= 3 ? 2 : 1, extend=extend.right, bgcolor=col, text=name, text_color=txtCol, text_size=size.small, text_halign=text.align_center, text_valign=text.align_center)
+        drawnBox.push(bx)
+
+plotshape(showSw and sweepHigh and not strongSweep, "Sweep high", shape.triangledown, location.abovebar, color.new(#ff8a8a, 0), size=size.tiny, text="Sweep")
+plotshape(showSw and sweepLow and not strongSweep, "Sweep low", shape.triangleup, location.belowbar, color.new(#6fe3b0, 0), size=size.tiny, text="Sweep")
+plotshape(showSw and sweepHigh and strongSweep, "Sweep+ high", shape.triangledown, location.abovebar, color.new(#ff3b3b, 0), size=size.small, text="Sweep+")
+plotshape(showSw and sweepLow and strongSweep, "Sweep+ low", shape.triangleup, location.belowbar, color.new(#18c98a, 0), size=size.small, text="Sweep+")
+plotshape(flippedNow, "Zone flipped", shape.diamond, location.belowbar, color.new(#d9a441, 0), size=size.tiny, text="Flip")
+
+alertcondition(sweepHigh, "Sweep reversal at a high", "Gold swept a high and closed back below")
+alertcondition(sweepLow, "Sweep reversal at a low", "Gold swept a low and closed back above")
+alertcondition(flippedNow, "Zone flipped", "A zone was broken and has flipped")
+alertcondition(enteredSell, "Price entered a strong sell zone", "Gold has reached a strong sell zone")
+alertcondition(enteredBuy, "Price entered a strong buy zone", "Gold has reached a strong buy zone")
+
+// ---- RSI divergence: compares the last two swing highs/lows with RSI at those swings.
+var float pHiP = na
+var float pHiR = na
+var int pHiB = na
+var float pLoP = na
+var float pLoR = na
+var int pLoB = na
+dph = ta.pivothigh(high, divLen, divLen)
+dpl = ta.pivotlow(low, divLen, divLen)
+bearDiv = false
+bullDiv = false
+if barstate.isconfirmed
+    if not na(dph)
+        r0 = rsi[divLen]
+        if not na(pHiP) and bar_index - divLen - pHiB <= divMax and dph > pHiP and r0 < pHiR
+            bearDiv := true
+        pHiP := dph
+        pHiR := r0
+        pHiB := bar_index - divLen
+    if not na(dpl)
+        r1 = rsi[divLen]
+        if not na(pLoP) and bar_index - divLen - pLoB <= divMax and dpl < pLoP and r1 > pLoR
+            bullDiv := true
+        pLoP := dpl
+        pLoR := r1
+        pLoB := bar_index - divLen
+if bearDiv
+    lastBearDiv := bar_index
+if bullDiv
+    lastBullDiv := bar_index
+if showDiv and bearDiv
+    label.new(bar_index - divLen, dph, "Bear div", style=label.style_label_down, color=color.new(#e5484d, 25), textcolor=color.white, size=size.tiny)
+if showDiv and bullDiv
+    label.new(bar_index - divLen, dpl, "Bull div", style=label.style_label_up, color=color.new(#2ecc8f, 25), textcolor=color.white, size=size.tiny)
+alertcondition(bearDiv, "RSI bearish divergence", "Gold RSI bearish divergence")
+alertcondition(bullDiv, "RSI bullish divergence", "Gold RSI bullish divergence")
+
+// ---- Fib levels of the latest swing leg
+var line[] fibLines = array.new<line>()
+var label[] fibLabs = array.new<label>()
+if barstate.islast
+    for l in fibLines
+        line.delete(l)
+    for lb in fibLabs
+        label.delete(lb)
+    fibLines.clear()
+    fibLabs.clear()
+    if showFib and not na(pHiP) and not na(pLoP)
+        legUp = pHiB > pLoB
+        rg = pHiP - pLoP
+        if rg > 0
+            for r in array.from(0.5, 0.618, 0.786)
+                lv = legUp ? pHiP - rg * r : pLoP + rg * r
+                fibLines.push(line.new(math.min(pHiB, pLoB), lv, bar_index + 10, lv, color=color.new(color.gray, 30), style=line.style_dotted))
+                fibLabs.push(label.new(bar_index + 10, lv, str.tostring(r * 100, "#.#") + "%", style=label.style_none, textcolor=color.gray, size=size.tiny))
+
+// ---- Context box and win-rate box
+var table box1 = table.new(position.top_right, 2, 5, bgcolor=color.new(color.black, 20), frame_color=color.new(color.gray, 50), frame_width=1)
+var table box2 = table.new(position.bottom_right, 2, 3, bgcolor=color.new(color.black, 20), frame_color=color.new(color.gray, 50), frame_width=1)
+if barstate.islast
+    if showCtx
+        table.cell(box1, 0, 0, "1h trend", text_color=color.white, text_size=size.tiny)
+        table.cell(box1, 1, 0, htC > htE ? "UP" : "DOWN", text_color=htC > htE ? color.lime : color.red, text_size=size.tiny)
+        table.cell(box1, 0, 1, "DXY", text_color=color.white, text_size=size.tiny)
+        table.cell(box1, 1, 1, na(dxyC) ? "n/a" : (dxyC > dxyE ? "UP (bad for gold)" : "DOWN"), text_color=color.white, text_size=size.tiny)
+        table.cell(box1, 0, 2, "Silver", text_color=color.white, text_size=size.tiny)
+        table.cell(box1, 1, 2, na(slvC) ? "n/a" : (slvC > slvE ? "UP" : "DOWN"), text_color=color.white, text_size=size.tiny)
+        table.cell(box1, 0, 3, "RSI " + str.tostring(rsiLen), text_color=color.white, text_size=size.tiny)
+        table.cell(box1, 1, 3, str.tostring(rsi, "#.0"), text_color=rsi >= 70 ? color.red : rsi <= 30 ? color.lime : color.white, text_size=size.tiny)
+        table.cell(box1, 0, 4, "EMA", text_color=color.white, text_size=size.tiny)
+        table.cell(box1, 1, 4, close > ema1 ? "above" : "below", text_color=close > ema1 ? color.lime : color.red, text_size=size.tiny)
+    else
+        table.clear(box1, 0, 0, 1, 4)
+    if showStats
+        tot = nWin + nLoss
+        table.cell(box2, 0, 0, "Calls on this chart", text_color=color.white, text_size=size.tiny)
+        table.cell(box2, 1, 0, str.tostring(tot), text_color=color.white, text_size=size.tiny)
+        table.cell(box2, 0, 1, "Win rate", text_color=color.white, text_size=size.tiny)
+        table.cell(box2, 1, 1, tot > 0 ? str.tostring(100.0 * nWin / tot, "#.0") + "%" : "--", text_color=color.lime, text_size=size.tiny)
+        table.cell(box2, 0, 2, "Total R (no spread)", text_color=color.white, text_size=size.tiny)
+        table.cell(box2, 1, 2, str.tostring(sumR, "#.0") + "R", text_color=sumR >= 0 ? color.lime : color.red, text_size=size.tiny)
+    else
+        table.clear(box2, 0, 0, 1, 2)

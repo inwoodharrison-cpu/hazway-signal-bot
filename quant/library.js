@@ -102,4 +102,5 @@ hline(70, "High", color=#8fa6b3)
 hline(30, "Low", color=#8fa6b3)
 alertcondition(ta.crossover(r, 30) and close > trend, "RSI back above 30 in an uptrend")
 ` },
-{ id: 'v4', name: 'XAU Map v4 (yours)', about: 'Your indicator, from your bot repo', file: 'lib/xau-map-v4.txt' }, { id: 'sdp7', name: 'Hazway SDP v7 (yours)', about: 'Your indicator, from your bot repo', file: 'lib/sdp-v7.txt' }, { id: 'sdp4', name: 'Hazway SDP v4 (yours)', about: 'Your indicator, from your bot repo', file: 'lib/sdp-v4.txt' }];
+{ id: 'v4', name: 'XAU Map v4 Plus (yours)', about: 'Your indicator, final version from TradingView', file: 'lib/xau-map-v4.txt' }, { id: 'sdp7', name: 'Hazway SDP v7 (yours)', about: 'Your indicator, from your bot repo', file: 'lib/sdp-v7.txt' }, { id: 'sdp4', name: 'Hazway SDP v4 (yours)', about: 'Your indicator, from your bot repo', file: 'lib/sdp-v4.txt' },
+{ id: 'fibx', name: 'XAUUSD Fib + Intermarket (yours)', about: 'Your strategy, final version from TradingView', file: 'lib/xau-fib-intermarket.txt' }];
