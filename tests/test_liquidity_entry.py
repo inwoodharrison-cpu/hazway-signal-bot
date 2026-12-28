@@ -29,3 +29,7 @@ class SweepTests(unittest.TestCase):
         self.assertIn("possible liquidity sweep",L.hold({5:rows},"BUY",3901,103))
         rows.append((3900,101,104,100,103,1))
         self.assertIsNone(L.hold({5:rows},"BUY",4201,105))
+    def test_existing_confirmed_strategy_can_take_opposite_reclaim(self):
+        self.assertIsNone(L.hold({5:self.prior+[self.up]},"SELL",3900,101))
+        self.assertIsNone(L.hold({5:self.prior+[self.down]},"BUY",3900,99))
+        self.assertIn("follow-through",L.state(self.prior+[self.up],"SELL",3900)[0])

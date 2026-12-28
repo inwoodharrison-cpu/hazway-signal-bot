@@ -40,7 +40,10 @@ def state(bars, side, now, tf=5):
 def hold(bars,side,now,mid=None):
     history=bars.get(5,[])
     reason,_=state(history,side,now,5)
-    if reason: return reason
+    # A closed sweep/reclaim is already a valid opposite-side context for an
+    # independently confirmed gold strategy. Do not impose the experimental
+    # next-candle research rule on every existing entry (it blocked winners).
+    if reason and not reason.startswith("Liquidity sweep; wait for opposite"): return reason
     closed=[r for r in history if r[0]+300<=now]
     if mid is None or len(closed)<LOOKBACK+1 or now-closed[-1][0]-300>300: return None
     last=closed[-1]
