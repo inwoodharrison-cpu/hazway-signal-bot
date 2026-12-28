@@ -76,6 +76,33 @@ def click_menu(page, name, group=None):
         expect(page.locator("#pop")).to_be_visible()
     page.locator("#pop").get_by_role("button", name=name, exact=True).click()
 
+def responsive_fit(browser):
+    # Reuse each page through orientation and window changes to catch stale dimensions.
+    for touch,sizes in [(True,[(320,568),(568,320),(375,667),(667,375),(390,844),(844,390),(430,932),(932,430),(768,1024)]),
+                        (False,[(861,650),(1024,768),(1081,720),(1152,720),(1280,720),(1366,768),(1440,900),(1920,1080)])]:
+        page=browser.new_page(viewport=dict(zip(("width","height"),sizes[0])),is_mobile=touch,has_touch=touch)
+        errors=load(page)
+        page.evaluate("document.fonts.ready.then(()=>true)")
+        issues=[]
+        for w,h in sizes:
+            page.set_viewport_size({"width":w,"height":h})
+            page.wait_for_timeout(250)
+            result=page.evaluate("""() => {
+                const out=[], chart=document.querySelector('#cells').getBoundingClientRect();
+                if(chart.height<innerHeight*(innerHeight<=500?.46:.52)||chart.width<innerWidth*.46)out.push(['chart',chart.width,chart.height]);
+                for(const b of document.querySelectorAll('#top button:not(#tfs button),#mob button,#foot button,#foot #lstat')){
+                  const r=b.getBoundingClientRect();
+                  if(!r.width||!r.height||getComputedStyle(b).visibility==='hidden')continue;
+                  if(r.left<-.5||r.right>innerWidth+.5||r.bottom>innerHeight+.5||r.top<-.5)out.push([b.id||b.textContent,r.left,r.right,r.bottom]);
+                  if(b.closest('#mob')&&(r.width<44||r.height<44||b.scrollWidth>b.clientWidth+1))out.push(['tab',b.textContent,r.width,b.scrollWidth]);
+                }
+                return out;
+            }""")
+            if result: issues.append((w,h,result))
+        print("FIT REPORT",issues,flush=True)
+        assert not issues and not errors,(issues,errors)
+        page.close()
+
 def mobile(browser, width):
     page = browser.new_page(viewport={"width":width,"height":844}, is_mobile=True, has_touch=True, device_scale_factor=2)
     errors = load(page)
@@ -287,6 +314,7 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(**({"executable_path":exe} if exe else {}), args=["--no-sandbox"])
         for width in (390, 320):
             mobile(browser, width)
+        responsive_fit(browser)
         gap_recovery(browser)
         desktop=browser.new_page(viewport={"width":1440,"height":900})
         errors=load(desktop)
