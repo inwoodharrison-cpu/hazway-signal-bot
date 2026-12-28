@@ -76,7 +76,19 @@ class Chart {
   }
   y(p) { const s = this.sc, f = this.log ? Math.log(p) : p, k = (s.max - f) / (s.max - s.min); return s.top + (O.invert ? 1 - k : k) * s.h; }
   price(y) { const s = this.sc, k = (y - s.top) / s.h, f = s.max - (O.invert ? 1 - k : k) * (s.max - s.min); return this.log ? Math.exp(f) : f; }
-  heikin() { if (this.ha && this.ha.n === this.d.t.length) return this.ha; const d = this.d, r = { n: d.t.length, o: [], h: [], l: [], c: [] }; for (let i = 0; i < d.t.length; i++) { const c = (d.o[i] + d.h[i] + d.l[i] + d.c[i]) / 4, o = i ? (r.o[i - 1] + r.c[i - 1]) / 2 : (d.o[i] + d.c[i]) / 2; r.o.push(o); r.c.push(c); r.h.push(Math.max(d.h[i], o, c)); r.l.push(Math.min(d.l[i], o, c)); } return this.ha = r; }
+  heikin() {
+    // setData invalidates corrected history. Stream observations only
+    // change the tail, so reuse all earlier Heikin-Ashi candles.
+    const d=this.d, n=d.t.length;
+    const r=this.ha && this.ha.n===n ? this.ha : {n,o:[],h:[],l:[],c:[]};
+    for(let i=Math.max(0,r.c.length-1);i<n;i++){
+      const close=(d.o[i]+d.h[i]+d.l[i]+d.c[i])/4;
+      const open=i ? (r.o[i-1]+r.c[i-1])/2 : (d.o[i]+d.c[i])/2;
+      r.o[i]=open; r.c[i]=close;
+      r.h[i]=Math.max(d.h[i],open,close); r.l[i]=Math.min(d.l[i],open,close);
+    }
+    return this.ha=r;
+  }
   draw() {
     const x = this.x, W = this.W, H = this.H; if (!W || !this.d?.t?.length || !this.n || W <= 62 || H <= 24) { this.sc = null; return; } this.syncViewport(); const pw = this.pw, ph = H - 24; let back = K.bg; if (O.gradient && K.bg2) { back = x.createLinearGradient(0, 0, 0, H); back.addColorStop(0, K.bg); back.addColorStop(1, K.bg2); } x.fillStyle = back; x.fillRect(0, 0, W, H); if (O.watermark && this.mark) { x.save(); x.fillStyle = K.mute; x.globalAlpha = .13; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `700 ${Math.min(64, pw / 9)}px HV,sans-serif`; x.fillText(this.mark, pw / 2, ph * .45); x.restore(); } x.font = O.fs + 'px HV,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Ubuntu,sans-serif'; x.lineJoin = 'round';
     const subs = this.scripts.filter(s => s.res && !s.hide && !s.res.meta.overlay && s.res.plots.some(p => !p.hide)).slice(0, 8), sh = subs.length ? Math.min(ph * .55 / subs.length, ph * .22, 130) : 0, mh = ph - sh * subs.length, [a, b] = this.range(), d = this.type === 'heikin' ? this.heikin() : this.d;
