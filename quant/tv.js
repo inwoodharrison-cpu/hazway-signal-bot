@@ -949,9 +949,10 @@ const TV = (() => {
     c.chart.scannerZones=c.sym==='XAUUSD'&&P.exactScannerZones!==false&&!suppressed(c.sym,'zones')?SCANNER_ZONES:[];
     c.chart.scannerZoneStale=ZONES_CHECKED_AT==null||Date.now()/1000-ZONES_CHECKED_AT>30;
   }
+  let lastBotPoll = 0;
   async function pollBot() {
     if (document.hidden||botBusy) return;
-    botBusy=true;pollMarkers();
+    botBusy=true;lastBotPoll=Date.now();pollMarkers();
     try{
       let changed=false;
       for(const sym of new Set(cells.map(c=>c.sym))){
@@ -1269,7 +1270,7 @@ const TV = (() => {
     window.addEventListener('pagehide',suspendFeed);
     window.addEventListener('pageshow',event=>{if(event.persisted)resumeFeed();});
     window.addEventListener('online',resumeFeed);
-    Pro.init(); More.init(); applyColours(); document.querySelector('#boot')?.remove(); setTimeout(openFromLink, 800); addEventListener('hashchange', openFromLink); pollBot().catch(() => { }); setInterval(() => pollBot().catch(() => { }), 5000); setInterval(()=>pollMarkers().catch(()=>{}),2000); setTimeout(() => pollBot().catch(() => { }), 2500);
+    Pro.init(); More.init(); applyColours(); document.querySelector('#boot')?.remove(); setTimeout(openFromLink, 800); addEventListener('hashchange', openFromLink); pollBot().catch(() => { }); setInterval(() => { if (document.hidden) return; if (Object.values(BOT).some(r => r.some(x => x.status === 'OPEN')) || Date.now() - lastBotPoll > 5000) pollBot().catch(() => { }); }, 2000); setInterval(()=>pollMarkers().catch(()=>{}),2000); setTimeout(() => pollBot().catch(() => { }), 2500);
     pollQuotes(); setInterval(() => pollQuotes().catch(() => { }), 15000);
     setInterval(pollHistory,5000);
   }
