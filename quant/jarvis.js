@@ -243,7 +243,7 @@ const Jarvis = (() => {
     }
     if (step.kinds.includes('fib')) { const leg = Marks.swingLeg(d, end); draws.push(() => Draw.add(sym, 'fib', [{ t: d.t[leg.a.i], p: leg.a.p }, { t: d.t[leg.b.i], p: leg.b.p }], { color: AMBER, width: 1, by: 'jv', tag: 'fib' })); done.push(`Fibonacci on the swing ${price(sym, leg.a.p)} to ${price(sym, leg.b.p)}`); }
     // Replace only the requested kind; sequential chart commands never erase unrelated drawings.
-    if(!canContinue())return {head:"Interrupted",lines:[]};
+    if(!canContinue() || cell()!==c || c.sym!==sym || c.tf!==own)return {head:"Interrupted",lines:[]};
     wipe(sym, step.kinds); draws.forEach(f => f());
     lastMarks = step;
     if (!quiet) { LIVE[sym] = { step: { ...step, tfs, also: true }, seen: d.t[end], n: mine(sym, step.kinds).length }; keep(); }
@@ -253,7 +253,7 @@ const Jarvis = (() => {
 
   const higher = tf => tf < 15 ? 60 : tf < 60 ? 240 : tf < 240 ? 1440 : 10080;
   function trend(d) {
-    const n = d.c.length - 2; if (n < 60) return 0;
+    const n = Marks.confirmedEnd(d); if (n < 60) return 0;
     let e = d.c[0], was = e; for (let i = 1; i <= n; i++) { e += (d.c[i] - e) * 2 / 51; if (i === n - 10) was = e; }
     return d.c[n] > e && e > was ? 1 : d.c[n] < e && e < was ? -1 : 0;
   }
@@ -262,7 +262,8 @@ const Jarvis = (() => {
   /* The read. A trade is named only when price has just turned at a level, the bigger picture does not
      disagree, and the next level leaves at least 1.5 times the risk. Otherwise: wait, and for what. */
   function decide(d, zones, big) {
-    const end = d.t.length - 2, atr = Marks.atrSeries(d)[end], o = d.o[end], c = d.c[end];
+    const end = Marks.confirmedEnd(d), atr = Marks.atrSeries(d)[end], o = d.o[end], c = d.c[end];
+    if (end<2 || !Number.isFinite(atr) || atr<=0) return {wait:true,why:['insufficient confirmed movement to measure risk']};
     const low3 = Math.min(d.l[end], d.l[end - 1], d.l[end - 2]), high3 = Math.max(d.h[end], d.h[end - 1], d.h[end - 2]);
     const why = [];
     for (const side of [1, -1]) {
@@ -272,6 +273,7 @@ const Jarvis = (() => {
       if (!turned) { why.push(`price is at the ${NAMES[at.kind]} but no ${side > 0 ? 'bullish' : 'bearish'} candle has closed away from it yet`); continue; }
       if (big === -side) { why.push(`there is a turn here, but the bigger trend is ${word(big)}, against it`); continue; }
       const entry = c, stop = side > 0 ? Math.min(at.lo, low3) - .25 * atr : Math.max(at.hi, high3) + .25 * atr, risk = Math.abs(entry - stop);
+      if (!(risk>0) || !Number.isFinite(risk)) continue;
       const next = zones.filter(z => z.side === -side && (side > 0 ? z.lo > entry : z.hi < entry)).map(z => side > 0 ? z.lo : z.hi).sort((a, b) => side * (a - b))[0];
       const target = next ?? entry + side * 2 * risk, rr = Math.abs(target - entry) / risk;
       if (risk > 3 * atr) { why.push('the stop would have to be too far away'); continue; }
@@ -285,16 +287,29 @@ const Jarvis = (() => {
   async function analyse(step = {}, quiet,canContinue=()=>true) {
     const c = cell(), sym = c.sym, tf = c.tf;
     const bigTf = higher(tf), tfs = step.tfs || [...new Set([tf, bigTf, higher(bigTf)])].filter(t => t <= 10080);
+    if (typeof TV !== 'undefined' && TV.refreshAnalysis) {
+      await TV.refreshAnalysis(sym,[...new Set([...tfs,tf,bigTf])]);
+      if(!canContinue() || cell()!==c || c.sym!==sym || c.tf!==tf)return {head:"Interrupted",lines:[]};
+    }
     const { zones, data } = await survey(['ob', 'sd', 'sr', 'fvg'], 3, tfs);
-    const d = data[tf] || (await candles(tf)).d, end = d.t.length - 2;
-    const big = data[bigTf] ? trend(data[bigTf]) : 0;
+    const d = data[tf] || (await candles(tf)).d, end = Marks.confirmedEnd(d);
+    const higherData = data[bigTf] || (await candles(bigTf)).d;
+    if (end<60 || Marks.confirmedEnd(higherData)<60) throw Error('More confirmed candles are needed for both trends.');
+    const big = trend(higherData);
+    const checked = [tf,bigTf].filter((v,i,a)=>a.indexOf(v)===i);
+    const delayed = !Rep.on && typeof HZFeed !== 'undefined' && checked.some(t=>{
+      const seriesData=t===tf?d:higherData;
+      const close=HZFeed.end(seriesData.t[Marks.confirmedEnd(seriesData)],t,tfName(t));
+      return Date.now()/1000 > HZFeed.end(close,t,tfName(t))+30;
+    });
     const marks = Marks.sessions(d, end).filter(z => /Previous day|Asia/.test(z.name) && !Marks.closedThrough(d, z.name.startsWith('Asia') ? end - 1 : z.i + 1, end, z.side, z.lo, z.hi));
-    if(!canContinue())return {head:"Interrupted",lines:[]};
+    if(!canContinue() || cell()!==c || c.sym!==sym || c.tf!==tf)return {head:"Interrupted",lines:[]};
     wipe(sym,['ob','sd','sr','fvg','session','trade']);
     for (const z of zones) { const x = data[z.tf]; box(sym, x, z.tf, x.t[z.i], z, title(z), z.side > 0 ? UP : DN, tagOf(z)); }
     for (const z of marks) line(sym, d.t[z.i], z.level, z.name, BLUE, 'session', 'dot', { brk: -z.side, born: d.t[end] });
-    const v = decide(d, zones, big), p = x => price(sym, x);
-    const lines = [`Trend: ${word(trend(d))} on ${tfName(tf)}, ${word(big)} on ${tfName(bigTf)}. Levels from ${tfs.map(tfName).join(', ')}.`];
+    const v = delayed ? {wait:true,why:['confirmed data is overdue on the chart or higher timeframe']} : decide(d, zones, big), p = x => price(sym, x);
+    const lines = [`Trend: ${word(trend(d))} on ${tfName(tf)}, ${word(big)} on ${tfName(bigTf)}. Levels from ${Object.keys(data).map(Number).map(tfName).join(', ')}.`];
+    lines.push(`${Rep.on?'Replay · ':''}Confirmed ${tfName(tf)} bar opened ${new Date(d.t[end]*1000).toISOString().slice(0,16).replace('T',' ')} UTC. Close ${p(d.c[end])}.`);
     let head;
     if (v.wait) {
       head = 'Wait. No confirmed setup';
