@@ -1,5 +1,6 @@
 import datetime as dt
 import unittest
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from scanner import book as B
@@ -19,8 +20,8 @@ class RetestEntryTests(unittest.TestCase):
         self.addCleanup(setattr, R, "signals", self.real)
 
     def bars(self, *m15):
-        lead = [(T0 - 900, 3605, 3606, 3599, 3600)]
-        return {240: [(T0 - 14400, 3640, 3645, 3598, 3600)], 60: [], 1440: [],
+        lead = [(T0 - 900, 3605, 3606, 3599, 3600)]                     # the signal closed through 3610, the last candle's low
+        return {240: [(T0 - 28800, 3630, 3650, 3610, 3640), (T0 - 14400, 3640, 3645, 3598, 3600)], 60: [], 1440: [],
                 15: [(T0 - 1800, 3606, 3607, 3604, 3605)] + lead + [(T0 + 900 * i, *x) for i, x in enumerate(m15)]}
 
     def test_no_entry_at_the_low(self):
@@ -38,6 +39,20 @@ class RetestEntryTests(unittest.TestCase):
     def test_broken_before_the_retest_is_dropped(self):
         bars = self.bars((3600, 3645, 3598, 3642), (3642, 3643, 3610, 3612))
         self.assertEqual(R.entries(bars, T0 + 1800, UK), [])
+
+
+class OwnerExitTests(unittest.TestCase):
+    def test_owner_exits_are_off_until_he_says(self):
+        self.assertFalse(B.GOLD_OWNER_EXITS)
+
+    @patch.object(B, "GOLD_OWNER_EXITS", True)
+    def test_target_is_capped_and_the_stop_follows_after_80_pips(self):
+        p = B.cap_gold({"entry": 3600.0, "stop": 3640.0, "target": 3200.0, "rr": 10.0}, "SELL")
+        self.assertEqual((p["target"], p["lock"]), (3565.0, 3.0))
+        self.assertFalse(B.open_ended(p))
+        t = {"side": "SELL", "entry": 3600.0, "stop": 3640.0, "lock": 3.0, "trail": 0}
+        self.assertEqual(B.stop_now({**t, "best": 3593.0}), 3640.0)       # 70 pips up: the stop has not moved
+        self.assertEqual(B.stop_now({**t, "best": 3590.0}), 3593.0)       # 100 pips up: 30 pips behind
 
 
 class OpenEndedTests(unittest.TestCase):
