@@ -19,7 +19,7 @@ import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
-from . import goldrules, sdp_entry_research, gold_score_research
+from . import goldrules, sdp_entry_research, gold_score_research, live_zone_watch
 from . import alerts, gold_guard as G
 from . import ask
 from . import jarvis
@@ -171,6 +171,8 @@ class Scanner:
         self.trade_events = []
         self.pos_seen = {}
         self.gold_status = {}
+        self.zone_watch=live_zone_watch.Watch(S.db)
+        self.zone_finished=None
         self.scan_finished = self.mark_finished = time.time()
         self.restarts = 0
 
@@ -497,7 +499,7 @@ class Scanner:
         signals = goldrules.entries(rule_bars, now, uk, price, research if price else None)
         if price and m.source=="oanda" and not self.news.block(m.currencies, now) and not B.weekend_entry_block(now, False, "XAUUSD"):
             try:
-                research.extend(sdp_entry_research.live_candidates(m.bars, now, price))
+                # Fast live SDP observations have their own close-boundary worker.
                 G.observe_entry_candidates(self.S.db, m, research, now)
             except Exception as exc: print("GOLD_ENTRY_RESEARCH_ERROR", type(exc).__name__, flush=True)
         for g in sorted(signals, key=lambda g: not g["core"]):
@@ -629,6 +631,54 @@ class Scanner:
                         except Exception: pass
                 await asyncio.sleep(max(1, MARK_EVERY - (time.time() - t0)))
 
+    async def zone_loop(self):
+        """Gold-only observation loop, independent of the full scanner.
+        It uses the existing OANDA stream; REST is only for closed candle
+        verification. A delayed/missed close never backdates a marker."""
+        await asyncio.sleep(12)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(7,connect=3)) as client:
+            while True:
+                started=time.time()
+                try:
+                    m=self.src.markets.get(G.SYM)
+                    # Research only; news, pause, session, kill switch still apply.
+                    if (m and m.source=="oanda" and not B.rules()["live"] and not self.paused
+                            and G.feed(m,started) is None and m.quote.get("streaming")
+                            and not self.news.block(m.currencies,started)
+                            and G.opening(started) and not B.weekend_entry_block(started,False,G.SYM)):
+                        import go_live
+                        if not go_live.blocked(self.S) and not go_live.weekly_blocked(self.S,started):
+                            await asyncio.to_thread(self.zone_watch.step,m,started)
+                            try:await asyncio.wait_for(self.src.refresh_gold_candles(client),timeout=8)
+                            except asyncio.TimeoutError:pass
+                            now=time.time()
+                            m=self.src.markets.get(G.SYM)
+                            if (m and not self.paused and G.feed(m,now) is None and m.quote.get("streaming")
+                                    and not self.news.block(m.currencies,now) and G.opening(now)
+                                    and not go_live.blocked(self.S) and not go_live.weekly_blocked(self.S,now)):
+                                await asyncio.to_thread(self.zone_watch.step,m,now)
+                                # Preserve the previously tested M10 methods but
+                                # observe only within the fresh entry window.
+                                await asyncio.to_thread(self.observe_fast_sdp,m,now)
+                    else:self.zone_watch.last_mid=None;self.zone_watch.inside=set()
+                    self.zone_finished=time.time()
+                except asyncio.CancelledError:raise
+                except Exception as exc:print("GOLD_ZONE_LIVE_ERROR",type(exc).__name__,flush=True)
+                await asyncio.sleep(max(.5,2-(time.time()-started)))
+
+    def observe_fast_sdp(self,m,now):
+        # Compute once per new closed M5/M15 snapshot, not every price tick.
+        # The real observed quote at the close is retained, never backfilled.
+        from types import SimpleNamespace
+        key=tuple((tf,(m.bars.get(tf) or [(0,)])[-1][0]) for tf in (5,15))
+        if getattr(self,"_fast_sdp_key",None)==key:return
+        self._fast_sdp_key=key
+        q=dict(m.quote);bars={k:list(v) for k,v in m.bars.items()}
+        if not q.get("streaming"):return
+        research=list(sdp_entry_research.live_candidates(bars,now,(q["bid"],q["ask"])))
+        if research:
+            G.observe_entry_candidates(self.S.db,SimpleNamespace(source=m.source,quote=q,bars=bars),research,now)
+
     async def watch_gold(self):
         # Never duplicate a compute thread or replay a broker action. Network
         # timeouts unwind the current iteration before its normal retry.
@@ -638,6 +688,10 @@ class Scanner:
             try:
                 if os.getenv("SCANNER_ENABLED", "1") == "0": continue
                 if self.recover_worker(): self.restarts += 1
+                zone = getattr(state,"scanner_zone_task",None)
+                if zone and zone.done() and not zone.cancelled():
+                    zone.exception();state.scanner_zone_task=asyncio.create_task(self.zone_loop())
+                    self.restarts += 1
                 marker = getattr(state, "scanner_mark_task", None)
                 if marker and marker.done() and not marker.cancelled():
                     marker.exception()
@@ -657,7 +711,8 @@ class Scanner:
                               restarted=self.restarts, failed_agents=sum(a["s"]=="failed" for a in crew.values()),
                               feed=G.feed(m,now) or "fresh", telegram=self.tg_state.get("ok"),
                               tg_last_accepted=getattr(self.S,"TG_HEALTH",{}).get("last_delivery_ok"),
-                              paper_profile=not B.rules()["live"])
+                              paper_profile=not B.rules()["live"],
+                              zone_watch_age=int(now-self.zone_finished) if self.zone_finished else None)
                 self.gold_health = status
                 # Aggregate only, no private prices, credentials or trade IDs.
                 try:
@@ -1454,5 +1509,6 @@ def install(S):
             app.state.scanner_task = asyncio.create_task(sc.loop())
             app.state.gold_watch = asyncio.create_task(sc.watch_gold())
             app.state.scanner_mark_task = asyncio.create_task(sc.mark_loop())
+            app.state.scanner_zone_task = asyncio.create_task(sc.zone_loop())
         app.state.jarvis_tts_task = asyncio.create_task(jarvis.prewarm())
     return sc

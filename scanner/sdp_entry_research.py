@@ -13,6 +13,8 @@ from . import goldrules as R
 VARIANTS=("sdp_zone_flip","sdp_zone_next_close","sdp_zone_sweep_structure",
           "sdp_purple_flip","sdp_purple_next_close","sdp_purple_sweep_structure",
           "sdp_nested_m5_reclaim","sdp_nested_m5_next_close")
+LIVE_VARIANTS=tuple(f"sdp_live_{color}_m{tf}_reclaim" for color in ("orange","blue","purple") for tf in (1,5))
+VARIANTS+=LIVE_VARIANTS
 RULE="hazway-sdp-levels-zones"
 TF=600
 
@@ -71,6 +73,23 @@ def profile(rows):
         else:a-=1;got+=dn
     return (float(lo+(top+.5)*step),float(lo+(b+1)*step),float(lo+a*step))
 
+# Published OANDA UK holiday hours: 25 Dec 2026 and 1 Jan 2027 closed;
+# prior Thursdays traded (Christmas Eve early close). Do not treat any
+# other arbitrary missing Friday as a complete week.
+# https://www.oanda.com/uk-en/trading/holiday-trading-hours/
+CLOSED_FRIDAYS={dt.date(2026,12,25),dt.date(2027,1,1)}
+
+def completed_profile(rows,week,next_week):
+    if not rows or (next_week-week).days!=7:return ()
+    first=dt.datetime.fromtimestamp(float(rows[0][0]),NY)
+    last=dt.datetime.fromtimestamp(float(rows[-1][0]),NY)
+    friday=week+dt.timedelta(days=4)
+    shortened=friday in CLOSED_FRIDAYS
+    expected=friday-dt.timedelta(days=1) if shortened else friday
+    if last.date()!=expected or last.hour<12 or not (first.weekday()==6 or first.weekday()==0 and first.hour<3):
+        return ()
+    return profile(rows) if len(rows)>=(400 if shortened else 500) else ()
+
 def purple_levels(bars):
     """Previous trading week's profile only, never the unfinished week.
     Require both week boundaries and sufficient actual tick-volume candles;
@@ -80,9 +99,7 @@ def purple_levels(bars):
         w=week_key(r[0])
         if w!=current:
             if rows:
-                first=dt.datetime.fromtimestamp(float(rows[0][0]),NY)
-                last=dt.datetime.fromtimestamp(float(rows[-1][0]),NY)
-                levels=profile(rows) if first.weekday() in (6,0) and last.weekday()==4 and len(rows)>=500 and (w-current).days==7 else ()
+                levels=completed_profile(rows,current,w)
             current=w;rows=[]
         yield levels
         rows.append(r)
@@ -208,9 +225,9 @@ def nested_signals(b5,b15,now):
                 pending[s]=(i,p,z,ext)
     return out
 
-def live_candidates(bars,now,price):
+def live_candidates(bars,now,price,max_lag=25):
     for g in signals(bars.get(5,[]),bars.get(15,[]),now):
-        if not 0<=now-g["confirmation_at"]<=g.get("frame_seconds",TF):continue
+        if not 0<=now-g["confirmation_at"]<=max_lag:continue
         bid,ask=price;s=1 if g["side"]=="BUY" else -1
         if any((r[3]<=g["structural_stop"] if s>0 else r[2]>=g["structural_stop"]) for r in R._closed(bars.get(5),5,now) if r[0]>=g["confirmation_at"]):continue
         entry,exit_quote=(ask,bid) if s>0 else (bid,ask)

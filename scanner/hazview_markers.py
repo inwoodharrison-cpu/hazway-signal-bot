@@ -34,12 +34,16 @@ def timestamp(v):
         return None
 
 
-def rows(con, table, tables):
+def rows(con, table, tables, since=0):
     # All names are fixed constants, never supplied by an API client. Older
     # installations may lack an archive or a new research ledger.
     if table not in tables:
         return ()
-    cur = con.execute(f'SELECT rowid AS _marker_rowid, * FROM "{table}"')
+    col={"scanner_paper":"opened","scanner_paper_before_20261228":"opened",
+         "gold_entry_research":"opened","gold_score_research":"opened",
+         "gold_review":"at","gold_zone_watch":"opened"}.get(table)
+    sql=f'SELECT rowid AS _marker_rowid, * FROM "{table}"'
+    cur=con.execute(sql+f" WHERE {col}>=?",(since,)) if since and col else con.execute(sql)
     cols = [d[0] for d in cur.description]
     return (dict(zip(cols, r)) for r in cur)
 
@@ -73,7 +77,7 @@ def projection(db, since=0):
     with db() as con:
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         for table in PAPER_TABLES:
-            for r in rows(con, table, tables):
+            for r in rows(con, table, tables,since):
                 if r.get("sym") != "XAUUSD":
                     continue
                 m = marker(r, table, "paper", r.get("opened"), source="Hazway Auto paper")
@@ -87,17 +91,25 @@ def projection(db, since=0):
                         m["reason"] = "Owner target override"
                     out.append(m)
         for table in SIGNAL_TABLES:
-            for r in rows(con, table, tables):
+            for r in rows(con, table, tables,since):
                 if r.get("symbol") != "XAUUSD":
                     continue
                 m = marker(r, table, "signal", r.get("received"), source="Gold signal bot")
                 if m:
                     out.append(m)
         for table in RESEARCH_TABLES:
-            for r in rows(con, table, tables):
+            for r in rows(con, table, tables,since):
                 if table == "gold_entry_research":
-                    m = marker(r, table, "research", r.get("opened"),
-                               setup=r.get("variant"), source="Entry research")
+                    variant=str(r.get("variant") or "")
+                    zone_live=variant.startswith("sdp_live_")
+                    m = marker(r, table, "zone_entry" if zone_live else "research", r.get("opened"),
+                               setup=variant, source="Live zone test" if zone_live else "Entry research")
+                    if m:
+                        m.update(zone=number(r.get("zone")),zone_far=number(r.get("zone_far")),
+                                 confirmation_at=timestamp(r.get("confirmation_at")),watch_at=timestamp(r.get("setup_at")),
+                                 zone_color=variant.split("_")[2] if zone_live else None)
+                        if m["confirmation_at"] is not None:
+                            m["latency_s"]=round(m["opened"]-m["confirmation_at"],1)
                 elif table == "gold_score_research":
                     cohort = str(r.get("cohort") or "")
                     if cohort not in ("score_blocked", "score_passed"):
@@ -112,7 +124,7 @@ def projection(db, since=0):
                     continue
                 # Group only identical time/price/direction observations. Do
                 # not merge distinct calls or select a winner on hindsight.
-                key = (table, m["opened"], m["entry"], m["side"], m["reason"])
+                key = (table, m["opened"], m["entry"], m["side"], m["reason"],m.get("zone_color"))
                 if key not in groups:
                     groups[key] = m
                     m["variants"] = [m["setup"]]
@@ -125,5 +137,14 @@ def projection(db, since=0):
                     # don't imply the first variant represents the others.
                     g["stop"] = g["target"] = None
                     g["status"] = "Multiple hypothetical variants"
+        for r in rows(con,"gold_zone_watch",tables,since):
+            m=marker(r,"gold_zone_watch","zone_watch",r.get("opened"),
+                     setup=f"{r.get('color','Zone').title()} zone touch",source="Live OANDA zone watch",
+                     reason=r.get("reason"))
+            if m:
+                m.update(zone=number(r.get("top") if r.get("side")=="BUY" else r.get("bottom")),
+                         zone_far=number(r.get("bottom") if r.get("side")=="BUY" else r.get("top")),
+                         zone_color=r.get("color"),quote_at=timestamp(r.get("quote_at")))
+                out.append(m)
     out.extend(groups.values())
     return sorted(out, key=lambda r: (-r["opened"], r["id"]))

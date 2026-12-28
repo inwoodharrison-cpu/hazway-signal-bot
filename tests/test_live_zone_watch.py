@@ -1,0 +1,90 @@
+import datetime as dt
+import os
+import sqlite3
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch, AsyncMock
+import asyncio
+from scanner import sources as SRC
+
+from scanner import book as B, gold_guard as G, live_zone_watch as W, sdp_entry_research as SDP
+from scanner.hazview_markers import projection
+
+class ZoneWatchTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.db=lambda:sqlite3.connect(os.path.join(self.temp.name,"zones.db"))
+        B.init(self.db);G.init(self.db);self.w=W.Watch(self.db)
+        self.t=dt.datetime(2026,12,28,8,tzinfo=dt.timezone.utc).timestamp()
+        self.z=dict(key="orange:1:old:101:99",born=self.t-600,color="orange",side=1,top=101.,bottom=99.)
+        self.m=SimpleNamespace(source="oanda",quote={},bars={1:[(self.t-60*i,102,103,101.5,102,10) for i in range(20,0,-1)],5:[],15:[]})
+    def quote(self,now,mid):
+        self.m.quote={"bid":mid-.1,"ask":mid+.1,"ts":now,"tradeable":True,"streaming":True,"received_at":now}
+    def rows(self): return B.rows(self.db,"SELECT * FROM gold_zone_watch")
+    def test_forward_touch_and_closed_reclaim_with_no_backdate(self):
+        with patch.object(W,"active_zones",return_value=[self.z]):
+            self.quote(self.t+2,102);self.w.step(self.m,self.t+2)
+            self.quote(self.t+10,100.5);self.w.step(self.m,self.t+10)
+            self.assertEqual(len(self.rows()),1)
+            self.assertEqual(self.rows()[0]["opened"],self.t+10)
+            self.assertEqual(self.rows()[0]["status"],"WATCH")
+            self.m.bars[1].append((self.t,101.4,103,99.8,102.5,10))
+            self.quote(self.t+59,102.5);self.assertEqual(self.w.step(self.m,self.t+59),0)
+            self.quote(self.t+66,102.5);self.assertGreater(self.w.step(self.m,self.t+66),0)
+            observed=B.rows(self.db,"SELECT * FROM gold_entry_research")
+            self.assertTrue(observed)
+            self.assertTrue(all(r["opened"]==self.t+66 and r["confirmation_at"]==self.t+60 for r in observed))
+            self.assertTrue(all(r["stop"]<99 for r in observed))
+            self.assertEqual(self.w.step(self.m,self.t+67),0)
+            self.assertEqual(len(self.rows()),1)
+            markers=projection(self.db)
+            self.assertEqual({r["kind"] for r in markers},{"zone_watch","zone_entry"})
+            entry=next(r for r in markers if r["kind"]=="zone_entry")
+            self.assertEqual(entry["latency_s"],6)
+            self.assertEqual(entry["zone_color"],"orange")
+            self.assertEqual(B.rows(self.db,"SELECT * FROM scanner_paper"),[])
+            self.assertEqual(B.rows(self.db,"SELECT * FROM scanner_ideas"),[])
+    def test_late_confirmation_and_stale_quote_do_not_create_entry(self):
+        with patch.object(W,"active_zones",return_value=[self.z]):
+            self.quote(self.t+2,102);self.w.step(self.m,self.t+2)
+            self.quote(self.t+10,100.5);self.w.step(self.m,self.t+10)
+            self.m.bars[1].append((self.t,101.4,103,99.8,102.5,10))
+            self.quote(self.t+86,102.5);self.assertEqual(self.w.step(self.m,self.t+86),0)
+            self.assertEqual(B.rows(self.db,"SELECT * FROM gold_entry_research"),[])
+            self.m.quote["streaming"]=False;self.assertEqual(self.w.step(self.m,self.t+87),0)
+    def test_startup_in_zone_does_not_invent_historical_touch(self):
+        with patch.object(W,"active_zones",return_value=[self.z]):
+            self.quote(self.t+2,100.5);self.w.step(self.m,self.t+2)
+            self.quote(self.t+5,100.6);self.w.step(self.m,self.t+5)
+            self.assertEqual(self.rows(),[])
+    def test_sell_reclaim_and_stop_beyond_supply(self):
+        w={"id":1,"side":"SELL","color":"blue","top":105.,"bottom":103.,"born":self.t-600,"opened":self.t+5}
+        g=W.candidate(w,(self.t,103.5,105.2,101.5,101.7,30),1,
+                      {"bid":101.6,"ask":101.8},self.t+66,2)
+        self.assertIsNotNone(g);self.assertGreater(g["structural_stop"],105.2)
+        self.assertIsNone(W.candidate(w,(self.t,103.5,105.2,101.5,101.7,30),1,
+                                      {"bid":91.6,"ask":91.8},self.t+66,2))
+    def test_targeted_close_refresh_only_oanda_gold_and_no_duplicate_requests(self):
+        src=SRC.Sources(lambda:("unused","unused","unused"))
+        src.mode="oanda";self.m.sym="XAUUSD";self.m.fetched={}
+        src.markets={"XAUUSD":self.m,"EURUSD":SimpleNamespace(sym="EURUSD")}
+        self.quote(self.t+7,102)
+        with patch.object(src,"_oanda_candles",new_callable=AsyncMock) as fetch:
+            asyncio.run(src.refresh_gold_candles(None,self.t+7))
+            self.assertEqual({call.args[3] for call in fetch.await_args_list},{1,5,15})
+            self.assertTrue(all(call.args[2] is self.m for call in fetch.await_args_list))
+            asyncio.run(src.refresh_gold_candles(None,self.t+8))
+            self.assertEqual(fetch.await_count,3)
+            self.m.quote["streaming"]=False
+            asyncio.run(src.refresh_gold_candles(None,self.t+20))
+            self.assertEqual(fetch.await_count,3)
+
+    def test_holiday_week_profile_not_discarded(self):
+        first=dt.datetime(2026,12,21,0,tzinfo=SDP.NY).timestamp()
+        rows=[(first+i*600,100,101,99,100,20) for i in range(3*144+13*6)]
+        next_week=dt.date(2026,12,28)
+        self.assertTrue(SDP.completed_profile(rows,dt.date(2026,12,21),next_week))
+        self.assertFalse(SDP.completed_profile(rows,dt.date(2026,12,14),dt.date(2026,12,21)))
+
+if __name__=="__main__":unittest.main()
