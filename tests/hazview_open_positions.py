@@ -13,18 +13,19 @@ def run(browser):
     def configure(pg):
         pg.route("**/api/chart-trades?*",lambda r:r.fulfill(json=data))
     errors=load(page,configure)
-    expect(page.locator("#botPl")).to_contain_text("PAPER SELL")
-    expect(page.locator("#botPl")).to_contain_text("SL 2716.00")
-    expect(page.locator("#botPl")).to_contain_text("Next TP 2702.00")
     page.wait_for_function("cell().chart.bot.some(t=>t.id===6)")
     assert page.evaluate("cell().chart.positionLevels(cell().chart.bot[0]).filter(q=>q.label.startsWith('TP')).map(q=>q.price)") == [2702,2694,2686]
-    page.locator("#botPl").click()
+    expect(page.locator("#botPl")).to_have_count(0)
+    page.locator("#hvHistory").click()
+    expect(page.locator("#dlg")).to_contain_text("PAPER · SELL")
+    expect(page.locator("#dlg")).to_contain_text("SL 2716.00")
+    expect(page.locator("#dlg")).to_contain_text("TP1 2702.00")
     expect(page.locator("#dlg")).to_contain_text("TP3 2686.00")
     expect(page.locator("#dlg")).to_contain_text("MT5 positions unavailable")
     page.locator("#botTg").click()
-    expect(page.locator("#botPl")).to_contain_text("PAPER SELL")
+    expect(page.locator("#botPl")).to_have_count(0)
     assert page.evaluate("cell().chart.bot.some(t=>t.id===6)")
-    page.locator("#botPl").click()
+    page.locator("#hvHistory").click()
     page.locator("#dlg [data-open='0']").click()
     page.wait_for_function("cell().chart.positionFocus===6 && cell().chart.y(2686)>0 && cell().chart.y(2716)<cell().chart.sc.h")
     data["broker"]={"state":"connected","demo":False,"positions":[mt5]}
@@ -41,7 +42,7 @@ def run(browser):
     expect(page.locator("#botPl")).to_contain_text("GBP unavailable",timeout=15000)
     data["broker"]={"state":"disconnected","positions":[]}
     page.wait_for_function("!cell().chart.bot.some(t=>t.id==='mt5:123')",timeout=15000)
-    expect(page.locator("#botPl")).to_contain_text("PAPER SELL")
+    expect(page.locator("#botPl")).to_have_count(0)
     assert not errors,errors
     print("PASS open paper position persists, partial lines/focus, private MT5 separate and disconnected removal")
     page.close()

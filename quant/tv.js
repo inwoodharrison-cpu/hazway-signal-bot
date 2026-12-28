@@ -977,12 +977,14 @@ const TV = (() => {
     if(document.hidden)return;
     const c=cell();if(!c)return;let el=$('#botPl');const sym=c.sym,b=BOOK[sym],open=openRows(sym);
     if(suppressed(sym,"positions"))return void el?.remove();
-    if(!b&&!open.length)return void el?.remove();
-    if(!open.length&&P.bot===false)return void el?.remove();
     if(Date.now()-(BOT_CHECKED[sym]||0)>20000&&c.chart.bot.some(t=>t.kind==="mt5")){botApply(c);c.chart.paint();}
+    // Paper positions and their ledger stay in History. Keep the separate
+    // broker position warning on the chart whenever MT5 reports a position.
+    const t=open.find(q=>q.kind==='mt5');
+    if(!t)return void el?.remove();
     if(!el){el=document.createElement('button');el.id='botPl';el.type='button';el.onclick=botDlg;$('#cells').append(el);}
-    const t=open.find(q=>q.kind==='mt5')||open[0], px=v=>Number.isFinite(v)?v.toFixed(c.chart.dg):'—', stale=Date.now()-(BOT_CHECKED[sym]||0)>20000;
-    const h=t?`<span class="open-position"><b>${esc(mode(t))} ${t.side}</b> · ${stale?'Last update stale':'OPEN'}${open.length>1?' · '+open.length+' positions':''}</span><span class="open-result"><b class="${tone(t.kind==='mt5'?t.profit:t.live_r)}">${result(t,sym)}</b></span><span class="open-levels">${t.entry==null?'Sign in for prices':`Entry ${px(t.entry)} · SL ${px(t.trail_stop??t.sl)} · Next TP ${px(nextTarget(t))}`}</span><span class="log">View position ›</span>`:`<span>Paper P&amp;L</span><span>Today <b class="${tone(b?.today_r)}">${cash(b?.today_r||0,sym)}</b></span><span>All <b class="${tone(b?.total_r)}">${cash(b?.total_r||0,sym)}</b></span><span class="log">Trade log</span>`;
+    const px=v=>Number.isFinite(v)?v.toFixed(c.chart.dg):'—', stale=Date.now()-(BOT_CHECKED[sym]||0)>20000;
+    const h=`<span class="open-position"><b>${esc(mode(t))} ${t.side}</b> · ${stale?'Last update stale':'OPEN'}${open.length>1?' · '+open.length+' positions':''}</span><span class="open-result"><b class="${tone(t.kind==='mt5'?t.profit:t.live_r)}">${result(t,sym)}</b></span><span class="open-levels">${t.entry==null?'Sign in for prices':`Entry ${px(t.entry)} · SL ${px(t.trail_stop??t.sl)} · Next TP ${px(nextTarget(t))}`}</span><span class="log">View position ›</span>`;
     if(el._h!==h)el.innerHTML=el._h=h;
   }
   setInterval(botPl,500);
