@@ -17,7 +17,7 @@ def confidence(db, setup, now=None):
     if not setup:
         return {"pct": None, "n": 0, "wins": 0, "avg": None, "ready": False, "source": "paper",
                 "note": "No setup name, so there is no paper record to score."}
-    args, sql = [setup], "SELECT r FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL AND setup=?"
+    args, sql = [setup], "SELECT r FROM scanner_paper WHERE status!='OPEN' AND manual_at IS NULL AND r IS NOT NULL AND setup=?"
     if now is not None:
         sql += " AND closed<=?"
         args.append(now)
@@ -136,7 +136,7 @@ def adverse(side, atr, history):
 def decay(db):
     """Flag a setup whose recent closed paper trades are weaker than the ones before, while the older run was still ahead."""
     out = []
-    rows = B.rows(db, "SELECT setup, r, closed FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL ORDER BY closed")
+    rows = B.rows(db, "SELECT setup, r, closed FROM scanner_paper WHERE status!='OPEN' AND manual_at IS NULL AND r IS NOT NULL ORDER BY closed")
     by = {}
     for r in rows: by.setdefault(r["setup"], []).append(r["r"])
     for setup, rs in by.items():

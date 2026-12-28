@@ -10,7 +10,7 @@ from scanner import book as B
 from scanner import history as H
 
 UTC, UK = dt.timezone.utc, city_desk.UK
-STATUS = {"OPEN": "OPEN", "TARGET": "TP2", "STOP": "SL", "TIME": "EOD"}
+STATUS = {"OPEN": "OPEN", "TARGET": "TP2", "STOP": "SL", "TIME": "EOD", "MANUAL": "MANUAL"}
 SENT = ("SENT", "CHECK", "FILLED", "CLOSED")          # an order that really went to MT5
 iso = lambda t: dt.datetime.fromtimestamp(t, UTC).isoformat(timespec="seconds")
 name = lambda s: str(s or "Setup").capitalize() if str(s or "").isupper() else str(s or "Setup")
@@ -22,7 +22,7 @@ def trades(S, private=False, limit=2000):
     for t in B.rows(S.db, "SELECT * FROM scanner_paper WHERE opened>=? ORDER BY id DESC LIMIT ?", (H.FRESH, limit)):
         live = t["status"] == "OPEN"; show = private or not live; m = sc.src.markets.get(t["sym"]) if sc else None; q = (m.quote or {}) if m else {}
         out.append({"id": t["id"], "symbol": t["sym"], "side": t["side"], "status": STATUS.get(t["status"], "EOD"), "setup": name(t["setup"]), "auto_name": name(t["setup"]), "origin": t["origin"], "score": t["score"],
-                    "entry": t["entry"] if show else None, "sl": t["stop"] if show else None, "tp1": t["target"] if show and not B.open_ended(t) else None, "tp2": t["target"] if show and not B.open_ended(t) else None, "trail_stop": B.stop_now(t) if show else None, "received": iso(t["opened"]), "opened": int(t["opened"]),
+                    "entry": t["entry"] if show else None, "sl": t["stop"] if show else None, "tp1": B.target_now(t) if show and not B.open_ended(t) else None, "tp2": B.target_now(t) if show and not B.open_ended(t) else None, "exit_plan": B.exit_plan(t) if private else None, "trail_stop": B.stop_now(t) if show else None, "received": iso(t["opened"]), "opened": int(t["opened"]),
                     "closed_at": int(t["closed"]) if t["closed"] else None, "upd_bar": int(t["closed"]) - 60 if t["closed"] else None, "auto_r": t["r"] if not live else None, "r_out": t["r"], "raw": None,
                     "live_r": round(t["live_r"] or 0, 2) if live else None, "now": q.get("mid") if live and show else None})
     return out

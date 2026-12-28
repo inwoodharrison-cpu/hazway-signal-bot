@@ -198,10 +198,10 @@ def snapshot(sc, private, now=None, role=None):
         trades.append({
             "k": "p" + str(t["id"]), "kind": "paper", "src": "PAPER", "sym": t["sym"], "side": side,
             "setup": t["setup"], "tf": _tf_name((score.get(t["sym"]) or {}).get("tf")) or "M15",
-            "entry": t["entry"], "sl": B.stop_now(t), "tp": None if B.open_ended(t) else t["target"], "tp2": None, "be": None, "now": px,
+            "entry": t["entry"], "sl": B.stop_now(t), "tp": None if B.open_ended(t) else B.target_now(t), "tp2": None, "be": None, "now": px,
             "r": None if r is None else round(float(r), 3), "cash": None if r is None else round(float(r) * per, 2),
             "c": "GBP", "lots": None, "risk": rules["risk_pct"], "opened": t["opened"], "digits": dg,
-            "path": path_of(m, px), "bot": "Paper", "origin": t.get("origin"),
+            "path": path_of(m, px), "bot": "Paper", "origin": t.get("origin"), "exit_plan": B.exit_plan(t),
         })
 
     open_cash = sum((x.get("cash") or 0) for x in trades)
@@ -220,6 +220,6 @@ def snapshot(sc, private, now=None, role=None):
                    "day": pnl, "open": float_cash, "tag": "paper", "tone": balance_tone(pnl), "src": "paper"}
     if not private:
         for trade in trades:
-            for field in ("entry", "sl", "tp", "tp2", "be", "now", "path"):
+            for field in ("entry", "sl", "tp", "tp2", "be", "now", "path", "exit_plan"):
                 trade.pop(field, None)
     return {"ts": now, "account": account, "trades": trades, "n": len(trades), "prices_private": not private}

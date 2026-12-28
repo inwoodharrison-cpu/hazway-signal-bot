@@ -135,7 +135,7 @@
       trades.push({
         k: "p" + t.s + t.opened, kind: "paper", src: "PAPER", sym: t.s, side: t.side, setup: t.setup, tf: "M15",
         entry: +px[0], sl: +px[1], tp: +px[2], now: t.now, r: t.r, cash: t.r * per, c: "GBP",
-        lots: null, risk: D.rules && D.rules.risk_pct, opened: t.opened, digits: 5, path: t.path || [], bot: "Paper",
+        lots: null, risk: D.rules && D.rules.risk_pct, opened: t.opened, digits: 5, path: t.path || [], bot: "Paper", exit_plan: t.exit_plan,
       });
     });
     let account;
@@ -150,6 +150,13 @@
     return { ts: D.ts, account, trades, n: trades.length, prices_private: !D.private };
   }
 
+  function exitText(t) {
+    const p = t.exit_plan;
+    if(t.kind !== "paper" || !p) return "";
+    const plan = p.mode === "trailing" ? "No fixed TP · trailing stop" + (p.trail_distance ? " " + fmtPx(p.trail_distance, t.digits) + " price units behind best" : "") :
+      p.mode === "time_or_rule" ? "No fixed TP · stop or rule exit" : "Fixed TP " + fmtPx(t.tp, t.digits);
+    return (p.manual ? "Owner override · " : "") + plan + " · Current stop " + fmtPx(t.sl, t.digits) + (p.close_by ? " · Exit deadline " + new Date(p.close_by*1000).toLocaleString("en-GB",{timeZone:"Europe/London", day:"numeric", month:"short",hour:"2-digit",minute:"2-digit"}) + " UK" : "");
+  }
   function cardHtml(t, now) {
     const buy = t.side === "BUY";
     const px = t.now != null ? t.now : t.entry;
@@ -190,9 +197,11 @@
         <div class="ltFill" data-fill style="left:${track.fill[0].toFixed(2)}%;width:${Math.max(0.6, track.fill[1] - track.fill[0]).toFixed(2)}%"></div>
         ${mk("sl", "SL", "sl")}${mk("entry", "IN", "in")}${mk("be", "BE", "be")}${mk("tp", "TP", "tp")}${mk("tp2", "TP2", "tp")}${mk("now", "NOW", "now")}
       </div>
+      <p data-exit-plan class="note">${esc(exitText(t))}</p>
       <footer class="ltF">
         <span>${esc(t.setup || t.bot || "")}</span>
         <span>${t.risk != null ? t.risk + "% risk" : ""}${t.lots ? " · " + t.lots + " lots" : ""}</span>
+        ${t.kind==="paper" && t.sym==="XAUUSD" && /^p\d+$/.test(t.k) && t.exit_plan ? `<button type="button" class="btn" data-paper-action="target">Set paper TP</button><button type="button" class="btn" data-paper-action="close">Close paper trade</button>` : ""}
         <button type="button" class="btn" data-livechart="${esc(t.sym)}">Open chart</button>
       </footer>
     </article>`;
@@ -262,6 +271,7 @@
       if (cash) { cash.className = "ltCash " + (md === "up" ? "up" : md === "dn" ? "dn" : ""); cash.textContent = signedMoney(t.cash, t.c); }
       if (rr) rr.textContent = fmtR(r);
       if (dltEl) dltEl.textContent = dlt == null ? "" : (dlt >= 0 ? "+" : "") + fmtPx(dlt, t.digits) + (pip == null ? "" : " · " + (pip >= 0 ? "+" : "") + pip.toFixed(1) + " " + unit);
+      const exit = el.querySelector("[data-exit-plan]"); if(exit) exit.textContent=exitText(t);
       const fill = el.querySelector("[data-fill]");
       if (fill) { fill.style.left = track.fill[0].toFixed(2) + "%"; fill.style.width = Math.max(0.6, track.fill[1] - track.fill[0]).toFixed(2) + "%"; }
       Object.entries(track.marks).forEach(([k, v]) => {
@@ -337,8 +347,24 @@
     }
 
     document.addEventListener("click", (e) => {
-      const t = e.target.closest("[data-ltog],[data-livechart],.ltC");
+      const t = e.target.closest("[data-ltog],[data-livechart],[data-paper-action],.ltC");
       if (!t) return;
+      if (t.dataset.paperAction) {
+        const trade = (snap.trades||[]).find(x=>x.k===t.closest(".ltC")?.dataset.k);
+        if(!trade||trade.kind!=="paper"||!/^p\d+$/.test(trade.k)||trade.sym!=="XAUUSD") return;
+        const action=t.dataset.paperAction, data={trade_id:Number(trade.k.slice(1)),action,confirm:true};
+        if(action==="target") {
+          const value=prompt("Enter the fixed take-profit price for this PAPER trade. Existing trailing stop remains active.");
+          if(value===null)return;
+          data.target=Number(value); if(!Number.isFinite(data.target)||data.target<=0){alert("Enter a valid target price.");return;}
+          if(!confirm("Set PAPER take profit to "+data.target+"? No real orders will be changed."))return;
+        } else if(!confirm("Close this PAPER position at the current OANDA exit quote? No real order will be sent."))return;
+        t.disabled=true;
+        fetch("/api/scanner/paper-action",{method:"POST",headers:{"Content-Type":"application/json","X-Hazway-Request":"1"},body:JSON.stringify(data)})
+          .then(async r=>{const j=await r.json();if(!r.ok)throw Error(j.detail||"Paper action refused");alert(action==="target"?"Paper target saved":"Paper trade closed");await pull();})
+          .catch(err=>alert(err.message)).finally(()=>{t.disabled=false;});
+        return;
+      }
       if (t.dataset.ltog !== undefined) {
         expanded = !expanded;
         try { localStorage.hazwayLiveDesk = expanded ? "open" : "shut"; } catch {}
