@@ -215,9 +215,9 @@ class Gates(Base):
         other = [dict(sym=str(i), side="BUY", magic=0, comment="manual") for i in range(5)]
         mine = [dict(sym="M%d" % i, side="BUY", magic=20270202, comment="HZS%010d" % i) for i in range(4)]
         check = lambda pos, active=(): B.risk_block(self.card(), self.ctx(bridge=self.bridge(positions=pos), active=active))
-        self.assertIsNone(check(other)); self.assertIsNone(check(other + mine[:3])); self.assertIsNone(check(mine[:3] + mine[:1]))       # a split order is one trade
-        self.assertEqual(check(other + mine), "too many open trades")
-        self.assertEqual(check(mine[:3], [dict(id="x", state="SENT", sym="Z", side="BUY")]), "too many open trades")
+        self.assertIsNone(check(other)); self.assertIsNone(check(other + mine[:1])); self.assertIsNone(check(mine[:1] + mine[:1]))       # a split order is one trade
+        self.assertEqual(check(other + mine[:2]), "too many open trades")
+        self.assertEqual(check(mine[:1], [dict(id="x", state="SENT", sym="Z", side="BUY")]), "too many open trades")
         self.assertIn("already holds", check([dict(sym="EURUSD", side="BUY", magic=0, comment="")]))                                      # never the same market twice
         self.assertEqual(B.risk_block(self.card(), self.ctx(bridge=self.bridge(equity=980))), "daily stop reached")
 
@@ -233,7 +233,7 @@ class Gates(Base):
         self.assertEqual(B.rules()["risk_pct"], 1)
         os.environ["SCANNER_RISK_PCT"] = "0.5"; self.assertEqual(B.rules()["risk_pct"], .5)
         os.environ.update(SCANNER_RISK_PCT="25", SCANNER_DAILY_STOP_PCT="90", SCANNER_MAX_OPEN="99", SCANNER_PROOF_TRADES="1")
-        r = B.rules(); self.assertEqual((r["risk_pct"], r["daily_stop_pct"], r["weekly_stop_pct"], r["max_open"], r["proof_trades"]), (1, 2, 5, 4, 30))
+        r = B.rules(); self.assertEqual((r["risk_pct"], r["daily_stop_pct"], r["weekly_stop_pct"], r["max_open"], r["proof_trades"]), (1, 2, 5, 2, 30))
         os.environ["SCANNER_RISK_PCT"] = "nan"; self.assertEqual(B.rules()["risk_pct"], 1)
         os.environ["SCANNER_RISK_PCT"] = "1.0"; self.assertEqual(B.rules()["risk_pct"], 1)
 

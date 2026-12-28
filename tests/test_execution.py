@@ -50,10 +50,11 @@ class Execution(unittest.TestCase):
                 "plan": {"side": "BUY", "tag": "PULLBACK", "ready": True, "wait": None, "held": True, "level": 99, "entry": 100, "stop": 98, "target": 106, "rr": 3, "problem": None},
                 "origin": "scanner", "source": "oanda", "spread": .1, "spread_atr": .03, "held": None, "verify": None, "live": True,
                 "size": {"size": 1}}
+        # Manual exposures still consume portfolio heat without taking scanner slots.
         ctx = {"rules": B.rules(), "bridge": {"at": 1, "demo": True, "algo": True, "balance": 1000, "equity": 1000, "day_start": 1000,
                                              "positions": [{"sym": "EURUSD", "side": "BUY", "magic": 20270202, "comment": "HZS1"},
-                                                           {"sym": "AUDUSD", "side": "BUY", "magic": 20270202, "comment": "HZS2"},
-                                                           {"sym": "NZDUSD", "side": "BUY", "magic": 20270202, "comment": "HZS3"}],
+                                                           {"sym": "AUDUSD", "side": "BUY", "magic": 0, "comment": "manual"},
+                                                           {"sym": "NZDUSD", "side": "BUY", "magic": 0, "comment": "manual"}],
                                              "symbols": {}, "login_hash": "abc", "hedging": True, "stop_latched": False},
                "active": [], "gold_open": False, "gold_limit": None, "corr": lambda a, b: 0.7, "paused": False, "in_flight": 0,
                "proof": {}, "signal_proof": {}, "paper_open": []}
