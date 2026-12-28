@@ -60,3 +60,17 @@ class HistoricalMarkers(unittest.TestCase):
             self.assertEqual(len(r.json()['markers']),6)
             self.assertEqual(c.get('/api/chart-markers?sym=EURUSD').json()['markers'],[])
             self.assertEqual(c.get('/api/chart-markers?since=-1').status_code,400)
+
+    def test_exact_scanner_snapshot_owner_only(self):
+        import server
+        from types import SimpleNamespace
+        zones=[{"key":"orange:1", "color":"orange", "side":1, "top":2500, "bottom":2499, "born":100}]
+        watch=SimpleNamespace(zone_snapshot={"zones":zones,"as_of":101,"checked_at":102})
+        with patch.object(server,"db",self.db),patch.object(server,"SCANNER",SimpleNamespace(zone_watch=watch)),patch.object(server,"broker_authorized",return_value=True):
+            r=TestClient(server.app).get("/api/chart-markers")
+            self.assertEqual(r.json()["scanner_zones"],zones)
+            self.assertEqual(r.json()["zones_as_of"],101)
+            self.assertEqual(r.json()["zones_checked_at"],102)
+            self.assertEqual(TestClient(server.app).get("/api/chart-markers?sym=EURUSD").json()["scanner_zones"],[])
+        with patch.object(server,"broker_authorized",return_value=False):
+            self.assertEqual(TestClient(server.app).get("/api/chart-markers").status_code,401)

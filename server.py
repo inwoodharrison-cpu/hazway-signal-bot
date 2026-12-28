@@ -2068,7 +2068,12 @@ def chart_markers_api(request: Request, sym: str = "XAUUSD", since: float = 0):
     if not __import__("math").isfinite(since) or since < 0:
         return JSONResponse({"detail": "Invalid start time"}, status_code=400,
                             headers={"Cache-Control": "no-store", "Vary": "Cookie"})
+    watch = getattr(getattr(globals().get("SCANNER"),"zone_watch",None),"zone_snapshot",{})
+    snapshot = dict(watch) if sym=="XAUUSD" else {}
     return JSONResponse({"markers": projection(db, since) if sym == "XAUUSD" else [],
+                         "scanner_zones": snapshot.get("zones",[]),
+                         "zones_as_of": snapshot.get("as_of"),
+                         "zones_checked_at": snapshot.get("checked_at"),
                          "note": "Recorded entries only; research and rejected observations are hypothetical, not fills."},
                         headers={"Cache-Control": "no-store", "Vary": "Cookie"})
 

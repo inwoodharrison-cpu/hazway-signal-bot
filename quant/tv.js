@@ -485,7 +485,7 @@ const TV = (() => {
 
   /* ── Hazway Auto's own paper trades on the chart ── */
   const BOT = {}, BOOK = {};
-  let MARKERS = [], REPLAY_MARKERS = [], markerState = 'loading', markerBusy = false, lastMarkers = 0, lastMarkerHistory = 0, markerListRefresh = null;
+  let MARKERS = [], REPLAY_MARKERS = [], SCANNER_ZONES = [], ZONES_AS_OF = null, ZONES_CHECKED_AT = null, markerState = 'loading', markerBusy = false, lastMarkers = 0, lastMarkerHistory = 0, markerListRefresh = null;
   const markerLabel = {paper:'PAPER',signal:'SIGNAL',research:'RESEARCH',skipped:'SKIP',research_replay:'REPLAY',zone_watch:'WATCH',zone_entry:'LIVE TEST'};
   const markerShown = m => m.kind === 'paper' || m.kind === 'signal' ? P.bot !== false :
     m.kind === 'skipped' ? P.skippedMarks === true : (m.kind==='zone_watch'||m.kind==='zone_entry') ? P.liveZoneMarks !== false : P.researchMarks !== false;
@@ -493,21 +493,22 @@ const TV = (() => {
   async function pollMarkers(force = false) {
     if (document.hidden || markerBusy || (!force && Date.now()-lastMarkers < 1900) || !cells.some(c => c.sym==='XAUUSD')) return;
     markerBusy = true;
-    const previousState=markerState,previousRows=JSON.stringify(MARKERS);
+    const previousState=markerState,previousRows=JSON.stringify([MARKERS,SCANNER_ZONES,ZONES_AS_OF]),previousFresh=ZONES_CHECKED_AT!=null&&Date.now()/1000-ZONES_CHECKED_AT<=30;
     try {
       const now=Date.now(), refreshHistory=now-lastMarkerHistory>60000;
       const since = markerState === 'ready' && !force ? now/1000 - (refreshHistory?7*86400:3600) : 0;
       const r = await fetch('/api/chart-markers?sym=XAUUSD&since='+since,{cache:'no-store'});
-      if (r.status === 401) { MARKERS = []; REPLAY_MARKERS = []; markerState = 'signedout'; }
+      if (r.status === 401) { MARKERS = []; REPLAY_MARKERS = []; SCANNER_ZONES=[]; ZONES_AS_OF=null; ZONES_CHECKED_AT=null; markerState = 'signedout'; }
       else if (r.ok) {
         const data = await r.json();
         if (!Array.isArray(data.markers)) throw Error('Bad marker data');
         MARKERS = [...MARKERS.filter(m => m.opened < since), ...data.markers];
         MARKERS.sort((a,b)=>b.opened-a.opened);
+        SCANNER_ZONES=Array.isArray(data.scanner_zones)?data.scanner_zones:[]; ZONES_AS_OF=data.zones_as_of??null; ZONES_CHECKED_AT=data.zones_checked_at??null;
         markerState = 'ready';
       } else throw Error('Markers unavailable');
       if(refreshHistory||force)lastMarkerHistory=now;
-      if(previousState!==markerState||previousRows!==JSON.stringify(MARKERS)||force){markerPaint();markerListRefresh?.();}
+      if(previousState!==markerState||previousRows!==JSON.stringify([MARKERS,SCANNER_ZONES,ZONES_AS_OF])||previousFresh!==(ZONES_CHECKED_AT!=null&&Date.now()/1000-ZONES_CHECKED_AT<=30)||force){markerPaint();markerListRefresh?.();}
     } catch (_) { markerState = 'unavailable';markerListRefresh?.(); }
     finally { markerBusy = false; lastMarkers = Date.now(); }
   }
@@ -515,12 +516,14 @@ const TV = (() => {
   async function markersDlg() {
     const c = cell();
     if (c.sym !== 'XAUUSD') { toast('Gold call markers are available on XAUUSD'); return; }
-    const d = panel('Gold call markers', '<p class="note">PAPER = recorded paper trade. SIGNAL = recorded gold call. WATCH = observed zone touch, not an entry. LIVE TEST = confirmed live zone paper research. RESEARCH = other hypothetical observations. REPLAY = imported historical simulation. None are real-money fills.</p><div class="row"><button id="markPaper"></button><button id="markZones"></button><button id="markResearch"></button><button id="markSkip"></button></div><p class="note" id="markerStatus"></p><div class="row"><label class="note">Import private historical replay <input type="file" id="markerImport" accept=".json,application/json"></label><button id="markClear">Clear replay</button></div><div id="markerRows"></div><button class="go" id="markMore">Load more entries</button>');
+    const d = panel('Gold call markers', '<p class="note">PAPER = recorded paper trade. SIGNAL = recorded gold call. WATCH = observed zone touch, not an entry. LIVE TEST = confirmed live zone paper research. RESEARCH = other hypothetical observations. REPLAY = imported historical simulation. None are real-money fills.</p><div class="row"><button id="markPaper"></button><button id="markZones"></button><button id="markExactZones"></button><button id="markResearch"></button><button id="markSkip"></button></div><p class="note" id="markerStatus"></p><p class="note" id="exactZoneStatus"></p><div class="row"><label class="note">Import private historical replay <input type="file" id="markerImport" accept=".json,application/json"></label><button id="markClear">Clear replay</button></div><div id="markerRows"></div><button class="go" id="markMore">Load more entries</button>');
     let page = 100;
     const render = () => {
       if (!d.open || !d.querySelector('#markerRows')) return;
       const q = id => d.querySelector(id);
       q('#markPaper').textContent = 'Paper & signals: '+(P.bot===false?'Off':'On');
+      q('#markExactZones').textContent='Exact scanner zones: '+(P.exactScannerZones===false?'Off':'On');
+      q('#exactZoneStatus').textContent=ZONES_AS_OF===null?'No scanner zone snapshot available yet.':SCANNER_ZONES.length+' directional scanner levels · M5 orange / M15 blue / M10 weekly purple. Last scan '+new Date(ZONES_CHECKED_AT*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'})+' UK. '+(Date.now()/1000-ZONES_CHECKED_AT>30?'Stale/paused snapshot. ':'')+'Your Pine chart may differ by timeframe/settings.';
       q('#markZones').textContent = 'Live zones: '+(P.liveZoneMarks===false?'Off':'On');
       q('#markResearch').textContent = 'Research & replay: '+(P.researchMarks===false?'Off':'On');
       q('#markSkip').textContent = 'Rejected: '+(P.skippedMarks===true?'On':'Off');
@@ -539,6 +542,7 @@ const TV = (() => {
       q('#markMore').hidden = visible.length<=page;
     };
     markerListRefresh=render;
+    d.querySelector('#markExactZones').onclick=()=>{P.exactScannerZones=P.exactScannerZones===false;saveP();markerPaint();render();};
     d.querySelector('#markZones').onclick=()=>{P.liveZoneMarks=P.liveZoneMarks===false;saveP();markerPaint();render();};
     d.querySelector('#markPaper').onclick=()=>{P.bot=P.bot===false;saveP();markerPaint();render();};
     d.querySelector('#markResearch').onclick=()=>{P.researchMarks=P.researchMarks===false;saveP();markerPaint();render();};
@@ -564,7 +568,7 @@ const TV = (() => {
     render(); await pollMarkers(true); render();
   }
   function botApply(c) {
-    const rows = P.bot === false ? [] : BOT[c.sym] || []; c.chart.bot = rows; c.chart.callMarkers = c.sym==='XAUUSD' ? markerRows().filter(markerShown) : [];
+    const rows = P.bot === false ? [] : BOT[c.sym] || []; c.chart.bot = rows; c.chart.callMarkers = c.sym==='XAUUSD' ? markerRows().filter(markerShown) : []; c.chart.scannerZones=c.sym==='XAUUSD'&&P.exactScannerZones!==false?SCANNER_ZONES:[]; c.chart.scannerZoneStale=ZONES_CHECKED_AT==null||Date.now()/1000-ZONES_CHECKED_AT>30;
   }
   async function pollBot() {
     if (document.hidden) return; pollMarkers(); let changed = false;
