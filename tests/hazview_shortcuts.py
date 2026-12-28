@@ -25,6 +25,12 @@ def run(browser):
     # the market-search key handler must not also have opened a search for c or r
     assert page.evaluate("!document.querySelector('#dlg').open")
     assert not [e for e in errors if "Error" in str(e)], errors
+    # tapping the name and the timeframe in the chart legend opens the pickers
+    page.locator("#cells .leg .px b").first.click()
+    page.wait_for_function("document.querySelector('#dlg').open")
+    page.keyboard.press("Escape")
+    page.locator("#cells .leg .px .hvInterval").first.click()
+    page.wait_for_function("document.querySelector('#dlg').open && /minute|hour|day/i.test(document.querySelector('#dlg').innerText)")
     page.close()
 
 with sync_playwright() as p:

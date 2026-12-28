@@ -625,8 +625,35 @@ html[data-theme=light] body:has(#call:not([hidden])) #mob button[data-v=chat] {c
 #wl .wn{display:flex;flex-direction:column;line-height:1.2;min-width:0}
 #wl .wn b{font-weight:600;color:var(--hv-strong);overflow:hidden;text-overflow:ellipsis}
 #wl .wn small{font-size:11px;color:var(--hv-secondary);letter-spacing:.02em}
-#wl .lgw{display:inline-flex;flex:none;width:34px;justify-content:flex-start}
-#wl .lg{box-sizing:border-box;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:700 10px/1 system-ui,sans-serif;font-style:normal;box-shadow:0 0 0 2px var(--hv-surface)}
-#wl .lg+.lg{margin-left:-9px;transform:translateY(4px)}
-#wl .lgw:has(.lg+.lg) .lg:first-child{transform:translateY(-3px)}
+.lgw{display:inline-flex;flex:none;width:34px;justify-content:flex-start}
+.lg{box-sizing:border-box;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:700 10px/1 system-ui,sans-serif;font-style:normal;box-shadow:0 0 0 2px var(--hv-surface)}
+.lg+.lg{margin-left:-9px;transform:translateY(4px)}
+.lgw:has(.lg+.lg) .lg:first-child{transform:translateY(-3px)}
 @media(max-width:860px){#wl{box-shadow:none}}
+
+#wl{width:316px}
+#wl td{padding-inline:8px}
+#wl td:first-child{padding-left:12px}
+#wl table{table-layout:auto}
+@media(max-width:860px){#wl{width:auto}}
+
+#dlg .lg{box-shadow:0 0 0 2px var(--pan)}
+
+/* watchlist rows in the Markets-tab style */
+#wl thead{display:none}
+#wl h3{padding:16px 16px 12px}
+#wl td{padding:0;border-bottom:1px solid var(--hv-edge)}
+#wl .wr{display:flex;align-items:center;gap:11px;padding:11px 16px}
+#wl .wn{flex:1;text-align:left}
+#wl .wn b{font-size:14px;letter-spacing:.01em}
+#wl .wn small{font-size:12px}
+#wl .wp{display:flex;flex-direction:column;align-items:flex-end;line-height:1.25;font-variant-numeric:tabular-nums}
+#wl .wp b{font-size:14px;font-weight:600;color:var(--hv-strong)}
+#wl .wp small{font-size:12px}
+#wl .lgw{width:38px}
+#wl .lg{width:30px;height:30px;font-size:11px}
+#wl .lg+.lg{margin-left:-12px;transform:translateY(5px)}
+#wl .lgw:has(.lg+.lg) .lg:first-child{transform:translateY(-4px)}
+
+#cells .leg .px b,#cells .leg .px .hvInterval{pointer-events:auto;cursor:pointer;border-radius:4px}
+#cells .leg .px b:hover,#cells .leg .px .hvInterval:hover{background:var(--hv-surface);color:var(--hv-strong)}
