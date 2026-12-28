@@ -74,7 +74,7 @@ class LiveSummary(unittest.TestCase):
     def test_trades_prefer_mt5_pnl_when_connected(self):
         mt5 = {"demo": True, "currency": "GBP", "equity": 10120.5, "day_start": 10000, "positions": [{"sym": "XAUUSD", "side": "BUY", "profit": 40}], "closed": [], "bots": {"gold": {"pnl_today": 12.5}}}
         say = J.snapshot({"mt5": mt5, "paper_open": [{"s": "EURUSD"}], "today_r": 1.2}, {"do": "trades"})
-        self.assertIn("MT5 demo", say); self.assertIn("+120.50", say); self.assertIn("XAUUSD", say); self.assertNotIn("paper trade", say)
+        self.assertIn("MT5 demo", say); self.assertIn("+£120.50", say); self.assertIn("XAUUSD", say); self.assertNotIn("paper trade", say)
         paper = J.snapshot({"mt5": None, "paper_open": [{}, {}], "paper_closed": [{}], "today_r": -0.4}, {"do": "trades"})
         self.assertIn("paper trade", paper); self.assertIn("2 paper trades", paper)
 

@@ -279,14 +279,16 @@ def snapshot(state, intent):
             return "Showing today's news. Nothing big is coming up."
         return "Showing today's news. The calendar is not confirmed."
     if do == "trades":
-        mt5 = d.get("mt5")
+        from . import gbp_display
+        mt5 = gbp_display.account_view(d)
         if mt5:
             pos = mt5.get("positions") or []
-            pnl = float(mt5.get("equity") or 0) - float(mt5.get("day_start") or 0)
-            cur = mt5.get("currency") or ""
+            pnl = mt5.get("today_pnl")
             kind = "demo" if mt5.get("demo") else "real"
             opened = ", ".join(f"{p.get('sym')} {str(p.get('side') or '').lower()}" for p in pos[:3]) or "none"
-            return f"Opening today's trades. MT5 {kind}: {len(pos)} open ({opened}). P and L {pnl:+.2f} {cur}."
+            approx = "approximately " if mt5.get("gbp_estimated") else ""
+            cash = "GBP unavailable" if pnl is None else f"{approx}{'+' if pnl>=0 else '-'}£{abs(pnl):.2f}"
+            return f"Opening today's trades. MT5 {kind}: {len(pos)} open ({opened}). P and L {cash}."
         opened = d.get("paper_open") or []
         r = d.get("today_r")
         pnl = f" Paper today {r:+.2f} R." if isinstance(r, (int, float)) else ""

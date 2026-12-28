@@ -5,6 +5,7 @@
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.HazwayLive = api;
 })(typeof self !== "undefined" ? self : this, function () {
+  const GBP=typeof module==="object"&&module.exports?require("./gbp.js"):window.HazwayGBP;
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -103,13 +104,12 @@
   }
 
   function money(v, c) {
-    try { return new Intl.NumberFormat("en-GB", { style: "currency", currency: c || "GBP" }).format(v); }
-    catch { return Number(v).toFixed(2) + " " + (c || ""); }
+    return GBP.format(v,c);
   }
 
   function signedMoney(v, c) {
     if (v == null || !Number.isFinite(+v)) return "–";
-    return (v > 0 ? "+" : v < 0 ? "−" : "") + money(Math.abs(v), c);
+    return GBP.format(v,c,2,true);
   }
 
   function fromState(D) {
@@ -234,7 +234,7 @@
       const m0 = (v) => money(v, account.c).replace(/\.00$/, "");
       el.children[0].textContent = m0(account.bal);
       const day = account.day || 0;
-      el.children[1].innerHTML = `${esc(account.tag)}, <span class="${Math.abs(day) < 0.005 ? "" : day >= 0 ? "up" : "dn"}">${Math.abs(day) < 0.005 ? m0(0) : (day > 0 ? "+" : "") + money(day, account.c)}</span> today`;
+      el.children[1].innerHTML = `${esc(account.tag)}, <span class="${Math.abs(day) < 0.005 ? "" : day >= 0 ? "up" : "dn"}">${Math.abs(day) < 0.005 ? m0(0) : GBP.format(day,account.c,2,true)}</span> today`;
       el.setAttribute("aria-label", `Equity ${m0(account.bal)}, ${account.tag}`);
     }
 
@@ -337,13 +337,13 @@
         const r = await fetch("/api/scanner/live", { cache: "no-store" });
         if (!r.ok) return;
         snap = await r.json();
-        paint();
+        if(Object.hasOwn(snap,"gbp_fx"))GBP.update(snap.gbp_fx);paint();
       } catch {}
     }
 
     function apply(next) {
       snap = next && next.trades ? next : fromState(next);
-      paint();
+      if(Object.hasOwn(snap,"gbp_fx"))GBP.update(snap.gbp_fx);paint();
     }
 
     document.addEventListener("click", (e) => {

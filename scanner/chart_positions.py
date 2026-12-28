@@ -5,6 +5,7 @@ Paper positions stay on their separate paper ledger.
 """
 import math
 from . import book as B
+from . import gbp_display
 
 
 def _num(x, *, positive=False):
@@ -24,6 +25,7 @@ def snapshot(sc, sym, now, private):
     at = _num(bridge.get("at"))
     if at is None or not 0 <= now-at <= B.BRIDGE_FRESH:
         return {"state": "disconnected", "positions": []}
+    fx = gbp_display.rate(sc, bridge.get("currency"), now)
     positions = []
     demo = bridge.get("demo") is True
     for p in bridge.get("positions") or []:
@@ -44,6 +46,8 @@ def snapshot(sc, sym, now, private):
             "tp1": _num(p.get("tp"), positive=True), "opened": opened,
             "closed_at": None, "observed_at": at, "lots": lots,
             "profit": _num(p.get("profit")), "currency": bridge.get("currency") or "",
+            "profit_gbp": gbp_display.amount(_num(p.get("profit")), fx), "gbp_estimated": fx["estimated"],
+            "gbp_expires_at": fx["expires_at"],
         })
     return {"state": "connected", "demo": demo, "checked_at": at,
             "positions": positions}

@@ -13,7 +13,7 @@ from urllib.parse import quote_plus
 
 import httpx
 
-from . import jarvis as J
+from . import jarvis as J, gbp_display
 
 _NEWS = {}
 _NEWS_TTL = 180
@@ -144,7 +144,12 @@ def build_context(sc, role, active_view=None, active_symbol=None, active_timefra
             "train_avg": (s.get("train") or {}).get("avg"), "train_n": (s.get("train") or {}).get("n"),
             "paper_n": (s.get("paper") or {}).get("n"), "paper_avg": (s.get("paper") or {}).get("avg"),
         })
-    mt5 = view.get("mt5")
+    mt5 = gbp_display.account_view(view)
+    risk = dict(view.get("risk") or {})
+    if risk.get("mt5") and view.get("mt5"):
+        fx = gbp_display.from_view(view, view["mt5"].get("currency"))
+        risk["mt5"] = {**risk["mt5"], "currency":"GBP", "gbp_estimated":fx.get("estimated"),
+                       **{k:gbp_display.amount(risk["mt5"].get(k),fx) for k in ("equity","balance","today_pnl","open_pnl")}}
     return {
         "ready": bool(view.get("ready")),
         "role": role,
@@ -153,14 +158,14 @@ def build_context(sc, role, active_view=None, active_symbol=None, active_timefra
         "paused": view.get("paused"),
         "rules": view.get("rules") or {},
         "kill": view.get("kill"),
-        "risk": view.get("risk") or {},
+        "risk": risk,
         "session": view.get("session"),
         "news": view.get("news") or {},
         "count": view.get("count") or {},
         "feed": view.get("feed") or view.get("sources") or {},
         "mt5": None if not mt5 else {
-            "live": mt5.get("live"), "demo": mt5.get("demo"), "currency": mt5.get("currency"),
-            "balance": mt5.get("balance"), "equity": mt5.get("equity"), "day_start": mt5.get("day_start"),
+            "live": mt5.get("live"), "demo": mt5.get("demo"), "currency": "GBP", "gbp_estimated": mt5["gbp_estimated"], "gbp_available": mt5["gbp_available"],
+            "balance": mt5.get("balance"), "equity": mt5.get("equity"), "day_start": mt5.get("day_start"), "today_pnl": mt5.get("today_pnl"),
             "positions": [{k: p.get(k) for k in ("sym", "side", "profit", "lots", "bot")} for p in (mt5.get("positions") or [])[:8]],
             "closed": (mt5.get("closed") or [])[:8],
             "offered": mt5.get("offered"),
@@ -383,11 +388,13 @@ def _guess_symbol(question, active):
 def _pnl(ctx):
     mt5 = ctx.get("mt5")
     if mt5 and mt5.get("live"):
-        pnl = float(mt5.get("equity") or 0) - float(mt5.get("day_start") or 0)
+        m = gbp_display.account_view(ctx)
         pos = mt5.get("positions") or []
-        cur = mt5.get("currency") or ""
         opened = ", ".join(f"{p.get('sym')} {str(p.get('side') or '').lower()}" for p in pos[:3]) or "none"
-        return f"MT5 {'demo' if mt5.get('demo') else 'real'} equity {float(mt5.get('equity') or 0):.2f} {cur}, today {pnl:+.2f}. Open: {opened}."
+        equity, pnl = m.get("equity"), m.get("today_pnl")
+        if equity is None or pnl is None: return f"MT5 connected, but GBP balance or P&L conversion is unavailable. Open: {opened}."
+        approx = "approximately " if m.get("gbp_estimated") else ""
+        return f"MT5 {'demo' if mt5.get('demo') else 'real'} equity {approx}£{equity:.2f}, today {approx}{'+' if pnl >= 0 else '-'}£{abs(pnl):.2f}. Open: {opened}."
     opened = ctx.get("paper_open") or []
     r = ctx.get("today_r")
     paper = f" Paper today {r:+.2f} R." if isinstance(r, (int, float)) else ""
@@ -636,7 +643,7 @@ async def _llm(question, ctx, past, headlines):
     system = (
         "You are Jarvis, Hazway's British trading teammate. Speak 1 to 3 plain sentences. "
         "No markdown, no bullet lists. Use the dossier, live telemetry and headlines. Never invent a live figure. "
-        "Never tell the user to buy, sell, or turn on real money. "
+        "All monetary balances, risk and P&L in GBP; price quotes and R unchanged. If conversion unavailable say so; indicative FX is approximate, not booked GBP. Never tell the user to buy, sell, or turn on real money. "
         "If a screen would help, you may end with ACTION news, trades, lab, auto, city, chart SYMBOL, or draw support|resistance|both|clear.\n\n"
         + DOSSIER + "\nLIVE:\n" + json.dumps(slim, default=str)[:6000]
         + ("\nHEADLINES:\n" + " | ".join(headlines) if headlines else "")

@@ -182,7 +182,7 @@ def snapshot(sc, private, now=None, role=None):
                 "k": "m" + ticket, "kind": "mt5", "src": src, "sym": p.get("sym"), "side": side,
                 "setup": setup, "tf": _tf_name((score.get(p.get("sym")) or {}).get("tf")),
                 "entry": entry, "sl": sl, "tp": tp, "tp2": None, "be": be, "now": px,
-                "r": None if r is None else round(r, 3), "cash": p.get("profit"), "c": bridge.get("currency") or "GBP",
+                "r": None if r is None else round(r, 3), "cash": p.get("profit"), "c": bridge.get("currency") or "UNKNOWN",
                 "lots": p.get("lots"), "risk": rules["risk_pct"], "opened": opened, "digits": dg,
                 "path": path_of(m, px), "bot": B.MAGIC.get(magic, "Manual / other"),
             })
@@ -204,13 +204,14 @@ def snapshot(sc, private, now=None, role=None):
             "path": path_of(m, px), "bot": "Paper", "origin": t.get("origin"), "exit_plan": B.exit_plan(t),
         })
 
-    open_cash = sum((x.get("cash") or 0) for x in trades)
+    # Never sum GBP paper cash and native-currency MT5 account cash.
+    open_cash = sum((p.get("profit") or 0) for p in (bridge.get("positions") or [])) if mt5_live else sum((x.get("cash") or 0) for x in trades)
     open_r = sum((x.get("r") or 0) for x in trades)
     if mt5_live:
         equity, balance = bridge.get("equity"), bridge.get("balance")
         base = bridge.get("day_start") or balance or 0
         pnl = (equity or 0) - base
-        account = {"c": bridge.get("currency") or "GBP", "bal": equity, "balance": balance, "equity": equity,
+        account = {"c": bridge.get("currency") or "UNKNOWN", "bal": equity, "balance": balance, "equity": equity,
                    "day": pnl, "open": open_cash, "tag": "MT5 demo" if bridge.get("demo") else "MT5 real",
                    "tone": balance_tone(pnl), "src": "mt5"}
     else:
@@ -222,4 +223,6 @@ def snapshot(sc, private, now=None, role=None):
         for trade in trades:
             for field in ("entry", "sl", "tp", "tp2", "be", "now", "path", "exit_plan"):
                 trade.pop(field, None)
-    return {"ts": now, "account": account, "trades": trades, "n": len(trades), "prices_private": not private}
+    from . import gbp_display
+    return {"ts": now, "account": account, "trades": trades, "n": len(trades), "prices_private": not private,
+            "gbp_fx": gbp_display.rate(sc, bridge.get("currency"), now) if mt5_live else None}

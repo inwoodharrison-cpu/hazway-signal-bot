@@ -30,10 +30,15 @@ def run(browser):
     data["broker"]={"state":"connected","demo":False,"positions":[mt5]}
     page.wait_for_function("cell().chart.bot.some(t=>t.id==='mt5:123')",timeout=15000)
     expect(page.locator("#botPl")).to_contain_text("MT5 LIVE BUY")
+    expect(page.locator("#botPl")).to_contain_text("+£0.42")
     page.locator("#botPl").click()
     expect(page.locator("#dlg")).to_contain_text("PAPER · SELL")
     expect(page.locator("#dlg")).to_contain_text("MT5 LIVE · BUY")
     page.keyboard.press("Escape")
+    data["broker"]={"state":"connected","demo":False,"positions":[{**mt5,"currency":"USD","profit":1,"profit_gbp":.8,"gbp_estimated":True,"gbp_expires_at":NOW+120}]}
+    expect(page.locator("#botPl")).to_contain_text("≈+£0.80",timeout=15000)
+    data["broker"]={"state":"connected","demo":False,"positions":[{**mt5,"currency":"USD","profit":1,"profit_gbp":None,"gbp_estimated":False}]}
+    expect(page.locator("#botPl")).to_contain_text("GBP unavailable",timeout=15000)
     data["broker"]={"state":"disconnected","positions":[]}
     page.wait_for_function("!cell().chart.bot.some(t=>t.id==='mt5:123')",timeout=15000)
     expect(page.locator("#botPl")).to_contain_text("PAPER SELL")

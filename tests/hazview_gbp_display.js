@@ -1,0 +1,16 @@
+const assert=require('node:assert/strict');
+const GBP=require('../static/gbp.js'), now=Date.now()/1000;
+assert.equal(GBP.format(12.5,'GBP'),'£12.50');
+assert.equal(GBP.format(-12.5,'GBP'),'-£12.50');
+assert.equal(GBP.format(12.5,'GBP',2,true),'+£12.50');
+assert.equal(GBP.format(1250,'GBp'),'£12.50');
+assert.equal(GBP.format(10,'USD'),'GBP unavailable');
+GBP.update({currency:'USD',rate:.8,as_of:now,expires_at:now+15});
+assert.equal(GBP.format(10,'USD'),'≈£8.00');
+assert.equal(GBP.format(-10,'USD',2,true),'≈-£8.00');
+assert.equal(GBP.convert(10,'USD',undefined,now+20),null);
+assert.equal(GBP.format(10,'EUR'),'GBP unavailable');
+GBP.update({currency:'USD',rate:null});
+assert.equal(GBP.format(10,'USD'),'GBP unavailable');
+assert.equal(GBP.format(null,'GBP'),'GBP unavailable');
+console.log('GBP-only cash formatting: exact pounds/pence, explicit FX estimates, stale/unknown rates unavailable');
