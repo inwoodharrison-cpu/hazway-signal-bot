@@ -14,3 +14,6 @@ class GoldHours(unittest.TestCase):
 
     def test_saturday_is_closed(self):
         self.assertEqual(service.gold_session(at(2027, 1, 2, 12, 0))["label"], "GOLD CLOSED")
+
+    def test_friday_entry_cutoff_does_not_label_open_market_closed(self):
+        self.assertTrue(service.gold_session(at(2027, 1, 8, 13, 0))["open"])

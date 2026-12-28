@@ -764,6 +764,14 @@ async def open_filled(key,sig,fill_bar,stopped):
     raw=json.dumps(sig)
     received=dt.datetime.fromtimestamp(fill_bar+59,dt.timezone.utc).isoformat(timespec="seconds")
     with db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        pending=con.execute("SELECT state FROM paper_pending WHERE case_id=?",(key,)).fetchone()
+        if not pending or pending[0]!="pending": return False
+        from scanner.book import paper_entry_block
+        reason=paper_entry_block(con,sig["symbol"],_time.time())
+        if reason:
+            _skip_pending(con,key,sig,reason)
+            return False
         SD.schema(con)
         cur=con.execute("""INSERT INTO signals(received,symbol,tf,side,entry,sl,tp1,tp2,risk_pips,setup,score,verdict,review,raw,status)
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'OPEN')""",
@@ -947,6 +955,12 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
         # Lock before checking and inserting so simultaneous producers cannot race.
         # No delay for the first eligible call; no daily cap added here.
         con.execute("BEGIN IMMEDIATE")
+        if SIGNAL_MODE == "paper":
+            from scanner.book import paper_entry_block
+            reason=paper_entry_block(con,sig["symbol"],_time.time())
+            if reason:
+                con.rollback()
+                return reject(reason)
         if direct:
             SD.schema(con)
             prior=con.execute("SELECT signal_id FROM strategy_direct_cases WHERE case_id=? AND signal_id IS NOT NULL",(SD.case_key(sig),)).fetchone()

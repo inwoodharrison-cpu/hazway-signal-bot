@@ -69,7 +69,8 @@ def session(now):
 
 def gold_session(now):
     """Gold mode: gold trades from Sunday evening to Friday, Asia included, so say what is true for gold."""
-    ses = session(now); on = bool(G.opening(now))
+    from agents import market_status
+    ses = session(now); on = market_status(dt.datetime.fromtimestamp(now, dt.timezone.utc))[0]
     return {"open": on, "label": ("GOLD OPEN · " + (ses["label"] if ses["open"] else "ASIA")) if on else "GOLD CLOSED"}
 
 
@@ -158,7 +159,7 @@ class Scanner:
         with S.db() as con:
             r = con.execute("SELECT v FROM settings WHERE k='scanner_paused'").fetchone()
             a = con.execute("SELECT v FROM settings WHERE k='scanner_auto'").fetchone()
-        self.paused, self.auto = bool(r and r[0] == "1"), not a or a[0] == "1"       # automatic on demo from the start; a real account needs its own switches
+        self.paused, self.auto = bool(r and r[0] == "1"), bool(a and a[0] == "1")  # Auto requires explicit owner activation
         self.lab, self.lab_task = labrun.Lab(S.db), None
         with S.db() as con: g = con.execute("SELECT v FROM settings WHERE k='scanner_gold_mode'").fetchone()
         self.gold_mode = bool(g and g[0] == "1")          # the owner's switch: watch and trade gold alone
@@ -344,6 +345,9 @@ class Scanner:
                 sizing.apply(c, m, self.mids.get(c["sym"]), bridge, S.db, ctx["rules"], paper_now, now)
                 if c["origin"] == "gold": c["adverse"] = None          # these two entry filters were never in the long test
                 else: execution.apply(c, m)
+            if m:
+                c["held"] = c.get("held") or self.news.block(m.currencies, now)
+                if m.source != "oanda": c["held"] = c.get("held") or "OANDA price required"
             gold_only = paper_gold and c["sym"] == G.SYM and c["origin"] != "gold"
             if gold_only:
                 try:
@@ -365,6 +369,12 @@ class Scanner:
                     and sum(t["sym"] == G.SYM and t.get("setup") != c["plan"].get("tag") for t in ctx["paper_open"]) >= B.GOLD_MAX_OPEN
                     and not any(i["sym"] == G.SYM and i["side"] == c["side"] for i in ctx["active"])):
                 c.pop("checked"); v = {"pass": False, "gate": 4, "why": "a gold trade is already open"}   # no stacked alerts
+            if c.get("checked") or v.get("pass"):
+                with S.db() as con:
+                    paper_hold = B.paper_entry_block(con, c["sym"], now)
+                if paper_hold:
+                    c.pop("checked", None)
+                    v = {"pass": False, "gate": 3, "why": paper_hold}
             c["verdict"] = v
             if c.get("origin") == "lab" and v.get("why") and str(v.get("why")).startswith("Lab trial paused"):
                 key = ("lab-pause", c["plan"].get("tag"))
