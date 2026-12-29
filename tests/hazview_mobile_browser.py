@@ -251,10 +251,12 @@ def mobile(browser, width):
     page.locator("#dlg [data-ty=candles]").click()
     page.locator("#dlg #setSave").click()
     page.wait_for_function("cell().chart.type==='candles'")
+    assert page.evaluate("TV.P.volume") is False  # Simple view is the default, so volume starts hidden
+    click_menu(page,"Show volume","Analysis")
+    assert page.evaluate("TV.P.volume") is True
     click_menu(page,"Hide volume","Analysis")
     assert page.evaluate("TV.P.volume") is False
     click_menu(page,"Show volume","Analysis")
-    assert page.evaluate("TV.P.volume") is True
     click_menu(page,"Volume profile: visible range","Analysis")
     assert page.evaluate("TV.P.vp") == "visible"
     click_menu(page,"Turn profile off","Analysis")
