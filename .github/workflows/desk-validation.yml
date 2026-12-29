@@ -63,6 +63,7 @@ jobs:
       - run: node tests/hazview_jarvis_chains.js
       - run: node tests/hazview_chart_dictionary.js
       - run: node tests/hazview_feed_accuracy.js
+      - run: node tests/hazview_footprint.js
       - run: node tests/scanner_overview.js
       - run: node tests/hazview_coach_core.js
       - run: node tests/hazview_lot_calc.js
@@ -83,3 +84,5 @@ jobs:
       - run: python tests/hazview_jarvis_batch_browser.py
       - run: python tests/hazview_voice_understanding.py
       - run: python tests/hazview_real_audio_browser.py
+      - run: python tests/hazview_footprint_indicator.py
+      - run: python tests/hazview_footprint.py

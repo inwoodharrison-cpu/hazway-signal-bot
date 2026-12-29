@@ -43,12 +43,17 @@ const Footprint = (() => {
     return { list: out, vol, delta, poc, pocPrice: poc * k * tick, max, stacked, k };
   }
   const nice = (px, tick, minPx) => { const need = minPx / Math.max(px, 1e-9); for (const s of STEPS) if (s * tick >= need) return s * tick; return STEPS[STEPS.length - 1] * tick; };
-  const gapped = (st, t0, t1) => st.from === null || t0 < st.from || st.gaps.some(g => t0 < g[1] && t1 > g[0]);
+  const gapped = (st, t0, t1) => st.from === null || t0 < st.from || (st.dropped && t1 > Math.floor(st.dropped / 1000)) || st.gaps.some(g => t0 < g[1] && t1 > g[0]);
   // Candle-level volume and buyer/seller delta from the exchange's own 1-minute candles (taker buy volume), for any timeframe and any
   // stretch the live trades do not cover. No price levels in it, just what traded and who was the aggressor.
   function coarse(st, t0, t1) {
     if (st.klFrom === null) return null; const m0 = Math.floor(t0 / 60), m1 = Math.ceil(t1 / 60); if (m0 < st.klFrom) return null;
-    let vol = 0, delta = 0; for (let m = m0; m < m1; m++) { const c = st.kl.get(m); if (c) { vol += c[0]; delta += c[1]; } }
+    let vol = 0, delta = 0; for (let m = m0; m < m1; m++) {
+      const c = st.kl.get(m);
+      // Never show a partial sum as a complete candle's aggressor volume.
+      if (!c || !Number.isFinite(c[0]) || !Number.isFinite(c[1]) || c[0] < 0 || Math.abs(c[1]) > c[0] + 1e-8) return null;
+      vol += c[0]; delta += c[1];
+    }
     return vol > 0 ? { coarse: true, list: [], vol, delta, poc: null, pocPrice: null, max: 0, stacked: [], k: 1 } : null;
   }
   const fq = v => v >= 10000 ? Math.round(v / 1000) + 'K' : v >= 1000 ? (v / 1000).toFixed(1) + 'K' : v >= 10 ? String(Math.round(v)) : v >= 1 ? v.toFixed(1) : v > 0 ? v.toFixed(2) : '';
@@ -118,11 +123,12 @@ const Footprint = (() => {
   // Also called a rejection with a delta flip, a failed auction or exhaustion. Heavy aggressive buying (positive delta, big volume) into a
   // level that price fails to break is "buyers absorbed": sellers were resting there. If the next candle's flow flips and it closes down,
   // the sellers have taken over. It is a live read of order flow, not a tested system: every signal is logged with what price did next.
-  const LOGK = 'hzAbsLog';
+  const LOGK = 'hzAbsLog'; // legacy entries are retained, but never combined with prospective evidence
+  const LOG_VERSION = 2;
   let lvCache = { key: '', list: [] };
   function keyLevels(ch) {
-    const d = ch.d, key = ch.n + ':' + d.t[ch.n - 1] + ':' + (ch.scannerZones || []).map(z => z.top + '/' + z.bottom).join(','); if (lvCache.key === key) return lvCache.list; const out = [];
-    for (const z of ch.scannerZones || []) out.push({ lo: Math.min(z.top, z.bottom), hi: Math.max(z.top, z.bottom), name: z.side > 0 ? 'demand zone' : 'supply zone' });
+    const d = ch.d, key = ch.sym + ':' + ch.tf + ':' + ch.n + ':' + d.t[ch.n - 1] + ':' + (ch.scannerZones || []).map(z => [z.top,z.bottom,z.side,z.born].join('/')).join(','); if (lvCache.key === key) return lvCache.list; const out = [];
+    for (const z of ch.scannerZones || []) out.push({ lo: Math.min(z.top, z.bottom), hi: Math.max(z.top, z.bottom), born: z.born, name: z.side > 0 ? 'demand zone' : 'supply zone' });
     try { if (typeof Marks !== 'undefined') { const end = Marks.confirmedEnd(d);
       for (const z of Marks.sessions(d, end)) out.push({ lo: z.lo, hi: z.hi, name: z.name });
       for (const z of Marks.sr(d, end, Marks.atrSeries(d))) out.push({ lo: z.lo, hi: z.hi, name: z.side > 0 ? 'support' : 'resistance' }); } } catch { }
@@ -132,34 +138,54 @@ const Footprint = (() => {
   function readLog() { try { return JSON.parse(localStorage.getItem(LOGK) || '[]'); } catch { return []; } }
   function writeLog(l) { try { localStorage.setItem(LOGK, JSON.stringify(l.slice(-300))); } catch { } }
   // what happened after each logged signal: a move of one ATR the signal's way (worked) or the other way (failed) inside 8 candles
-  function settleLog(ch, atr) {
-    const log = readLog(); let ch2 = false; const d = ch.d;
-    for (const e of log) { if (e.res || e.sym !== ch.sym || e.tf !== ch.tf) continue; const i0 = d.t.indexOf(e.t); if (i0 < 0) continue;
-      for (let j = i0 + 1; j <= Math.min(ch.n - 2, i0 + 8); j++) { const win = e.side > 0 ? d.h[j] - e.px >= atr : e.px - d.l[j] >= atr, lose = e.side > 0 ? e.px - d.l[j] >= atr : d.h[j] - e.px >= atr;
-        if (win && !lose) { e.res = 'worked'; ch2 = true; break; } if (lose) { e.res = 'failed'; ch2 = true; break; } }
-      if (!e.res && i0 + 8 <= ch.n - 2) { e.res = 'flat'; ch2 = true; } }
-    if (ch2) writeLog(log); return log;
+  const lastClosed = ch => Array.isArray(ch.d.complete) ? ch.d.complete.lastIndexOf(true) : ch.n - 2;
+  function settleRecord(e, d, tf, end) {
+    if (e.version !== LOG_VERSION || e.res || !Number.isFinite(e.atr) || !(e.atr > 0) || !(tf > 0)) return false;
+    const i0 = d.t.indexOf(e.t); if (i0 < 0) return false;
+    for (let j = i0 + 1; j <= Math.min(end, i0 + 8); j++) {
+      if (d.t[j] !== d.t[j - 1] + tf || !Number.isFinite(d.h[j]) || !Number.isFinite(d.l[j]) || d.h[j] < d.l[j]) { e.res = 'data_gap'; return true; }
+      const win = e.side > 0 ? d.h[j] - e.px >= e.atr : e.px - d.l[j] >= e.atr;
+      const lose = e.side > 0 ? e.px - d.l[j] >= e.atr : d.h[j] - e.px >= e.atr;
+      if (win || lose) { e.res = lose ? 'failed' : 'worked'; return true; }
+    }
+    if (i0 + 8 <= end) { e.res = 'flat'; return true; }
+    return false;
+  }
+  function settleLog(ch) {
+    const log = readLog(); let changed = false;
+    for (const e of log) {
+      if (e.sym === ch.sym && e.tf === ch.tf && settleRecord(e, ch.d, ch.tf * 60, lastClosed(ch))) changed = true;
+    }
+    if (changed) writeLog(log); return log;
   }
   function absorption(ch, cache, vols, a, b) {
-    const d = ch.d, out = [], rg = []; for (let i = Math.max(1, ch.n - 15); i < ch.n; i++) rg.push(d.h[i] - d.l[i]); const atr = rg.reduce((p, q) => p + q, 0) / Math.max(1, rg.length);
-    if (!(atr > 0)) return { out, atr: 0 };
+    const d = ch.d, out = [];
+    const tf = ch.tf ? ch.tf * 60 : d.t[1] - d.t[0];
     const lv = keyLevels(ch), med = (arr) => { const s2 = arr.slice().sort((p, q) => p - q); return s2.length ? s2[s2.length >> 1] : 0; };
     const volAt = new Map(vols);
-    for (let i = Math.max(a, 1); i <= Math.min(b, ch.n - 2); i++) {
-      const A = cache[i]; if (!A || !A.vol) continue; const prev = vols.filter(q => q[0] < i && q[0] >= i - 30).map(q => q[1]); if (prev.length < 5) continue;
+    for (let i = Math.max(a, 1); i <= Math.min(b, lastClosed(ch)); i++) {
+      const A = cache[i]; if (!A || A.coarse || !A.vol) continue;
+      const rg = [];
+      for (let j = i - 1; j >= Math.max(0, i - 14); j--) {
+        if (d.t[j + 1] - d.t[j] !== tf) break;
+        rg.push(d.h[j] - d.l[j]);
+      }
+      const atr = rg.reduce((p, q) => p + q, 0) / rg.length;
+      if (rg.length < 5 || !(atr > 0)) continue;
+      const prev = vols.filter(q => q[0] < i && q[0] >= i - rg.length && !cache[q[0]]?.coarse).map(q => q[1]); if (prev.length < 5) continue;
       const m = med(prev); if (!m || A.vol < 1.5 * m) continue;
       const rngI = d.h[i] - d.l[i]; if (!(rngI > 0)) continue; const ratio = A.delta / A.vol, body = d.c[i] - d.o[i];
       let side = 0;   // +1 = sellers absorbed (bullish), -1 = buyers absorbed (bearish)
       if (ratio >= .2 && d.c[i] <= d.l[i] + .5 * rngI && body <= .3 * rngI) side = -1;        // buyers pushed, price closed in the lower half: they were absorbed
       else if (ratio <= -.2 && d.c[i] >= d.l[i] + .5 * rngI && body >= -.3 * rngI) side = 1;
       if (!side) continue;
-      const ext = side < 0 ? d.h[i] : d.l[i], pad = .3 * atr, hit = lv.find(l => side < 0 ? (ext >= l.lo - pad && ext <= l.hi + pad && l.hi >= d.c[i] - pad) : (ext <= l.hi + pad && ext >= l.lo - pad && l.lo <= d.c[i] + pad));
+      const ext = side < 0 ? d.h[i] : d.l[i], pad = .3 * atr, hit = lv.find(l => (!Number.isFinite(l.born) || l.born <= d.t[i]) && (side < 0 ? (ext >= l.lo - pad && ext <= l.hi + pad && l.hi >= d.c[i] - pad) : (ext <= l.hi + pad && ext >= l.lo - pad && l.lo <= d.c[i] + pad)));
       if (!hit) continue;
       // the other side takes over: the next closed candle has flow against the first and closes through the absorption candle's close
-      const N = cache[i + 1], took = i + 1 <= ch.n - 2 && N && ((side < 0 && N.delta < 0 && d.c[i + 1] < d.c[i]) || (side > 0 && N.delta > 0 && d.c[i + 1] > d.c[i]));
-      out.push({ i, side, level: hit.name, took: !!took, ratio, ext });
+      const N = cache[i + 1], took = i + 1 <= lastClosed(ch) && d.t[i + 1] === d.t[i] + tf && N && !N.coarse && ((side < 0 && N.delta < 0 && d.c[i + 1] < d.c[i]) || (side > 0 && N.delta > 0 && d.c[i + 1] > d.c[i]));
+      out.push({ i, side, level: hit.name, took: !!took, ratio, ext, atr });
     }
-    return { out, atr };
+    return { out };
   }
 
   // ---------- drawing ----------
@@ -182,7 +208,7 @@ const Footprint = (() => {
       const A = cache[i]; if (!A) continue; dbg.candles++; const X = ch.xOf(i), up = d.c[i] >= d.o[i], col = up ? COL.buy : COL.sell, half = ch.w * .42;
       // stacked imbalance zones run right until price closes through them
       for (const s of A.stacked) { const lo = fy((s.hi + 1) * A.k * st.tick), hi = fy(s.lo * A.k * st.tick), top = Math.min(lo, hi), h = Math.abs(hi - lo); let end = ch.pw;
-        for (let j = i + 1; j <= Math.min(b, ch.n - 1); j++) { if (s.side > 0 ? d.c[j] < s.lo * A.k * st.tick : d.c[j] > (s.hi + 1) * A.k * st.tick) { end = ch.xOf(j); break; } }
+        for (let j = i + 1; j <= Math.min(b, lastClosed(ch)); j++) { if (s.side > 0 ? d.c[j] < s.lo * A.k * st.tick - off : d.c[j] > (s.hi + 1) * A.k * st.tick - off) { end = ch.xOf(j); break; } }
         x.globalAlpha = .13; x.fillStyle = s.side > 0 ? COL.buy : COL.sell; x.fillRect(X - half, top, Math.max(2, end - X + half), Math.max(2, h)); x.globalAlpha = .55; x.fillRect(X - half, top, Math.max(2, end - X + half), 1); x.globalAlpha = 1; dbg.stacked++; }
       // candle body as a bold line, then the volume at each price
       x.fillStyle = col; const yo = ch.y(d.o[i]), yc = ch.y(d.c[i]); if (ch.w >= 26) x.fillRect(X - 1, Math.min(yo, yc), 3, Math.max(2, Math.abs(yc - yo)));
@@ -213,14 +239,20 @@ const Footprint = (() => {
       const A = cache[i], r = Math.max(10, Math.min(Math.max(14, ch.w * .9), 9 * Math.sqrt(v / m))), X = ch.xOf(i), Y = A.coarse ? ch.y((d.h[i] + d.l[i]) / 2) : fy(A.pocPrice + A.k * st.tick / 2), c = A.delta >= 0 ? COL.buy : COL.sell;
       x.globalAlpha = .22; x.fillStyle = c; x.beginPath(); x.arc(X, Y, r, 0, 7); x.fill(); x.globalAlpha = .9; x.strokeStyle = c; x.lineWidth = 1.5; x.stroke(); x.globalAlpha = 1; dbg.circles++; }
     // absorption marks
-    { const R = absorption(ch, cache, vols, a, b), log = settleLog(ch, R.atr || 1), done = new Set(log.map(e => e.t + ':' + e.side));
+    { // Current key levels cannot certify historical signals. Evaluate the
+      // last two closed bars only, and record only timely prospective evidence.
+      const R = absorption(ch, cache, vols, Math.max(a, lastClosed(ch) - 1), b), log = settleLog(ch);
+      const done = new Set(log.filter(e => e.version === LOG_VERSION && e.sym === ch.sym && e.tf === ch.tf).map(e => e.t + ':' + e.side));
       x.font = '700 10px system-ui,sans-serif'; x.textAlign = 'center';
       for (const e of R.out) { const X = ch.xOf(e.i), col = e.side > 0 ? COL.buy : COL.sell, up = e.side > 0, Y = up ? ch.y(d.l[e.i]) + 16 : ch.y(d.h[e.i]) - 16, txt = (e.took ? (up ? 'BUYERS TAKE OVER' : 'SELLERS TAKE OVER') : (up ? 'SELLERS ABSORBED' : 'BUYERS ABSORBED')) + ' @ ' + e.level;
         x.font = '700 ' + (e.took ? 11 : 10) + 'px system-ui,sans-serif'; const w = x.measureText(txt).width + 10, lx = Math.max(w / 2 + 2, Math.min(ch.pw - w / 2 - 2, X));
         x.globalAlpha = .92; x.fillStyle = 'rgba(8,10,14,.88)'; x.fillRect(lx - w / 2, Y - 8, w, 16); x.strokeStyle = col; x.lineWidth = e.took ? 2 : 1; x.strokeRect(lx - w / 2 + .5, Y - 8 + .5, w - 1, 15); x.globalAlpha = 1; x.fillStyle = col; x.fillText(txt, lx, Y);
         x.beginPath(); x.moveTo(X, up ? ch.y(d.l[e.i]) + 3 : ch.y(d.h[e.i]) - 3); x.lineTo(X + (up ? -4 : -4), up ? ch.y(d.l[e.i]) + 9 : ch.y(d.h[e.i]) - 9); x.lineTo(X + 4, up ? ch.y(d.l[e.i]) + 9 : ch.y(d.h[e.i]) - 9); x.closePath(); x.fill(); dbg.absorb = (dbg.absorb || 0) + 1;
-        if (e.took && !done.has(d.t[e.i + 1] + ':' + (up ? 1 : -1))) { const l2 = readLog(); l2.push({ t: d.t[e.i + 1], sym: ch.sym, tf: ch.tf, side: up ? 1 : -1, px: d.c[e.i + 1], level: e.level }); writeLog(l2); done.add(d.t[e.i + 1] + ':' + (up ? 1 : -1)); } }
-      var absLog = log.filter(e => e.sym === ch.sym && e.tf === ch.tf); }
+        const confirmedAt = d.t[e.i + 1] + tf, age = Date.now() / 1000 - confirmedAt;
+        if (e.took && e.i + 1 === lastClosed(ch) && age >= 0 && age <= Math.min(60, tf) && !gapped(st, d.t[e.i], confirmedAt) && !done.has(d.t[e.i + 1] + ':' + e.side)) {
+          const l2 = readLog(); l2.push({ version: LOG_VERSION, t: d.t[e.i + 1], confirmedAt, recordedAt: Date.now() / 1000, sym: ch.sym, tf: ch.tf, side: e.side, px: d.c[e.i + 1], level: e.level, atr: e.atr, venue: st.sym }); writeLog(l2); done.add(d.t[e.i + 1] + ':' + e.side);
+        } }
+      var absLog = log.filter(e => e.version === LOG_VERSION && e.sym === ch.sym && e.tf === ch.tf); }
     x.restore();
     const hh = t => new Date(t * 1000).toISOString().slice(11, 16) + ' UTC', since = (st.from ? ' · data from ' + hh(st.from) : '') + (Math.abs(off) >= .05 ? ' · Binance gold is ' + (off > 0 ? '+' : '−') + Math.abs(off).toFixed(2) + ' vs your chart, shifted to match' : '');
     let msg;
@@ -231,7 +263,7 @@ const Footprint = (() => {
     else if (!dbg.candles) msg = 'collecting trades, the first full ' + ch.tf + 'm candle will be ready at ' + hh(Math.ceil(((st.from || Date.now() / 1000) + 1) / tf) * tf) + (st.status === 'loading' ? ' (loading history…)' : '');
     else msg = st.status === 'loading' ? 'loading history…' : st.status === 'error' ? 'history unavailable (' + st.error + '), live trades only' : 'live';
     const dn = (typeof absLog !== 'undefined' ? absLog : []).filter(e => e.res), won = dn.filter(e => e.res === 'worked').length;
-    msg += dn.length ? ' · take-over signals logged: ' + dn.length + ', ' + won + ' moved 1 ATR their way first' : '';
+    msg += dn.length ? ' · prospective observations: ' + dn.length + ', ' + won + ' moved 1 ATR their way first; ' + dn.filter(e => e.res === 'data_gap').length + ' data gaps' : '';
     hud('Footprint · ' + st.sym + ' (Binance)' + since + ' · ' + msg);
   }
 
@@ -247,7 +279,7 @@ const Footprint = (() => {
   if (typeof window !== 'undefined') setInterval(() => { if (!on) return; apply(); for (const c of allCells()) if (c.chart.footprint) c.chart.paint(); }, 1000);
   function set(v) { on = !!v; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { } apply();
     if (on && typeof toast === 'function') toast(allCells().some(c => MAP[c.sym]) ? 'Footprint on: reading each price level needs a few seconds of live trades' : 'Footprint needs real trade data: it works on Gold, Bitcoin and Ethereum'); }
-  const api = { on: () => on, set, toggle: () => set(!on), apply, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped, absorption, coarse } };
+  const api = { on: () => on, set, toggle: () => set(!on), apply, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped, absorption, coarse, settleRecord } };
   if (typeof module !== 'undefined') module.exports = api;
   return api;
 })();

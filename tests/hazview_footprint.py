@@ -15,7 +15,7 @@ def history(route):
     if "/klines" in url:
         em=re.search(r"endTime=(\d+)",url); end=int(em[1]) if em else int(__import__("time").time()*1000); rows=[]
         for k in range(1500):
-            t=(end//60000-1500+k)*60000; v=3+((k*7)%11); tb=v*(0.7 if (k//40)%2==0 else 0.3)
+            t=(end//60000-1499+k)*60000; v=3+((k*7)%11); tb=v*(0.7 if (k//40)%2==0 else 0.3)
             rows.append([t,"2700","2701","2699","2700",f"{v}",t+59999,"0",10,f"{tb}","0","0"])
         return route.fulfill(json=rows,headers=h)
     if not m: return route.fulfill(json=[],headers=h)
@@ -42,7 +42,11 @@ with sync_playwright() as p:
     # every timeframe: candle volume and buyer/seller delta come from the exchange's 1-minute candles
     for tf in (60,240,1440):
         page.evaluate(f"setTf({tf})"); page.wait_for_function(f"cell().tf==={tf} && cell().chart.tf==={tf}",timeout=15000)
-        page.wait_for_function("Footprint.store.XAUUSDT.klFrom!==null",timeout=15000)
+        # Wait for actual full source-minute coverage, not merely the first page.
+        page.wait_for_function("""() => {
+          const c=cell().chart, st=Footprint.store.XAUUSDT, n=c.n, tf=c.tf*60;
+          return c.d.t.slice(Math.max(0,n-8),n-1).some(t=>Footprint._t.coarse(st,t,t+tf));
+        }""",timeout=30000)
         page.evaluate("(()=>{const c=cell().chart;c.show(Math.max(0,c.n-8),c.n+1)})()"); page.wait_for_timeout(800); page.evaluate("cell().chart.draw()")
         dd=page.evaluate("Footprint.debug()"); print("tf",tf,dd)
         assert dd["coarse"]>=1, ("no candle volume/delta on tf",tf,dd)

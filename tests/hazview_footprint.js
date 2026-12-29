@@ -37,7 +37,43 @@ ok(T.fq(1234) === '1.2K' && T.fq(86) === '86' && T.fq(0) === '', 'numbers print 
   ok(hit && hit.side === -1 && hit.took === true && /supply zone/.test(hit.level), 'buyers absorbed at supply, then sellers take over');
   ch.scannerZones = [{ top: 2030, bottom: 2025, side: -1 }];
   ok(!T.absorption(ch, cache, vols, 0, n - 1).out.some(e => e.i === 11), 'the same candle away from any level is not marked');
+  ch.scannerZones = [{ top: 2008, bottom: 2005, side: -1, born: d.t[12] }];
+  ok(!T.absorption(ch, cache, vols, 0, n - 1).out.some(e => e.i === 11), 'zone formed after absorption is not hindsight evidence');
+  ch.scannerZones = [{ top: 2008, bottom: 2005, side: -1 }];
+  cache[11].coarse = true;
+  ok(!T.absorption(ch, cache, vols, 0, n - 1).out.some(e => e.i === 11), 'coarse delta cannot certify price-level absorption');
+  delete cache[11].coarse; cache[12].coarse = true;
+  ok(!T.absorption(ch, cache, vols, 0, n - 1).out.some(e => e.i === 11 && e.took), 'coarse delta cannot confirm opposing aggression');
+  delete cache[12].coarse;
+  const prior = T.absorption(ch, cache, vols, 0, n - 1).out.find(e=>e.i===11).atr;
+  d.h[13] = 2200;
+  ok(T.absorption(ch, cache, vols, 0, n - 1).out.find(e=>e.i===11).atr===prior, 'future candle does not change earlier absorption scale');
   cache[11] = { vol: 400, delta: -160 }; ch.scannerZones = [{ top: 2008, bottom: 2005, side: -1 }];
   ok(!T.absorption(ch, cache, vols, 0, n - 1).out.some(e => e.i === 11 && e.side === -1), 'selling pressure into resistance is not buyers absorbed');
+}
+// A compressed high-timeframe delta is valid only with every source minute.
+{
+  const st = T.newStore('XAUUSDT', .01);
+  st.klFrom = 10; st.kl.set(10, [10, 2]); st.kl.set(12, [20, -4]);
+  ok(T.coarse(st, 600, 780) === null, 'coarse delta refuses missing source minute');
+  st.kl.set(11, [30, 6]);
+  const a = T.coarse(st, 600, 780);
+  ok(a && a.vol === 60 && a.delta === 4, 'complete coarse delta preserves volume');
+  st.kl.set(11, [30, 31]);
+  ok(T.coarse(st, 600, 780) === null, 'impossible delta is not displayed');
+  st.from = 600; st.dropped = 650000;
+  ok(T.gapped(st, 600, 660), 'ongoing disconnect invalidates the overlapping candle');
+}
+{
+  const d = {t:[600,660,720],h:[101,103,106],l:[99,99,98]};
+  const e = {version:2,t:600,side:1,px:100,atr:5};
+  ok(T.settleRecord(e,d,60,1) === false && !e.res, 'research threshold stays frozen at confirmation');
+  ok(T.settleRecord(e,d,60,2) && e.res === 'worked', 'frozen threshold resolves only on later qualifying candle');
+  const old = {t:600,side:1,px:100};
+  ok(!T.settleRecord(old,d,60,2) && !old.res, 'legacy retrospective observations excluded');
+  const gap = {version:2,t:600,side:1,px:100,atr:5};
+  ok(T.settleRecord(gap,{t:[600,720],h:[101,106],l:[99,98]},60,1) && gap.res === 'data_gap', 'no win assigned across missing chart candle');
+  const both = {version:2,t:600,side:1,px:100,atr:5};
+  ok(T.settleRecord(both,{t:[600,660],h:[101,106],l:[99,94]},60,1) && both.res === 'failed', 'same-candle ambiguity is conservative');
 }
 process.exit(fails ? 1 : 0);
