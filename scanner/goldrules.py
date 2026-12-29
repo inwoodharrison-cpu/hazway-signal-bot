@@ -83,7 +83,18 @@ def _range_day(rows, now):
         b = broker(r[0]); m = b.hour * 60 + b.minute
         if b.date() == today.date() and m >= 185:
             (rng if m < 365 else after).append(r)
-    if len(rng) < 18:
+    # A missing bar can hide the true range high/low or an earlier breakout.
+    # Require the exact 36 closed M5 slots and every subsequent completed slot.
+    def slots(rr):
+        return [broker(r[0]).hour*60+broker(r[0]).minute for r in rr]
+    completed=(today.hour*60+today.minute)//5*5
+    if slots(rng)!=list(range(185,365,5)) or slots(after)!=list(range(365,completed,5)):
+        return None
+    try:
+        if any(r[0]%300 or not all(np.isfinite(float(v)) and float(v)>0 for v in r[1:5])
+               or not r[3]<=min(r[1],r[4])<=max(r[1],r[4])<=r[2] for r in rng+after):
+            return None
+    except (TypeError,ValueError,IndexError,OverflowError):
         return None
     end = today.replace(hour=18, minute=55, second=0, microsecond=0) - dt.timedelta(hours=7)
     return max(r[2] for r in rng), min(r[3] for r in rng), after, end.replace(tzinfo=NEW_YORK).timestamp()
@@ -264,6 +275,17 @@ def retest_candidates(g, m15, now):
     side = 1 if g["side"] == "BUY" else -1
     start, stop, level = g["setup_at"], g["structural_stop"], g["zone"]
     latest = {v: None for v in ENTRY_VARIANTS}
+    step=TF[15]
+    if not isinstance(start,(int,float)) or not np.isfinite(start) or start%step: return None
+    start=int(start)
+    # The missing candle may have hit the original invalidation level.
+    # Never re-arm or claim a retest from a non-contiguous observed history.
+    end=min(int(now)//step*step,start+RETEST_WAIT)
+    if end>start:
+        required=list(range(start-step,end,step))
+        observed=[r[0] for r in m15 if start-step<=r[0]<end]
+        if observed!=required:
+            return None
     pulled, distinct, touched, last, rejection = False, 0, False, None, None
     for row in m15:
         t, o, h, l, c = row[:5]
