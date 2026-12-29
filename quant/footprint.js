@@ -10,7 +10,7 @@ const Footprint = (() => {
   const store = {}; let dbg = { cells: 0, circles: 0, candles: 0, stacked: 0 };
 
   // ---------- data (pure, tested in node) ----------
-  const newStore = (sym, tick) => ({ sym, tick, mins: new Map(), from: null, gaps: [], lastWsId: -Infinity, trades: 0, ws: null, status: 'idle', loaded: 0, want: 0, lastT: 0 });
+  const newStore = (sym, tick) => ({ sym, tick, mins: new Map(), kl: new Map(), klFrom: null, klAt: 0, from: null, gaps: [], lastWsId: -Infinity, trades: 0, ws: null, status: 'idle', loaded: 0, want: 0, lastT: 0 });
   function ingest(st, id, tMs, price, qty, sell) {
     const m = Math.floor(tMs / 60000), lv = Math.round(price / st.tick);
     let mp = st.mins.get(m); if (!mp) st.mins.set(m, mp = new Map());
@@ -44,6 +44,13 @@ const Footprint = (() => {
   }
   const nice = (px, tick, minPx) => { const need = minPx / Math.max(px, 1e-9); for (const s of STEPS) if (s * tick >= need) return s * tick; return STEPS[STEPS.length - 1] * tick; };
   const gapped = (st, t0, t1) => st.from === null || t0 < st.from || st.gaps.some(g => t0 < g[1] && t1 > g[0]);
+  // Candle-level volume and buyer/seller delta from the exchange's own 1-minute candles (taker buy volume), for any timeframe and any
+  // stretch the live trades do not cover. No price levels in it, just what traded and who was the aggressor.
+  function coarse(st, t0, t1) {
+    if (st.klFrom === null) return null; const m0 = Math.floor(t0 / 60), m1 = Math.ceil(t1 / 60); if (m0 < st.klFrom) return null;
+    let vol = 0, delta = 0; for (let m = m0; m < m1; m++) { const c = st.kl.get(m); if (c) { vol += c[0]; delta += c[1]; } }
+    return vol > 0 ? { coarse: true, list: [], vol, delta, poc: null, pocPrice: null, max: 0, stacked: [], k: 1 } : null;
+  }
   const fq = v => v >= 10000 ? Math.round(v / 1000) + 'K' : v >= 1000 ? (v / 1000).toFixed(1) + 'K' : v >= 10 ? String(Math.round(v)) : v >= 1 ? v.toFixed(1) : v > 0 ? v.toFixed(2) : '';
 
   // ---------- live feed ----------
@@ -83,9 +90,26 @@ const Footprint = (() => {
       st.busy = false;
     };
   }
+  async function loadKlines(st, fromSec) {
+    if (st.klBusy) return; st.klBusy = true;
+    try {
+      fromSec = Math.max(fromSec, Date.now() / 1000 - 14 * 86400); let endMs = st.klFrom === null ? Date.now() : st.klFrom * 60000 - 1;
+      while (!st.stop && (st.klFrom === null || st.klFrom * 60 > fromSec)) {
+        const r = await fetch('https://fapi.binance.com/fapi/v1/klines?symbol=' + st.sym + '&interval=1m&limit=1500&endTime=' + endMs); if (!r.ok) throw new Error('http ' + r.status);
+        const rows = await r.json(); if (!rows.length) break;
+        for (const k of rows) { const m = Math.floor(+k[0] / 60000), vol = +k[5], tb = +k[9]; st.kl.set(m, [vol, 2 * tb - vol]); if (st.klFrom === null || m < st.klFrom) st.klFrom = m; }
+        endMs = +rows[0][0] - 1; st.klAt = Date.now(); post(st, st.status); await new Promise(r => setTimeout(r, 400));
+      }
+    } catch (e) { st.klError = String(e.message || e); }
+    st.klBusy = false;
+  }
+  async function refreshKlineTail(st) {
+    st.klAt = Date.now(); try { const r = await fetch('https://fapi.binance.com/fapi/v1/klines?symbol=' + st.sym + '&interval=1m&limit=5'); if (!r.ok) return; for (const k of await r.json()) st.kl.set(Math.floor(+k[0] / 60000), [+k[5], 2 * +k[9] - +k[5]]); } catch { }
+  }
   function ensure(ch, symKey, wantSec) {
     const m = MAP[symKey]; if (!m) return null; let st = store[m[0]]; if (!st) st = store[m[0]] = newStore(m[0], m[1]);
     st.stop = false; connect(st); st.want = Math.max(st.want, Math.min(24 * 3600, wantSec || 4 * 3600));
+    if (st.klFrom === null && !st.klBusy) loadKlines(st, Date.now() / 1000 - 6 * 3600);
     if (!st.busy && st.loaded < st.want && !st.error) st.backfill && st.backfill();
     return st;
   }
@@ -143,14 +167,14 @@ const Footprint = (() => {
     const fp = ch.footprint; if (!fp || ch.end != null) return; const st = store[fp.sym]; const x = ch.x, d = ch.d, tf = ch.tf * 60; dbg = { cells: 0, circles: 0, candles: 0, stacked: 0 };
     const hud = (txt) => { x.save(); x.font = '600 11px system-ui,sans-serif'; x.textAlign = 'left'; x.textBaseline = 'middle'; const w = x.measureText(txt).width + 14, y = ch.sc.top + ch.sc.h - 20; x.fillStyle = 'rgba(8,10,14,.82)'; x.fillRect(6, y - 10, w, 20); x.fillStyle = '#d6dde6'; x.fillText(txt, 13, y); x.restore(); };
     if (!st) return;
-    if (ch.w >= 26 && a < ch.n) { const need = Date.now() / 1000 - d.t[Math.max(0, a)]; if (need > st.want && st.want < 24 * 3600) ensure(ch, fp.key, need + 3600); }
+    if (ch.w >= 26 && a < ch.n) { const need = Date.now() / 1000 - d.t[Math.max(0, a)]; if (ch.tf <= 15 && need > st.want && st.want < 24 * 3600) ensure(ch, fp.key, need + 3600); if ((st.klFrom === null || st.klFrom * 60 > d.t[Math.max(0, a - 2)]) && !st.klBusy && !st.klError) loadKlines(st, d.t[Math.max(0, a - 2)]); if (Date.now() - st.klAt > 30000 && !st.klBusy) refreshKlineTail(st); }
     const ref = d.c[Math.min(b, ch.n - 1)], px = Math.abs(ch.y(ref + 1) - ch.y(ref)), step = nice(px, st.tick, 10), rowH = px * step;
     const wide = ch.w >= 42 && rowH >= 9, fs = Math.max(7, Math.min(11, rowH * .72));
     const vols = [], cache = [];
-    for (let i = Math.max(0, a - 30); i <= Math.min(b, ch.n - 1); i++) { const t0 = d.t[i], t1 = t0 + tf; if (gapped(st, t0, t1)) { cache[i] = null; continue; } const L = levels(st, t0, t1, step), A = analyse(L.rows, st.tick, L.k); cache[i] = A; if (A) vols.push([i, A.vol]); }
+    for (let i = Math.max(0, a - 30); i <= Math.min(b, ch.n - 1); i++) { const t0 = d.t[i], t1 = t0 + tf; let A = null; if (!gapped(st, t0, t1) && ch.tf <= 15) { const L = levels(st, t0, t1, step); A = analyse(L.rows, st.tick, L.k); } if (!A) A = coarse(st, t0, t1); cache[i] = A; if (A) vols.push([i, A.vol]); }
     // Binance futures gold and your broker's gold differ by a few dollars (the basis), so the footprint is shifted to sit on the candles:
     // the offset is the median gap between the middle of each candle's traded range here and on your chart.
-    const gaps = []; for (let i = Math.max(0, a - 30); i <= Math.min(b, ch.n - 1); i++) { const A = cache[i]; if (!A || !A.list.length) continue; let lo = Infinity, hi = -Infinity; for (const l of A.list) { if (l.r < lo) lo = l.r; if (l.r > hi) hi = l.r; } gaps.push(((lo + hi + 1) / 2) * A.k * st.tick - (d.h[i] + d.l[i]) / 2); }
+    const gaps = []; for (let i = Math.max(0, a - 30); i <= Math.min(b, ch.n - 1); i++) { const A = cache[i]; if (!A || A.coarse || !A.list.length) continue; let lo = Infinity, hi = -Infinity; for (const l of A.list) { if (l.r < lo) lo = l.r; if (l.r > hi) hi = l.r; } gaps.push(((lo + hi + 1) / 2) * A.k * st.tick - (d.h[i] + d.l[i]) / 2); }
     gaps.sort((p, q) => p - q); const off = gaps.length >= 3 ? gaps[gaps.length >> 1] : 0; dbg.offset = off; st.offset = off;
     const fy = p => ch.y(p - off);
     x.save(); x.beginPath(); x.rect(0, 0, ch.pw, ch.sc.h); x.clip(); x.textBaseline = 'middle';
@@ -162,6 +186,11 @@ const Footprint = (() => {
         x.globalAlpha = .13; x.fillStyle = s.side > 0 ? COL.buy : COL.sell; x.fillRect(X - half, top, Math.max(2, end - X + half), Math.max(2, h)); x.globalAlpha = .55; x.fillRect(X - half, top, Math.max(2, end - X + half), 1); x.globalAlpha = 1; dbg.stacked++; }
       // candle body as a bold line, then the volume at each price
       x.fillStyle = col; const yo = ch.y(d.o[i]), yc = ch.y(d.c[i]); if (ch.w >= 26) x.fillRect(X - 1, Math.min(yo, yc), 3, Math.max(2, Math.abs(yc - yo)));
+      if (A.coarse) dbg.coarse = (dbg.coarse || 0) + 1;
+      if (!wide && A.coarse && ch.w >= 30) {
+        x.font = '700 9px system-ui,sans-serif'; x.textAlign = 'center'; x.fillStyle = '#e8edf2'; x.fillText(fq(A.vol), X, ch.y(d.h[i]) - 9);
+        x.fillStyle = A.delta >= 0 ? COL.buy : COL.sell; x.fillText((A.delta >= 0 ? '+' : '−') + fq(Math.abs(A.delta)), X, ch.y(d.l[i]) + 11);
+      }
       if (wide) {
         x.font = '600 ' + fs + 'px system-ui,sans-serif';
         for (const l of A.list) {
@@ -181,7 +210,7 @@ const Footprint = (() => {
     // a circle on any candle trading well above its recent norm: teal when buyers were the aggressors, coral when sellers were
     const med = (arr) => { const s = arr.slice().sort((p, q) => p - q); return s.length ? s[s.length >> 1] : 0; };
     for (const [i, v] of vols) { if (i < a || i > b) continue; const prev = vols.filter(q => q[0] < i && q[0] >= i - 30).map(q => q[1]); if (prev.length < 5) continue; const m = med(prev); if (!m || v < 2.5 * m) continue;
-      const A = cache[i], r = Math.max(10, Math.min(Math.max(14, ch.w * .9), 9 * Math.sqrt(v / m))), X = ch.xOf(i), Y = fy(A.pocPrice + A.k * st.tick / 2), c = A.delta >= 0 ? COL.buy : COL.sell;
+      const A = cache[i], r = Math.max(10, Math.min(Math.max(14, ch.w * .9), 9 * Math.sqrt(v / m))), X = ch.xOf(i), Y = A.coarse ? ch.y((d.h[i] + d.l[i]) / 2) : fy(A.pocPrice + A.k * st.tick / 2), c = A.delta >= 0 ? COL.buy : COL.sell;
       x.globalAlpha = .22; x.fillStyle = c; x.beginPath(); x.arc(X, Y, r, 0, 7); x.fill(); x.globalAlpha = .9; x.strokeStyle = c; x.lineWidth = 1.5; x.stroke(); x.globalAlpha = 1; dbg.circles++; }
     // absorption marks
     { const R = absorption(ch, cache, vols, a, b), log = settleLog(ch, R.atr || 1), done = new Set(log.map(e => e.t + ':' + e.side));
@@ -197,7 +226,8 @@ const Footprint = (() => {
     let msg;
     if ((st.wsFails || 0) >= 2 && !st.trades) msg = 'cannot reach the Binance trade feed from this network';
     else if (!st.trades) msg = st.ws ? 'connected, waiting for the first trades…' : 'connecting to the Binance trade feed…';
-    else if (!wide) msg = 'zoom in (pinch the chart) so each candle is wide enough to read';
+    else if (!wide && !(dbg.coarse && ch.w >= 30)) msg = 'zoom in (pinch the chart) so each candle is wide enough to read';
+    else if (dbg.coarse && !dbg.cells) msg = 'volume and buyer/seller delta per candle' + (ch.tf > 15 ? ' (price-level detail is on 1m to 15m)' : '') + (st.klBusy ? ' · loading history…' : '');
     else if (!dbg.candles) msg = 'collecting trades, the first full ' + ch.tf + 'm candle will be ready at ' + hh(Math.ceil(((st.from || Date.now() / 1000) + 1) / tf) * tf) + (st.status === 'loading' ? ' (loading history…)' : '');
     else msg = st.status === 'loading' ? 'loading history…' : st.status === 'error' ? 'history unavailable (' + st.error + '), live trades only' : 'live';
     const dn = (typeof absLog !== 'undefined' ? absLog : []).filter(e => e.res), won = dn.filter(e => e.res === 'worked').length;
@@ -210,14 +240,14 @@ const Footprint = (() => {
     for (const c of allCells()) {
       if (!on) { if (c.chart.footprint) { c.chart.footprint = null; c.chart.paint(); } continue; }
       const m = MAP[c.sym]; if (!m) { c.chart.footprint = null; continue; }
-      const had = c.chart.footprint; ensure(c.chart, c.sym, 4 * 3600); c.chart.footprint = { sym: m[0], key: c.sym }; if (!had) { const k = Math.max(4, Math.min(9, Math.floor(c.chart.pw / 60))); if (c.chart.n) c.chart.show(c.chart.n - k, c.chart.n + 1); } if (!had || had.sym !== m[0]) c.chart.paint();
+      const had = c.chart.footprint; ensure(c.chart, c.sym, c.chart.tf >= 60 ? 1800 : 4 * 3600); c.chart.footprint = { sym: m[0], key: c.sym }; if (!had) { const k = Math.max(4, Math.min(9, Math.floor(c.chart.pw / 60))); if (c.chart.n) c.chart.show(c.chart.n - k, c.chart.n + 1); } if (!had || had.sym !== m[0]) c.chart.paint();
     }
   }
   // keep new charts and symbol changes in step, and redraw as trades arrive
   if (typeof window !== 'undefined') setInterval(() => { if (!on) return; apply(); for (const c of allCells()) if (c.chart.footprint) c.chart.paint(); }, 1000);
   function set(v) { on = !!v; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { } apply();
     if (on && typeof toast === 'function') toast(allCells().some(c => MAP[c.sym]) ? 'Footprint on: reading each price level needs a few seconds of live trades' : 'Footprint needs real trade data: it works on Gold, Bitcoin and Ethereum'); }
-  const api = { on: () => on, set, toggle: () => set(!on), apply, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped, absorption } };
+  const api = { on: () => on, set, toggle: () => set(!on), apply, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped, absorption, coarse } };
   if (typeof module !== 'undefined') module.exports = api;
   return api;
 })();

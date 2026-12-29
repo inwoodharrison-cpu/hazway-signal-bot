@@ -12,6 +12,12 @@ window.WebSocket=FakeWS;
 """
 def history(route):
     url=route.request.url; m=re.search(r"startTime=(\d+)&endTime=(\d+)",url); h={"access-control-allow-origin":"*"}
+    if "/klines" in url:
+        em=re.search(r"endTime=(\d+)",url); end=int(em[1]) if em else int(__import__("time").time()*1000); rows=[]
+        for k in range(1500):
+            t=(end//60000-1500+k)*60000; v=3+((k*7)%11); tb=v*(0.7 if (k//40)%2==0 else 0.3)
+            rows.append([t,"2700","2701","2699","2700",f"{v}",t+59999,"0",10,f"{tb}","0","0"])
+        return route.fulfill(json=rows,headers=h)
     if not m: return route.fulfill(json=[],headers=h)
     s,e=int(m[1]),int(m[2]); rows=[]
     for k in range(900):
@@ -33,6 +39,14 @@ with sync_playwright() as p:
       for(let i=0;i<dd.length;i+=4){const r=dd[i],g=dd[i+1],b=dd[i+2];if(Math.abs(r-61)<12&&Math.abs(g-184)<12&&Math.abs(b-142)<12)teal++;if(Math.abs(r-226)<12&&Math.abs(g-112)<12&&Math.abs(b-106)<12)coral++;}return {teal,coral}})()""")
     print("pixels",px); page.screenshot(path="/tmp/footprint.png"); assert px["teal"]>50, px
     page.screenshot(path="/tmp/footprint.png")
+    # every timeframe: candle volume and buyer/seller delta come from the exchange's 1-minute candles
+    for tf in (60,240,1440):
+        page.evaluate(f"setTf({tf})"); page.wait_for_function(f"cell().tf==={tf} && cell().chart.tf==={tf}",timeout=15000)
+        page.wait_for_function("Footprint.store.XAUUSDT.klFrom!==null",timeout=15000)
+        page.evaluate("(()=>{const c=cell().chart;c.show(Math.max(0,c.n-8),c.n+1)})()"); page.wait_for_timeout(800); page.evaluate("cell().chart.draw()")
+        dd=page.evaluate("Footprint.debug()"); print("tf",tf,dd)
+        assert dd["coarse"]>=1, ("no candle volume/delta on tf",tf,dd)
+    page.evaluate("setTf(1)"); page.wait_for_function("cell().tf===1 && cell().chart.tf===1",timeout=15000); page.wait_for_timeout(800); page.evaluate("cell().chart.draw()")
     page.evaluate("Footprint.set(false)"); page.evaluate("cell().chart.draw()")
     assert page.evaluate("!cell().chart.footprint"), "footprint should switch off"
     assert not errs, errs
