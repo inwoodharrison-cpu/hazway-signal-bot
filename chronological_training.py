@@ -51,7 +51,11 @@ def simulate(minutes,start,end,brief,quant_score,scan_candidates):
     eligible=sorted(n for n in names if n in SG.LINEUP and modes.get(n,"market")=="market" and n not in dropped)
     one=any(SG.LINEUP[n][2]==1 for n in eligible)
     min_score=max(8,min(10,int(st.get("min_score",8))))
-    max_sl=float(brief.get("max_stop_pips",80)); cap=int(st.get("max_per_day",10))
+    max_sl=float(brief.get("max_stop_pips",80))
+    # A frozen paper-mode briefing explicitly stores null for no daily cap.
+    # Preserve finite legacy caps; do not invent a limit for paper replay.
+    raw_cap=st.get("max_per_day",10)
+    cap=None if raw_cap is None else int(raw_cap)
     active=[]; calls=[]; cases=[]; seen=set(); stops=[]; daily=Counter(); role_counts=Counter()
     errors=[]; checks=0; j=0
     # Live algorithm is invoked on actual prefixes, not full-day arrays.
@@ -92,7 +96,7 @@ def simulate(minutes,start,end,brief,quant_score,scan_candidates):
             utc=dt.datetime.fromtimestamp(t,dt.timezone.utc); key=utc.date().isoformat()
             if x["risk_pips"]>max_sl*(2.5 if str(x["tf"])=="60" else 1): why="stop cap"
             elif utc.hour in (21,22): why="thin hour"
-            elif daily[key]>=cap: why="daily cap"
+            elif cap is not None and daily[key]>=cap: why="daily cap"
             elif any(p["strat"]==x["strat"] and p["side"]==x["side"] for p in active): why="existing exposure"
             # Only consecutive RESOLVED outcomes observed by this time can pause.
             resolved=sorted((p for p in calls if "R" in p and p.get("close_time",t+1)<=t),key=lambda p:p["close_time"])
