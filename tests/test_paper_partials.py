@@ -42,6 +42,25 @@ class PaperPartials(unittest.TestCase):
         self.assertAlmostEqual(B.paper_account(self.db,1)["balance"],10180)
         self.tick(2460,self.now+5)
         self.assertEqual(len(B.rows(self.db,"SELECT * FROM scanner_paper_partial")),3)
+    def test_four_target_gold_ladder_closes_at_tp4(self):
+        self.activate()
+        with self.db() as c: c.execute("UPDATE scanner_paper SET partial_profile=? WHERE id=1",(B.GOLD_PARTIAL_PROFILE,))
+        self.tick(2488,self.now+1); self.assertAlmostEqual(self.row()["partial_realized"],.25)
+        self.tick(2478,self.now+2); self.assertAlmostEqual(self.row()["partial_realized"],.75)
+        self.tick(2468,self.now+3); self.assertAlmostEqual(self.row()["partial_realized"],1.5)
+        self.assertEqual(self.row()["status"],"OPEN")
+        done=self.tick(2458,self.now+4)
+        self.assertEqual(done[0]["status"],"TARGET"); self.assertAlmostEqual(done[0]["r"],2.5)
+        self.assertEqual([r["price"] for r in B.rows(self.db,"SELECT * FROM scanner_paper_partial ORDER BY tier")],[2490,2480,2470,2460])
+        self.assertEqual(B.partial_info({**self.row(),"partial_profile":B.GOLD_PARTIAL_PROFILE})["targets"][3]["price"],2460)
+    def test_first_plan_trades_keep_three_tiers(self):
+        self.activate()
+        self.assertEqual(len(B.partial_info(self.row())["targets"]),3)
+    def test_open_gold_trade_trail_is_set_to_100_pips_once(self):
+        with self.db() as c: c.execute("UPDATE scanner_paper SET partial_at=NULL,trail=60 WHERE id=1")
+        self.assertEqual(B.trail_open_gold_once(self.db),1)
+        self.assertAlmostEqual(self.row()["trail"],10.0)
+        self.assertEqual(B.trail_open_gold_once(self.db),0)
     def test_stop_and_manual_close_weighted(self):
         self.activate();self.tick(2488,self.now+1)
         # Existing trailing stop at 2503, hit by executable quote.

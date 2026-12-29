@@ -283,8 +283,11 @@ def open_ended(t):
     return bool(t.get("trail")) or float(t.get("rr") or 0) >= 10
 
 
-PARTIAL_FRACTIONS=(.4,.4,.2)
-GOLD_PARTIAL_PROFILE="gold-40-40-20-be-v1"
+PARTIAL_FRACTIONS_OLD=(.4,.4,.2)          # trades already running on the first plan keep it
+PARTIAL_FRACTIONS=(.25,.25,.25,.25)       # the gold ladder: TP1 to TP4 at 1R, 2R, 3R, 4R, a quarter each, stop to entry after TP1, closed at TP4
+GOLD_PARTIAL_PROFILE_OLD="gold-40-40-20-be-v1"
+GOLD_PARTIAL_PROFILE="gold-25x4-be-v1"
+def fractions(t): return PARTIAL_FRACTIONS if t.get("partial_profile")==GOLD_PARTIAL_PROFILE else PARTIAL_FRACTIONS_OLD
 GOLD_CURRENT_PAPER_ID=6
 GOLD_CURRENT_PAPER_OPENED=1798421465.1483557
 
@@ -292,9 +295,10 @@ def partial_info(t):
     count=int(t.get("partial_tiers") or 0)
     s=1 if t["side"]=="BUY" else -1
     risk=abs(t["entry"]-t["stop"])
-    return {"tiers":count,"remaining":round(1-sum(PARTIAL_FRACTIONS[:count]),8),
+    fr=fractions(t)
+    return {"tiers":count,"remaining":round(1-sum(fr[:count]),8),
             "realized_r":t.get("partial_realized") or 0,
-            "targets":[{"r":i+1,"fraction":f,"price":t["entry"]+s*risk*(i+1),"filled":i<count} for i,f in enumerate(PARTIAL_FRACTIONS)]}
+            "targets":[{"r":i+1,"fraction":f,"price":t["entry"]+s*risk*(i+1),"filled":i<count} for i,f in enumerate(fr)]}
 
 def weighted_r(t, raw):
     info=partial_info(t)
@@ -312,6 +316,21 @@ def exit_plan(t):
             "close_by": t.get("close_by") or t["opened"] + PAPER_MAX_AGE,
             "profit_lock": t.get("lock") or None, "manual": t.get("manual_at") is not None,
             "partial": {**partial_info(t),"be_after_tp1":bool(t.get("partial_be")),"profile":t.get("partial_profile") or "owner-override"} if t.get("partial_at") is not None else None}
+
+
+TRAIL100_KEY = "gold_open_trail_100pips_20261229"
+
+
+def trail_open_gold_once(db, pips=100.0):
+    """The owner (29 Dec 2026): the open gold paper trade has no final target, so leave it running and let its stop follow 100 pips
+    (10.00 on gold) behind the best price until it is stopped out. Runs once; touches only open gold H4 pullback trades without a partial plan."""
+    with db() as con:
+        con.execute("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT)")
+        if con.execute("SELECT 1 FROM settings WHERE k=?", (TRAIL100_KEY,)).fetchone(): return 0
+        con.execute("INSERT INTO settings(k,v) VALUES(?,?)", (TRAIL100_KEY, json.dumps(time.time())))
+        n = con.execute("UPDATE scanner_paper SET trail=? WHERE status='OPEN' AND sym='XAUUSD' AND setup='Gold H4 pullback' AND partial_at IS NULL AND manual_target IS NULL AND (trail IS NULL OR trail>?)", (pips * 0.10, pips * 0.10)).rowcount
+    print("GOLD_OPEN_TRAIL_100PIPS trades", n, flush=True)
+    return n
 
 
 PAPER_RESET_KEY = "paper_reset_20261228"
@@ -424,7 +443,7 @@ def track_partial(db, trade_id, market, now):
         t=dict(zip([d[0] for d in cur.description],row))
         if market.source!=t["source"]: return None
         q=market.quote
-        info=partial_info(t)
+        info=partial_info(t); fr=fractions(t)
         realized, count, remaining=info["realized_r"],info["tiers"],info["remaining"]
         raw=(t["live_r"]-realized)/remaining if t["live_r"] is not None and remaining else 0
         # paper_step tracks best in its input; use a single mutable trial.
@@ -439,19 +458,19 @@ def track_partial(db, trade_id, market, now):
         risk=abs(t["entry"]-t["stop"])
         if qok and risk>0:
             price=q["bid"] if s>0 else q["ask"]
-            while count<3 and s*(price-t["entry"])/risk>=count+1:
+            while count<len(fr) and s*(price-t["entry"])/risk>=count+1:
                 tier=count+1
-                part=PARTIAL_FRACTIONS[count]
+                part=fr[count]
                 fill=t["entry"]+s*risk*tier
                 realized+=part*tier
                 con.execute("INSERT INTO scanner_paper_partial(trade_id,tier,at,price,quote,fraction,r) VALUES(?,?,?,?,?,?,?)",(trade_id,tier,now,fill,price,part,part*tier))
                 count+=1
                 # Do not replay the mixed-time candle after a real-time tranche.
                 last=max(last,math.ceil(now/900)*900)
-            if count==3:
-                con.execute("UPDATE scanner_paper SET partial_tiers=3,partial_realized=?,status='TARGET',exit=?,closed=?,r=?,live_r=?,last_bar=? WHERE id=? AND status='OPEN'",(realized,t["entry"]+s*3*risk,now,realized,realized,last,trade_id))
+            if count==len(fr):
+                con.execute("UPDATE scanner_paper SET partial_tiers=?,partial_realized=?,status='TARGET',exit=?,closed=?,r=?,live_r=?,last_bar=? WHERE id=? AND status='OPEN'",(count,realized,t["entry"]+s*count*risk,now,realized,realized,last,trade_id))
                 return {**t,"status":"TARGET","r":realized}
-        weighted=realized+round(1-sum(PARTIAL_FRACTIONS[:count]),8)*live
+        weighted=realized+round(1-sum(fr[:count]),8)*live
         con.execute("UPDATE scanner_paper SET partial_tiers=?,partial_realized=?,last_bar=?,live_r=?,best=? WHERE id=? AND status='OPEN'",(count,realized,last,weighted,trial.get("best"),trade_id))
         return None
 
