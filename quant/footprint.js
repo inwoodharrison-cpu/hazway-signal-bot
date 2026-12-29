@@ -90,6 +90,54 @@ const Footprint = (() => {
     return st;
   }
 
+  // ---------- absorption: a side pushes hard at a level, price does not follow, then the other side takes over ----------
+  // Also called a rejection with a delta flip, a failed auction or exhaustion. Heavy aggressive buying (positive delta, big volume) into a
+  // level that price fails to break is "buyers absorbed": sellers were resting there. If the next candle's flow flips and it closes down,
+  // the sellers have taken over. It is a live read of order flow, not a tested system: every signal is logged with what price did next.
+  const LOGK = 'hzAbsLog';
+  let lvCache = { key: '', list: [] };
+  function keyLevels(ch) {
+    const d = ch.d, key = ch.n + ':' + d.t[ch.n - 1] + ':' + (ch.scannerZones || []).map(z => z.top + '/' + z.bottom).join(','); if (lvCache.key === key) return lvCache.list; const out = [];
+    for (const z of ch.scannerZones || []) out.push({ lo: Math.min(z.top, z.bottom), hi: Math.max(z.top, z.bottom), name: z.side > 0 ? 'demand zone' : 'supply zone' });
+    try { if (typeof Marks !== 'undefined') { const end = Marks.confirmedEnd(d);
+      for (const z of Marks.sessions(d, end)) out.push({ lo: z.lo, hi: z.hi, name: z.name });
+      for (const z of Marks.sr(d, end, Marks.atrSeries(d))) out.push({ lo: z.lo, hi: z.hi, name: z.side > 0 ? 'support' : 'resistance' }); } } catch { }
+    const p = d.c[ch.n - 1], r = Math.round(p / 50) * 50; for (let k = -3; k <= 3; k++) out.push({ lo: r + k * 50, hi: r + k * 50, name: 'round ' + (r + k * 50) });
+    lvCache = { key, list: out }; return out;
+  }
+  function readLog() { try { return JSON.parse(localStorage.getItem(LOGK) || '[]'); } catch { return []; } }
+  function writeLog(l) { try { localStorage.setItem(LOGK, JSON.stringify(l.slice(-300))); } catch { } }
+  // what happened after each logged signal: a move of one ATR the signal's way (worked) or the other way (failed) inside 8 candles
+  function settleLog(ch, atr) {
+    const log = readLog(); let ch2 = false; const d = ch.d;
+    for (const e of log) { if (e.res || e.sym !== ch.sym || e.tf !== ch.tf) continue; const i0 = d.t.indexOf(e.t); if (i0 < 0) continue;
+      for (let j = i0 + 1; j <= Math.min(ch.n - 2, i0 + 8); j++) { const win = e.side > 0 ? d.h[j] - e.px >= atr : e.px - d.l[j] >= atr, lose = e.side > 0 ? e.px - d.l[j] >= atr : d.h[j] - e.px >= atr;
+        if (win && !lose) { e.res = 'worked'; ch2 = true; break; } if (lose) { e.res = 'failed'; ch2 = true; break; } }
+      if (!e.res && i0 + 8 <= ch.n - 2) { e.res = 'flat'; ch2 = true; } }
+    if (ch2) writeLog(log); return log;
+  }
+  function absorption(ch, cache, vols, a, b) {
+    const d = ch.d, out = [], rg = []; for (let i = Math.max(1, ch.n - 15); i < ch.n; i++) rg.push(d.h[i] - d.l[i]); const atr = rg.reduce((p, q) => p + q, 0) / Math.max(1, rg.length);
+    if (!(atr > 0)) return { out, atr: 0 };
+    const lv = keyLevels(ch), med = (arr) => { const s2 = arr.slice().sort((p, q) => p - q); return s2.length ? s2[s2.length >> 1] : 0; };
+    const volAt = new Map(vols);
+    for (let i = Math.max(a, 1); i <= Math.min(b, ch.n - 2); i++) {
+      const A = cache[i]; if (!A || !A.vol) continue; const prev = vols.filter(q => q[0] < i && q[0] >= i - 30).map(q => q[1]); if (prev.length < 5) continue;
+      const m = med(prev); if (!m || A.vol < 1.5 * m) continue;
+      const rngI = d.h[i] - d.l[i]; if (!(rngI > 0)) continue; const ratio = A.delta / A.vol, body = d.c[i] - d.o[i];
+      let side = 0;   // +1 = sellers absorbed (bullish), -1 = buyers absorbed (bearish)
+      if (ratio >= .2 && d.c[i] <= d.l[i] + .5 * rngI && body <= .3 * rngI) side = -1;        // buyers pushed, price closed in the lower half: they were absorbed
+      else if (ratio <= -.2 && d.c[i] >= d.l[i] + .5 * rngI && body >= -.3 * rngI) side = 1;
+      if (!side) continue;
+      const ext = side < 0 ? d.h[i] : d.l[i], pad = .3 * atr, hit = lv.find(l => side < 0 ? (ext >= l.lo - pad && ext <= l.hi + pad && l.hi >= d.c[i] - pad) : (ext <= l.hi + pad && ext >= l.lo - pad && l.lo <= d.c[i] + pad));
+      if (!hit) continue;
+      // the other side takes over: the next closed candle has flow against the first and closes through the absorption candle's close
+      const N = cache[i + 1], took = i + 1 <= ch.n - 2 && N && ((side < 0 && N.delta < 0 && d.c[i + 1] < d.c[i]) || (side > 0 && N.delta > 0 && d.c[i + 1] > d.c[i]));
+      out.push({ i, side, level: hit.name, took: !!took, ratio, ext });
+    }
+    return { out, atr };
+  }
+
   // ---------- drawing ----------
   function draw(ch, a, b) {
     const fp = ch.footprint; if (!fp || ch.end != null) return; const st = store[fp.sym]; const x = ch.x, d = ch.d, tf = ch.tf * 60; dbg = { cells: 0, circles: 0, candles: 0, stacked: 0 };
@@ -135,6 +183,15 @@ const Footprint = (() => {
     for (const [i, v] of vols) { if (i < a || i > b) continue; const prev = vols.filter(q => q[0] < i && q[0] >= i - 30).map(q => q[1]); if (prev.length < 5) continue; const m = med(prev); if (!m || v < 2.5 * m) continue;
       const A = cache[i], r = Math.max(10, Math.min(Math.max(14, ch.w * .9), 9 * Math.sqrt(v / m))), X = ch.xOf(i), Y = fy(A.pocPrice + A.k * st.tick / 2), c = A.delta >= 0 ? COL.buy : COL.sell;
       x.globalAlpha = .22; x.fillStyle = c; x.beginPath(); x.arc(X, Y, r, 0, 7); x.fill(); x.globalAlpha = .9; x.strokeStyle = c; x.lineWidth = 1.5; x.stroke(); x.globalAlpha = 1; dbg.circles++; }
+    // absorption marks
+    { const R = absorption(ch, cache, vols, a, b), log = settleLog(ch, R.atr || 1), done = new Set(log.map(e => e.t + ':' + e.side));
+      x.font = '700 10px system-ui,sans-serif'; x.textAlign = 'center';
+      for (const e of R.out) { const X = ch.xOf(e.i), col = e.side > 0 ? COL.buy : COL.sell, up = e.side > 0, Y = up ? ch.y(d.l[e.i]) + 16 : ch.y(d.h[e.i]) - 16, txt = (e.took ? (up ? 'BUYERS TAKE OVER' : 'SELLERS TAKE OVER') : (up ? 'SELLERS ABSORBED' : 'BUYERS ABSORBED')) + ' @ ' + e.level;
+        x.font = '700 ' + (e.took ? 11 : 10) + 'px system-ui,sans-serif'; const w = x.measureText(txt).width + 10, lx = Math.max(w / 2 + 2, Math.min(ch.pw - w / 2 - 2, X));
+        x.globalAlpha = .92; x.fillStyle = 'rgba(8,10,14,.88)'; x.fillRect(lx - w / 2, Y - 8, w, 16); x.strokeStyle = col; x.lineWidth = e.took ? 2 : 1; x.strokeRect(lx - w / 2 + .5, Y - 8 + .5, w - 1, 15); x.globalAlpha = 1; x.fillStyle = col; x.fillText(txt, lx, Y);
+        x.beginPath(); x.moveTo(X, up ? ch.y(d.l[e.i]) + 3 : ch.y(d.h[e.i]) - 3); x.lineTo(X + (up ? -4 : -4), up ? ch.y(d.l[e.i]) + 9 : ch.y(d.h[e.i]) - 9); x.lineTo(X + 4, up ? ch.y(d.l[e.i]) + 9 : ch.y(d.h[e.i]) - 9); x.closePath(); x.fill(); dbg.absorb = (dbg.absorb || 0) + 1;
+        if (e.took && !done.has(d.t[e.i + 1] + ':' + (up ? 1 : -1))) { const l2 = readLog(); l2.push({ t: d.t[e.i + 1], sym: ch.sym, tf: ch.tf, side: up ? 1 : -1, px: d.c[e.i + 1], level: e.level }); writeLog(l2); done.add(d.t[e.i + 1] + ':' + (up ? 1 : -1)); } }
+      var absLog = log.filter(e => e.sym === ch.sym && e.tf === ch.tf); }
     x.restore();
     const hh = t => new Date(t * 1000).toISOString().slice(11, 16) + ' UTC', since = (st.from ? ' · data from ' + hh(st.from) : '') + (Math.abs(off) >= .05 ? ' · Binance gold is ' + (off > 0 ? '+' : '−') + Math.abs(off).toFixed(2) + ' vs your chart, shifted to match' : '');
     let msg;
@@ -143,6 +200,8 @@ const Footprint = (() => {
     else if (!wide) msg = 'zoom in (pinch the chart) so each candle is wide enough to read';
     else if (!dbg.candles) msg = 'collecting trades, the first full ' + ch.tf + 'm candle will be ready at ' + hh(Math.ceil(((st.from || Date.now() / 1000) + 1) / tf) * tf) + (st.status === 'loading' ? ' (loading history…)' : '');
     else msg = st.status === 'loading' ? 'loading history…' : st.status === 'error' ? 'history unavailable (' + st.error + '), live trades only' : 'live';
+    const dn = (typeof absLog !== 'undefined' ? absLog : []).filter(e => e.res), won = dn.filter(e => e.res === 'worked').length;
+    msg += dn.length ? ' · take-over signals logged: ' + dn.length + ', ' + won + ' moved 1 ATR their way first' : '';
     hud('Footprint · ' + st.sym + ' (Binance)' + since + ' · ' + msg);
   }
 
@@ -158,7 +217,7 @@ const Footprint = (() => {
   if (typeof window !== 'undefined') setInterval(() => { if (!on) return; apply(); for (const c of allCells()) if (c.chart.footprint) c.chart.paint(); }, 1000);
   function set(v) { on = !!v; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { } apply();
     if (on && typeof toast === 'function') toast(allCells().some(c => MAP[c.sym]) ? 'Footprint on: reading each price level needs a few seconds of live trades' : 'Footprint needs real trade data: it works on Gold, Bitcoin and Ethereum'); }
-  const api = { on: () => on, set, toggle: () => set(!on), apply, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped } };
+  const api = { on: () => on, set, toggle: () => set(!on), apply, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped, absorption } };
   if (typeof module !== 'undefined') module.exports = api;
   return api;
 })();
