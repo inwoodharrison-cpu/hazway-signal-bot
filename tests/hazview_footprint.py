@@ -5,7 +5,7 @@ from hazview_mobile_browser import load
 INIT = """
 class FakeWS{constructor(u){this.url=u;this.readyState=0;window.__ws=this;let id=1000000,n=0;setTimeout(()=>{this.readyState=1;this.onopen&&this.onopen();
  this.iv=setInterval(()=>{n++;const ch=window.cell&&cell()&&cell().chart,base=(ch&&ch.d&&ch.d.c[ch.d.c.length-1])||2700;
-  const p=base+Math.sin(n/5)*2.2, sell=(n*7)%5<2, q=(n%17===0?40:Math.random()*4+.2);
+  const p=base+12+Math.sin(n/5)*2.2, sell=(n*7)%5<2, q=(n%17===0?40:Math.random()*4+.2);
   this.onmessage&&this.onmessage({data:JSON.stringify({stream:'xauusdt@trade',data:{e:'trade',t:id++,p:p.toFixed(2),q:q.toFixed(3),T:Date.now(),m:sell}})});},15)},20)}
  close(){clearInterval(this.iv);this.readyState=3;this.onclose&&this.onclose()}}
 window.WebSocket=FakeWS;
@@ -28,6 +28,7 @@ with sync_playwright() as p:
     page.evaluate("cell().chart.draw()")
     d=page.evaluate("Footprint.debug()"); print("debug",d)
     assert d["candles"]>=2 and d["cells"]>=20, d
+    print("basis offset", d.get("offset"))
     px=page.evaluate("""(()=>{const x=cell().chart.x,cv=x.canvas,dd=x.getImageData(0,0,cv.width,cv.height).data;let teal=0,coral=0;
       for(let i=0;i<dd.length;i+=4){const r=dd[i],g=dd[i+1],b=dd[i+2];if(Math.abs(r-61)<12&&Math.abs(g-184)<12&&Math.abs(b-142)<12)teal++;if(Math.abs(r-226)<12&&Math.abs(g-112)<12&&Math.abs(b-106)<12)coral++;}return {teal,coral}})()""")
     print("pixels",px); page.screenshot(path="/tmp/footprint.png"); assert px["teal"]>50, px
