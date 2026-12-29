@@ -32,3 +32,33 @@ with sync_playwright() as p:
     assert not errs, errs
     print("PASS order flow tab draws the heatmap and buy/sell bubbles", px)
     b.close()
+
+# absorption detector: heavy buying that goes nowhere is flagged, heavy buying that moves price is not
+with sync_playwright() as p:
+    b=p.chromium.launch(); page=b.new_page(viewport={"width":1366,"height":900}); page.add_init_script(INIT)
+    load(page, lambda pg: pg.route("https://fapi.binance.com/**", snapshot))
+    r=page.evaluate("""(()=>{const t1=10000,mids=[],trades=[];
+      for(let t=t1-620;t<t1-30;t+=.25){mids.push([t,3600+Math.sin(t/7)*.4])}
+      for(let t=t1-620;t<t1-30;t+=4){trades.push({t,p:3600,q:1,buy:true});trades.push({t:t+1,p:3600,q:1,buy:false})}
+      const flat=[],rise=[];for(let t=t1-30;t<=t1;t+=.25){flat.push([t,3600+(t%2)*.02]);rise.push([t,3600+(t-(t1-30))/10])}
+      const heavy=[];for(let t=t1-28;t<t1;t+=2)heavy.push({t,p:3600.3,q:4,buy:true});
+      const a=OrderFlow.detect(t1,trades.concat(heavy),mids.concat(flat)),b=OrderFlow.detect(t1,trades.concat(heavy),mids.concat(rise)),c=OrderFlow.detect(t1,trades,mids.concat(flat));
+      return {a:a.map(e=>e.side),b:b.map(e=>e.side),c:c.map(e=>e.side)}})()""")
+    assert r["a"]==["buy"], r
+    assert r["b"]==[], r
+    assert r["c"]==[], r
+    print("PASS absorption: heavy buying going nowhere flagged; trending buys and quiet tape not", r)
+    b.close()
+
+# the absorption marker is drawn on the chart
+with sync_playwright() as p:
+    b=p.chromium.launch(); page=b.new_page(viewport={"width":1366,"height":900}); page.add_init_script(INIT)
+    load(page, lambda pg: pg.route("https://fapi.binance.com/**", snapshot))
+    page.evaluate("document.body.classList.remove('notray');tab('flow')")
+    page.wait_for_function("OrderFlow.state.mids.length>10", timeout=20000)
+    page.evaluate("OrderFlow.state.absorb.push({side:'buy',p:OrderFlow.state.mid,vol:42,t:Date.now()/1000-2})")
+    page.wait_for_timeout(900)
+    n=page.evaluate("""(()=>{const cv=document.querySelector('#ofCanvas'),d=cv.getContext('2d').getImageData(0,0,cv.width,cv.height).data;let k=0;for(let i=0;i<d.length;i+=4)if(d[i]>240&&d[i+1]>150&&d[i+1]<200&&d[i+2]<60)k++;return k})()""")
+    assert n>60, n
+    assert "absorbed" in page.inner_text("#ofAbs").lower(), page.inner_text("#ofAbs")
+    print("PASS absorption marker drawn and described", n); b.close()
