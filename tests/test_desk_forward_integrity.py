@@ -141,7 +141,7 @@ class EvidenceVersionIntegrity(unittest.TestCase):
         self.assertEqual(con.execute("SELECT COUNT(*) FROM strategy_direct_outcomes").fetchone()[0],30)
         for i in range(30):
             con.execute("UPDATE strategy_direct_outcomes SET result=? WHERE case_id=?",
-                (json.dumps({"R":1,"status":"TP2","integrity_version":BAR_INTEGRITY_VERSION}),str(i)))
+                (json.dumps({"R":1,"status":"TP2","integrity_version":BAR_INTEGRITY_VERSION,"observed_at":now-1}),str(i)))
         result=SD.selection_evidence(con,now)["fixture"]
         self.assertTrue(result["eligible_for_ordering"])
         self.assertEqual(result["resolved"],30)
