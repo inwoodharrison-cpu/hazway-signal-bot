@@ -145,6 +145,7 @@ def advance(con, minutes, now):
         outcome=paper_result(sig,sig,minutes,decision,now)
         if outcome is not None:
             outcome["integrity_version"]=BAR_INTEGRITY_VERSION
+            outcome["observed_at"]=float(now)  # knowledge cutoff, not the entry or simulated exit time
             con.execute("INSERT OR IGNORE INTO strategy_direct_outcomes VALUES(?,?)",(key,json.dumps(outcome)))
 
 def metrics(cases):
@@ -174,16 +175,33 @@ def selection_evidence(con, now=None, regime=None):
     for raw,outcome,t in con.execute("""SELECT d.evidence,o.result,d.confirmed_at
         FROM strategy_direct_cases d JOIN strategy_direct_outcomes o ON o.case_id=d.case_id
         WHERE d.confirmed_at>=? AND d.confirmed_at<? ORDER BY d.confirmed_at""",(now-60*86400,now)):
-        d=json.loads(raw); g=(d.get("mandatory") or {}).get("structure_gate") or {}
-        result=json.loads(outcome); name=(d.get("signal") or {}).get("strat")
+        try:
+            d=json.loads(raw); result=json.loads(outcome)
+            if not isinstance(d,dict) or not isinstance(result,dict): continue
+            g=(d.get("mandatory") or {}).get("structure_gate") or {}
+            name=(d.get("signal") or {}).get("strat")
+            observed=result.get("observed_at")
+            # Never use a result first observed after the ranking cutoff. Legacy
+            # rows without this evidence remain reportable but cannot rank.
+            if type(observed) not in (int,float) or not math.isfinite(observed) or not t<=observed<=now: continue
+            status=result.get("status")
+            value=result.get("R")
+            if status=="unfilled":
+                if "R" in result: continue
+            elif status not in ("SL","BE","TP2") or type(value) not in (int,float) or not math.isfinite(value): continue
+            if not isinstance(name,str) or not name: continue
+        except (ValueError,TypeError,AttributeError,OverflowError):
+            continue
         # Outcomes evaluated before the candle-integrity fix are retained for
         # historical inspection, not used to order today's valid strategies.
         if result.get("integrity_version")!=BAR_INTEGRITY_VERSION: continue
-        precision=(d.get("mandatory") or {}).get("precision") or {}
-        if precision and precision.get("execution",{}).get("state")!="passed": continue
-        if regime is not None and precision.get("regime",{}).get("state")!=regime: continue
-        if not name or g.get("version")!=GATE_VERSION or g.get("state")!="passed": continue
-        if "R" not in result and result.get("status")!="unfilled": continue
+        try:
+            precision=(d.get("mandatory") or {}).get("precision") or {}
+            if precision and precision.get("execution",{}).get("state")!="passed": continue
+            if regime is not None and precision.get("regime",{}).get("state")!=regime: continue
+            if g.get("version")!=GATE_VERSION or g.get("state")!="passed": continue
+        except (TypeError,AttributeError):
+            continue
         day=datetime.fromtimestamp(t,timezone.utc).date().isoformat()
         groups[name].append((day,result))
     out={}

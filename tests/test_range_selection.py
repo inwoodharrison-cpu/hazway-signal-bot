@@ -45,13 +45,13 @@ class Ordering(unittest.TestCase):
         SD.schema(self.con)
         self.con.execute("CREATE TABLE strategy_direct_outcomes(case_id TEXT PRIMARY KEY,result TEXT)")
     def tearDown(self): self.con.close()
-    def insert(self,name,n,value,version=VERSION,integrity=BAR_INTEGRITY_VERSION):
+    def insert(self,name,n,value,version=VERSION,integrity=BAR_INTEGRITY_VERSION,observed_at=T-1):
         for i in range(n):
             t=T-(i//3+1)*86400-i%3*300
             key=name+str(i)
             raw={"signal":{"strat":name},"mandatory":{"structure_gate":{"version":version,"state":"passed"}}}
             self.con.execute("INSERT INTO strategy_direct_cases VALUES(?,?,?,NULL)",(key,t,json.dumps(raw)))
-            self.con.execute("INSERT INTO strategy_direct_outcomes VALUES(?,?)",(key,json.dumps({"status":"TP2" if value>0 else "SL","R":value,"integrity_version":integrity})))
+            self.con.execute("INSERT INTO strategy_direct_outcomes VALUES(?,?)",(key,json.dumps({"status":"TP2" if value>0 else "SL","R":value,"integrity_version":integrity,"observed_at":observed_at})))
     def test_insufficient_sample_keeps_order(self):
         self.insert("A",29,1); self.insert("B",30,2)
         c=[{"strat":"A","side":"BUY"},{"strat":"B","side":"BUY"}]
@@ -68,6 +68,33 @@ class Ordering(unittest.TestCase):
         c=[{"strat":"A","side":"BUY"},{"strat":"B","side":"BUY"}]
         self.assertEqual(SD.prioritize(self.con,c,T),c)
         self.assertNotIn("B",SD.selection_evidence(self.con,T))
+    def test_advance_records_first_observation_once(self):
+        from unittest.mock import patch
+        sig=candidate()
+        d={"signal":sig,"mandatory":{"verified":True,"risk_checks":True,
+            "structure_gate":{"version":VERSION,"state":"passed"},"decision_at":T-60}}
+        self.con.execute("INSERT INTO strategy_direct_cases VALUES(?,?,?,NULL)",("a",T-60,json.dumps(d)))
+        with patch("desk_forward.paper_result",return_value={"status":"TP2","R":1}) as simulate:
+            SD.advance(self.con,[],T)
+            SD.advance(self.con,[],T+60)
+        result=json.loads(self.con.execute("SELECT result FROM strategy_direct_outcomes WHERE case_id='a'").fetchone()[0])
+        self.assertEqual(result["observed_at"],T)
+        self.assertEqual(result["integrity_version"],BAR_INTEGRITY_VERSION)
+        self.assertEqual(simulate.call_count,1)
+    def test_future_or_undated_outcomes_cannot_reorder(self):
+        self.insert("A",30,-1); self.insert("B",30,1,observed_at=T+1)
+        self.insert("C",30,2,observed_at=None)
+        c=[{"strat":"A","side":"BUY"},{"strat":"B","side":"BUY"}]
+        self.assertEqual(SD.prioritize(self.con,c,T),c)
+        self.assertNotIn("B",SD.selection_evidence(self.con,T))
+        self.assertNotIn("C",SD.selection_evidence(self.con,T))
+        self.assertEqual(SD.prioritize(self.con,c,T+1),c[::-1])
+    def test_invalid_outcomes_do_not_poison_other_strategies(self):
+        self.insert("A",30,-1); self.insert("B",30,1); self.insert("C",30,float("nan"))
+        self.con.execute("UPDATE strategy_direct_outcomes SET result='invalid JSON' WHERE case_id='C0'")
+        c=[{"strat":"A","side":"BUY"},{"strat":"B","side":"BUY"}]
+        self.assertEqual(SD.prioritize(self.con,c,T),c[::-1])
+        self.assertNotIn("C",SD.selection_evidence(self.con,T))
     def test_published_proof_not_overwritten(self):
         S=types.SimpleNamespace(db=lambda:self.con)
         s=candidate()
