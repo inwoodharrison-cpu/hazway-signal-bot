@@ -265,6 +265,8 @@ with db() as con:
     con.execute("""CREATE TABLE IF NOT EXISTS research(
         id INTEGER PRIMARY KEY AUTOINCREMENT, date_tested TEXT, strategy TEXT, settings TEXT, source TEXT,
         market TEXT, sharpe_is REAL, sharpe_oos REAL, return_oos REAL, maxdd_oos REAL, trades INTEGER, verdict TEXT)""")
+    import research_inbox as RI
+    RI.schema(con)
     cols = {r[1] for r in con.execute("PRAGMA table_info(signals)")}
     if "status" not in cols: con.execute("ALTER TABLE signals ADD COLUMN status TEXT DEFAULT 'OPEN'")
     if "tg_msg_id" not in cols: con.execute("ALTER TABLE signals ADD COLUMN tg_msg_id INTEGER")
@@ -1767,26 +1769,41 @@ async def webhook(req: Request):
 
 @app.post("/api/research")
 async def research(req: Request):
-    """The nightly researcher posts one tested strategy here (same secret as TradingView)."""
-    try:
-        r = json.loads((await req.body()).decode())
-    except json.JSONDecodeError:
-        raise HTTPException(400, "bad json")
+    """Authenticated research claims only; no independent validation or promotion."""
+    import hmac
+    import research_inbox as RI
     key = os.getenv("RESEARCH_KEY", "")
     if not key:
         raise HTTPException(403, "research inbox closed: set RESEARCH_KEY")
-    if r.pop("key", None) != key:
+    raw=bytearray()
+    async for chunk in req.stream():
+        if len(raw)+len(chunk)>RI.MAX_BODY:
+            raise HTTPException(413, "research input exceeds 64 KB")
+        raw.extend(chunk)
+    try:
+        r=json.loads(raw)
+    except (ValueError, UnicodeError, RecursionError):
+        raise HTTPException(400, "bad json")
+    if not isinstance(r,dict):
+        raise HTTPException(400, "expected a JSON object")
+    supplied=r.pop("key",None)
+    try:
+        authorized=isinstance(supplied,str) and hmac.compare_digest(supplied.encode(),key.encode())
+    except UnicodeError:
+        authorized=False
+    if not authorized:
         raise HTTPException(401, "bad key")
-    mark("researcher", "running", f"testing {str(r.get('strategy', ''))[:60]}")
-    f = lambda k: r.get(k)
+    received=dt.datetime.now(dt.timezone.utc)
+    try:
+        claim=RI.normalize(r,received.date())
+    except (ValueError,TypeError,OverflowError,RecursionError):
+        raise HTTPException(422,"invalid research fields")
     with db() as con:
-        con.execute("""INSERT INTO research(date_tested,strategy,settings,source,market,sharpe_is,sharpe_oos,return_oos,maxdd_oos,trades,verdict)
-                       VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-                    (f("date_tested") or now()[:10], f("strategy"), f("settings"), f("source"), f("market_when_tested"),
-                     f("sharpe_2015_20"), f("sharpe_2021_25"), f("return_yr_2021_25"), f("worst_drop_2021_25"), f("trades"), f("verdict")))
-    good = (r.get("sharpe_2021_25") or 0) > 1.04
-    mark("researcher", "ok", f"{r.get('strategy')}: {r.get('verdict')}" + (" ⭐" if good else ""))
-    return {"ok": True}
+        research_id,duplicate=RI.store(con,claim,received)
+    if not duplicate:
+        mark("researcher","ok",f"Received unverified research: {claim['strategy'][:100]}")
+    return {"ok":True,"research_id":research_id,"duplicate":duplicate,"validation_state":"unverified"}
+
 
 def SG_session():
     import strategies as SG, time as t
@@ -1811,7 +1828,8 @@ def _leaderboard():
 
 def research_rows(n=30):
     with db() as con:
-        return [dict(x) for x in con.execute("SELECT * FROM research ORDER BY id DESC LIMIT ?", (n,))]
+        import research_inbox as RI
+        return RI.recent(con,n)
 
 
 def market_bias():
