@@ -1,6 +1,7 @@
 """Isolated prospective all-session research. Never publishes signals or changes live settings."""
 import asyncio
 import json
+import math
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -12,30 +13,59 @@ VERSION = "all-session-paper-v1"
 def in_window(t):
     return datetime.fromtimestamp(t, ZoneInfo("Europe/London")).hour < 7
 
-def detect(rows, checkpoint, lineup, signal_fn, budget=8):
-    """Only candidates confirmed at this checkpoint; no incomplete HTF candles."""
-    fives = complete_fives(rows)
-    minutes = {b["time"] for b in rows}
-    hits, checked, errors = [], [], {}
-    eligible = [(n, tf) for n, (_, _, tf) in sorted(lineup.items())
-                if checkpoint % (tf * 60) == 0]
-    start = time.monotonic()
-    for name, tf in eligible:
-        if time.monotonic() - start >= budget:
-            break
-        if not all(t in minutes for t in range(checkpoint-tf*60, checkpoint, 60)):
-            errors[name] = "incomplete confirmation candle"
+def _candidate(raw, name, tf):
+    if not isinstance(raw,dict): raise ValueError("invalid candidate")
+    stamp=raw.get("time")
+    if type(stamp) not in (int,float) or not math.isfinite(stamp) or stamp%60:
+        raise ValueError("invalid candidate time")
+    return {**raw,"tf":str(tf),"strat":name}
+
+def _geometry(sig):
+    side=sig.get("side")
+    if side not in ("BUY","SELL"): raise ValueError("invalid direction")
+    values=tuple(float(sig[k]) for k in ("entry","sl","tp1","tp2","risk_pips"))
+    if not all(math.isfinite(v) and v>0 for v in values): raise ValueError("invalid geometry")
+    entry,stop,tp1,tp2,risk=values
+    sign=1 if side=="BUY" else -1
+    if not sign*(entry-stop)>0 or not 0<sign*(tp1-entry)<sign*(tp2-entry): raise ValueError("invalid geometry")
+    return values
+
+def detect(rows, checkpoint, lineup, signal_fn, budget=8, attempted_at=None):
+    """Research only: complete point-in-time candles and fair bounded scan coverage."""
+    rows=closed_minutes(rows,checkpoint)
+    fives=complete_fives(rows)
+    minutes={b["time"] for b in rows}
+    hits,checked,errors=[],[],{}
+    eligible=[(n,tf) for n,(_,_,tf) in lineup.items() if checkpoint%(tf*60)==0]
+    # Least-recently attempted first, including failed attempts, so a time cap
+    # or one broken detector cannot permanently starve later strategies.
+    attempted_at={} if attempted_at is None else attempted_at
+    eligible.sort(key=lambda item:(attempted_at.get(item[0],-math.inf),item[0]))
+    start=time.monotonic()
+    for name,tf in eligible:
+        if time.monotonic()-start>=budget: break
+        attempted_at[name]=checkpoint
+        if not all(t in minutes for t in range(checkpoint-tf*60,checkpoint,60)):
+            errors[name]="incomplete confirmation candle"
             continue
         try:
-            candidates = signal_fn(name, fives[-1000:], "market", rows[-5000:])
-            checked.append(name)
+            candidates=signal_fn(name,fives[-1000:],"market",rows[-5000:])
+            accepted={}
             for raw in candidates:
-                sig = {**raw, "tf": str(tf), "strat": name}
-                if confirmed_at(sig) == checkpoint:
-                    hits.append(sig)
+                sig=_candidate(raw,name,tf)
+                if confirmed_at(sig)!=checkpoint: continue
+                geometry=_geometry(sig)
+                json.dumps(sig,allow_nan=False,default=str)
+                key=(sig["side"],sig["time"])
+                if key in accepted:
+                    if _geometry(accepted[key])!=geometry: raise ValueError("conflicting candidate geometry")
+                    continue
+                accepted[key]=sig
+            hits.extend(accepted.values())
+            checked.append(name)
         except Exception as exc:
-            errors[name] = type(exc).__name__
-    return hits, checked, errors, len(eligible)
+            errors[name]=type(exc).__name__+": "+str(exc)[:80]
+    return hits,checked,errors,len(eligible)
 
 def schema(con):
     con.execute("""CREATE TABLE IF NOT EXISTS asia_paper_cases(
@@ -75,6 +105,7 @@ def save(S, rows, hits, observed, scan=None):
 async def loop(S):
     import strategies as SG
     last = None
+    attempted_at={}
     while True:
         try:
             now = time.time()
@@ -88,7 +119,7 @@ async def loop(S):
                         last = checkpoint
                         lineup = dict(SG.LINEUP)
                         session = SG.session_of(checkpoint-1)
-                        hits, checked, errors, due = await asyncio.to_thread(detect, rows, checkpoint, lineup, SG.signals)
+                        hits, checked, errors, due = await asyncio.to_thread(detect, rows, checkpoint, lineup, SG.signals, attempted_at=attempted_at)
                         observed = time.time()
                         expired = observed-checkpoint > 75
                         if expired:
@@ -99,7 +130,7 @@ async def loop(S):
                                 await asyncio.to_thread(assess_research,S,hits,rows,observed)
                             except Exception as exc:
                                 print("HAZWAY_THRESHOLD_STUDY_ERROR",type(exc).__name__,flush=True)
-                        scan = {"version":VERSION,"provider":"oanda","session":session,"checkpoint":checkpoint,"registered":len(lineup),"due":due,"checked":checked,"errors":errors,"partial":len(checked)!=due or expired,"expired":expired}
+                        scan = {"version":VERSION,"provider":"oanda","session":session,"checkpoint":checkpoint,"registered":len(lineup),"due":due,"checked":checked,"errors":errors,"not_attempted":max(0,due-len(checked)-len(errors)),"ordering":"least-recently-attempted-v1","partial":len(checked)!=due or expired,"expired":expired}
                         count, groups, events = await asyncio.to_thread(save, S, rows, hits, observed, scan)
                         for sender,recipient,note,kind in events:
                             S.record_transfer(sender,recipient,note,kind)
