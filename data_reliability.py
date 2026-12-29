@@ -69,7 +69,7 @@ class Archive:
                 "scope":"private local archive, no price export or signal authority"}
 
 # Reuse the private, bounded quote store; do not export raw broker prices.
-REPLAY_ROW_CAP=60000
+REPLAY_EXPIRY_GRACE=3600
 REPLAY_BATCH=8
 REPLAY_STATE={"state":"waiting","last_run":None,"resolved":0}
 _REPLAY_CURSOR=0
@@ -89,7 +89,7 @@ def replay_cycle(S, archive, now=None):
             candidates=con.execute("""SELECT d.case_id,d.evidence FROM strategy_direct_cases d
                 LEFT JOIN strategy_direct_quote_outcomes o ON o.case_id=d.case_id AND o.version=?
                 WHERE o.case_id IS NULL AND d.confirmed_at>=? ORDER BY d.confirmed_at DESC LIMIT 200""",
-                (QUOTE_VERSION,now-RETAIN)).fetchall()
+                (QUOTE_VERSION,now-RETAIN-REPLAY_EXPIRY_GRACE)).fetchall()
         results=[]; eligible=[]
         for key,raw in candidates:
             try: case=json.loads(raw)
@@ -108,22 +108,29 @@ def replay_cycle(S, archive, now=None):
             _REPLAY_CURSOR=(offset+len(work))%len(eligible)
         else: work=[]
         for key,case,decision in work:
-            if decision<earliest:
-                result={"status":"outside_archive","samples":0}
-            else:
-                rows=quotes.execute("""SELECT boot,seq,at,received,bid,ask FROM ticks
-                    WHERE received>=? AND received<=? ORDER BY received,rowid LIMIT ?""",
-                    (decision,min(watermark,decision+HORIZON+15),REPLAY_ROW_CAP+1)).fetchall()
-                limited=len(rows)>REPLAY_ROW_CAP
-                # A truncated batch must not imply a gap to the real watermark.
-                observed_until=rows[REPLAY_ROW_CAP-1][3] if limited else watermark
-                result=sampled_quote_result(case.get("signal") or {},rows[:REPLAY_ROW_CAP],decision,observed_until)
-                if limited and result is None: result={"status":"coverage_limit","samples":REPLAY_ROW_CAP}
-            if result is not None: results.append((key,QUOTE_VERSION,json.dumps(result)))
+            # One consistent archive snapshot per case; release the read lock
+            # between cases. Stream the already bounded archive instead of
+            # permanently dropping the tail of busy sessions at 60,000 samples.
+            with quotes:
+                quotes.execute("BEGIN")
+                first,last=quotes.execute("SELECT MIN(received),MAX(received) FROM ticks").fetchone()
+                if first is None or last is None:
+                    continue
+                if decision<first:
+                    result={"status":"outside_archive","samples":0,"observed_seconds":0}
+                else:
+                    with closing(quotes.execute("""SELECT boot,seq,at,received,bid,ask FROM ticks
+                        WHERE received>=? AND received<=? ORDER BY received,rowid""",
+                        (decision,min(last,decision+HORIZON+15)))) as rows:
+                        result=sampled_quote_result(case.get("signal") or {},rows,decision,last)
+                if result is not None: results.append((key,QUOTE_VERSION,json.dumps(result)))
         with S.db() as con:
             con.executemany("INSERT OR IGNORE INTO strategy_direct_quote_outcomes VALUES(?,?,?)",results)
             summary=quote_replay_summary(con)
-        REPLAY_STATE.update(state="sampled quote research",last_run=now,resolved=summary["resolved"],**{"statuses":summary["statuses"]})
+        REPLAY_STATE.update(state="sampled quote research",last_run=now,resolved=summary["resolved"],
+            statuses=summary["statuses"],archive_span_seconds=round(watermark-earliest,1),
+            recent_eligible_before_batch=len(eligible),recent_batch_processed=len(work),
+            legacy_outcomes=summary["legacy_outcomes"])
 
 async def replay_loop(S, archive):
     while True:

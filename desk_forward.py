@@ -75,7 +75,7 @@ def paper_result(sig, plan, minutes, reviewed_at, now):
 
 # Independent sampled quote diagnostics, not a replacement for the full-minute
 # policy or a claim of actual broker fills. Executable sides include spread.
-QUOTE_VERSION="oanda-market-sample-v1"
+QUOTE_VERSION="oanda-market-sample-v2"
 QUOTE_GAP=15
 QUOTE_SCOPE=("First received OANDA bid/ask sample after a recorded decision; "
              "market-entry approximation, fixed plan stop and targets, half at TP1 "
@@ -96,7 +96,7 @@ def sampled_quote_result(sig, samples, decision, watermark):
     previous=None; entry=None; partial=False; first=None; n=0
     expiry=decision+HORIZON
     def done(status, r=None):
-        result={"status":status,"samples":n}
+        result={"status":status,"samples":n,"observed_seconds":round(max(0,min(expiry,previous[3])-decision),3) if previous else 0}
         if r is not None: result.update(R=round(r,4),tp1=partial)
         if first is not None: result["entry_delay_s"]=round(first-decision,3)
         return result
@@ -113,7 +113,9 @@ def sampled_quote_result(sig, samples, decision, watermark):
         else:
             pb,ps,pat,pr=previous
             if boot!=pb or seq!=ps+1 or at<pat or received<pr or received-pr>QUOTE_GAP: return done("data_gap")
-        if received>=expiry: return done("horizon_open")
+        if received>=expiry:
+            previous=(boot,seq,at,received)
+            return done("horizon_open")
         previous=(boot,seq,at,received)
         n+=1
         executable=bid if sign==1 else ask
@@ -144,8 +146,27 @@ def quote_replay_schema(con):
 
 def quote_replay_summary(con):
     exists=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='strategy_direct_quote_outcomes'").fetchone()
-    rows=[json.loads(r[0]) for r in con.execute("SELECT result FROM strategy_direct_quote_outcomes WHERE version=?",(QUOTE_VERSION,))] if exists else []
-    return {"version":QUOTE_VERSION,"scope":QUOTE_SCOPE,"research_only":True,**metrics(rows)}
+    current=dict((k,json.loads(r)) for k,r in con.execute("SELECT case_id,result FROM strategy_direct_quote_outcomes WHERE version=?",(QUOTE_VERSION,))) if exists else {}
+    legacy=con.execute("SELECT COUNT(*) FROM strategy_direct_quote_outcomes WHERE version<>?",(QUOTE_VERSION,)).fetchone()[0] if exists else 0
+    # Compare identical case IDs only; minute and quote models have different
+    # entry/cost assumptions. Unresolved and legacy cases cannot enter the pair.
+    minute_exists=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='strategy_direct_outcomes'").fetchone()
+    paired=[]; exclusions=Counter()
+    minute=dict((k,json.loads(r)) for k,r in con.execute("""SELECT m.case_id,m.result FROM strategy_direct_outcomes m
+        JOIN strategy_direct_quote_outcomes q ON q.case_id=m.case_id WHERE q.version=?""",(QUOTE_VERSION,))) if minute_exists and exists else {}
+    for key,q in current.items():
+        m=minute.get(key)
+        if "R" not in q: exclusions["quote_"+q.get("status","unknown")]+=1
+        elif not m: exclusions["minute_missing"]+=1
+        elif m.get("integrity_version")!=BAR_INTEGRITY_VERSION: exclusions["minute_legacy"]+=1
+        elif "R" not in m: exclusions["minute_"+m.get("status","unknown")]+=1
+        elif not all(isinstance(x["R"],(int,float)) and not isinstance(x["R"],bool) and math.isfinite(x["R"]) for x in (m,q)):
+            exclusions["invalid_R"]+=1
+        else: paired.append((m,q))
+    return {"version":QUOTE_VERSION,"scope":QUOTE_SCOPE,"research_only":True,"legacy_outcomes":legacy,
+            "matched_case_comparison":{"scope":"Current-version resolved outcomes on identical case IDs; distinct execution assumptions, descriptive only.",
+                "pairs":len(paired),"exclusions":dict(exclusions),"minute":metrics([m for m,q in paired]),
+                "quote":metrics([q for m,q in paired])},**metrics(list(current.values()))}
 
 
 def entry_variants(sig):
