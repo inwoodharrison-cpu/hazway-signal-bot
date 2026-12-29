@@ -379,7 +379,7 @@ def stop_now(t):
     return stop
 
 
-def paper_step(t, bars15, quote, now):
+def paper_step(t, bars15, quote, now, *, bar_seconds=900, executable_bars=False):
     """Advance one open paper trade. Returns (status, exit, r, last_bar, live_r).
 
     Candles are mid prices, so half the entry spread is charged on the way out. If one candle touches both the stop and the
@@ -387,7 +387,7 @@ def paper_step(t, bars15, quote, now):
     because part of it happened before the entry; the live price covers that stretch on the paper mark loop.
     """
     s = 1 if t["side"] == "BUY" else -1
-    risk, half = abs(t["entry"] - t["stop"]), (t["spread"] or 0) / 2
+    risk, half = abs(t["entry"] - t["stop"]), 0 if executable_bars else (t["spread"] or 0) / 2
     r_at = lambda px: s * (px - t["entry"]) / risk
     deadline = t.get("close_by") or t["opened"] + PAPER_MAX_AGE
     last = t["last_bar"] or int(t["opened"])
@@ -402,7 +402,7 @@ def paper_step(t, bars15, quote, now):
     for b in bars15:
         target = target_now(t) if t.get("manual_at") is None or b[0] >= t["manual_at"] else t["target"]
         if t.get("partial_at") is not None and b[0]>=t["partial_at"]: target=s*math.inf
-        if b[0] < last or b[0] < t["opened"]: continue
+        if b[0] < last or b[0] < t["opened"] or (executable_bars and b[0]+bar_seconds>now): continue
         o, worst, best = b[1] - s * half, (b[3] if s > 0 else b[2]) - s * half, (b[2] if s > 0 else b[3]) - s * half
         if b[0] >= deadline:
             # After a missed deadline only the first executable open is known.
@@ -413,9 +413,9 @@ def paper_step(t, bars15, quote, now):
             return "TIME", o, r_at(o), b[0], r_at(o)
         if s * (worst - stop) <= 0:
             px = o if s * (o - stop) < 0 else stop
-            return "STOP", px, r_at(px), b[0] + 900, r_at(px)
-        if s * (best - target) >= 0: return "TARGET", target, r_at(target), b[0] + 900, r_at(target)
-        follow(best); last = b[0] + 900
+            return "STOP", px, r_at(px), b[0] + bar_seconds, r_at(px)
+        if s * (best - target) >= 0: return "TARGET", target, r_at(target), b[0] + bar_seconds, r_at(target)
+        follow(best); last = b[0] + bar_seconds
     live = t["live_r"]
     if quote_live(quote, now):
         target = s*math.inf if t.get("partial_at") is not None else target_now(t)
@@ -427,6 +427,13 @@ def paper_step(t, bars15, quote, now):
     return "OPEN", None, None, last, live
 
 
+def paper_market_step(t,m,quote,now):
+    sides=getattr(m,"replay_bars",None)
+    if sides is not None:
+        return paper_step(t,sides.get(t["side"],[]),quote,now,bar_seconds=m.replay_step,executable_bars=True)
+    return paper_step(t,m.bars.get(15) or [],quote,now)
+
+
 def track_paper(db, markets, now):
     closed = []
     for t in rows(db, "SELECT * FROM scanner_paper WHERE status='OPEN'"):
@@ -436,7 +443,7 @@ def track_paper(db, markets, now):
             done=track_partial(db,t["id"],m,now)
             if done: closed.append(done)
             continue
-        st, px, r, last, live = paper_step(t, m.bars.get(15) or [], m.quote, now)
+        st, px, r, last, live = paper_market_step(t,m,m.quote,now)
         with db() as con:
             if st == "OPEN": con.execute("UPDATE scanner_paper SET last_bar=?,live_r=?,best=? WHERE id=? AND status='OPEN'", (last, live, t.get("best"), t["id"]))
             else:
@@ -469,7 +476,7 @@ def track_partial(db, trade_id, market, now):
         # paper_step tracks best in its input; use a single mutable trial.
         trial={**t,"live_r":raw}
         qok=quote_live(q,now,15) and q.get("ask") and q["ask"]>=q["bid"] and -2<=now-float(q["ts"])<=15 and q["ts"]>t["partial_at"]
-        st,px,r,last,live=paper_step(trial,market.bars.get(15) or [],q if qok else None,now)
+        st,px,r,last,live=paper_market_step(trial,market,q if qok else None,now)
         if st!="OPEN":
             total=realized+remaining*r
             con.execute("UPDATE scanner_paper SET status=?,exit=?,closed=?,r=?,live_r=?,last_bar=? WHERE id=? AND status='OPEN'",(st,px,now,total,total,last,trade_id))
@@ -486,7 +493,8 @@ def track_partial(db, trade_id, market, now):
                 con.execute("INSERT INTO scanner_paper_partial(trade_id,tier,at,price,quote,fraction,r) VALUES(?,?,?,?,?,?,?)",(trade_id,tier,now,fill,price,part,part*tier))
                 count+=1
                 # Do not replay the mixed-time candle after a real-time tranche.
-                last=max(last,math.ceil(now/900)*900)
+                step=getattr(market,"replay_step",900)
+                last=max(last,math.ceil(now/step)*step)
             if count==len(fr):
                 con.execute("UPDATE scanner_paper SET partial_tiers=?,partial_realized=?,status='TARGET',exit=?,closed=?,r=?,live_r=?,last_bar=? WHERE id=? AND status='OPEN'",(count,realized,t["entry"]+s*count*risk,now,realized,realized,last,trade_id))
                 return {**t,"status":"TARGET","r":realized}
@@ -931,3 +939,4 @@ def signal_cards(S, now, quote):
             out.append({"sym": "XAUUSD", "side": x["side"], "strength": min(100, float(x["score"]) * 10), "plan": p, "origin": "signal-bot", "ref": f"signal:{x['id']}"})
         except (TypeError, ValueError, KeyError): continue
     return out
+
