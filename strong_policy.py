@@ -28,16 +28,23 @@ def confirmed_at(sig):
     return int(sig['time']) + (60 if str(sig['tf']) == '1' else 300)
 
 def closed_minutes(candles, now):
-    out = {}
+    """Canonical closed OHLC; conflicting completed observations are a gap, not a choice."""
+    out, conflicts = {}, set()
     for b in candles or []:
         try:
-            if b.get('complete') is False: continue
-            t = int(b['time'])
+            if not isinstance(b,dict) or b.get('complete') is False: continue
+            if isinstance(b['time'],bool): continue
+            raw = float(b['time'])
+            if not math.isfinite(raw) or raw % 60: continue
+            t = int(raw)
             o,h,l,c = (float(b[k]) for k in ('open','high','low','close'))
-            if t % 60 or t+60 > now or not all(math.isfinite(x) and x>0 for x in (o,h,l,c)) or not l<=min(o,c)<=max(o,c)<=h: continue
-            out[t] = dict(time=t,open=o,high=h,low=l,close=c)
+            if t+60 > now or not all(math.isfinite(x) and x>0 for x in (o,h,l,c)) or not l<=min(o,c)<=max(o,c)<=h: continue
+            row = dict(time=t,open=o,high=h,low=l,close=c)
+            if t in out and out[t] != row:
+                conflicts.add(t)
+            out[t] = row
         except (KeyError, TypeError, ValueError, OverflowError): continue
-    return [out[t] for t in sorted(out)]
+    return [out[t] for t in sorted(out) if t not in conflicts]
 
 def complete_fives(minutes):
     groups = {}

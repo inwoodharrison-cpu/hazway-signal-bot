@@ -1,7 +1,7 @@
 import sqlite3,json,unittest
 from precision_engine import execution,retest,regime,macro_context,target_variant,evidence,advance,report,VERSION
 from test_strategy_direct import candidate,rows,T,Publication
-from strong_policy import closed_minutes
+from strong_policy import closed_minutes, complete_fives
 import strategy_direct as SD
 
 def quote(px,now=T+30,**kwargs):
@@ -40,6 +40,19 @@ class Precision(unittest.TestCase):
         self.assertNotEqual(regime(m[:-5],T)["confirmed_at"],T)
     def test_incomplete_bar_explicitly_excluded(self):
         self.assertEqual(closed_minutes([dict(time=T-60,open=1,high=2,low=1,close=2,complete=False)],T),[])
+    def test_conflicting_completed_minutes_are_order_independent_gaps(self):
+        candles=[dict(time=t,open=2000,high=2001,low=1999,close=2000) for t in range(T-300,T,60)]
+        conflicting={**candles[-1],"close":2001}
+        for batch in (candles+[conflicting], [conflicting]+candles, candles+[conflicting,candles[-1]]):
+            clean=closed_minutes(batch,T)
+            self.assertEqual(clean,candles[:-1])
+            self.assertEqual(complete_fives(clean),[])
+    def test_identical_duplicates_and_incomplete_updates_are_harmless(self):
+        b=dict(time=T-60,open=2000,high=2001,low=1999,close=2000)
+        self.assertEqual(closed_minutes([b,{**b,"close":2001,"complete":False},dict(b)],T),[b])
+    def test_malformed_or_fractional_timestamp_cannot_become_a_closed_minute(self):
+        b=dict(time=T-60,open=2000,high=2001,low=1999,close=2000)
+        self.assertEqual(closed_minutes([None,7,{**b,"time":b["time"]+.5},{**b,"time":True},b],T),[b])
     def test_paired_research(self):
         con=sqlite3.connect(":memory:"); SD.schema(con)
         s=candidate(); p=evidence(s,rows(),{},quote(1999.5),None,T+30)
