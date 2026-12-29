@@ -130,7 +130,7 @@ async function rerun(s,c) {
   await drawCell(c);
   if(s.err)throw Object.assign(new Error(s.err),{line:s.line});
 }
-async function attach(s) { const c = cells.find(x => x.scripts.includes(s.id)) || cell(); if (!c.scripts.includes(s.id)) c.scripts.push(s.id); s.hide = false; S.sel = s.id; save('scripts', s.id); save('ui'); try { await rerun(s, c); if (s.res.bt) S.tab = 'results'; } finally { tab(); } return s; }
+async function attach(s) { if (window.HzSimple?.on() && /Hazway SDP Plus/i.test(s.name)) { const H = window.HzSimple.params; s.params = { ...H, ...(s.params || {}) }; } const c = cells.find(x => x.scripts.includes(s.id)) || cell(); if (!c.scripts.includes(s.id)) c.scripts.push(s.id); s.hide = false; S.sel = s.id; save('scripts', s.id); save('ui'); try { await rerun(s, c); if (s.res.bt) S.tab = 'results'; } finally { tab(); } return s; }
 const detach = s => { cells.forEach(c => c.scripts = c.scripts.filter(i => i !== s.id)); refresh(); tab(); save('ui'); };
 /* A ready-made script nobody has edited picks up its newest version. */
 async function freshen(s, L) { if (!L?.file || s.versions?.length) return s; try { const r = await fetch(L.file, { cache: 'no-cache' }); if (r.ok) { const code = await r.text(); if (code !== s.code) { if (L.id === 'b-sdp' && s.name === 'Hazway SDP Levels' && code.includes('indicator("Hazway SDP Plus"')) s.name = L.name; s.code = code; s.stress = null; save('scripts', s.id); } } } catch { } return s; }
