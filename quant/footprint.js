@@ -10,12 +10,12 @@ const Footprint = (() => {
   const store = {}; let dbg = { cells: 0, circles: 0, candles: 0, stacked: 0 };
 
   // ---------- data (pure, tested in node) ----------
-  const newStore = (sym, tick) => ({ sym, tick, mins: new Map(), from: null, gaps: [], minId: Infinity, maxId: -Infinity, trades: 0, ws: null, status: 'idle', loaded: 0, want: 0, lastT: 0 });
+  const newStore = (sym, tick) => ({ sym, tick, mins: new Map(), from: null, gaps: [], lastWsId: -Infinity, trades: 0, ws: null, status: 'idle', loaded: 0, want: 0, lastT: 0 });
   function ingest(st, id, tMs, price, qty, sell) {
     const m = Math.floor(tMs / 60000), lv = Math.round(price / st.tick);
     let mp = st.mins.get(m); if (!mp) st.mins.set(m, mp = new Map());
     let c = mp.get(lv); if (!c) mp.set(lv, c = [0, 0]);
-    c[sell ? 0 : 1] += qty; st.trades++; if (id < st.minId) st.minId = id; if (id > st.maxId) st.maxId = id; if (tMs > st.lastT) st.lastT = tMs;
+    c[sell ? 0 : 1] += qty; st.trades++; if (tMs > st.lastT) st.lastT = tMs;
     const s = Math.floor(tMs / 1000); if (st.from === null || s < st.from) st.from = s;
   }
   // one candle [t0, t1) re-binned to rows of `step` price units (a whole multiple of the tick)
@@ -51,14 +51,14 @@ const Footprint = (() => {
   const allCells = () => (typeof cells !== 'undefined' ? cells : []);
   function connect(st) {
     if (st.ws || typeof WebSocket === 'undefined') return;
-    let first = true, wsFirst = Infinity;
+    let first = true, wsFirstT = Infinity;
     const open = () => {
-      const ws = st.ws = new WebSocket('wss://fstream.binance.com/stream?streams=' + st.sym.toLowerCase() + '@aggTrade');
-      ws.onmessage = e => { try { const d = JSON.parse(e.data).data || {}; if (d.e !== 'aggTrade') return;
-        const id = +d.a; if (id <= st.maxId && !first) return; if (first) { wsFirst = id; first = false; }
+      const ws = st.ws = new WebSocket('wss://fstream.binance.com/stream?streams=' + st.sym.toLowerCase() + '@trade');
+      ws.onmessage = e => { try { const d = JSON.parse(e.data).data || {}; if (d.e !== 'trade') return;
+        const id = +d.t; if (id <= st.lastWsId) return; st.lastWsId = id; if (first) { wsFirstT = +d.T; first = false; }
         ingest(st, id, +d.T, +d.p, +d.q, !!d.m); st.live = Date.now(); if (st.status !== 'live' && st.loadDone) st.status = 'live'; } catch { } };
-      ws.onopen = () => { if (st.dropped) { st.gaps.push([Math.floor(st.dropped / 1000) - 1, Math.floor(Date.now() / 1000) + 1]); st.dropped = 0; } };
-      ws.onclose = () => { st.ws = null; if (!st.stop) { st.dropped = st.dropped || Date.now(); first = false; setTimeout(open, 2000); } };
+      ws.onopen = () => { st.wsFails = 0; if (st.dropped) { st.gaps.push([Math.floor(st.dropped / 1000) - 1, Math.floor(Date.now() / 1000) + 1]); st.dropped = 0; } };
+      ws.onclose = () => { st.ws = null; st.wsFails = (st.wsFails || 0) + 1; if (!st.stop) { st.dropped = st.dropped || Date.now(); first = false; setTimeout(open, 2000); } };
       ws.onerror = () => { try { ws.close(); } catch { } };
     };
     open();
@@ -67,12 +67,12 @@ const Footprint = (() => {
       if (st.busy) return; st.busy = true; post(st, 'loading');
       try {
         while (!st.stop && st.loaded < st.want) {
-          await new Promise(r => setTimeout(r, 100)); if (!isFinite(wsFirst) && st.loaded === 0) { await new Promise(r => setTimeout(r, 900)); if (!isFinite(wsFirst)) continue; }
+          await new Promise(r => setTimeout(r, 100)); if (!isFinite(wsFirstT) && st.loaded === 0) { await new Promise(r => setTimeout(r, 900)); if (!isFinite(wsFirstT)) continue; }
           const endMs = st.loaded === 0 ? st.lastT + 1 : (st.from - 0) * 1000 - 1, startMs = endMs - 3600 * 1000 + 1; let url = null, n = 0, fromId = null;
           for (;;) {
             url = 'https://fapi.binance.com/fapi/v1/aggTrades?symbol=' + st.sym + '&limit=1000&' + (fromId === null ? 'startTime=' + startMs + '&endTime=' + endMs : 'fromId=' + fromId);
             const r = await fetch(url); if (!r.ok) throw new Error('http ' + r.status); const rows = await r.json(); if (!rows.length) break;
-            let stop = false; for (const t of rows) { if (+t.T > endMs || (st.loaded === 0 && +t.a >= wsFirst)) { stop = true; break; } ingest(st, +t.a, +t.T, +t.p, +t.q, !!t.m); n++; }
+            let stop = false; for (const t of rows) { if (+t.T > endMs || (st.loaded === 0 && +t.T >= wsFirstT)) { stop = true; break; } ingest(st, +t.a, +t.T, +t.p, +t.q, !!t.m); n++; }
             if (stop || rows.length < 1000) break; fromId = +rows[rows.length - 1].a + 1; await new Promise(r => setTimeout(r, 650));   // stay far inside the exchange's request budget
           }
           st.loaded += 3600; if (st.from === null || startMs / 1000 < st.from) st.from = Math.floor(startMs / 1000);
@@ -93,12 +93,10 @@ const Footprint = (() => {
   // ---------- drawing ----------
   function draw(ch, a, b) {
     const fp = ch.footprint; if (!fp || ch.end != null) return; const st = store[fp.sym]; const x = ch.x, d = ch.d, tf = ch.tf * 60; dbg = { cells: 0, circles: 0, candles: 0, stacked: 0 };
-    const hud = (txt) => { x.save(); x.font = '600 10px system-ui,sans-serif'; x.textAlign = 'left'; x.textBaseline = 'alphabetic'; x.fillStyle = COL.dim; x.fillText(txt, 8, ch.sc.top + ch.sc.h - 8); x.restore(); };
+    const hud = (txt) => { x.save(); x.font = '600 11px system-ui,sans-serif'; x.textAlign = 'left'; x.textBaseline = 'middle'; const w = x.measureText(txt).width + 14, y = ch.sc.top + ch.sc.h - 20; x.fillStyle = 'rgba(8,10,14,.82)'; x.fillRect(6, y - 10, w, 20); x.fillStyle = '#d6dde6'; x.fillText(txt, 13, y); x.restore(); };
     if (!st) return;
     if (ch.w >= 26 && a < ch.n) { const need = Date.now() / 1000 - d.t[Math.max(0, a)]; if (need > st.want && st.want < 24 * 3600) ensure(ch, fp.key, need + 3600); }
     const ref = d.c[Math.min(b, ch.n - 1)], px = Math.abs(ch.y(ref + 1) - ch.y(ref)), step = nice(px, st.tick, 10), rowH = px * step;
-    const since = st.from ? new Date(st.from * 1000).toISOString().slice(11, 16) + ' UTC' : '';
-    hud('Footprint · ' + st.sym + ' (Binance)' + (since ? ' · from ' + since : '') + (st.status === 'loading' ? ' · loading…' : st.status === 'error' ? ' · history unavailable' : st.status === 'idle' ? ' · connecting…' : ''));
     const wide = ch.w >= 42 && rowH >= 9, fs = Math.max(7, Math.min(11, rowH * .72));
     const vols = [], cache = [];
     for (let i = Math.max(0, a - 30); i <= Math.min(b, ch.n - 1); i++) { const t0 = d.t[i], t1 = t0 + tf; if (gapped(st, t0, t1)) { cache[i] = null; continue; } const L = levels(st, t0, t1, step), A = analyse(L.rows, st.tick, L.k); cache[i] = A; if (A) vols.push([i, A.vol]); }
@@ -133,6 +131,14 @@ const Footprint = (() => {
       const A = cache[i], r = Math.max(10, Math.min(Math.max(14, ch.w * .9), 9 * Math.sqrt(v / m))), X = ch.xOf(i), Y = ch.y(A.pocPrice + A.k * st.tick / 2), c = A.delta >= 0 ? COL.buy : COL.sell;
       x.globalAlpha = .22; x.fillStyle = c; x.beginPath(); x.arc(X, Y, r, 0, 7); x.fill(); x.globalAlpha = .9; x.strokeStyle = c; x.lineWidth = 1.5; x.stroke(); x.globalAlpha = 1; dbg.circles++; }
     x.restore();
+    const hh = t => new Date(t * 1000).toISOString().slice(11, 16) + ' UTC', since = st.from ? ' · data from ' + hh(st.from) : '';
+    let msg;
+    if ((st.wsFails || 0) >= 2 && !st.trades) msg = 'cannot reach the Binance trade feed from this network';
+    else if (!st.trades) msg = st.ws ? 'connected, waiting for the first trades…' : 'connecting to the Binance trade feed…';
+    else if (!wide) msg = 'zoom in (pinch the chart) so each candle is wide enough to read';
+    else if (!dbg.candles) msg = 'collecting trades, the first full ' + ch.tf + 'm candle will be ready at ' + hh(Math.ceil(((st.from || Date.now() / 1000) + 1) / tf) * tf) + (st.status === 'loading' ? ' (loading history…)' : '');
+    else msg = st.status === 'loading' ? 'loading history…' : st.status === 'error' ? 'history unavailable (' + st.error + '), live trades only' : 'live';
+    hud('Footprint · ' + st.sym + ' (Binance)' + since + ' · ' + msg);
   }
 
   // ---------- control ----------
@@ -140,14 +146,13 @@ const Footprint = (() => {
     for (const c of allCells()) {
       if (!on) { if (c.chart.footprint) { c.chart.footprint = null; c.chart.paint(); } continue; }
       const m = MAP[c.sym]; if (!m) { c.chart.footprint = null; continue; }
-      const had = c.chart.footprint; ensure(c.chart, c.sym, 4 * 3600); c.chart.footprint = { sym: m[0], key: c.sym }; if (!had || had.sym !== m[0]) c.chart.paint();
+      const had = c.chart.footprint; ensure(c.chart, c.sym, 4 * 3600); c.chart.footprint = { sym: m[0], key: c.sym }; if (!had) { const k = Math.max(4, Math.min(9, Math.floor(c.chart.pw / 60))); if (c.chart.n) c.chart.show(c.chart.n - k, c.chart.n + 1); } if (!had || had.sym !== m[0]) c.chart.paint();
     }
   }
   // keep new charts and symbol changes in step, and redraw as trades arrive
   if (typeof window !== 'undefined') setInterval(() => { if (!on) return; apply(); for (const c of allCells()) if (c.chart.footprint) c.chart.paint(); }, 1000);
-  function set(v) { const was = on; on = !!v; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { } apply();
-    // turning it on zooms in so each candle is wide enough to read, a few candles on a phone and more on a desktop
-    if (on && !was) for (const c of allCells()) if (MAP[c.sym] && c.chart.n) { const k = Math.max(4, Math.min(9, Math.floor(c.chart.pw / 60))); c.chart.show(c.chart.n - k, c.chart.n + 1); } if (on) { const sup = allCells().some(c => MAP[c.sym]); if (!sup && typeof toast === 'function') toast('Footprint needs real trade data: it works on Gold, Bitcoin and Ethereum'); else if (typeof toast === 'function') toast('Footprint on: zoom in on the chart to read each price level'); } }
+  function set(v) { on = !!v; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { } apply();
+    if (on && typeof toast === 'function') toast(allCells().some(c => MAP[c.sym]) ? 'Footprint on: reading each price level needs a few seconds of live trades' : 'Footprint needs real trade data: it works on Gold, Bitcoin and Ethereum'); }
   const api = { on: () => on, set, toggle: () => set(!on), apply, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped } };
   if (typeof module !== 'undefined') module.exports = api;
   return api;
