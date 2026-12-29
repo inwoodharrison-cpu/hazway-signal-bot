@@ -943,12 +943,16 @@ class Service(Base):
     def test_replay_only_knows_what_had_happened_and_leaves_the_live_book_alone(self):
         from scanner import replay as RP
         ms = {m.sym: m for m in self.sc.src.markets.values()}
-        for m in ms.values(): m.spreads = {}; m.bars[15] = walk(3, 15, n=900, end=NOW); m.bars[60] = walk(4, 60, n=900, end=NOW)
+        def executable(m):
+            m.execution={15:{r[0]:tuple((r[0],*(v+delta for v in r[1:5]),r[5]) for delta in (-.05,.05)) for r in m.bars[15]}}
+        for m in ms.values():
+            m.bars[15]=walk(3,15,n=900,end=NOW); m.bars[60]=walk(4,60,n=900,end=NOW); executable(m)
         day = "2026-12-22"; a = RP.run(day, ms); self.assertEqual(len(a["frames"]), 49); json.dumps(a, allow_nan=False)
         end = V.dt.datetime(2026, 12, 23, tzinfo=V.dt.timezone.utc).timestamp()
         for m in ms.values():
             for tf in (15, 60): m.bars[tf] = [b if b[0] + tf * 60 <= end else (b[0], *(x * 3 for x in b[1:5]), b[5]) for b in m.bars[tf]]       # a wildly different future
-        b = RP.run(day, ms); strip = lambda r: [{k: v for k, v in f["data"].items() if k != "ms"} for f in r["frames"]]
+            executable(m)
+        b = RP.run(day, ms); self.assertFalse(a["auto_fills_simulated"]); self.assertTrue(all(t[9]==0 for t in a["trades"])); strip = lambda r: [{k: v for k, v in f["data"].items() if k != "ms"} for f in r["frames"]]
         self.assertEqual(strip(a), strip(b)); self.assertEqual([x[:6] for x in a["trades"]], [x[:6] for x in b["trades"]]); self.assertEqual(B.rows(self.db, "SELECT * FROM scanner_paper"), [])
         c = self.client(); self.assertEqual(c.get("/api/scanner/replay?date=" + day).status_code, 401); c.cookies.set("ok", "1")
         self.assertEqual(c.get("/api/scanner/replay?date=" + day).json()["state"], "none"); self.assertEqual(c.get("/api/scanner/replay?date=2999-01-01").json()["state"], "failed")
