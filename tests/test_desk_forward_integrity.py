@@ -122,5 +122,30 @@ class SampledQuoteIntegrity(unittest.TestCase):
                 self.assertTrue(result["research_only"])
                 self.assertEqual(con.execute("SELECT COUNT(*) FROM signals").fetchone()[0],1)
 
+class EvidenceVersionIntegrity(unittest.TestCase):
+    def test_old_results_remain_but_do_not_order_current_strategies(self):
+        import json, sqlite3
+        import strategy_direct as SD
+        from structure_gate import VERSION as GATE
+        from desk_forward import BAR_INTEGRITY_VERSION
+        con=sqlite3.connect(":memory:")
+        SD.schema(con)
+        con.execute("CREATE TABLE strategy_direct_outcomes(case_id TEXT PRIMARY KEY,result TEXT NOT NULL)")
+        now=60*86400.
+        proof={"mandatory":{"structure_gate":{"version":GATE,"state":"passed"}},"signal":{"strat":"fixture"}}
+        for i in range(30):
+            key=str(i); t=now-(1+i//3)*86400+i
+            con.execute("INSERT INTO strategy_direct_cases VALUES(?,?,?,NULL)",(key,t,json.dumps(proof)))
+            con.execute("INSERT INTO strategy_direct_outcomes VALUES(?,?)",(key,json.dumps({"R":1,"status":"TP2"})))
+        self.assertEqual(SD.selection_evidence(con,now),{})
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM strategy_direct_outcomes").fetchone()[0],30)
+        for i in range(30):
+            con.execute("UPDATE strategy_direct_outcomes SET result=? WHERE case_id=?",
+                (json.dumps({"R":1,"status":"TP2","integrity_version":BAR_INTEGRITY_VERSION}),str(i)))
+        result=SD.selection_evidence(con,now)["fixture"]
+        self.assertTrue(result["eligible_for_ordering"])
+        self.assertEqual(result["resolved"],30)
+        con.close()
+
 if __name__=="__main__":
     unittest.main()

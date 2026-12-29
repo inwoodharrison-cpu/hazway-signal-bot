@@ -116,7 +116,7 @@ def exit_trade(a,g,i,e,risk,target_model):
     return {"status":"data_end","blocked_until":until}
 
 
-def evaluate(a,b):
+def collect_choices(a,b):
     directions=list(seeds(b)); choices={v:[] for v in VARIANTS}
     for i,g in directions:
         rows=b[i:min(len(b),i+49)]
@@ -149,6 +149,10 @@ def evaluate(a,b):
         risk=s*(e-g["structural_stop"])
         if 0<risk<=10 and abs(e-g["confirmation_price"])<=R.ENTRY_DRIFT_R*g["risk"]:
             choices[g["variant"]].append(((i,e,risk),g))
+    return directions,choices
+
+def evaluate(a,b):
+    directions,choices=collect_choices(a,b)
     out={}
     for variant,options in choices.items():
         options.sort(key=lambda x:x[0][0])
@@ -158,10 +162,7 @@ def evaluate(a,b):
                 for (i,e,required),g in options:
                     # Never tighten inside the known structure, and never exceed
                     # the allowed 100 pips. Fixed variants may only widen.
-                    if model=="zone_atr_spread":
-                        s=1 if g["side"]=="BUY" else -1
-                        risk=max(6.,required,s*(e-g["invalidation"])+max(.5,.15*g["atr10"],1.5*SPREAD))
-                    else:risk=max(6.,required) if model=="structural" else int(model.split("_")[1])/10
+                    risk=candidate_risk(g,e,required,model)
                     if risk<required or risk>10:continue
                     eligible+=1
                     if a[i,0]<=busy:
@@ -187,5 +188,76 @@ def evaluate(a,b):
             "m1_rows":len(a),"full_m15":len(b),"direction_setups":len(directions),
             "variants":out,"qualification":"exploratory only; metrics cover resolved trades only; unresolved outcomes make returns and drawdown incomplete; not multi-year core-rule validation or evidence to promote"}
 
+def candidate_risk(g,e,required,model):
+    if model=="zone_atr_spread":
+        sign=1 if g["side"]=="BUY" else -1
+        return max(6.,required,sign*(e-g["invalidation"])+max(.5,.15*g["atr10"],1.5*SPREAD))
+    return max(6.,required) if model=="structural" else int(model.split("_")[1])/10
+
+EXIT_POLICIES={
+    "fixed_2R":((2,1),),
+    "fixed_3R":((3,1),),
+    "partials_40_40_20":((1,.4),(2,.4),(3,.2)),
+    "scanner_25x4":((1,.25),(2,.25),(3,.25),(4,.25)),
+    "partials_40_30_20_runner10":((1,.4),(2,.3),(3,.2)),
+}
+def paired_exit_trade(a,g,i,e,risk,policy):
+    s=1 if g["side"]=="BUY" else -1
+    stop=e-s*risk; until=min(a[i,0]+HOLD,B.friday_flatten_at(a[i,0]))
+    left=1.; bank=0.; tier=0; parts=EXIT_POLICIES[policy]
+    partial=len(parts)>1; runner=policy.endswith("runner10"); best=e
+    def result(px):
+        return bank+left*s*(px-s*SLIPPAGE-e)/risk
+    for j in range(i,len(a)):
+        t,o,h,l,_=a[j][:5]
+        if j>i and t!=a[j-1,0]+60:return None
+        o-=s*SPREAD/2
+        worst=(l if s>0 else h)-s*SPREAD/2
+        high=(h if s>0 else l)-s*SPREAD/2
+        if t>=until:return result(o)
+        if s*(worst-stop)<=0:return result(min(o,stop) if s>0 else max(o,stop))
+        while tier<len(parts) and s*(high-e)>=parts[tier][0]*risk:
+            r,f=parts[tier];bank+=f*(r-SLIPPAGE/risk);left-=f;tier+=1
+            if left<1e-9:return bank
+            if partial and tier==1:
+                stop=e
+                # If entry and TP1 were both seen after the previous stop
+                # survived, assume the adverse post-partial ordering.
+                if s*(worst-stop)<=0:return result(stop)
+        if runner and tier==len(parts):
+            if s*(high-best)>0:best=high
+            new_stop=best-s*risk
+            if s*(new_stop-stop)>0:stop=new_stop
+    return None
+
+def paired_exit_evaluate(a,b):
+    """Compare five exit models on identical, fully classifiable candidate entries.
+    Overlapping candidates are not an independent portfolio; no ranking or promotion.
+    """
+    _,choices=collect_choices(a,b)
+    out={}
+    split=float(a[0,0]+.75*(a[-1,0]-a[0,0]))
+    def stats(rows):
+        return {p:{"n":len(rows),"mean_R":round(float(np.mean([r[p] for _,r in rows])),4) if rows else None,
+                   "net_R":round(sum(r[p] for _,r in rows),4),
+                   "win_pct":round(100*float(np.mean([r[p]>0 for _,r in rows])),2) if rows else None} for p in EXIT_POLICIES}
+    for variant,opts in choices.items():
+        for model in STOP_MODELS+("zone_atr_spread",) if variant.startswith("sdp_") else STOP_MODELS:
+            cohort=[];eligible=0;unknown=0
+            for (i,e,required),g in opts:
+                risk=candidate_risk(g,e,required,model)
+                if risk<required or risk>10:continue
+                eligible+=1
+                results={p:paired_exit_trade(a,g,i,e,risk,p) for p in EXIT_POLICIES}
+                if any(x is None for x in results.values()):unknown+=1;continue
+                cohort.append((float(a[i,0]),results))
+            out[variant+"|"+model]={"eligible":eligible,"paired":len(cohort),"unclassified":unknown,
+                "all":stats(cohort),"last_quarter":stats([(t,r) for t,r in cohort if t>=split])}
+    return {"cohorts":out,"policies":EXIT_POLICIES,
+        "note":"Same independently sampled entries, correlated/overlapping; mid-only assumed spread & slippage; last quarter already seen in earlier research; no promotion evidence or portfolio P&L."}
+
+
 if __name__=="__main__":
-    a=load(sys.argv[1]);print(json.dumps(evaluate(a,aggregate(a)),indent=2))
+    a=load(sys.argv[1])
+    result=paired_exit_evaluate(a,aggregate(a)) if "--paired-exits" in sys.argv[2:] else evaluate(a,aggregate(a))
+    print(json.dumps(result,indent=2))

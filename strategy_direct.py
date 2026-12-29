@@ -127,7 +127,7 @@ def recent(S, limit=50):
 
 def advance(con, minutes, now):
     """Separate, chronological shadow outcomes; never inserts into signals."""
-    from desk_forward import paper_result
+    from desk_forward import paper_result,BAR_INTEGRITY_VERSION
     schema(con)
     con.execute("""CREATE TABLE IF NOT EXISTS strategy_direct_outcomes(
         case_id TEXT PRIMARY KEY, result TEXT NOT NULL)""")
@@ -144,6 +144,7 @@ def advance(con, minutes, now):
         sig=case["signal"]
         outcome=paper_result(sig,sig,minutes,decision,now)
         if outcome is not None:
+            outcome["integrity_version"]=BAR_INTEGRITY_VERSION
             con.execute("INSERT OR IGNORE INTO strategy_direct_outcomes VALUES(?,?)",(key,json.dumps(outcome)))
 
 def metrics(cases):
@@ -165,6 +166,7 @@ def metrics(cases):
 def selection_evidence(con, now=None, regime=None):
     """Comparable prospective results for the current entry/range policy only."""
     from structure_gate import VERSION as GATE_VERSION
+    from desk_forward import BAR_INTEGRITY_VERSION
     now=time.time() if now is None else now
     schema(con)
     if not con.execute("SELECT 1 FROM sqlite_master WHERE name='strategy_direct_outcomes'").fetchone(): return {}
@@ -174,6 +176,9 @@ def selection_evidence(con, now=None, regime=None):
         WHERE d.confirmed_at>=? AND d.confirmed_at<? ORDER BY d.confirmed_at""",(now-60*86400,now)):
         d=json.loads(raw); g=(d.get("mandatory") or {}).get("structure_gate") or {}
         result=json.loads(outcome); name=(d.get("signal") or {}).get("strat")
+        # Outcomes evaluated before the candle-integrity fix are retained for
+        # historical inspection, not used to order today's valid strategies.
+        if result.get("integrity_version")!=BAR_INTEGRITY_VERSION: continue
         precision=(d.get("mandatory") or {}).get("precision") or {}
         if precision and precision.get("execution",{}).get("state")!="passed": continue
         if regime is not None and precision.get("regime",{}).get("state")!=regime: continue
@@ -210,7 +215,7 @@ def report(S):
         rows=con.execute("SELECT case_id,evidence,signal_id FROM strategy_direct_cases ORDER BY confirmed_at,case_id").fetchall()
         outcomes=dict(con.execute("SELECT case_id,result FROM strategy_direct_outcomes")) if exists else {}
         selection=selection_evidence(con)
-        from desk_forward import quote_replay_summary
+        from desk_forward import quote_replay_summary,BAR_INTEGRITY_VERSION
         sample_replay=quote_replay_summary(con)
         # Historical cohort: the original desk already stored actual prospective
         # council decisions and modeled outcomes; do not fabricate missing votes.
@@ -258,7 +263,9 @@ def report(S):
         if sid: direct.append(outcome)
         if d.get("baseline_selected"): council.append(outcome)
         if d.get("council") in ("SKIP","WAIT"): rejected.append(outcome)
-    return {"version":VERSION,"scope":"Matched candidate shadow outcomes at the same recorded direct decision time; fixed research cost and conservative full-minute fills. Not independent portfolio returns; no extra main ledger trades.",
+    current=sum(json.loads(v).get("integrity_version")==BAR_INTEGRITY_VERSION for v in outcomes.values())
+    return {"version":VERSION,"minute_integrity":{"version":BAR_INTEGRITY_VERSION,"current":current,
+            "legacy":len(outcomes)-current,"scope":"Only the current integrity cohort can affect same-side strategy ordering; historic comparisons remain descriptive."},"scope":"Matched candidate shadow outcomes at the same recorded direct decision time; fixed research cost and conservative full-minute fills. Not independent portfolio returns; no extra main ledger trades.",
             "sampled_quote_replay":sample_replay,
             "strategy_selection":{"scope":"Current-policy prospective spot shadow results; minimum 30 resolved across 10 UTC days; same-side order only; no auto-promotion or extra veto", "strategies":selection},
             "rejection_benchmark":{"scope":"All recorded direct holds by reason; shadow outcomes only for frozen verified risk-clear cases, after actual decision, stop first, fixed modeled cost; no broker fills or inferred missed trades",

@@ -116,7 +116,7 @@ def schema(con):
     con.execute("""CREATE TABLE IF NOT EXISTS precision_outcomes(case_id TEXT, variant TEXT, result TEXT NOT NULL, PRIMARY KEY(case_id,variant))""")
 
 def advance(con,minutes,now):
-    from desk_forward import paper_result,COST_PRICE
+    from desk_forward import paper_result,COST_PRICE,BAR_INTEGRITY_VERSION
     schema(con)
     if not con.execute("SELECT 1 FROM sqlite_master WHERE name='strategy_direct_cases'").fetchone(): return
     minutes=closed_minutes(minutes,now)
@@ -127,11 +127,12 @@ def advance(con,minutes,now):
             if con.execute("SELECT 1 FROM precision_outcomes WHERE case_id=? AND variant=?",(key,k)).fetchone(): continue
             result=paper_result(d["signal"],plan,minutes,p["decision_at"],now)
             if result is not None:
+                result["integrity_version"]=BAR_INTEGRITY_VERSION
                 if "R" in result: result["cost_R"]=round(COST_PRICE/abs(plan["entry"]-plan["sl"]),6)
                 con.execute("INSERT OR IGNORE INTO precision_outcomes VALUES(?,?,?)",(key,k,json.dumps(result)))
 
 def report(con):
-    from desk_forward import comparison_metrics
+    from desk_forward import comparison_metrics,BAR_INTEGRITY_VERSION
     schema(con); pairs=defaultdict(dict); contexts={}; counts=defaultdict(int); recent=[]
     if not con.execute("SELECT 1 FROM sqlite_master WHERE name='strategy_direct_cases'").fetchone(): return {"version":VERSION,"candidates":0}
     outcomes=defaultdict(dict)
@@ -150,20 +151,25 @@ def report(con):
     comparisons={}
     days=sorted({dt.datetime.fromtimestamp(p["decision_at"],dt.timezone.utc).date().isoformat() for p in contexts.values()})
     development=set(days[:10]); holdout=set(days[10:])
+    def classifiable(v,k):
+        return all(x in v and v[x].get("integrity_version")==BAR_INTEGRITY_VERSION
+                   and ("R" in v[x] or v[x].get("status")=="unfilled") for x in ("original",k))
     for k in ("retracement_25","retracement_50","structure_targets"):
-        duo=[v for v in pairs.values() if all(x in v and ("R" in v[x] or v[x].get("status")=="unfilled") for x in ("original",k))]
+        duo=[v for v in pairs.values() if classifiable(v,k)]
         def matched_stats(vs):
             return {"matched":len(vs),"original":comparison_metrics([v["original"] for v in vs]),"alternative":comparison_metrics([v[k] for v in vs])}
         def subset(ds):
             return [v for key,v in pairs.items() if dt.datetime.fromtimestamp(contexts[key]["decision_at"],dt.timezone.utc).date().isoformat() in ds
-                    and all(x in v and ("R" in v[x] or v[x].get("status")=="unfilled") for x in ("original",k))]
+                    and classifiable(v,k)]
         comparisons[k]={**matched_stats(duo),"development":matched_stats(subset(development)),"later_holdout":matched_stats(subset(holdout))}
     regimes=defaultdict(list); strat_regimes=defaultdict(list)
     for r in recent:
         key=r["case"]; v=pairs[key]
-        if "original" in v:
+        if "original" in v and v["original"].get("integrity_version")==BAR_INTEGRITY_VERSION:
             state=contexts[key]["regime"]["state"]
             regimes[state].append(v["original"])
             strat_regimes[str(r["strategy"])+" | "+state].append(v["original"])
-    return {"version":VERSION,"candidates":len(pairs),"execution_counts":dict(counts),"paired":comparisons,"regimes":{k:comparison_metrics(v) for k,v in regimes.items()},"strategy_regimes":{k:comparison_metrics(v) for k,v in strat_regimes.items()},"recent":recent[-30:],
+    return {"version":VERSION,"candidates":len(pairs),"minute_integrity":{"version":BAR_INTEGRITY_VERSION,
+        "legacy_outcomes":sum(r.get("integrity_version")!=BAR_INTEGRITY_VERSION for v in pairs.values() for r in v.values()),
+        "scope":"Paired and regime comparisons use only the corrected candle-integrity cohort; legacy outcomes remain in recent."},"execution_counts":dict(counts),"paired":comparisons,"regimes":{k:comparison_metrics(v) for k,v in regimes.items()},"strategy_regimes":{k:comparison_metrics(v) for k,v in strat_regimes.items()},"recent":recent[-30:],
             "holdout":{"development_days":len(development),"later_days":len(holdout),"rule":"First ten observed UTC days development; strictly later days held out; descriptive, overlapping paper candidates only"},"scope":"Frozen forward paper variants, stop-first closed minute model, fixed cost and stress test; no broker fills or automatic promotion"}
