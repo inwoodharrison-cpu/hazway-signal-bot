@@ -22,6 +22,8 @@ class Archive:
         self.queue=deque(maxlen=QUEUE_CAP)
         self.accepted=self.dropped=self.persisted=self.errors=0
         self.last_write=None
+        self.last_error_type=None
+        self.inflight=0
         self.state="waiting"
     def capture(self,quote,seq):
         # Synchronous bounded enqueue only; no disk/network access on the feed path.
@@ -29,28 +31,40 @@ class Archive:
         self.queue.append((BOOT,int(seq),quote["timestamp"],quote["received_at"],quote["bid"],quote["ask"]))
         self.accepted+=1
     def flush(self,batch):
-        with closing(sqlite3.connect(self.path,timeout=.25)) as con:
+        with closing(sqlite3.connect(self.path,timeout=1.0)) as con:
             with con:
-                con.execute("PRAGMA busy_timeout=250")
+                con.execute("PRAGMA busy_timeout=1000")
                 con.execute("CREATE TABLE IF NOT EXISTS ticks (boot TEXT, seq INTEGER, at REAL, received REAL, bid REAL, ask REAL, PRIMARY KEY(boot,seq))")
                 con.execute("CREATE INDEX IF NOT EXISTS tick_at ON ticks(received)")
                 con.executemany("INSERT OR IGNORE INTO ticks VALUES(?,?,?,?,?,?)",batch)
                 con.execute("DELETE FROM ticks WHERE received<?",(time.time()-RETAIN,))
                 con.execute("DELETE FROM ticks WHERE rowid IN (SELECT rowid FROM ticks ORDER BY received DESC,rowid DESC LIMIT -1 OFFSET ?)",(CAP,))
         return len(batch)
+    async def drain_once(self):
+        batch=[self.queue.popleft() for _ in range(min(1024,len(self.queue)))]
+        if not batch: return
+        self.inflight=len(batch)
+        try:
+            self.persisted+=await asyncio.to_thread(self.flush,batch)
+            self.last_write=time.time(); self.state="recording"
+        except Exception as e:
+            self.errors+=1; self.last_error_type=type(e).__name__
+            # Keep recent queued prices and retry failed writes on the next
+            # cycle. Only discard the oldest samples if bounded storage fills.
+            room=max(0,QUEUE_CAP-len(self.queue))
+            retained=batch[-room:] if room else []
+            self.queue.extendleft(reversed(retained))
+            self.dropped+=len(batch)-len(retained)
+            self.state="retrying archive write"
+        finally:
+            self.inflight=0
     async def run(self):
         while True:
             await asyncio.sleep(10)
-            batch=[self.queue.popleft() for _ in range(min(1024,len(self.queue)))]
-            if not batch: continue
-            try:
-                self.persisted+=await asyncio.to_thread(self.flush,batch)
-                self.last_write=time.time(); self.state="recording"
-            except Exception:
-                self.errors+=1; self.dropped+=len(batch); self.state="archive unavailable"
+            await self.drain_once()
     def status(self):
         return {"state":self.state,"received_this_boot":self.accepted,"persisted_this_boot":self.persisted,
-                "queued":len(self.queue),"dropped_this_boot":self.dropped,"write_errors":self.errors,"last_write":self.last_write,
+                "queued":len(self.queue),"inflight":self.inflight,"last_error_type":self.last_error_type,"dropped_this_boot":self.dropped,"write_errors":self.errors,"last_write":self.last_write,
                 "retention_max_rows":CAP,"retention_max_seconds":RETAIN,"source":"OANDA received bid/ask samples; not complete exchange ticks",
                 "scope":"private local archive, no price export or signal authority"}
 
