@@ -578,7 +578,7 @@ const TV = (() => {
     ['Trading coach', () => Coach.open()], ['Lot size calculator', () => Coach.open('lots')],
     ['Pine editor', () => Editor.open()], ['Full screen', fullScreen],
     innerWidth < 1081 ? ['Bot trades', botDlg] : null, innerWidth < 861 ? ['Alerts', alertsDlg] : null, innerWidth < 1081 ? ['Screener', screener] : null, innerWidth < 861 ? ['Layouts', layouts] : null, innerWidth < 861 ? ['Replay', () => $('#replayBtn').click()] : null, innerWidth < 861 ? ['Watchlist', () => toggleWatch()] : null, ['Gold call markers', markersDlg], ['Visible range stats', rangeStats], ['Load older history', historyMenu],
-    ['Chart settings', () => Pro.settings()], ['Save a picture of the chart', () => Pro.snapshot()], [P.volume ? 'Hide volume' : 'Show volume', () => { P.volume = !P.volume; saveP(); cells.forEach(c => c.chart.paint()); }], ['Volume profile: visible range', () => setVp('visible')], ['Volume profile: each day', () => setVp('session')], ['Time price opportunity (TPO)', () => setVp('tpo')], P.vp ? ['Turn profile off', () => setVp('')] : null, [P.patterns ? 'Turn chart patterns off' : 'Auto chart patterns', () => { P.patterns = !P.patterns; saveP(); cells.forEach(c => c.chart.paint()); }], ...More.items(), ['Spread chart', compare], ['Back to Hazway Auto', () => { location.href = '/scanner'; }], ['Download chart data', () => exportData().catch(x => toast(x.message))], ['Long and short levels', () => $('#bothNow').click()], [(innerWidth < 861 ? document.body.dataset.v !== 'tray' : document.body.classList.contains('notray')) ? 'Show Pine editor and tester' : 'Hide Pine editor and tester', () => openTray()], ['Testing settings', () => $('#setBtn').click()], ['Full screen', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()]];
+    ['Order flow', () => { openTray(true); tab('flow'); }], ['Chart settings', () => Pro.settings()], ['Save a picture of the chart', () => Pro.snapshot()], [P.volume ? 'Hide volume' : 'Show volume', () => { P.volume = !P.volume; saveP(); cells.forEach(c => c.chart.paint()); }], ['Volume profile: visible range', () => setVp('visible')], ['Volume profile: each day', () => setVp('session')], ['Time price opportunity (TPO)', () => setVp('tpo')], P.vp ? ['Turn profile off', () => setVp('')] : null, [P.patterns ? 'Turn chart patterns off' : 'Auto chart patterns', () => { P.patterns = !P.patterns; saveP(); cells.forEach(c => c.chart.paint()); }], ...More.items(), ['Spread chart', compare], ['Back to Hazway Auto', () => { location.href = '/scanner'; }], ['Download chart data', () => exportData().catch(x => toast(x.message))], ['Long and short levels', () => $('#bothNow').click()], [(innerWidth < 861 ? document.body.dataset.v !== 'tray' : document.body.classList.contains('notray')) ? 'Show Pine editor and tester' : 'Hide Pine editor and tester', () => openTray()], ['Testing settings', () => $('#setBtn').click()], ['Full screen', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()]];
   const chartTypeDlg = () => Pro.settings('symbol');
   function symbolSearch(first) {
     const d = panel('Symbol search', '<input id="symq" placeholder="Market or command, for example bot trades" aria-label="Search markets and commands" autocomplete="off"><div id="symr"></div>');
@@ -611,7 +611,7 @@ const TV = (() => {
     buckets.get('Workspace').push(['About HazView', () => $('#brand').click()]);
     const menu = () => pop(anchor, [
       [P.theme==='dark'?'Light mode':'Dark mode',toggleMode], ['Markets',markets],
-      ['Trading coach',()=>Coach.open()], ['Lot size calculator',()=>Coach.open('lots')], ['Bot trades',botDlg], ['Gold call markers',markersDlg], ['Alerts',alertsDlg], ['Text chat',()=>quantChat(true)], ['Tests',()=>openTray(true)],
+      ['Trading coach',()=>Coach.open()], ['Lot size calculator',()=>Coach.open('lots')], ['Bot trades',botDlg], ['Gold call markers',markersDlg], ['Alerts',alertsDlg], ['Text chat',()=>quantChat(true)], ['Order flow',()=>{openTray(true);tab('flow')}], ['Tests',()=>openTray(true)],
       ...Array.from(buckets, ([title,items]) => [title+' ›', () => pop(anchor, [
         ['‹ Back',menu], ...items.filter(([name])=>!['Trading coach','Lot size calculator','Bot trades','Alerts'].includes(name))
       ])])
@@ -1190,6 +1190,7 @@ const TV = (() => {
       [/^(?:chart|main chart|candlestick chart)$/,()=>{view('chart');openTray(false)}],
       [/^(?:jarvis|jarvis chat|chat|conversation)$/,()=>view('chat')],
       [/^(?:tests|tester|backtests|test panel|strategy tester)$/,()=>{openTray(true);tab('results')}],
+      [/^(?:order ?flow|bubbles|bookmap|absorption|heat ?map)$/,()=>{openTray(true);tab('flow')}],
       [/^(?:results|backtest results)$/,()=>{openTray(true);tab('results')}],
       [/^(?:scripts|saved scripts|my scripts)$/,()=>{openTray(true);tab('scripts')}],
       [/^(?:reports|test reports)$/,()=>{openTray(true);tab('reports')}],

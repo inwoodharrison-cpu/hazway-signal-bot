@@ -62,3 +62,15 @@ with sync_playwright() as p:
     assert n>60, n
     assert "absorbed" in page.inner_text("#ofAbs").lower(), page.inner_text("#ofAbs")
     print("PASS absorption marker drawn and described", n); b.close()
+
+# reachable from the menu without knowing about the hidden tray
+with sync_playwright() as p:
+    b=p.chromium.launch(); page=b.new_page(viewport={"width":1366,"height":900}); page.add_init_script(INIT)
+    load(page, lambda pg: pg.route("https://fapi.binance.com/**", snapshot))
+    assert page.evaluate("document.body.classList.contains('notray')")
+    page.click("button[aria-label='More']")
+    page.click("#pop button:has-text('Order flow')")
+    page.wait_for_function("!document.body.classList.contains('notray') && document.querySelector('#ofCanvas')", timeout=5000)
+    assert page.evaluate("document.querySelector('#tabs [aria-selected=true]').textContent")=="Order flow"
+    print("PASS Order flow opens from the More menu even with the tray closed")
+    b.close()
