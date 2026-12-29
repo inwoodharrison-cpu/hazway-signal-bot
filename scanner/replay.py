@@ -1,11 +1,9 @@
-"""Replay any past day through the real engine, minute by minute knowledge only.
-
-The same Scanner class, gates, Lab signals and paper book run on a throwaway database. At each step the engine is handed only the
-candles that had closed by then. Trades opened that day are then followed on later prices until they close or the data ends.
-The auto trader is played by a pretend demo account of 10,000 with the live limits.
-Honest gaps: the news calendar isn't kept for old days, so the news filter is off, and prices move in 15-minute steps.
+"""Historical scanner paper replay; no broker orders or synthetic fills.
+Closed native OANDA candles and their bid/ask sides, not historical ticks.
+The historical calendar and independent Signal Bot decision ledger are absent.
 """
 import asyncio
+from bisect import bisect_right
 import datetime as dt
 import gzip
 import json
@@ -22,71 +20,80 @@ import httpx
 from . import book as B
 from . import history as H
 from . import universe as U
-from .sources import _iso, resample
+from .sources import _iso
 
 STEP, FRAME = 900, 1800
+VERSION = "scanner-paper-replay-v2"
 
 
-def at(m, t):
-    """The market exactly as it looked at time t."""
+def at(m, t, step=STEP):
+    """Only completed native candles; never re-date an old closing quote."""
     x = U.Market(m.sym, m.group, m.source, m.code, m.name, m.currencies, m.badge, m.digits)
+    tf0=step//60
     for tf, rows in m.bars.items():
-        k = len(rows)
-        while k and rows[k - 1][0] + tf * 60 > t: k -= 1
-        x.bars[tf] = rows[max(0, k - 400):k]
-    if x.bars.get(15):
-        b = x.bars[15][-1]; h = m.spreads.get(b[0], b[4] * .0002) / 2
-        x.quote = {"bid": b[4] - h, "ask": b[4] + h, "mid": b[4], "ts": t, "tradeable": t - (b[0] + 900) < 1800}
+        k=bisect_right(rows,t-tf*60,key=lambda r:r[0])
+        x.bars[tf]=rows[max(0,k-(3500 if tf==5 and m.sym=="XAUUSD" else 400)):k]
+    sides=getattr(m,"execution",{}).get(tf0,{})
+    stamp=t-step
+    exact=sides.get(stamp)
+    if exact and x.bars.get(tf0) and x.bars[tf0][-1][0]==stamp:
+        bid,ask=exact[0][4],exact[1][4]
+        x.quote={"bid":bid,"ask":ask,"mid":(bid+ask)/2,"ts":t,"tradeable":True,"historical":True}
+        x.replay_bars={"BUY":[exact[0]],"SELL":[exact[1]]}
+        x.replay_step=step
     return x
 
 
-def run(day, markets, lab=None, progress=lambda p: None, note=""):
-    """day: 'YYYY-MM-DD' (UTC). markets: {sym: Market with full bars and .spreads {15m start: ask-bid}}. Returns what the page plays."""
+def missing_open_prices(db, snapshots):
+    return sorted({t["sym"] for t in B.rows(db,"SELECT sym FROM scanner_paper WHERE status='OPEN'")
+                   if not getattr(snapshots.get(t["sym"]),"quote",None)})
+
+
+def run(day, markets, lab=None, progress=lambda p: None, note="", gold_only=False):
+    """Research with the current scanner rules, not historical actual or Auto fills."""
     from . import service as V
-    start = int(dt.datetime.fromisoformat(day).replace(tzinfo=dt.timezone.utc).timestamp()); end = start + 86400
-    f = tempfile.NamedTemporaryFile(suffix=".db", delete=False).name
+    if B.rules()["live"]: raise RuntimeError("paper mode required for replay")
+    start=int(dt.datetime.fromisoformat(day).replace(tzinfo=dt.timezone.utc).timestamp()); end=start+86400
+    step=300 if gold_only else STEP
+    f=tempfile.NamedTemporaryFile(suffix=".db",delete=False).name
     def db():
-        c = sqlite3.connect(f); c.row_factory = sqlite3.Row; return c
+        c=sqlite3.connect(f); c.row_factory=sqlite3.Row; return c
     try:
         with db() as con:
             con.execute("CREATE TABLE settings(k TEXT PRIMARY KEY,v TEXT)")
             con.execute("CREATE TABLE signals(id INTEGER PRIMARY KEY,received TEXT,symbol TEXT,side TEXT,entry REAL,sl REAL,tp1 REAL,tp2 REAL,score REAL,setup TEXT,status TEXT,upd_bar INTEGER,r_out REAL)")
-        sc = V.Scanner(types.SimpleNamespace(db=db, agents=types.SimpleNamespace(NEWS={}), TG_TOKEN="", TG_CHAT=""))
-        if lab: sc.lab.data = lab
-        sc.auto, sc.src.mode, sc.src.status, frames, held, banked = True, "oanda", {"oanda": "replay"}, [], {}, 0.0
-        risk = B.rules()["risk_pct"] / 100 * B.PAPER_BALANCE
-
-        def settle(closed):
-            nonlocal banked
-            for t in closed:
-                if (t["sym"], t["side"], t["setup"]) in held: held.pop((t["sym"], t["side"], t["setup"])); banked += t["r"]
-
-        def account(t):
-            live = {(x["sym"], x["side"], x["setup"]): x["live_r"] or 0 for x in B.rows(db, "SELECT * FROM scanner_paper WHERE status='OPEN'")}
-            pos = [{"ticket": i, "sym": k[0], "side": k[1], "magic": 20270202, "comment": "HZS" + i, "lots": 0, "open": 0, "sl": 0, "tp": 0, "profit": round(live.get(k, 0) * risk, 2)} for k, i in held.items()]
-            sc.bridge = {"at": t, "demo": True, "algo": True, "hedging": True, "stop_latched": False, "currency": "GBP", "server": "Replay", "login_tail": "demo", "login_hash": "replay", "balance": B.PAPER_BALANCE + banked * risk,
-                         "equity": B.PAPER_BALANCE + banked * risk + sum(p["profit"] for p in pos), "day_start": B.PAPER_BALANCE, "positions": pos, "symbols": {}, "bots": {}}
-        t = start + 60
-        while t < end:
-            sc.src.markets = {s: at(m, t) for s, m in markets.items()}
-            sc.src.markets = {s: m for s, m in sc.src.markets.items() if m.quote}
-            account(t); _, closed = sc.compute(t, {"calendar_valid": True, "calendar_at": dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat()}); settle(closed)
-            for i in B.ideas(db, "state='WAITING'"):
-                held[(i["sym"], i["side"], i["setup"])] = i["id"]
-                with db() as con: con.execute("UPDATE scanner_ideas SET state='FILLED',sent=?,decided_by='auto' WHERE id=?", (t, i["id"]))
-                B.note(db, "order", f"{i['sym']} {i['side']} sent to the demo account: {i['setup']}", t)
-            account(t); B.settle_filled(db, sc.bridge, t)
-            if (t - start - 60) % FRAME == 0 or t + STEP >= end: frames.append({"t": t, "data": sc.view(True, t)})
-            progress((t - start) / 86400 * .95); t += STEP
-        auto = {(i["sym"], i["side"], i["setup"]) for i in B.ideas(db, "decided_by='auto'", limit=500)}
-        last = max(m.bars[15][-1][0] + 900 for m in markets.values() if m.bars.get(15)); after = t
-        while after < last and B.rows(db, "SELECT 1 FROM scanner_paper WHERE status='OPEN' LIMIT 1"):          # nothing new is opened, only followed
-            after = min(last, after + 3600); need = {x["sym"] for x in B.rows(db, "SELECT sym FROM scanner_paper WHERE status='OPEN'")}
-            B.track_paper(db, {s: at(markets[s], after) for s in need}, after)
-        rows = [[int(x["opened"]), int(x["closed"]) if x["closed"] else None, x["sym"], 1 if x["side"] == "BUY" else -1, x["setup"], float(f"{x['entry']:.6g}"), float(f"{x['exit']:.6g}") if x["exit"] else None,
-                 round(x["r"] if x["r"] is not None else x["live_r"] or 0, 2), x["status"], int((x["sym"], x["side"], x["setup"]) in auto)] for x in B.rows(db, "SELECT * FROM scanner_paper ORDER BY opened,id")]
-        total = lambda a: round(sum(x[7] for x in rows if x[9] == a and x[1]), 2)
-        return {"date": day, "label": dt.date.fromisoformat(day).strftime("%A %-d %B %Y"), "note": note, "markets": len(markets), "frames": frames, "trades": rows, "total_r": total(1), "paper_r": total(0), "open_at_end": sum(not x[1] for x in rows), "after": after}
+            if gold_only: con.execute("INSERT INTO settings VALUES('scanner_gold_mode','1')")
+        sc=V.Scanner(types.SimpleNamespace(db=db,agents=types.SimpleNamespace(NEWS={}),TG_TOKEN="",TG_CHAT=""))
+        if lab is not None: sc.lab.data=lab
+        sc.auto=False
+        sc.src.mode,sc.src.status,frames="oanda",{"oanda":"historical replay"},[]
+        sc.bridge=None
+        t=start; gap=None; after=start
+        while t<end:
+            snapshots={s:at(m,t,step) for s,m in markets.items()}
+            missing=missing_open_prices(db,snapshots)
+            if missing:
+                gap={"at":t,"symbols":missing}; break
+            sc.src.markets={s:m for s,m in snapshots.items() if m.quote}
+            # This is deliberately a technical counterfactual; no historical news claimed.
+            sc.compute(t,{"calendar_valid":True,"calendar_at":dt.datetime.fromtimestamp(t,dt.timezone.utc).isoformat()})
+            # Never approve, send, or mark a waiting broker idea filled.
+            if (t-start)%FRAME==0 or t+step>=end: frames.append({"t":t,"data":sc.view(True,t)})
+            after=t
+            progress((t-start)/86400*.95); t+=step
+        last=max((m.bars[step//60][-1][0]+step for m in markets.values() if m.bars.get(step//60)),default=after)
+        while gap is None and t<=last and B.rows(db,"SELECT 1 FROM scanner_paper WHERE status='OPEN' LIMIT 1"):
+            sc.src.markets={s:at(m,t,step) for s,m in markets.items()}
+            missing=missing_open_prices(db,sc.src.markets)
+            if missing:
+                gap={"at":t,"symbols":missing}; break
+            sc.mark_paper(t)  # includes the existing rule exits; no new entries
+            after=t; t+=step
+        rows=[[int(x["opened"]),int(x["closed"]) if x["closed"] else None,x["sym"],1 if x["side"]=="BUY" else -1,x["setup"],float(f"{x['entry']:.6g}"),float(f"{x['exit']:.6g}") if x["exit"] else None,
+               round(x["r"] if x["r"] is not None else x["live_r"] or 0,2),x["status"],0] for x in B.rows(db,"SELECT * FROM scanner_paper ORDER BY opened,id")]
+        if gap: note+=" Replay stopped at an open trade's missing price interval; unresolved trades are not counted."
+        return {"version":VERSION,"gold_only":gold_only,"date":day,"label":dt.date.fromisoformat(day).strftime("%A %-d %B %Y"),"note":note,"markets":len(markets),"frames":frames,"trades":rows,"total_r":0,
+                "paper_r":round(sum(x[7] for x in rows if x[1] is not None),2),"open_at_end":sum(x[1] is None for x in rows),"after":after,"data_gap":gap,"step_seconds":step,"auto_fills_simulated":False}
     finally:
         try: os.unlink(f)
         except OSError: pass
@@ -102,15 +109,18 @@ def day_of(v):
 
 
 def candles(payload):
-    """OANDA bid/ask candles -> (mid rows with volume, {start: closing spread})."""
-    rows, sp = [], {}
-    for x in (payload or {}).get("candles", []):
+    """Require actual midpoint and both executable sides; reject invalid bars."""
+    rows, sides = {}, {}
+    for x in (payload or {}).get("candles",[]):
         try:
             if x.get("complete") is not True: continue
-            b, a = ([float(x[s][k]) for k in "ohlc"] for s in ("bid", "ask")); o, h, l, c = ((p + q) / 2 for p, q in zip(b, a)); t = int(_iso(x["time"]))
-            if c > 0 and all(map(math.isfinite, (o, h, l, c))): rows.append((t, o, max(h, o, c), min(l, o, c), c, float(x.get("volume") or 0))); sp[t] = max(0.0, a[3] - b[3])
-        except (KeyError, TypeError, ValueError): continue
-    return rows, sp
+            vals=[tuple(float(x[s][k]) for k in "ohlc") for s in ("mid","bid","ask")]
+            if not all(all(math.isfinite(z) and z>0 for z in v) and v[2]<=min(v[0],v[3])<=max(v[0],v[3])<=v[1] for v in vals): continue
+            m,b,a=vals; t=int(_iso(x["time"])); vol=float(x.get("volume") or 0)
+            if not math.isfinite(vol) or vol<0 or not b[3]<a[3] or not b[0]<=a[0]: continue
+            rows[t]=(t,*m,vol); sides[t]=((t,*b,vol),(t,*a,vol))
+        except (KeyError,TypeError,ValueError,OverflowError): continue
+    return [rows[t] for t in sorted(rows)],sides
 
 
 class Desk:
@@ -118,7 +128,12 @@ class Desk:
     def __init__(self, sc): self.sc, self.job = sc, None
 
     def saved(self, day):
-        got = B.rows(self.sc.S.db, "SELECT data FROM scanner_replays WHERE date=?", (day,)); return gzip.decompress(got[0]["data"]) if got else None
+        got=B.rows(self.sc.S.db,"SELECT data FROM scanner_replays WHERE date=?",(day,))
+        if not got: return None
+        try:
+            raw=gzip.decompress(got[0]["data"]); data=json.loads(raw)
+            return raw if data.get("version")==VERSION and data.get("gold_only")==bool(self.sc.gold_mode) else None
+        except (OSError,ValueError,TypeError): return None
 
     def status(self, day):
         if not day: return json.dumps({"state": "failed", "progress": 0, "message": "Pick a day from 1 January 2019 up to yesterday."}).encode()
@@ -133,8 +148,8 @@ class Desk:
         if self.job and self.job["state"] == "running": return self.job["day"] == day, "Already building " + self.job["day"] + "."
         cfg = self.sc.src.oanda_cfg() if self.sc.src.mode == "oanda" else None
         if not cfg: return False, "Replays need the OANDA price feed, and it isn't connected."
-        self.job = {"day": day, "state": "running", "progress": 0, "message": "Downloading that day's prices"}
-        self.job["task"] = asyncio.get_running_loop().create_task(self.build(self.job, cfg, [m for m in self.sc.src.markets.values() if m.source == "oanda"]))
+        self.job = {"day": day, "gold_only":bool(self.sc.gold_mode), "state": "running", "progress": 0, "message": "Downloading closed OANDA prices"}
+        self.job["task"] = asyncio.get_running_loop().create_task(self.build(self.job, cfg, [m for m in self.sc.src.markets.values() if m.source == "oanda" and (not self.job["gold_only"] or m.sym=="XAUUSD")]))
         return True, "Started. It takes a few minutes."
 
     async def build(self, job, cfg, live):
@@ -142,27 +157,37 @@ class Desk:
             t0 = dt.datetime.fromisoformat(job["day"]).replace(tzinfo=dt.timezone.utc).timestamp(); ms = {}
             async with httpx.AsyncClient(timeout=30) as client:
                 async def get(m, gran, a, b):
-                    rows, sp, step, t = [], {}, 900 if gran == "M15" else 3600, a
+                    rows, sides, step, t = {}, {}, {"M5":300,"M15":900,"H1":3600,"H4":14400,"D":86400}[gran], a
                     while t < b:
-                        r = await client.get(f"{cfg[0]}/instruments/{m.code}/candles", headers={"Authorization": "Bearer " + cfg[1]}, params={"price": "BA", "granularity": gran, "from": str(int(t)), "to": str(int(min(b, t + 4900 * step)))})
-                        r.raise_for_status(); x, y = candles(r.json()); rows += x; sp.update(y); t += 4900 * step; await asyncio.sleep(.05)
-                    return rows, sp
-                for k, m in enumerate(live):
-                    job["progress"] = round(.5 * k / len(live), 3); end = min(time.time() - 60, t0 + 9 * 86400)
-                    try: (h1, _), (m15, sp) = await get(m, "H1", t0 - 560 * 86400, end), await get(m, "M15", t0 - 9 * 86400, end)
+                        r=await client.get(f"{cfg[0]}/instruments/{m.code}/candles",headers={"Authorization":"Bearer "+cfg[1]},
+                            params={"price":"MBA","granularity":gran,"from":str(int(t)),"to":str(int(min(b,t+4900*step))),"alignmentTimezone":"UTC","dailyAlignment":0})
+                        r.raise_for_status(); x,y=candles(r.json()); rows.update({q[0]:q for q in x}); sides.update(y); t+=4900*step
+                        await asyncio.sleep(.05)
+                    return [rows[t] for t in sorted(rows)],sides
+                for k,m in enumerate(live):
+                    job["progress"]=round(.5*k/max(1,len(live)),3); end=min(time.time()-60,t0+9*86400)
+                    try:
+                        bars={}; execution={}
+                        for tf,gran,days in ((15,"M15",9),(60,"H1",60),(240,"H4",100),(1440,"D",560)):
+                            bars[tf],execution[tf]=await get(m,gran,t0-days*86400,end)
+                        if job["gold_only"]:
+                            bars[5],execution[5]=await get(m,"M5",t0-14*86400,end)
                     except httpx.HTTPError: continue
-                    if len(h1) < 3000 or len(m15) < 100: continue
-                    x = U.Market(m.sym, m.group, m.source, m.code, m.name, m.currencies, m.badge, m.digits); x.spreads = sp
-                    x.bars = {15: m15, 60: h1, 240: resample(h1, 240, 2e9), 1440: resample(h1, 1440, 2e9)}; ms[m.sym] = x
-            if len(ms) < 10: raise RuntimeError("too few markets had prices for that day")
-            job["message"] = "Replaying the day"
-            def tick(p): job["progress"] = round(.5 + p / 2, 3)
-            lab, why = H.picks_on(t0, self.sc.lab.data)
-            note = f"Real OANDA bid and ask prices on {len(ms)} markets. {why} The news filter is off because old news calendars aren't kept. Coins from Kraken are left out because Kraken doesn't keep old candles."
-            data = await asyncio.to_thread(lambda: json.dumps(run(job["day"], ms, lab, tick, note), separators=(",", ":")).encode())
+                    if any(len(bars[tf])<n for tf,n in ((15,100),(60,120),(240,120),(1440,220))): continue
+                    if job["gold_only"] and len(bars.get(5,[]))<400: continue
+                    x=U.Market(m.sym,m.group,m.source,m.code,m.name,m.currencies,m.badge,m.digits)
+                    x.bars=bars; x.execution=execution; ms[m.sym]=x
+            if (job["gold_only"] and "XAUUSD" not in ms) or (not job["gold_only"] and len(ms)<10):
+                raise RuntimeError("insufficient native OANDA history for this replay")
+            job["message"]="Replaying paper setups"
+            def tick(p): job["progress"]=round(.5+p/2,3)
+            lab,why=H.picks_on(t0,self.sc.lab.data)
+            note=f"Paper-only technical replay of {len(ms)} OANDA market(s), using current scanner rules and {'5' if job['gold_only'] else '15'}-minute closing quotes and executable-side candles. {why} No historical news, actual tick sequence, independent Signal Bot calls, or MT5 fills; never evidence of Auto execution."
+            data=await asyncio.to_thread(lambda:json.dumps(run(job["day"],ms,lab,tick,note,job["gold_only"]),separators=(",",":")).encode())
             with self.sc.S.db() as con:
                 con.execute("INSERT OR REPLACE INTO scanner_replays VALUES(?,?,?)", (job["day"], time.time(), gzip.compress(data, 6)))
                 con.execute("DELETE FROM scanner_replays WHERE date NOT IN (SELECT date FROM scanner_replays ORDER BY made DESC LIMIT 10)")
             job.update(state="ready", progress=1)
         except Exception as exc:
             job.update(state="failed", message="That day couldn't be replayed: " + (str(exc)[:100] if isinstance(exc, RuntimeError) else type(exc).__name__))
+
