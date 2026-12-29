@@ -38,6 +38,19 @@ class Rules(unittest.TestCase):
         got = self.fired(gold_bars(self.close), self.close + 60)["gold-break"]
         self.assertEqual((got["side"], got["rr"], got["trail"]), ("BUY", 3.0, 0.0))
 
+    def test_no_gold_stop_is_wider_than_150_pips(self):
+        old = R.GOLD_MAX_RISK
+        self.assertEqual(old, 15.0)
+        base = self.fired(gold_bars(self.close), self.close + 60)["gold-break"]
+        try:
+            R.GOLD_MAX_RISK = base["risk"] / 2                        # a stop wider than the cap
+            got = self.fired(gold_bars(self.close), self.close + 60)["gold-break"]
+        finally:
+            R.GOLD_MAX_RISK = old
+        self.assertAlmostEqual(got["risk"], base["risk"] / 2)
+        self.assertAlmostEqual(got["risk_was"], base["risk"])
+        self.assertEqual(got["trail"], base["trail"])                 # the trail is not shortened with the stop
+
     def test_no_signal_from_an_unfinished_or_stale_candle(self):
         bars = gold_bars(self.close)
         self.assertNotIn("gold-break", self.fired(bars, self.close - 60))
