@@ -1,0 +1,153 @@
+/* Playbook: a visual scalp / swing assistant. In a mode it sets the chart up for that style (decluttered, trend lines, the levels that matter),
+   says in words what it is looking for, whether to wait or look for a trade, and gives an entry, stop and targets when the rules line up.
+   It is a rule checklist on the live chart data. It does not predict, it does not place orders, and it says plainly why it is waiting. */
+const Playbook = (() => {
+  const PROF = {
+    scalp: { name: 'Scalp', ema: [20, 50], piv: 3, look: 150, near: .7, stop: .5, minStop: .8, maxStop: 2.2, tgt: 2.2, minRR: 1.3, sess: true },
+    swing: { name: 'Swing', ema: [50, 200], piv: 5, look: 500, near: 1.0, stop: 1.0, minStop: 1.5, maxStop: 4, tgt: 3, minRR: 1.8, sess: false }
+  };
+  const ema = (a, n) => { const k = 2 / (n + 1), o = new Array(a.length); let e = a[0]; for (let i = 0; i < a.length; i++) { e = i ? a[i] * k + e * (1 - k) : a[0]; o[i] = e; } return o; };
+  const atrSeries = (d, n = 14) => { const o = new Array(d.c.length).fill(NaN); let s = 0; for (let i = 1; i < d.c.length; i++) { const tr = Math.max(d.h[i] - d.l[i], Math.abs(d.h[i] - d.c[i - 1]), Math.abs(d.l[i] - d.c[i - 1])); s += tr; if (i > n) { s -= Math.max(d.h[i - n] - d.l[i - n], Math.abs(d.h[i - n] - d.c[i - n - 1]), Math.abs(d.l[i - n] - d.c[i - n - 1])); } if (i >= n) o[i] = s / n; } return o; };
+  const med = a => { const b = a.filter(Number.isFinite).sort((x, y) => x - y); return b.length ? b[Math.floor(b.length / 2)] : NaN; };
+  const fmt = (v, dg) => Number(v).toFixed(dg);
+  const COL = { res: '#ff7a6b', sup: '#4cd6a0', mid: '#9aa4b2', vwap: '#e3c35a', zone: '#a88aff', stop: '#ff4d4d', tp: '#3ad98b', entry: '#ffffff' };
+
+  function analyse(d, tf, o = {}) {
+    const P = PROF[o.mode] || PROF.scalp, n = d?.c?.length || 0, dg = o.dg ?? 2;
+    if (n < 60) return { state: 'WAIT', headline: 'WAIT: not enough candles loaded yet', looking: 'Scroll or change timeframe to load more history.', checks: [], levels: [], emas: [], plan: null };
+    const atrs = atrSeries(d), atr = atrs[n - 1] || atrs.filter(Number.isFinite).pop(), p = d.c[n - 1], now = o.now ?? d.t[n - 1];
+    const e1 = ema(d.c, P.ema[0]), e2 = ema(d.c, P.ema[1]), slope = (e1[n - 1] - e1[n - 6]) / atr;
+    const bias = p > e1[n - 1] && e1[n - 1] > e2[n - 1] && slope > .1 ? 'up' : p < e1[n - 1] && e1[n - 1] < e2[n - 1] && slope < -.1 ? 'down' : 'flat';
+    // levels
+    const L = [], add = (price, label, kind, str, top = price, bottom = price) => { if (Number.isFinite(price)) L.push({ price, label, kind, str, top: Math.max(top, bottom), bottom: Math.min(top, bottom) }); };
+    const day = t => Math.floor(t / 86400), week = t => Math.floor((t / 86400 + 3) / 7), key = o.mode === 'swing' ? week : day, cur = key(d.t[n - 1]);
+    let pH = -Infinity, pL = Infinity, tH = -Infinity, tL = Infinity, prevKey = null, vs = 0, vw = 0;
+    for (let i = n - 1; i >= Math.max(0, n - P.look * 3); i--) {
+      const k = key(d.t[i]);
+      if (k === cur) { tH = Math.max(tH, d.h[i]); tL = Math.min(tL, d.l[i]); if (d.v && o.mode !== 'swing') { const w = d.v[i] || 0; vs += w; vw += w * (d.h[i] + d.l[i] + d.c[i]) / 3; } }
+      else { if (prevKey === null) prevKey = k; if (k === prevKey) { pH = Math.max(pH, d.h[i]); pL = Math.min(pL, d.l[i]); } else break; }
+    }
+    const per = o.mode === 'swing' ? 'week' : 'day';
+    if (Number.isFinite(pH) && pH > -Infinity) { add(pH, 'Prior ' + per + ' high', 'ph', 4); add(pL, 'Prior ' + per + ' low', 'pl', 4); }
+    if (Number.isFinite(tH) && tH > -Infinity) { add(tH, (o.mode === 'swing' ? 'Week' : 'Today') + ' high', 'th', 3); add(tL, (o.mode === 'swing' ? 'Week' : 'Today') + ' low', 'tl', 3); }
+    if (vs > 0) add(vw / vs, 'VWAP', 'vwap', 3);
+    const k = P.piv, from = Math.max(k, n - P.look);
+    for (let i = n - 1 - k; i >= from; i--) {
+      let hi = true, lo = true; for (let j = i - k; j <= i + k; j++) { if (d.h[j] > d.h[i]) hi = false; if (d.l[j] < d.l[i]) lo = false; }
+      if (hi) add(d.h[i], 'Swing high', 'sh', 2); if (lo) add(d.l[i], 'Swing low', 'sl', 2);
+    }
+    const step = Math.pow(10, Math.floor(Math.log10(p))) / 100, r0 = Math.round(p / step) * step;
+    for (let q = -2; q <= 2; q++) add(r0 + q * step, 'Round ' + fmt(r0 + q * step, step < 1 ? 2 : 0), 'rn', 1);
+    const zn = { orange: 'M5', blue: 'M15', purple: 'Weekly' };
+    for (const z of o.zones || []) add((z.top + z.bottom) / 2, (zn[z.color] || 'Zone') + (z.side > 0 ? ' demand' : ' supply'), z.side > 0 ? 'zd' : 'zs', z.color === 'purple' ? 6 : 5, z.top, z.bottom);
+    // merge near-duplicates (keep the stronger)
+    L.sort((a, b) => a.price - b.price); const M = [];
+    for (const l of L) { const q = M[M.length - 1]; if (q && Math.abs(q.price - l.price) < .3 * atr && !(q.kind[0] === 'z' && l.kind[0] === 'z')) { if (l.str > q.str) M[M.length - 1] = l; } else M.push(l); }
+    // support / resistance relative to price
+    const sup = M.filter(l => l.kind === 'zd' ? l.bottom <= p + .15 * atr : l.kind === 'zs' ? false : l.top <= p + .15 * atr).sort((a, b) => b.top - a.top);
+    const res = M.filter(l => l.kind === 'zs' ? l.top >= p - .15 * atr : l.kind === 'zd' ? false : l.bottom >= p - .15 * atr).sort((a, b) => a.bottom - b.bottom);
+    const dS = l => l ? Math.max(0, p - l.top) / atr : Infinity, dR = l => l ? Math.max(0, l.bottom - p) / atr : Infinity;
+    // market state
+    const hr = new Date(now * 1000).getUTCHours(), crypto = /BTC|ETH/.test(o.sym || ''), active = !P.sess || crypto || (hr >= 7 && hr < 20);
+    const lively = !(atr < .55 * med(atrs.slice(-120)));
+    const kk = n - 2, rng = d.h[kk] - d.l[kk] || 1e-9, body = Math.abs(d.c[kk] - d.o[kk]), lw = Math.min(d.o[kk], d.c[kk]) - d.l[kk], uw = d.h[kk] - Math.max(d.o[kk], d.c[kk]);
+    const trig = (side, lv) => side === 'BUY'
+      ? (d.l[kk] <= lv.top + .2 * atr && d.c[kk] > lv.bottom && lw >= .45 * rng && d.c[kk] >= d.l[kk] + .6 * rng ? 'rejection' : (d.c[kk - 1] < lv.top && d.c[kk] > lv.top && body >= .5 * rng ? 'reclaim' : null))
+      : (d.h[kk] >= lv.bottom - .2 * atr && d.c[kk] < lv.top && uw >= .45 * rng && d.c[kk] <= d.h[kk] - .6 * rng ? 'rejection' : (d.c[kk - 1] > lv.bottom && d.c[kk] < lv.bottom && body >= .5 * rng ? 'reclaim' : null));
+    const sS = sup[0], rR = res[0];
+    let side = null, lv = null;
+    const okB = sS && dS(sS) <= P.near && bias !== 'down', okS = rR && dR(rR) <= P.near && bias !== 'up';
+    if (okB && (!okS || dS(sS) <= dR(rR))) { side = 'BUY'; lv = sS; } else if (okS) { side = 'SELL'; lv = rR; }
+    const levelsOut = M.filter(l => Math.abs(l.price - p) <= 6 * atr || l.str >= 4).map(l => ({ price: l.price, top: l.top, bottom: l.bottom, kind: l.kind, title: l.label + ' ' + fmt(l.price, dg), color: l.kind === 'zd' ? COL.sup : l.kind === 'zs' ? COL.res : l.kind === 'vwap' ? COL.vwap : l.price > p ? COL.res : COL.sup, dash: l.str < 3 }));
+    const emas = [{ vals: e1, color: '#e3c35a', title: 'EMA ' + P.ema[0] }, { vals: e2, color: '#6ea8ff', title: 'EMA ' + P.ema[1] }];
+    const out = { state: 'WAIT', side: null, bias, atr, price: p, levels: levelsOut, emas, plan: null, checks: [], headline: '', looking: '', mode: o.mode };
+    const stretched = Math.abs(p - e1[n - 1]) > 2.5 * atr;
+    if (!active) { out.headline = 'WAIT: outside London and New York hours'; out.looking = 'Scalps work best 07:00 to 20:00 UK time on gold, when spreads are tight and price moves. Levels are marked so you are ready for the open.'; return out; }
+    if (!lively) { out.headline = 'WAIT: the market is too quiet'; out.looking = 'Candles are much smaller than normal, so a scalp would barely cover the spread. I will say when it wakes up.'; return out; }
+    if (!side) {
+      const a = sS ? fmt(sS.top, dg) + ' (' + sS.label + ')' : 'no support nearby', b = rR ? fmt(rR.bottom, dg) + ' (' + rR.label + ')' : 'no resistance nearby';
+      out.headline = 'WAIT: price is in the middle';
+      out.looking = `Price ${fmt(p, dg)} is between support ${a} and resistance ${b}. Trend is ${bias === 'flat' ? 'sideways' : bias}. ` + (bias === 'up' ? 'I only want buys off support while the trend is up, ' : bias === 'down' ? 'I only want sells off resistance while the trend is down, ' : 'I will take either side, ') + 'once price comes within ' + P.near + ' ATR of a level and a candle rejects it.';
+      return out;
+    }
+    const buy = side === 'BUY', t = trig(side, lv), dist = buy ? dS(lv) : dR(lv);
+    let stop = buy ? lv.bottom - P.stop * atr : lv.top + P.stop * atr; if (Math.abs(p - stop) < P.minStop * atr) stop = buy ? p - P.minStop * atr : p + P.minStop * atr;
+    const risk = Math.abs(p - stop), tp1 = buy ? p + P.minRR * risk : p - P.minRR * risk, tp2 = buy ? p + P.tgt * risk : p - P.tgt * risk;
+    const opp = (buy ? res : sup).find(l => l.str >= 3), room = !opp || (buy ? opp.bottom - p : p - opp.top) >= P.minRR * risk, tooFar = risk > P.maxStop * atr;
+    const broke = buy ? p < lv.bottom - .2 * atr : p > lv.top + .2 * atr;
+    const trendOk = bias === (buy ? 'up' : 'down');
+    out.checks = [
+      { ok: trendOk, text: trendOk ? `Trend is ${bias} (price and the ${P.ema[0]} and ${P.ema[1]} EMAs line up)` : `Trend is sideways, so this is only a range trade` },
+      { ok: !broke && dist <= P.near, text: broke ? `${lv.label} ${fmt(buy ? lv.bottom : lv.top, dg)} has broken` : `Price is ${dist.toFixed(1)} ATR from ${buy ? 'support' : 'resistance'} ${fmt(buy ? lv.top : lv.bottom, dg)} (${lv.label})` },
+      { ok: !!t, text: t ? (t === 'rejection' ? 'Last candle rejected the level with a wick and closed away from it' : 'Last candle closed back through the level with a strong body') : 'Waiting for a candle to reject the level' },
+      { ok: room && !tooFar, text: tooFar ? `Stop would need to be ${(risk / atr).toFixed(1)} ATR away, too wide` : room ? `Room to the first target (${P.minRR}R) with nothing in the way` : `${opp.label} ${fmt(buy ? opp.bottom : opp.top, dg)} is in the way before ${P.minRR}R` },
+      { ok: !stretched, text: stretched ? 'Price is stretched far from the average, do not chase' : 'Price is not stretched' }
+    ];
+    out.plan = { entry: p, stop, tp1, tp2, risk, rr1: P.minRR, rr2: P.tgt };
+    out.side = side; out.level = lv;
+    const planLines = [{ price: p, title: 'ENTRY ' + fmt(p, dg), color: COL.entry, dash: true }, { price: stop, title: 'STOP ' + fmt(stop, dg), color: COL.stop, dash: true }, { price: tp1, title: 'TP1 ' + fmt(tp1, dg), color: COL.tp, dash: true }, { price: tp2, title: 'TP2 ' + fmt(tp2, dg), color: COL.tp, dash: true }];
+    if (broke || tooFar || !room || stretched) {
+      out.state = 'WAIT'; out.plan = null; out.headline = 'WAIT: ' + (broke ? 'the level broke, setup is dead' : tooFar ? 'stop would be too wide' : !room ? 'not enough room to target' : 'price is stretched');
+      out.looking = 'A ' + side.toLowerCase() + ' idea was forming at ' + lv.label + ' but it fails a rule above. No trade.'; return out;
+    }
+    if (t) { out.state = 'ENTER'; out.headline = `LOOK TO ${side} NOW`; out.looking = `${side === 'BUY' ? 'Buyers' : 'Sellers'} defended ${lv.label} ${fmt(buy ? lv.top : lv.bottom, dg)} and the trend ${trendOk ? 'agrees' : 'is sideways'}. Entry ${fmt(p, dg)}, stop ${fmt(stop, dg)} (idea is wrong if it closes beyond that), first target ${fmt(tp1, dg)}, second ${fmt(tp2, dg)}.`; out.levels = out.levels.concat(planLines); }
+    else { out.state = 'SETUP'; out.headline = `GET READY TO ${side}: wait for the candle`; out.looking = `Price is ${buy ? 'at support' : 'at resistance'} ${fmt(buy ? lv.top : lv.bottom, dg)} (${lv.label}). I want a candle to ${buy ? 'wick into it and close back above' : 'wick into it and close back below'}. If it closes ${buy ? 'below ' + fmt(lv.bottom - .2 * atr, dg) : 'above ' + fmt(lv.top + .2 * atr, dg)} instead, the idea is off.`; out.levels = out.levels.concat(planLines.slice(1, 2)); }
+    return out;
+  }
+
+  // ---------- on-chart assistant ----------
+  const K = 'hzPlaybook'; let mode = 'off', open = false, lastState = null, el = null, timer = 0, restoreFull = false, last = null;
+  const esc = s => String(s).replace(/[&<>"']/g, x => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[x]));
+  try { mode = localStorage.getItem(K) || 'off'; if (!PROF[mode]) mode = 'off'; } catch { }
+  function setMode(m) {
+    if (m === mode) return; const was = mode; mode = m; try { localStorage.setItem(K, m); } catch { }
+    if (m !== 'off' && was === 'off' && window.HzSimple && !window.HzSimple.on()) { restoreFull = true; window.HzSimple.toggle(true); }
+    if (m === 'off') { allCells().forEach(c => { c.chart.playbook = null; c.chart.paint(); }); if (restoreFull && window.HzSimple?.on()) window.HzSimple.toggle(false); restoreFull = false; }
+    open = m !== 'off' ? innerWidth >= 861 : open; lastState = null; tick();
+  }
+  const allCells = () => (typeof cells !== 'undefined' ? cells : []);
+  const stateColour = s => s === 'ENTER' ? '#3ad98b' : s === 'SETUP' ? '#ffb020' : '#9aa4b2';
+  function ui() {
+    if (el) return el; el = document.createElement('div'); el.id = 'playbook';
+    el.style.cssText = 'position:fixed;z-index:25;font:12px/1.4 system-ui,sans-serif;color:#e6e9ef;max-width:min(330px,calc(100vw - 16px));pointer-events:none';
+    el.addEventListener('click', e => { const m = e.target.closest('[data-pm]'); if (m) { setMode(m.dataset.pm); return; } if (e.target.closest('[data-pt]')) { open = !open; draw(); } });
+    document.body.appendChild(el); return el;
+  }
+  function place() {
+    const c = allCells()[0]?.chart; if (!c?.cv || !el) return; const r = c.cv.getBoundingClientRect();
+    el.style.left = Math.round(r.left + 8) + 'px'; el.style.top = Math.round(r.top + 38) + 'px'; el.style.display = r.width ? '' : 'none';
+  }
+  function draw() {
+    const e = ui(), a = last, tag = mode === 'off' ? 'Playbook' : PROF[mode].name.toUpperCase() + ' · ' + (a ? a.state === 'ENTER' ? a.side + ' NOW' : a.state === 'SETUP' ? 'SET UP ' + a.side : 'WAIT' : '…');
+    const col = mode === 'off' ? '#9aa4b2' : stateColour(a?.state);
+    let h = `<button data-pt style="pointer-events:auto;cursor:pointer;background:rgba(13,24,36,.94);color:${col};border:1px solid ${col};border-radius:14px;padding:4px 10px;font:700 11px system-ui">${esc(tag)} ${open ? '▾' : '▸'}</button>`;
+    if (open) {
+      const btn = (m, t) => `<button data-pm="${m}" style="pointer-events:auto;cursor:pointer;flex:1;padding:5px 0;border-radius:6px;border:1px solid ${mode === m ? '#2962ff' : '#344'};background:${mode === m ? '#2962ff' : 'transparent'};color:#fff;font:600 11px system-ui">${t}</button>`;
+      h += `<div style="pointer-events:auto;margin-top:6px;background:rgba(13,24,36,.96);border:1px solid #2a3a4e;border-radius:10px;padding:10px;max-height:62vh;overflow:auto">
+        <div style="display:flex;gap:6px;margin-bottom:8px">${btn('off', 'Off')}${btn('scalp', 'Scalp')}${btn('swing', 'Swing')}</div>`;
+      if (mode === 'off') h += `<div style="color:#9aa4b2">Pick Scalp or Swing and I will set your chart up for it, mark the levels that matter, and tell you whether to wait or look for a trade. I never place orders.</div>`;
+      else if (!a) h += '<div style="color:#9aa4b2">Reading the chart…</div>';
+      else {
+        h += `<div style="font:700 14px system-ui;color:${stateColour(a.state)};margin-bottom:4px">${esc(a.headline)}</div><div style="margin-bottom:8px">${esc(a.looking)}</div>`;
+        if (a.checks.length) h += '<div style="margin-bottom:8px">' + a.checks.map(c => `<div style="color:${c.ok ? '#8fe3bd' : '#c0a15a'}">${c.ok ? '✓' : '○'} ${esc(c.text)}</div>`).join('') + '</div>';
+        if (a.plan) { const q = a.plan, f = v => fmt(v, a.dg); h += `<div style="margin-bottom:8px;border-top:1px solid #2a3a4e;padding-top:6px"><b>Plan (${a.side})</b><br>Entry ${f(q.entry)} · Stop ${f(q.stop)}<br>TP1 ${f(q.tp1)} (${q.rr1}R) · TP2 ${f(q.tp2)} (${q.rr2}R)</div>`; }
+        h += `<div style="border-top:1px solid #2a3a4e;padding-top:6px;color:#9aa4b2"><b style="color:#cfd6e2">What I've set up on your chart</b><br>Simple view, ${PROF[mode].ema[0]} and ${PROF[mode].ema[1]} EMA trend lines, and ${a.levels.length} marked levels (${mode === 'swing' ? 'prior week and week range, swing points, round numbers' : 'prior day and today range, VWAP, swing points, round numbers'}, plus your scanner zones). Green lines are support, red are resistance. It follows whatever timeframe you open.</div>`;
+      }
+      h += '<div style="margin-top:8px;color:#778;font-size:10px">Rule-based checklist on live prices. Not advice, not a prediction. No order is placed.</div></div>';
+    }
+    e.innerHTML = h; place();
+  }
+  function tick() {
+    ui(); const cs = allCells(), c = cs[0]?.chart;
+    if (mode === 'off' || !c?.d) { last = null; draw(); return; }
+    try {
+      const a = analyse(c.d, c.tf, { mode, zones: window.HzZones ? window.HzZones() : [], dg: c.dg, sym: cs[0].sym, now: Math.floor(Date.now() / 1000) }); a.dg = c.dg; last = a; if (a.state === 'ENTER' && lastState !== 'ENTER') open = true; lastState = a.state;
+      c.playbook = { levels: a.levels, emas: a.emas, state: a.state }; c.paint();
+    } catch (e) { console.error(e); }
+    draw();
+  }
+  function start() { if (typeof document === 'undefined' || timer) return; timer = setInterval(() => { if (!document.hidden) tick(); }, 1500); addEventListener('resize', () => place()); setTimeout(tick, 600); }
+  if (typeof document !== 'undefined') (document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', start) : start());
+  return { analyse, set: setMode, mode: () => mode, state: () => last, tick, PROF };
+})();
+if (typeof module !== 'undefined') module.exports = Playbook;
