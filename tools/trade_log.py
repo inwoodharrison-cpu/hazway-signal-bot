@@ -1,6 +1,6 @@
 """Trade log: every call the armed extra strategies would have made over the last year, with its outcome.
 Usage: trade_log.py gold.json silver.json dxy.json out.xlsx
-Prices are real gold prices (the scan rebases gold monthly so pips compare; this maps them back). Same plan and
+Prices use the original historical gold OHLC without rescaling. Same plan and
 spread as the scan: half off at TP1 (2R), stop to entry, rest to TP2 (3R), 2.5 pips spread per trade."""
 import sys, json, datetime as dt, collections
 from multiprocessing import Pool
@@ -30,9 +30,6 @@ def detail(name):
         out.append((name, s, res, tx, round((pnl - 0.25) / risk, 2)))
     return name, out
 if __name__ == "__main__":
-    g = json.load(open(sys.argv[1])); month = collections.defaultdict(list)
-    for r in g: month[r[0] // (30 * 86400)].append(r[4])
-    k = {m: P.LEVEL / (sum(v) / len(v)) for m, v in month.items()}
     c = P.load(*sys.argv[1:4]); SG.register_tuned([("donchian", (50,), 15)])
     S = json.load(open(__file__.rsplit("/tools/", 1)[0] + "/proven.json"))["strategies"]
     arm = {n: v["armed_sessions"] for n, v in S.items() if v.get("proven") and v.get("armed_sessions") and n in SG.LINEUP}
@@ -42,7 +39,7 @@ if __name__ == "__main__":
         for nm, s, r, tx, R in lst:
             ses = SG.session_of(s["time"])
             if ses not in arm[n]: continue                      # only the sessions the bot arms it in
-            f = 1 / k[s["time"] // (30 * 86400)]; rp = lambda v: round(v * f, 2)
+            rp = lambda v: round(v, 2)
             fmt = lambda t: dt.datetime.utcfromtimestamp(t).strftime("%Y-%m-%d %H:%M")
             rows.append([fmt(s["time"]), n, ses, s["side"], rp(s["entry"]), rp(s["sl"]), rp(s["tp1"]), rp(s["tp2"]),
                          s["risk_pips"], r, fmt(tx), R])
@@ -64,4 +61,4 @@ if __name__ == "__main__":
         sm.append([n, ", ".join(arm[n]), len(v), round(sum(1 for x in v if x > 0) / len(v), 2), round(sum(v), 1), round(sum(v) / len(v), 3)])
     tot = [r[-1] for r in rows]; sm.append([]); sm.append(["ALL", "", len(tot), round(sum(1 for x in tot if x > 0) / len(tot), 2), round(sum(tot), 1), round(sum(tot) / len(tot), 3)])
     for col, w in zip("ABCDEF", (46, 40, 8, 10, 10, 10)): sm.column_dimensions[col].width = w
-    wb.save(sys.argv[4]); print(len(rows), "trades", round(sum(tot), 1), "R")
+    wb.save(P.research_path(sys.argv[4])); print(len(rows), "trades", round(sum(tot), 1), "R")

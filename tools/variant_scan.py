@@ -18,12 +18,13 @@ def one(kw):
         return kw, "ERR " + str(e)[:60]
 
 if __name__ == "__main__":
+    out_path = P.research_path(sys.argv[4])
     c = P.load(*sys.argv[1:4]); t0, t1 = c[0]["time"], c[-1]["time"]
     with Pool(2, initializer=P._init, initargs=(c,)) as p: res = p.map(one, GRID, chunksize=1)
     rows = []
     for kw, rt in res:
         if isinstance(rt, str): continue
-        st = P.summarise(rt, t0, t1); ok, why = P.verdict(st); rows.append({"params": kw, "proven": ok, **st})
+        st = P.summarise(rt, t0, t1); ok, why = P.verdict(st); rows.append({"params": kw, "screen_pass": ok, "proven": False, **st})
     rows.sort(key=lambda r: -r["total_R"])
-    json.dump(rows, open(sys.argv[4], "w"))
-    for r in rows[:14]: print(("PROVEN " if r["proven"] else "       "), r["params"], r["total_R"], "R", r["trades"], "tr avg", r["avg_R"], r["quarters"])
+    P.write_report(out_path, rows)
+    for r in rows[:14]: print(("PASS   " if r["screen_pass"] else "       "), r["params"], r["total_R"], "R", r["trades"], "tr avg", r["avg_R"], r["quarters"])
