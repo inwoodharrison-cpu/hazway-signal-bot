@@ -173,6 +173,7 @@ class Chart {
     return null;
   }
   scannerZoneMarks(a,b) {
+    if(this.playbook)return; // Scalp/Swing mode draws the few zones that matter itself
     // Exact current scanner snapshot; never paint today's zones in bar replay.
     if(this.end!=null||b!==this.n-1||!this.scannerZones?.length)return;
     const x=this.x,d=this.d,seen=new Set(),colours={orange:'#ffab50',blue:'#698dfd',purple:'#a88aff'};
@@ -212,7 +213,8 @@ class Chart {
     const occupied=new Map();
     // Simple view: every WATCH and LIVE TEST touch keeps its small triangle, but only the latest few get a text label, so a busy day is not a wall of boxes.
     const compact=!!window.HzSimple?.on(), isZone=m=>m.kind==='zone_watch'||m.kind==='zone_entry';
-    const labelled=new Set([...groups.values()].filter(isZone).sort((p,q)=>q.i-p.i).slice(0,3));
+    const playOn=!!this.playbook;
+    const labelled=new Set(playOn?[]:[...groups.values()].filter(isZone).sort((p,q)=>q.i-p.i).slice(0,3));
     for(const m of [...groups.values()].sort((a,b)=>(a.kind==='paper'?0:a.kind==='signal'?1:2)-(b.kind==='paper'?0:b.kind==='signal'?1:2))) {
       const X=this.xOf(m.i), rawY=this.y(m.plot_price??m.entry), Y=Math.max(3,Math.min(this.sc.top+this.sc.h-3,rawY)), offScale=Y!==rawY;
       if(offScale&&(m.kind==='zone_watch'||m.kind==='zone_entry'))continue; // price is outside this viewport, not a chart-edge reaction
