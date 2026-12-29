@@ -275,6 +275,17 @@ def retest_candidates(g, m15, now):
     side = 1 if g["side"] == "BUY" else -1
     start, stop, level = g["setup_at"], g["structural_stop"], g["zone"]
     latest = {v: None for v in ENTRY_VARIANTS}
+    step=TF[15]
+    if not isinstance(start,(int,float)) or not np.isfinite(start) or start%step: return None
+    start=int(start)
+    # The missing candle may have hit the original invalidation level.
+    # Never re-arm or claim a retest from a non-contiguous observed history.
+    end=min(int(now)//step*step,start+RETEST_WAIT)
+    if end>start:
+        required=list(range(start-step,end,step))
+        observed=[r[0] for r in m15 if start-step<=r[0]<end]
+        if observed!=required:
+            return None
     pulled, distinct, touched, last, rejection = False, 0, False, None, None
     for row in m15:
         t, o, h, l, c = row[:5]
