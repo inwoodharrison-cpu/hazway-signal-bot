@@ -893,7 +893,16 @@ const TV = (() => {
   async function markersDlg() {
     const c = cell();
     if (c.sym !== 'XAUUSD') { toast('Gold call markers are available on XAUUSD'); return; }
-    const d = panel('Gold call markers', '<p class="note">PAPER = recorded paper trade. SIGNAL = recorded gold call. WATCH = observed zone touch, not an entry. LIVE TEST = confirmed live zone paper research. RESEARCH = algorithm diagnostics, not a verified live zone reaction (hidden by default). REPLAY = imported historical simulation. None are real-money fills.</p><div class="row"><button id="markPaper"></button><button id="markZones"></button><button id="markExactZones"></button><button id="markResearch"></button><button id="markReplay"></button><button id="markSkip"></button></div><p class="note" id="markerStatus"></p><p class="note" id="exactZoneStatus"></p><div class="row"><label class="note">Import private historical replay <input type="file" id="markerImport" accept=".json,application/json"></label><button id="markClear">Clear replay</button></div><div id="markerRows"></div><button class="go" id="markMore">Load more entries</button>');
+    const d = panel('Gold call markers', '<p class="note">PAPER = recorded paper trade. SIGNAL = recorded gold call. WATCH = observed zone touch, not an entry. LIVE TEST = confirmed live zone paper research. RESEARCH = algorithm diagnostics, not a verified live zone reaction (hidden by default). REPLAY = imported historical simulation. None are real-money fills.</p><div class="row"><button id="markPaper"></button><button id="markZones"></button><button id="markExactZones"></button><button id="markResearch"></button><button id="markReplay"></button><button id="markSkip"></button></div><p class="note" id="markerStatus"></p><p class="note" id="exactZoneStatus"></p><div id="watchOutcomes" class="note"><b>Zone touches: what entering at the touch would have done</b><br><span>Loading…</span></div><div class="row"><label class="note">Import private historical replay <input type="file" id="markerImport" accept=".json,application/json"></label><button id="markClear">Clear replay</button></div><div id="markerRows"></div><button class="go" id="markMore">Load more entries</button>');
+    (async () => {
+      const box = d.querySelector('#watchOutcomes span'); if (!box) return;
+      try {
+        const r = await fetch('/api/zone-watch-outcomes', { cache: 'no-store', credentials: 'same-origin' });
+        if (!r.ok) { box.textContent = r.status === 401 ? 'Sign in to see this.' : 'Not available right now.'; return; }
+        const j = await r.json(), line = (n, b) => `${n}: ${b.touches} touches, ${b.finished} finished` + (b.finished ? `, ${Math.round(b.win_rate * 100)}% reached the target, average ${b.avg_r >= 0 ? '+' : ''}${b.avg_r}R` : '') + (b.touches ? `, typically ran ${b.avg_mfe_r}R for and ${b.avg_mae_r}R against` : '');
+        box.innerHTML = j.all_touches.touches ? [line('All touches', j.all_touches), line('Later confirmed', j.later_confirmed), line('Never confirmed', j.never_confirmed)].map(esc).join('<br>') + '<br><small>' + esc(j.rule) + '. Records only; nothing is traded from this.</small>' : 'Collecting. Every new zone touch from now on is followed here, so this fills in over the next few weeks. Nothing is traded from this.';
+      } catch { box.textContent = 'Not available right now.'; }
+    })();
     let page = 100;
     const render = () => {
       if (!d.open || !d.querySelector('#markerRows')) return;

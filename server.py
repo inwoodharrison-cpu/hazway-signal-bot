@@ -2061,6 +2061,15 @@ def chart_trades_api(request: Request, sym: str = "XAUUSD"):
     broker = chart_positions.snapshot(globals().get("SCANNER"), sym, _time.time(), private)
     return JSONResponse({"trades": rows, "book": book, "positions_private": not private, "broker": broker}, headers={"Cache-Control": "no-store", "Vary": "Cookie"})
 
+@app.get("/api/zone-watch-outcomes")
+def zone_watch_outcomes_api(request: Request):
+    """Private: how entering at each WATCH touch would have gone. Records only; never trades."""
+    if not broker_authorized(request):
+        return JSONResponse({"detail": "Sign in first"}, status_code=401,
+                            headers={"Cache-Control": "no-store", "Vary": "Cookie"})
+    from scanner import live_zone_watch
+    return JSONResponse(live_zone_watch.outcome_summary(db), headers={"Cache-Control": "no-store", "Vary": "Cookie"})
+
 @app.get("/api/chart-markers")
 def chart_markers_api(request: Request, sym: str = "XAUUSD", since: float = 0):
     """Private historical and forward gold markers; never executes any trades."""

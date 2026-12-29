@@ -22,6 +22,11 @@ def init(db):
           status TEXT DEFAULT 'WATCH',last_seen REAL,m1_at REAL,m5_at REAL,
           reason TEXT, UNIQUE(zone_key,opened))""")
         con.execute("CREATE INDEX IF NOT EXISTS gold_zone_watch_recent ON gold_zone_watch(opened)")
+        # What entering at the touch itself would have done. Records only; it never places or proposes a trade.
+        con.execute("""CREATE TABLE IF NOT EXISTS gold_zone_watch_outcome(
+          watch_id INTEGER PRIMARY KEY,side TEXT,color TEXT,opened REAL,entry REAL,stop REAL,target REAL,risk REAL,
+          status TEXT DEFAULT 'OPEN',r REAL,mfe_r REAL DEFAULT 0,mae_r REAL DEFAULT 0,last_bar REAL,closed REAL,exit REAL,
+          confirmed INTEGER DEFAULT 0)""")
 
 
 def active_zones(bars,now):
@@ -99,6 +104,69 @@ def candidate(w,row,tf,quote,now,atr,sweep=None):
                 atr10=atr,structural_stop=stop,risk=risk,rr=2.,trail=0.,hold=12*3600)
 
 
+STOP_PAST=1.0      # the hypothetical stop sits this far beyond the far edge of the zone
+MIN_RISK=1.5
+TARGET_R=2.
+HOLD=12*3600
+
+
+def hypothetical(w):
+    """Entry at the touch, stop just past the zone, target 2R. The same shape the confirmed entries use."""
+    s=1 if w["side"]=="BUY" else -1
+    distal=w["bottom"] if s>0 else w["top"]
+    stop=distal-s*STOP_PAST
+    if s*(w["entry"]-stop)<MIN_RISK:stop=w["entry"]-s*MIN_RISK
+    risk=s*(w["entry"]-stop)
+    return dict(stop=stop,risk=risk,target=w["entry"]+s*TARGET_R*risk)
+
+
+def record_outcome(db,watch_id):
+    with db() as con:
+        con.row_factory=__import__("sqlite3").Row
+        w=con.execute("SELECT * FROM gold_zone_watch WHERE id=?",(watch_id,)).fetchone()
+        if not w:return
+        h=hypothetical(w)
+        con.execute("""INSERT OR IGNORE INTO gold_zone_watch_outcome(watch_id,side,color,opened,entry,stop,target,risk,last_bar)
+            VALUES(?,?,?,?,?,?,?,?,?)""",(w["id"],w["side"],w["color"],w["opened"],w["entry"],h["stop"],h["target"],h["risk"],w["opened"]))
+
+
+def settle_outcomes(db,bars,now):
+    """Walk closed 1 minute candles after each open hypothetical entry. A candle that reaches both stop and target counts as the stop."""
+    closed=[r for r in bars.get(1,[]) if r[0]+60<=now]
+    with db() as con:
+        con.row_factory=__import__("sqlite3").Row
+        for o in con.execute("SELECT * FROM gold_zone_watch_outcome WHERE status='OPEN'").fetchall():
+            s=1 if o["side"]=="BUY" else -1
+            mfe,mae,last,status,r,exit_,at=o["mfe_r"],o["mae_r"],o["last_bar"],"OPEN",None,None,None
+            for b in closed:
+                if b[0]+60<=last or b[0]+60<=o["opened"]:continue
+                hi,lo,cl=b[2],b[3],b[4];last=b[0]+60
+                fav=s*((hi if s>0 else lo)-o["entry"])/o["risk"];adv=s*(o["entry"]-(lo if s>0 else hi))/o["risk"]
+                stop_hit=(lo<=o["stop"]) if s>0 else (hi>=o["stop"]);tp_hit=(hi>=o["target"]) if s>0 else (lo<=o["target"])
+                if stop_hit:status,r,exit_,at="STOP",-1.,o["stop"],b[0]+60;mae=max(mae,1.);break
+                mfe=max(mfe,fav);mae=max(mae,adv)
+                if tp_hit:status,r,exit_,at="TARGET",TARGET_R,o["target"],b[0]+60;mfe=max(mfe,TARGET_R);break
+                if b[0]+60-o["opened"]>=HOLD:status,r,exit_,at="TIMEOUT",s*(cl-o["entry"])/o["risk"],cl,b[0]+60;break
+            con.execute("UPDATE gold_zone_watch_outcome SET status=?,r=?,mfe_r=?,mae_r=?,last_bar=?,closed=?,exit=? WHERE watch_id=?",(status,r,mfe,mae,last,at,exit_,o["watch_id"]))
+        # mark which touches later confirmed, so confirmed and unconfirmed can be compared
+        con.execute("UPDATE gold_zone_watch_outcome SET confirmed=1 WHERE watch_id IN (SELECT id FROM gold_zone_watch WHERE m1_at IS NOT NULL OR m5_at IS NOT NULL)")
+
+
+def outcome_summary(db):
+    with db() as con:
+        con.row_factory=__import__("sqlite3").Row
+        rows=con.execute("SELECT * FROM gold_zone_watch_outcome").fetchall()
+    def block(rs):
+        done=[x for x in rs if x["status"]!="OPEN"]
+        wins=[x for x in done if (x["r"] or 0)>0]
+        return {"touches":len(rs),"finished":len(done),"win_rate":round(len(wins)/len(done),3) if done else None,
+                "avg_r":round(sum(x["r"] for x in done)/len(done),3) if done else None,
+                "avg_mfe_r":round(sum(x["mfe_r"] for x in rs)/len(rs),3) if rs else None,
+                "avg_mae_r":round(sum(x["mae_r"] for x in rs)/len(rs),3) if rs else None}
+    return {"rule":f"entry at the touch, stop {STOP_PAST} past the zone (at least {MIN_RISK} risk), target {TARGET_R}R, give up after {HOLD//3600}h; a candle reaching both counts as the stop",
+            "all_touches":block(rows),"later_confirmed":block([x for x in rows if x["confirmed"]]),"never_confirmed":block([x for x in rows if not x["confirmed"]])}
+
+
 class Watch:
     def __init__(self,db):
         self.db=db;init(db);self.zone_key=None;self.zones=[];self.last_mid=None;self.inside=set();self.zone_snapshot={"zones":[],"as_of":None,"checked_at":None}
@@ -117,6 +185,7 @@ class Watch:
         # Record heads-up when a real quote enters a previously known zone.
         # Do not manufacture historic touch markers after a restart.
         inside={z["key"] for z in self.zones if z["bottom"]-TOUCH<=mid<=z["top"]+TOUCH}
+        new_watch=[]
         with self.db() as con:
             con.execute("UPDATE gold_zone_watch SET status='EXPIRED',reason='No fresh confirmation in watch window' WHERE status IN ('WATCH','CONFIRMED') AND opened<? AND m1_at IS NULL AND m5_at IS NULL",(now-TTL,))
             con.execute("UPDATE gold_zone_watch SET status='COMPLETE' WHERE status='CONFIRMED' AND opened<?",(now-TTL,))
@@ -132,7 +201,11 @@ class Watch:
                     (zone_key,side,color,top,bottom,born,opened,entry,quote_at,last_seen,reason)
                     VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                     (z["key"],"BUY" if z["side"]>0 else "SELL",z["color"],z["top"],z["bottom"],z["born"],now,mid,quote["ts"],now,"Live zone touch; waiting for closed reclaim"))
+                if con.execute("SELECT changes()").fetchone()[0]:
+                    new_watch.append(con.execute("SELECT last_insert_rowid()").fetchone()[0])
         self.inside=inside;self.last_mid=mid
+        for wid in new_watch:record_outcome(self.db,wid)
+        settle_outcomes(self.db,bars,now)
         # A recorded live watch can independently qualify the 1m and 5m
         # variants. Both use the same observed quote, never a historical fill.
         rows=B.rows(self.db,"SELECT * FROM gold_zone_watch WHERE opened>=? AND status IN ('WATCH','CONFIRMED')",(now-TTL,))
