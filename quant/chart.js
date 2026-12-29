@@ -115,7 +115,7 @@ class Chart {
     }
     if (this.type === 'line' || this.type === 'area') { x.beginPath(); for (let i = a; i <= b; i++) { const X = this.xOf(i), Y = this.y(d.c[i]); i === a ? x.moveTo(X, Y) : x.lineTo(X, Y); } x.strokeStyle = K.gold; x.lineWidth = 1.6; x.stroke(); if (this.type === 'area') { x.lineTo(this.xOf(b), mh); x.lineTo(this.xOf(a), mh); x.fillStyle = '#d7bb8022'; x.fill(); } }
     else for (let i = a; i <= b; i++) { const up = d.c[i] >= d.o[i], X = Math.round(this.xOf(i) * (this.pixelRatio || 1)) / (this.pixelRatio || 1), c = paint[i] || (up ? (K.cu || K.up) : (K.cd || K.dn)), yo = this.y(d.o[i]), yc = this.y(d.c[i]); x.fillStyle = x.strokeStyle = c; x.lineWidth = 1; if (this.type === 'bars') { x.fillRect(X, this.y(d.h[i]), 1, this.y(d.l[i]) - this.y(d.h[i]) || 1); x.fillRect(X - bw / 2, yo, bw / 2, 1); x.fillRect(X, yc, bw / 2, 1); continue; } x.fillStyle = paint[i] || (up ? K.wu : K.wd) || c; x.fillRect(X, this.y(d.h[i]), 1, Math.max(1, this.y(d.l[i]) - this.y(d.h[i]))); x.fillStyle = c; if (this.w > 2) { const t = Math.min(yo, yc), hh = Math.max(1, Math.abs(yc - yo)); if (this.type === 'hollow' && up) { x.fillStyle = K.bg; x.fillRect(X - (bw >> 1), t, bw, hh); x.strokeRect(X - (bw >> 1) + .5, t + .5, Math.max(1, bw - 1), Math.max(1, hh - 1)); } else { x.fillRect(X - (bw >> 1), t, bw, hh); const edge = paint[i] || (up ? K.bu : K.bd); if (edge && this.w > 4) { x.strokeStyle = edge; x.strokeRect(X - (bw >> 1) + .5, t + .5, Math.max(1, bw - 1), Math.max(1, hh - 1)); } } } }
-    for (const s of this.scripts) if (s.res && !s.hide && s.res.meta.overlay) { this.plots(s, a, b, p => this.y(p)); for (const h of s.res.hlines) this.hl(h.price, h.color, h.title); } this.playbookMarks(a, b); this.marks(a, b); this.trades(a, b); this.drawCmp(cmp); this.objects(a, b, true); this.shapes(true); drawPaperBoxes(this); this.botMarks(a,b); this.scannerZoneMarks(a,b); this.callMarks(a,b); this.teach(a, b);
+    for (const s of this.scripts) if (s.res && !s.hide && s.res.meta.overlay) { this.plots(s, a, b, p => this.y(p)); for (const h of s.res.hlines) this.hl(h.price, h.color, h.title); } this.playbookMarks(a, b); this.marks(a, b); this.trades(a, b); this.drawCmp(cmp); this.objects(a, b, true); this.shapes(true); if(!this.playbook)drawPaperBoxes(this); this.botMarks(a,b); this.scannerZoneMarks(a,b); this.callMarks(a,b); this.teach(a, b);
     for (const p of this.pos) this.hl(p.price, p.color, p.text, true); x.restore();
     subs.forEach((s, k) => this.sub(s, a, b, mh + k * sh, sh)); x.fillStyle = back; x.fillRect(pw, 0, 62, ph); x.strokeStyle = K.line; x.beginPath(); x.moveTo(pw + .5, 0); x.lineTo(pw + .5, ph); x.moveTo(0, ph + .5); x.lineTo(W, ph + .5); x.stroke(); x.textAlign = 'left'; x.fillStyle = K.mute; for (let p = Math.ceil(lo / st) * st; p < hi; p += st) x.fillText(O.percent ? this.pct(p, a) : O.indexed ? (p / d.c[Math.max(0, a)] * 100).toFixed(2) : p.toFixed(Math.max(0, Math.min(this.dg, Math.ceil(-Math.log10(st)) + (st % 1 ? 1 : 0)))), pw + 7, this.y(p));
     subs.forEach((s, k) => { x.fillStyle = K.mute; const q = s._s; if (q) { x.fillText(sig(q[1]), pw + 7, mh + k * sh + 16); x.fillText(sig(q[0]), pw + 7, mh + k * sh + sh - 9); } });
@@ -176,23 +176,23 @@ class Chart {
     if(this.playbook)return; // Scalp/Swing mode draws the few zones that matter itself
     // Exact current scanner snapshot; never paint today's zones in bar replay.
     if(this.end!=null||b!==this.n-1||!this.scannerZones?.length)return;
-    const x=this.x,d=this.d,seen=new Set(),colours={orange:'#ffab50',blue:'#698dfd',purple:'#a88aff'};
+    const x=this.x,d=this.d,seen=new Set(),colours={orange:'#ffab50',blue:'#698dfd',purple:'#a88aff'},zc=z=>z.side>0?'#3db88e':'#e2706a';
     x.save();x.font='bold 10px HV,sans-serif';x.textAlign='center';x.textBaseline='middle';
     for(const z of this.scannerZones){
       const key=z.color+':'+z.top+':'+z.bottom;if(seen.has(key))continue;seen.add(key);
       if(z.born>d.t[b]+this.tf*60)continue;
       const left=Math.max(0,this.xOf(Math.max(a,Math.min(b,this.idx(z.born))))), y1=this.y(z.top),y2=this.y(z.bottom);
       if(Math.min(y1,y2)>this.sc.top+this.sc.h||Math.max(y1,y2)<0)continue;
-      x.strokeStyle=x.fillStyle=colours[z.color]||K.ai;
+      x.strokeStyle=x.fillStyle=zc(z);
       const top=Math.min(y1,y2), h=Math.max(2,Math.abs(y2-y1));
-      x.globalAlpha=.12;x.fillRect(left,top,this.pw-left,h);x.globalAlpha=.75;x.setLineDash([4,3]);x.strokeRect(left,top,Math.max(1,this.pw-left),h);x.setLineDash([]);
+      x.globalAlpha=z.color==='purple'?.2:z.color==='blue'?.13:.09;x.fillRect(left,top,this.pw-left,h);x.globalAlpha=z.color==='purple'?.9:.6;x.setLineDash(z.color==='orange'?[2,3]:z.color==='blue'?[5,3]:[]);x.strokeRect(left,top,Math.max(1,this.pw-left),h);x.setLineDash([]);
       x.globalAlpha=1;
       const compact=this.pw<340, px=((z.top+z.bottom)/2).toFixed(this.dg), what=z.color==='purple'?(compact?'WEEKLY':'WEEKLY VOLUME'):(z.color==='orange'?'M5 ':'M15 ')+(z.side>0?(compact?'D':'DEMAND'):(compact?'S':'SUPPLY')),
         label=(this.scannerZoneStale?'LAST SCAN ':'')+what+' '+px;
       const w=x.measureText(label).width+8, pos=this.placeCallLabel(w,this.pw-w/2-3,top-9,-1);
       if(pos) {
         if(Math.abs(pos.y-top)>14) { x.globalAlpha=.65;x.beginPath();x.moveTo(this.pw-4,top);x.lineTo(Math.max(pos.x-w/2,Math.min(pos.x+w/2,this.pw-4)),pos.y);x.stroke();x.globalAlpha=1; }
-        x.save();x.globalAlpha=.92;x.fillStyle=K.bg;x.fillRect(pos.x-w/2,pos.y-7,w,14);x.restore();x.fillStyle=colours[z.color]||K.ai;x.fillText(label,pos.x,pos.y);
+        x.save();x.globalAlpha=.92;x.fillStyle=K.bg;x.fillRect(pos.x-w/2,pos.y-7,w,14);x.restore();x.fillStyle=zc(z);x.fillText(label,pos.x,pos.y);
       }
     }
     x.restore();
@@ -218,7 +218,7 @@ class Chart {
     for(const m of [...groups.values()].sort((a,b)=>(a.kind==='paper'?0:a.kind==='signal'?1:2)-(b.kind==='paper'?0:b.kind==='signal'?1:2))) {
       const X=this.xOf(m.i), rawY=this.y(m.plot_price??m.entry), Y=Math.max(3,Math.min(this.sc.top+this.sc.h-3,rawY)), offScale=Y!==rawY;
       if(offScale&&(m.kind==='zone_watch'||m.kind==='zone_entry'))continue; // price is outside this viewport, not a chart-edge reaction
-      const buy=m.side==='BUY', zoneColours={orange:'#ffab50',blue:'#698dfd',purple:'#a88aff'}, clr=m.zone_color?zoneColours[m.zone_color]||K.ai:m.kind==='paper'?(buy?K.up:K.dn):m.kind==='signal'?K.me:m.kind==='skipped'?K.gold:K.ai;
+      const buy=m.side==='BUY', zoneColours={orange:'#d6b35a',blue:'#6f94d8',purple:'#a68cf0'}, clr=m.zone_color?zoneColours[m.zone_color]||K.ai:m.kind==='paper'?(buy?K.up:K.dn):m.kind==='signal'?K.me:m.kind==='skipped'?K.gold:K.ai;
       const key=m.i+':'+m.side, n=occupied.get(key)||0; occupied.set(key,n+1);
       const label=kinds[m.kind]+' '+m.side+(m.count>1?' ×'+m.count:'')+(offScale?' ↕':'');
       const quiet=compact&&isZone(m)&&!labelled.has(m), w=x.measureText(label).width+8, pos=!quiet&&this.w>=3?this.placeCallLabel(w,X,Y+(buy?1:-1)*(14+n*14),buy?1:-1):null;

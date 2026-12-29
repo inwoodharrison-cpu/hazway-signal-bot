@@ -28,7 +28,7 @@ function lex(src) {
         if (j >= L.length) throw new PineError('This text is missing its closing quote', line);
         toks.push({ t: 'str', v: s, line }); i = j + 1; continue;
       }
-      if (c === '#') { const m = /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?/.exec(L.slice(i)); if (!m) throw new PineError('Bad colour code', line); toks.push({ t: 'color', v: m[0], line }); i += m[0].length; continue; }
+      if (c === '#') { const m = /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?/.exec(L.slice(i)); if (!m) throw new PineError('Bad colour code', line); toks.push({ t: 'color', v: hzCol(m[0]), line }); i += m[0].length; continue; }
       const num = /^(\d+\.?\d*([eE][+-]?\d+)?|\.\d+([eE][+-]?\d+)?)/.exec(L.slice(i));
       if (num) { toks.push({ t: 'num', v: +num[0], line }); i += num[0].length; continue; }
       const id = /^[A-Za-z_]\w*/.exec(L.slice(i));
@@ -208,7 +208,17 @@ function aggregate(d, tf) { // d: {t,o,h,l,c}
 }
 
 /* ───────── 4. Built-in functions ───────── */
-const COL = { aqua: '#00BCD4', black: '#363A45', blue: '#2962FF', fuchsia: '#E040FB', gray: '#787B86', green: '#4CAF50', lime: '#00E676', maroon: '#880E4F', navy: '#311B92', olive: '#808000', orange: '#FF9800', purple: '#9C27B0', red: '#F23645', silver: '#B2B5BE', teal: '#089981', white: '#FFFFFF', yellow: '#FDD835' };
+/* One calm palette for every script colour: reds are coral, greens teal, blues slate, ambers one gold, purples one violet. Applied to named colours and #hex literals so no two scripts clash. */
+const HZ_REMAP = (() => { const m = {}, set = (c, list) => list.split(' ').forEach(x => m[x.toUpperCase()] = c);
+  set('E2706A', 'F23645 EF5350 E5484D FF6B7D F0616D FF5252 FF1744 F44336 E53935 FF4D4D'); set('9C4A47', 'A8323E B71C1C');
+  set('3DB88E', '089981 26A69A 3EE6A0 2ECC8F 3FB950 4CAF50 00E676 00C853 66BB6A 4CD6A0 3CC88F'); set('2E8F70', '12805C 00796B');
+  set('6F94D8', '2962FF 6FA8FF 4AA3FF 448AFF 2196F3 42A5F5 698DFD'); set('3F69A8', '1E5FA8 1565C0');
+  set('D6B35A', 'FF9800 FFB300 FF6D00 D4A800 FFD166 FFAB50 FDD835 FFC107 F1BF56 FFEB3B E3C35A FFA726');
+  set('A68CF0', 'AB47BC B48CFF 9C27B0 E040FB BA68C8 A88AFF'); set('8470C9', '7E57C2 5E35B1');
+  return m; })();
+const hzCol = c => { const k = c.slice(1, 7).toUpperCase(), r = HZ_REMAP[k]; return r ? '#' + r + c.slice(7) : c; };
+const COL0 = { aqua: '#00BCD4', black: '#363A45', blue: '#2962FF', fuchsia: '#E040FB', gray: '#787B86', green: '#4CAF50', lime: '#00E676', maroon: '#880E4F', navy: '#311B92', olive: '#808000', orange: '#FF9800', purple: '#9C27B0', red: '#F23645', silver: '#B2B5BE', teal: '#089981', white: '#FFFFFF', yellow: '#FDD835' };
+const COL = {}; for (const k in COL0) COL[k] = hzCol(COL0[k]);
 const hx = n => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
 const B = {}; const def = (sig, fn) => { const m = /^([\w.]+)\((.*)\)$/.exec(sig); B[m[1]] = { p: m[2] ? m[2].split(',') : [], fn }; };
 const win = (s, x) => { (s.a || (s.a = [])).push(x); return s.a; };

@@ -4,13 +4,13 @@
 const Playbook = (() => {
   const PROF = {
     scalp: { name: 'Scalp', ema: [20, 50], piv: 3, look: 150, near: .7, stop: .5, minStop: .8, maxStop: 2.2, tgt: 2.2, minRR: 1.3, sess: true },
-    swing: { name: 'Swing', ema: [50, 200], piv: 5, look: 500, near: 1.0, stop: 1.0, minStop: 1.5, maxStop: 4, tgt: 3, minRR: 1.8, sess: false }
+    swing: { name: 'Swing', ema: [50, 200], piv: 5, look: 500, near: 1.0, stop: 1.0, minStop: 1.5, maxStop: 3, tgt: 2.5, minRR: 2, sess: false }
   };
   const ema = (a, n) => { const k = 2 / (n + 1), o = new Array(a.length); let e = a[0]; for (let i = 0; i < a.length; i++) { e = i ? a[i] * k + e * (1 - k) : a[0]; o[i] = e; } return o; };
   const atrSeries = (d, n = 14) => { const o = new Array(d.c.length).fill(NaN); let s = 0; for (let i = 1; i < d.c.length; i++) { const tr = Math.max(d.h[i] - d.l[i], Math.abs(d.h[i] - d.c[i - 1]), Math.abs(d.l[i] - d.c[i - 1])); s += tr; if (i > n) { s -= Math.max(d.h[i - n] - d.l[i - n], Math.abs(d.h[i - n] - d.c[i - n - 1]), Math.abs(d.l[i - n] - d.c[i - n - 1])); } if (i >= n) o[i] = s / n; } return o; };
   const med = a => { const b = a.filter(Number.isFinite).sort((x, y) => x - y); return b.length ? b[Math.floor(b.length / 2)] : NaN; };
   const fmt = (v, dg) => Number(v).toFixed(dg);
-  const COL = { res: '#ff7a6b', sup: '#4cd6a0', mid: '#9aa4b2', vwap: '#e3c35a', zone: '#a88aff', stop: '#ff4d4d', tp: '#3ad98b', entry: '#ffffff' };
+  const COL = { res: '#e2706a', sup: '#3db88e', mid: '#8a9bb0', vwap: '#a68cf0', zone: '#a68cf0', stop: '#e2706a', tp: '#3db88e', entry: '#e8edf2', liq: '#d6b35a' };
 
   function analyse(d, tf, o = {}) {
     const P = PROF[o.mode] || PROF.scalp, n = d?.c?.length || 0, dg = o.dg ?? 2;
@@ -88,14 +88,14 @@ const Playbook = (() => {
     for (const list of [sup, res]) { const strong = list.filter(l => l.str >= 3).slice(0, 2); strong.forEach(l => keep.add(l)); list.filter(l => l.str < 3).slice(0, 2 - strong.length).forEach(l => keep.add(l)); }
     for (const l of M) if (liq(l)) keep.add(l);
     const vw0 = M.find(l => l.kind === 'vwap'); if (vw0 && Math.abs(vw0.price - p) <= 8 * atr) keep.add(vw0);
-    const levelsOut = [...keep].map(l => ({ price: l.price, top: l.top, bottom: l.bottom, kind: l.kind, title: (l.kind === 'rn' ? 'Round' : l.label) + ' ' + fmt(l.price, dg), color: dem(l) ? COL.sup : sup0(l) ? COL.res : liq(l) ? '#e8c26a' : l.kind === 'vwap' ? COL.vwap : l.price > p ? COL.res : COL.sup, dash: l.str < 4 }));
+    const levelsOut = [...keep].map(l => ({ price: l.price, top: l.top, bottom: l.bottom, kind: l.kind, title: (l.kind === 'rn' ? 'Round' : l.label) + ' ' + fmt(l.price, dg), color: dem(l) ? COL.sup : sup0(l) ? COL.res : liq(l) ? COL.liq : l.kind === 'vwap' ? COL.vwap : l.price > p ? COL.res : COL.sup, dash: l.str < 4 }));
     const testing = [], inBand = l => p >= l.bottom - .3 * atr && p <= l.top + .3 * atr, ago = i => { const m = Math.round((now - d.t[i]) / 60); return m < 90 ? m + ' min ago' : Math.round(m / 60) + 'h ago'; };
     for (const o of obs.filter(o => inBand(o))) testing.push(`Price is inside a ${o.bull ? 'bullish' : 'bearish'} order block ${fmt(o.bottom, dg)} to ${fmt(o.top, dg)}, formed ${ago(o.i)} and not broken since`);
     for (const z of o.zones || []) if (inBand(z)) testing.push(`Price is inside the ${zn[z.color] || ''} ${z.side > 0 ? 'demand' : 'supply'} zone ${fmt(z.bottom, dg)} to ${fmt(z.top, dg)}`);
     for (const w of sweeps.slice(0, 2)) testing.push(w.side === 'SSL' ? `Sell-side liquidity swept: stops under ${fmt(w.price, dg)} were taken ${ago(w.j)} and price closed back above` : `Buy-side liquidity swept: stops over ${fmt(w.price, dg)} were taken ${ago(w.j)} and price closed back below`);
     if (bslUp) testing.push(`Buy-side liquidity (stops above) at ${fmt(bslUp.price, dg)}${eq(bsl, bslUp) ? ', equal highs' : ''}, ${((bslUp.price - p) / atr).toFixed(1)} ATR away. Price is drawn to it`);
     if (sslDn) testing.push(`Sell-side liquidity (stops below) at ${fmt(sslDn.price, dg)}${eq(ssl, sslDn) ? ', equal lows' : ''}, ${((p - sslDn.price) / atr).toFixed(1)} ATR away. Price is drawn to it`);
-    const emas = [{ vals: e1, color: '#e3c35a', title: 'EMA ' + P.ema[0] }, { vals: e2, color: '#6ea8ff', title: 'EMA ' + P.ema[1] }];
+    const emas = [{ vals: e1, color: '#d6b35a', title: 'EMA ' + P.ema[0] }, { vals: e2, color: '#6f94d8', title: 'EMA ' + P.ema[1] }];
     const out = { state: 'WAIT', side: null, bias, atr, price: p, levels: levelsOut, emas, plan: null, checks: [], headline: '', looking: '', mode: o.mode, testing, obCount: obs.length, sweeps };
     const stretched = Math.abs(p - e1[n - 1]) > 2.5 * atr;
     if (!active) { out.headline = 'WAIT: outside London and New York hours'; out.looking = 'Scalps work best 07:00 to 20:00 UK time on gold, when spreads are tight and price moves. Levels are marked so you are ready for the open.'; return out; }
@@ -121,12 +121,13 @@ const Playbook = (() => {
       { ok: !over, text: over ? 'Price is stretched far from the average, do not chase' : 'Price is not stretched' }
     ];
     out.plan = { entry: p, stop, tp1, tp2, risk, rr1: P.minRR, rr2: +(Math.abs(tp2 - p) / risk).toFixed(1), tp2Liq: !!useLiq };
-    out.side = side; out.level = lv;
+    out.side = side; out.level = lv; out.trigger = t; out.levelKind = lv.kind; out.levelStr = lv.str; out.trendAligned = trendOk; out.rr = { tp1: P.minRR };
     const planLines = [{ price: p, title: 'ENTRY ' + fmt(p, dg), color: COL.entry, dash: true }, { price: stop, title: 'STOP ' + fmt(stop, dg), color: COL.stop, dash: true }, { price: tp1, title: 'TP1 ' + fmt(tp1, dg), color: COL.tp, dash: true }, { price: tp2, title: 'TP2 ' + fmt(tp2, dg), color: COL.tp, dash: true }];
     if (broke || tooFar || !room || over) {
       out.state = 'WAIT'; out.plan = null; out.headline = 'WAIT: ' + (broke ? 'the level broke, setup is dead' : tooFar ? 'stop would be too wide' : !room ? 'not enough room to target' : 'price is stretched');
       out.looking = 'A ' + side.toLowerCase() + ' idea was forming at ' + lv.label + ' but it fails a rule above. No trade.'; return out;
     }
+    out.alert = o.mode === 'swing' && !!t && trendOk && !(broke || tooFar || !room || over);   // alert-grade: only the swing rules with the trend behind them held up on 2012-2025 gold data
     if (t) { out.state = 'ENTER'; out.headline = `LOOK TO ${side} NOW`; out.looking = `${side === 'BUY' ? 'Buyers' : 'Sellers'} defended ${lv.label} ${fmt(buy ? lv.top : lv.bottom, dg)} and the trend ${trendOk ? 'agrees' : bias === 'flat' ? 'is sideways' : 'is against it, so this is a counter-trend reversal'}. Entry ${fmt(p, dg)}, stop ${fmt(stop, dg)} (idea is wrong if it closes beyond that), first target ${fmt(tp1, dg)}, second ${fmt(tp2, dg)}.`; out.levels = out.levels.concat(planLines); }
     else { out.state = 'SETUP'; out.headline = `GET READY TO ${side}: wait for the candle`; out.looking = `Price is ${buy ? 'at support' : 'at resistance'} ${fmt(buy ? lv.top : lv.bottom, dg)} (${lv.label}). I want a candle to ${buy ? 'wick into it and close back above' : 'wick into it and close back below'}. If it closes ${buy ? 'below ' + fmt(lv.bottom - .2 * atr, dg) : 'above ' + fmt(lv.top + .2 * atr, dg)} instead, the idea is off.`; out.levels = out.levels.concat(planLines.slice(1, 2)); }
     return out;

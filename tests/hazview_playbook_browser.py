@@ -15,8 +15,9 @@ with sync_playwright() as p:
         n=page.evaluate("cell().chart.playbook.levels.length"); assert 1<=n<=8, f"too many lines: {n}"
         assert page.evaluate("S.scripts.filter(s=>cell().scripts.includes(s.id)).every(s=>s.hide)"), "other indicators should be hidden in the mode"
         if name=="phone":
-            assert "What I've set up" not in page.inner_text("#playbook"), "panel should start collapsed on a phone"
-            page.click("#playbook [data-pt]")
+            if page.evaluate("cell().chart.playbook.state")!="ENTER":  # a firing trade opens the panel on purpose
+                assert "What I've set up" not in page.inner_text("#playbook"), "panel should start collapsed on a phone"
+            if "What I've set up" not in page.inner_text("#playbook"): page.click("#playbook [data-pt]")
         txt=page.inner_text("#playbook"); print(name, "|", txt.replace("\n"," ")[:260])
         assert "SCALP" in txt and ("WAIT" in txt or "BUY" in txt or "SELL" in txt) and "What I've set up" in txt
         assert "No order is placed" in txt
