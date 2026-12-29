@@ -3,6 +3,7 @@ import sqlite3
 import unittest
 import types
 from structure_gate import entry_range, VERSION
+from desk_forward import BAR_INTEGRITY_VERSION
 import strategy_direct as SD
 from test_strategy_direct import candidate, T
 
@@ -44,13 +45,13 @@ class Ordering(unittest.TestCase):
         SD.schema(self.con)
         self.con.execute("CREATE TABLE strategy_direct_outcomes(case_id TEXT PRIMARY KEY,result TEXT)")
     def tearDown(self): self.con.close()
-    def insert(self,name,n,value,version=VERSION):
+    def insert(self,name,n,value,version=VERSION,integrity=BAR_INTEGRITY_VERSION):
         for i in range(n):
             t=T-(i//3+1)*86400-i%3*300
             key=name+str(i)
             raw={"signal":{"strat":name},"mandatory":{"structure_gate":{"version":version,"state":"passed"}}}
             self.con.execute("INSERT INTO strategy_direct_cases VALUES(?,?,?,NULL)",(key,t,json.dumps(raw)))
-            self.con.execute("INSERT INTO strategy_direct_outcomes VALUES(?,?)",(key,json.dumps({"status":"TP2" if value>0 else "SL","R":value})))
+            self.con.execute("INSERT INTO strategy_direct_outcomes VALUES(?,?)",(key,json.dumps({"status":"TP2" if value>0 else "SL","R":value,"integrity_version":integrity})))
     def test_insufficient_sample_keeps_order(self):
         self.insert("A",29,1); self.insert("B",30,2)
         c=[{"strat":"A","side":"BUY"},{"strat":"B","side":"BUY"}]
@@ -62,6 +63,11 @@ class Ordering(unittest.TestCase):
         self.assertNotIn("C",SD.selection_evidence(self.con,T))
         c[1]["side"]="SELL"
         self.assertEqual(SD.prioritize(self.con,c,T),c)
+    def test_legacy_outcomes_cannot_reorder(self):
+        self.insert("A",30,-1); self.insert("B",30,1,integrity=None)
+        c=[{"strat":"A","side":"BUY"},{"strat":"B","side":"BUY"}]
+        self.assertEqual(SD.prioritize(self.con,c,T),c)
+        self.assertNotIn("B",SD.selection_evidence(self.con,T))
     def test_published_proof_not_overwritten(self):
         S=types.SimpleNamespace(db=lambda:self.con)
         s=candidate()
