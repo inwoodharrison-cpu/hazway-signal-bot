@@ -72,6 +72,81 @@ def paper_result(sig, plan, minutes, reviewed_at, now):
     if now>=expiry: return {"status":"horizon_open" if filled else "unfilled"}
     return None
 
+# Independent sampled quote diagnostics, not a replacement for the full-minute
+# policy or a claim of actual broker fills. Executable sides include spread.
+QUOTE_VERSION="oanda-market-sample-v1"
+QUOTE_GAP=15
+QUOTE_SCOPE=("First received OANDA bid/ask sample after a recorded decision; "
+             "market-entry approximation, fixed plan stop and targets, half at TP1 "
+             "then break-even and TP2; no extra latency, commission or slippage model. "
+             "Sampled quotes are not complete exchange ticks or broker fills.")
+
+def sampled_quote_result(sig, samples, decision, watermark):
+    """Samples: (boot, seq, provider time, receipt time, bid, ask), ordered by receipt."""
+    try:
+        side=sig["side"]
+        if side not in ("BUY","SELL"): return {"status":"invalid"}
+        sign=1 if side=="BUY" else -1
+        planned,stop,t1,t2=(float(sig[k]) for k in ("entry","sl","tp1","tp2"))
+        if not all(math.isfinite(v) and v>0 for v in (planned,stop,t1,t2)) or not sign*(planned-stop)>0 or not 0<sign*(t1-planned)<sign*(t2-planned):
+            return {"status":"invalid"}
+        if not math.isfinite(decision) or not math.isfinite(watermark): return {"status":"invalid"}
+    except (KeyError,TypeError,ValueError,OverflowError): return {"status":"invalid"}
+    previous=None; entry=None; partial=False; first=None; n=0
+    expiry=decision+HORIZON
+    def done(status, r=None):
+        result={"status":status,"samples":n}
+        if r is not None: result.update(R=round(r,4),tp1=partial)
+        if first is not None: result["entry_delay_s"]=round(first-decision,3)
+        return result
+    for row in samples:
+        try:
+            boot,seq,at,received,bid,ask=row
+            if not boot or not isinstance(seq,int) or not all(math.isfinite(v) for v in (at,received,bid,ask)) or not 0<bid<=ask or not -3<=received-at<=QUOTE_GAP:
+                return done("data_gap")
+        except (TypeError,ValueError,OverflowError): return done("data_gap")
+        if received<decision: continue
+        if received>watermark: break
+        if previous is None:
+            if received-decision>QUOTE_GAP: return done("data_gap")
+        else:
+            pb,ps,pat,pr=previous
+            if boot!=pb or seq!=ps+1 or at<pat or received<pr or received-pr>QUOTE_GAP: return done("data_gap")
+        if received>=expiry: return done("horizon_open")
+        previous=(boot,seq,at,received)
+        n+=1
+        executable=bid if sign==1 else ask
+        if entry is None:
+            first=received; entry=ask if sign==1 else bid
+            risk=sign*(entry-stop)
+            if not risk>0 or not 0<sign*(t1-entry)<sign*(t2-entry):
+                return done("entry_outside_plan")
+        r1=sign*(t1-entry)/risk; r2=sign*(t2-entry)/risk
+        if sign*(executable-stop)<=0:
+            # A stop can gap through its level; use observed executable quote.
+            rest=sign*(executable-entry)/risk
+            return done("BE" if partial else "SL", .5*r1+.5*rest if partial else rest)
+        if sign*(executable-t2)>=0:
+            partial=True
+            return done("TP2", .5*r1+.5*r2)
+        if not partial and sign*(executable-t1)>=0:
+            partial=True; stop=entry
+    if previous is None:
+        return done("data_gap") if watermark>=decision+QUOTE_GAP else None
+    if min(watermark,expiry)-previous[3]>QUOTE_GAP: return done("data_gap")
+    return done("horizon_open") if watermark>=expiry else None
+
+def quote_replay_schema(con):
+    con.execute("""CREATE TABLE IF NOT EXISTS strategy_direct_quote_outcomes(
+        case_id TEXT NOT NULL, version TEXT NOT NULL, result TEXT NOT NULL,
+        PRIMARY KEY(case_id,version))""")
+
+def quote_replay_summary(con):
+    exists=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='strategy_direct_quote_outcomes'").fetchone()
+    rows=[json.loads(r[0]) for r in con.execute("SELECT result FROM strategy_direct_quote_outcomes WHERE version=?",(QUOTE_VERSION,))] if exists else []
+    return {"version":QUOTE_VERSION,"scope":QUOTE_SCOPE,"research_only":True,**metrics(rows)}
+
+
 def entry_variants(sig):
     """Frozen alternative entries; keep original stop and targets. Paper only."""
     e=float(sig["entry"]); stop=float(sig["sl"]); sign=1 if sig["side"]=="BUY" else -1
