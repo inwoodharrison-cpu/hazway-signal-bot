@@ -99,6 +99,10 @@ def exit_trade(a,g,i,e,risk,target_model):
     mae=mfe=0
     for j in range(i,len(a)):
         t,o,h,l,_=a[j][:5]
+        # A stop or target could have traded during a missing minute. Never
+        # jump over that interval and assign a later convenient outcome.
+        if j>i and t!=a[j-1,0]+60:
+            return {"status":"data_gap","blocked_until":until}
         o-=s*SPREAD/2
         worst=(l if s>0 else h)-s*SPREAD/2
         best=(h if s>0 else l)-s*SPREAD/2
@@ -108,14 +112,18 @@ def exit_trade(a,g,i,e,risk,target_model):
         else:
             mae=min(mae,s*(worst-e)/risk);mfe=max(mfe,s*(best-e)/risk);continue
         r=s*(px-s*SLIPPAGE-e)/risk
-        return t,r,min(mae,r),max(mfe,r)
-    return None
+        return {"status":"resolved","closed":t,"r":r,"mae":min(mae,r),"mfe":max(mfe,r)}
+    return {"status":"data_end","blocked_until":until}
 
 
 def evaluate(a,b):
     directions=list(seeds(b)); choices={v:[] for v in VARIANTS}
     for i,g in directions:
         rows=b[i:min(len(b),i+49)]
+        # A retest must be observable from setup to confirmation; a missing
+        # M15 interval may conceal invalidation or the real first entry.
+        gaps=np.flatnonzero(np.diff(rows[:,0])!=900)
+        if len(gaps): rows=rows[:gaps[0]+1]
         row=legacy(g,rows)
         if row is not None:
             result=executable(a,g,row)
@@ -146,7 +154,7 @@ def evaluate(a,b):
         options.sort(key=lambda x:x[0][0])
         for model in STOP_MODELS+("zone_atr_spread",) if variant.startswith("sdp_") else STOP_MODELS:
             for target in TARGETS:
-                taken=[];busy=0;eligible=0
+                taken=[];busy=0;eligible=0;unknown={"data_gap":0,"data_end":0};overlap=0
                 for (i,e,required),g in options:
                     # Never tighten inside the known structure, and never exceed
                     # the allowed 100 pips. Fixed variants may only widen.
@@ -156,19 +164,28 @@ def evaluate(a,b):
                     else:risk=max(6.,required) if model=="structural" else int(model.split("_")[1])/10
                     if risk<required or risk>10:continue
                     eligible+=1
-                    if a[i,0]<=busy:continue
+                    if a[i,0]<=busy:
+                        overlap+=1;continue
                     f=exit_trade(a,g,i,e,risk,target)
-                    if not f:continue
-                    busy,r,mae,mfe=f;taken.append((r,mae,mfe))
+                    if f["status"]!="resolved":
+                        unknown[f["status"]]+=1
+                        # Keep the slot occupied for the maximum model holding
+                        # period; do not grant extra trades because data vanished.
+                        busy=f["blocked_until"]
+                        continue
+                    busy=f["closed"];taken.append((f["r"],f["mae"],f["mfe"]))
                 rs=np.array([x[0] for x in taken]);eq=np.r_[0,np.cumsum(rs)]
-                out[f"{variant}|{model}|{target}"]={"eligible":eligible,"trades":len(taken),"net_r":round(float(rs.sum()),3),
+                out[f"{variant}|{model}|{target}"]={"eligible":eligible,"trades":len(taken),"unresolved":sum(unknown.values()),
+                  "unresolved_reasons":unknown,"blocked_overlap":overlap,
+                  "complete_outcomes":not any(unknown.values()),
+                  "net_r":round(float(rs.sum()),3),
                   "mean_r":round(float(rs.mean()),3) if len(rs) else None,"win_rate":round(float((rs>0).mean()),3) if len(rs) else None,
                   "max_drawdown_r":round(float((np.maximum.accumulate(eq)-eq).max()),3),
                   "mean_mae_r":round(float(np.mean([x[1] for x in taken])),3) if taken else None}
     return {"data":"owner-provided mid OHLC; assumed spread/slippage, no verified calendar",
             "period":[dt.datetime.fromtimestamp(a[0,0],dt.timezone.utc).isoformat(),dt.datetime.fromtimestamp(a[-1,0],dt.timezone.utc).isoformat()],
             "m1_rows":len(a),"full_m15":len(b),"direction_setups":len(directions),
-            "variants":out,"qualification":"exploratory only; not multi-year core-rule validation or evidence to promote"}
+            "variants":out,"qualification":"exploratory only; metrics cover resolved trades only; unresolved outcomes make returns and drawdown incomplete; not multi-year core-rule validation or evidence to promote"}
 
 if __name__=="__main__":
     a=load(sys.argv[1]);print(json.dumps(evaluate(a,aggregate(a)),indent=2))

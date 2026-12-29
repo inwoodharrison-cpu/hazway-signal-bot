@@ -3,7 +3,11 @@ import os
 from playwright.sync_api import sync_playwright, expect
 from hazview_mobile_browser import load
 
+# Every test importing INIT injects PCM through ScriptProcessor, not through
+# SpeechRecognition. Choose that path deterministically even when Chromium
+# exposes a native speech API. The real-audio test has its own fixture.
 INIT = """
+try{localStorage.hqEars='clips'}catch(e){}
 window.__micStarts=0;window.__micStops=0;window.__spoken=[];
 const track={readyState:'live',enabled:true,stop(){this.readyState='ended';window.__micStops++},addEventListener(){}};
 Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>{window.__micStarts++;return {getTracks:()=>[track],getAudioTracks:()=>[track]}}},configurable:true});
