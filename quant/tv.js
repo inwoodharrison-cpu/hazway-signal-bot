@@ -557,7 +557,7 @@ const TV = (() => {
   function openTray(v) { const mobile = innerWidth < 861; const open = v ?? (mobile ? document.body.dataset.v !== 'tray' : document.body.classList.contains('notray')); document.body.classList.toggle('notray', !open); if (mobile) view(open ? 'tray' : 'chart'); setTimeout(() => cells.forEach(c => c.chart.size()), 50); }
   /* Simple view: one tap strips the chart to what matters before a trade: candles, the few nearest levels and zones, and the call markers.
      It remembers what was on so the second tap puts everything back exactly as it was. */
-  const SIMPLE_PARAMS = { 'Fib from the last range': false, 'Last week POC / VAH / VAL': false, 'Yesterday POC': false, 'Blue inefficiency zones (FVG)': false, 'Key levels each side of price': 2, 'Key zones each side of price': 1, 'Show only the key levels and zones near price (off = show everything)': true };
+  const SIMPLE_PARAMS = { 'Fib from the last range': false, 'Blue inefficiency zones (FVG)': false, 'Key levels each side of price': 2, 'Key zones each side of price': 1, 'Show only the key levels and zones near price (off = show everything)': true };
   async function simpleView(want) {
     const on = want ?? !P.simple; if (on === !!P.simple) { toast(on ? 'Simple view is already on' : 'Full view is already on'); return; }
     const sdp = () => S.scripts.filter(s => /Hazway SDP Plus/i.test(s.name) && cells.some(c => c.scripts.includes(s.id)));
