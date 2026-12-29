@@ -167,7 +167,7 @@ def get_settings(S):
         out["max_per_day"]=None
         import strategies as SG
         from paper_lineup import expand
-        out=expand(out,SG.LINEUP,"paper",vault_ok if VAULT_MODE=="veto" else None)
+        out=expand(out,SG.LINEUP,"paper",_vault_gate_ok if VAULT_MODE=="veto" else None)
         from paper_lineup import focus
         out=focus(out,SG,"paper")
     return out
@@ -454,7 +454,7 @@ async def alpha_loop(S):
             for ses in SG.SESSIONS:
                 sR = lambda b: ((b.get("sessions") or {}).get(ses) or {}).get("R", 0)
                 # ALPHA decides: best 60-day results in this session. VAULT only vetoes when VAULT_MODE=veto
-                ok = (lambda b: vault_ok(b["strategy"], ses)) if VAULT_MODE == "veto" else (lambda b: True)
+                ok = (lambda b: _vault_gate_ok(b["strategy"], ses)) if VAULT_MODE == "veto" else (lambda b: True)
                 pick = sorted([b for b in rows if b.get("qualified") and ok(b) and sR(b) > 0 and not b["benched"] and
                                ((b.get("sessions") or {}).get(ses) or {}).get("trades", 0) >= 2], key=lambda b: -sR(b))
                 lst = [b["strategy"] for b in pick[:3]]
@@ -482,68 +482,107 @@ def _vault():
         except Exception: pass
     return {"strategies": {}}
 
-def validate_year(progress=None, only=None):
-    """Re-run every strategy over the last 12 months of real XAU/USD spot (OANDA, 5-min), quarter by quarter.
-    Prices are rebased month by month to today's level so pip-based stops mean the same thing all year."""
+def validate_year(progress=None, only=None, as_of=None):
+    """Annual historical screen at actual OANDA prices; not independent holdout proof."""
     import feeds, strategies as SG
-    src = "OANDA"
+    import oanda_history as OH
+    as_of=as_of or dt.datetime.now(dt.timezone.utc)
+    # A calendar year plus warm-up, and enough slack for leap years/holidays.
+    # The two OANDA price bases must never be stitched into one dataset.
     try:
-        import oanda_history; c = oanda_history.gold_5m(365)
-    except Exception: c = []
-    if len(c) < 20000:      # OANDA history too short for the Lab store: fetch it directly
-        src = "OANDA"; c = feeds.spot_candles(5, 400)
-    if not c: raise RuntimeError("no gold history: " + feeds.STATUS.get("spot_5m", {}).get("note", ""))
-    d = pd.DataFrame(c); d.index = pd.to_datetime(d.time, unit="s", utc=True)
-    lvl = float(d.close.iloc[-1]); k = lvl / d.close.groupby(d.index.to_period("M")).transform("mean")
-    for col in ("open", "high", "low", "close"): d[col] = d[col] * k
-    end = d.index.max().normalize(); start = end - pd.DateOffset(months=12); res = {}
-    for q in range(4):
-        a = start + pd.DateOffset(months=3 * q); b = a + pd.DateOffset(months=3)
-        part = d[(d.index >= a - pd.DateOffset(months=1)) & (d.index < b)]
-        cc = [{"time": int(t.timestamp()), "open": o, "high": h, "low": l, "close": x} for t, o, h, l, x in zip(part.index, part.open, part.high, part.low, part.close)]
-        lab = f"Q{q+1} {a:%b %Y}"; res[lab] = {}
-        names = [n for n in SG.LINEUP if only is None or n in only]
-        for i, name in enumerate(names):
-            if progress: progress(f"1-year check on spot gold: {lab}, {name} ({i + 1}/{len(names)})")
-            try: rt = [(r, t) for r, t in sim(cc, SG.signals(name, cc)) if t >= int(a.timestamp())]
-            except Exception: rt = []
-            ses = {}
-            for r, t in rt:
-                s_ = SG.session_of(t); x = ses.setdefault(s_, [0, 0.0]); x[0] += 1; x[1] += r
-            res[lab][name] = (len(rt), float(sum(r for r, _ in rt)), ses)
-    vault = {}
-    for name in [n for n in SG.LINEUP if only is None or n in only]:
-        yrs = {y: {"trades": res[y][name][0], "R": round(res[y][name][1], 1)} for y in res}
-        tot = sum(v["R"] for v in yrs.values()); n = sum(v["trades"] for v in yrs.values())
-        act = [v for v in yrs.values() if v["trades"] >= 5]; up = sum(v["R"] > 0 for v in act)
-        ses = {}
-        for y in res:
-            for s_, (n_, r_) in res[y][name][2].items():
-                x = ses.setdefault(s_, {"trades": 0, "R": 0.0}); x["trades"] += n_; x["R"] += r_
-        ses = {s_: {"trades": v["trades"], "R": round(v["R"], 1), "pass": bool(v["trades"] >= 6 and v["R"] > 0)} for s_, v in ses.items()}
-        vault[name] = {"sessions": ses, "years": yrs, "trades": n, "total_R": round(tot, 1), "avg_R": round(tot / n, 3) if n else None,
-                       "years_up": int(up), "years_active": len(act), "pass": bool(n >= 15 and tot > 0 and act and up >= len(act) / 2)}
-    meta = {"built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-            "data": f"{src} XAU/USD spot, 5-min, last 12 months ({len(d):,} bars), rebased monthly to {lvl:,.0f}",
-            "rule": "pass = at least 15 trades, profitable over the year, and up in at least half the quarters"}
-    return {"meta": meta, "strategies": vault}
+        start,end,windows=OH.annual_windows(OH.gold_5m(400),as_of)
+        basis="mid"
+    except Exception as mid_error:
+        try:
+            start,end,windows=OH.annual_windows(feeds.spot_candles(5,400),as_of)
+            basis="bid"
+        except Exception as bid_error:
+            raise RuntimeError(f"annual OANDA coverage unavailable: mid {mid_error}; bid {bid_error}") from bid_error
+    names=[n for n in SG.LINEUP if only is None or n in only]
+    res={}
+    coverage={}
+    for lab,a,b,cc,covered in windows:
+        res[lab]={}; coverage[lab]=covered
+        # The existing simulator can hold up to 288 subsequent 5m bars.
+        # Do not turn a truncated quarter-end path into a realised result.
+        allowed={x["time"] for x in cc[:-288] if a<=x["time"]<b}
+        for i,name in enumerate(names):
+            if progress: progress(f"Annual spot screen: {lab}, {name} ({i+1}/{len(names)})")
+            try:
+                if SG.tf_of(name)==1: raise ValueError("minute strategy requires M1 history")
+                # Signals are generated using only this quarter and its lookback.
+                sigs=[x for x in SG.signals(name,cc) if a<=x["time"]<b]
+                eligible=[x for x in sigs if x["time"] in allowed]
+                rt=sim(cc,eligible)
+                if any(not math.isfinite(r) or t not in allowed for r,t in rt):
+                    raise ValueError("invalid annual simulation result")
+                ses={}
+                for r,t in rt:
+                    name_s=SG.session_of(t); x=ses.setdefault(name_s,[0,0.0]); x[0]+=1; x[1]+=r
+                res[lab][name]={"status":"ok","trades":len(rt),"R":float(sum(r for r,_ in rt)),"sessions":ses,"tail_excluded":len(sigs)-len(eligible)}
+            except Exception as exc:
+                res[lab][name]={"status":"error","trades":None,"R":None,"sessions":{},"tail_excluded":None,"error":type(exc).__name__}
+    vault={}
+    for name in names:
+        quarters=[res[y][name] for y in res]
+        valid=[v for v in quarters if v["status"]=="ok"]
+        complete=len(valid)==4
+        yrs={y:{**{k:v for k,v in res[y][name].items() if k!="sessions"},"R":round(res[y][name]["R"],1) if res[y][name]["R"] is not None else None} for y in res}
+        tot=sum(v["R"] for v in valid); n=sum(v["trades"] for v in valid)
+        act=[v for v in valid if v["trades"]>=5]; up=sum(v["R"]>0 for v in act)
+        ses={}
+        for v in valid:
+            for s_,(n_,r_) in v["sessions"].items():
+                x=ses.setdefault(s_,{"trades":0,"R":0.0}); x["trades"]+=n_; x["R"]+=r_
+        ses={s_:{"trades":v["trades"],"R":round(v["R"],1),"pass":bool(complete and v["trades"]>=6 and v["R"]>0)} for s_,v in ses.items()}
+        vault[name]={"integrity_version":OH.ANNUAL_INTEGRITY,"window_start":start,"window_end":end,"price_basis":basis,
+            "status":"complete" if complete else "incomplete","sessions":ses,"years":yrs,"trades":n,"total_R":round(tot,1),
+            "avg_R":round(tot/n,3) if n else None,"years_up":int(up),"years_active":len(act),
+            "pass":bool(complete and n>=15 and tot>0 and act and up>=len(act)/2)}
+    meta={"built":dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+          "integrity_version":OH.ANNUAL_INTEGRITY,"window_start":start,"window_end":end,"price_basis":basis,
+          "data":f"OANDA XAU/USD {basis} 5-minute, 12-month window at actual historical prices",
+          "coverage":coverage,"scope":"Historical screening, not independent holdout or proof of profitability; 85% quarterly and 75% monthly coarse weekday coverage minimum; no current-price normalization or incomplete quarter-tail exits.",
+          "rule":"pass = four evaluated quarters, at least 15 trades, positive total R and up in at least half of active quarters"}
+    return {"meta":meta,"strategies":vault}
+
 VAULT = _vault()
 VAULT_MODE = os.getenv("VAULT_MODE", "warn")   # warn = label only (ALPHA decides) · veto = block 10-year losers
 
-def vault_ok(name, session=None):
-    v = VAULT["strategies"].get(name)
+def _vault_gate_ok(name,session=None):
+    """Preserve the separately configured legacy veto until a corrected screen exists."""
+    v=VAULT["strategies"].get(name)
     if not (v and v.get("pass")): return False
-    if session is None: return True
-    s = (v.get("sessions") or {}).get(session)
-    return bool(s and s.get("pass"))
+    if session is None:return True
+    return bool((v.get("sessions") or {}).get(session,{}).get("pass"))
+
+def vault_ok(name,session=None):
+    """Advisory evidence must never call an old rebased result verified."""
+    from oanda_history import ANNUAL_INTEGRITY
+    v=VAULT["strategies"].get(name) or {}
+    return bool(v.get("integrity_version")==ANNUAL_INTEGRITY and v.get("status")=="complete" and _vault_gate_ok(name,session))
+
+def _save_annual_vault(S, previous, updated):
+    """Retain pre-correction evidence once and atomically replace the current report."""
+    from oanda_history import ANNUAL_INTEGRITY
+    base=os.path.dirname(os.path.abspath(S.DB_PATH))
+    path=os.path.join(base,"vault_live.json")
+    legacy=os.path.join(base,"vault_legacy_pre_integrity.json")
+    if previous.get("strategies") and (previous.get("meta") or {}).get("integrity_version")!=ANNUAL_INTEGRITY and not os.path.exists(legacy):
+        with open(legacy+".tmp","w") as f: json.dump(previous,f,allow_nan=False)
+        os.replace(legacy+".tmp",legacy)
+    with open(path+".tmp","w") as f: json.dump(updated,f,allow_nan=False)
+    os.replace(path+".tmp",path)
+
 
 async def vault_loop(S):
     global VAULT
     import strategies as SG
+    from oanda_history import ANNUAL_INTEGRITY
     await asyncio.sleep(30)
     while True:
         built = (VAULT.get("meta") or {}).get("built") or "2000-01-01"
-        fresh = any(x in ((VAULT.get("meta") or {}).get("data") or "") for x in ("OANDA",))
+        fresh = "OANDA" in ((VAULT.get("meta") or {}).get("data") or "") and (VAULT.get("meta") or {}).get("integrity_version")==ANNUAL_INTEGRITY
         try: age = (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(built)).days
         except Exception: age = 99
         missing = [n for n in SG.LINEUP if n not in (VAULT.get("strategies") or {})] if fresh and age < 7 else []
@@ -551,22 +590,22 @@ async def vault_loop(S):
             try:
                 S.mark("vault", "running", f"1-year test for {len(missing)} new strategies…")
                 v = await asyncio.to_thread(validate_year, lambda m: S.mark("vault", "running", m, feed=False), set(missing))
-                VAULT = {"meta": VAULT.get("meta"), "strategies": {**VAULT["strategies"], **v["strategies"]}}
-                p = os.path.join(os.path.dirname(os.path.abspath(S.DB_PATH)), "vault_live.json")
-                json.dump(VAULT, open(p, "w")); S.mark("vault", "ok", f"1-year test added for {len(missing)} new strategies")
+                updated={"meta": VAULT.get("meta"), "strategies": {**VAULT["strategies"], **v["strategies"]}}
+                _save_annual_vault(S,VAULT,updated); VAULT=updated
+                S.mark("vault","ok",f"Annual historical screen added for {len(missing)} new strategies; per-strategy window recorded")
             except Exception as e:
                 S.mark("vault", "failed", f"new-strategy test failed: {str(e)[:100]}"); await asyncio.sleep(3600)
         if not fresh or age >= 7:      # weekly: re-run the 1-year test on real spot data
             try:
                 S.mark("vault", "running", "rebuilding the 1-year test on real spot gold…")
                 v = await asyncio.to_thread(validate_year, lambda m: S.mark("vault", "running", m, feed=False))
-                VAULT = v
-                p = os.path.join(os.path.dirname(os.path.abspath(S.DB_PATH)), "vault_live.json")
-                json.dump(v, open(p, "w")); passed = sum(x["pass"] for x in v["strategies"].values())
-                S.mark("vault", "ok", f"1-year test rebuilt on spot gold: {passed}/{len(v['strategies'])} strategies passed")
+                _save_annual_vault(S,VAULT,v); VAULT=v
+                passed=sum(x["pass"] for x in v["strategies"].values())
+                S.mark("vault","ok",f"Annual historical screen rebuilt: {passed}/{len(v['strategies'])} passed; not independent holdout proof")
             except Exception as e:
-                S.mark("vault", "failed", f"1-year rebuild failed, keeping the last one: {str(e)[:100]}")
+                S.mark("vault","failed",f"Annual rebuild blocked; prior evidence retained, not newly validated: {str(e)[:100]}")
                 await asyncio.sleep(3600)
+                continue
         if not market_status()[0]:
             S.mark("vault", "idle", market_status()[1], feed=False); await market_aware_sleep(300); continue
         try:
@@ -576,10 +615,10 @@ async def vault_loop(S):
             vetoed = [n for n in q if not vault_ok(n)]
             passed = len(VAULT["strategies"]) and sum(v["pass"] for v in VAULT["strategies"].values())
             calling = [n for lst in (st.get("by_session") or {}).values() for n in lst]
-            unproven = sorted({n for n in calling if not vault_ok(n)})
-            note = (f"{passed}/{len(VAULT['strategies'])} setups proven over the last year · "
-                    + (("vetoing " if VAULT_MODE == "veto" else "warning: ") + f"{len(unproven)} of the BACKTESTER's picks lost over the last year ({', '.join(unproven[:2])})"
-                       if unproven else "all of the BACKTESTER's picks are proven over the last year"))
+            unproven = sorted({n for n in calling if not (_vault_gate_ok(n) if VAULT_MODE=="veto" else vault_ok(n))})
+            note = (f"{passed}/{len(VAULT['strategies'])} setups passed the annual historical screen (not independent proof) · "
+                    + (("vetoing " if VAULT_MODE == "veto" else "warning: ") + f"{len(unproven)} BACKTESTER picks lack a passing screen ({', '.join(unproven[:2])})"
+                       if unproven else "all BACKTESTER picks have a passing historical screen"))
             S.mark("vault", "ok", note, feed=False)
         except Exception as e:
             S.mark("vault", "failed", f"vault error: {str(e)[:120]}")
