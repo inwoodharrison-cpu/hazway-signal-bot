@@ -122,6 +122,68 @@ class SampledQuoteIntegrity(unittest.TestCase):
                 self.assertTrue(result["research_only"])
                 self.assertEqual(con.execute("SELECT COUNT(*) FROM signals").fetchone()[0],1)
 
+    def test_archive_streams_beyond_old_cap_and_preserves_legacy(self):
+        import json,sqlite3,tempfile,time,types
+        from pathlib import Path
+        from data_reliability import Archive,replay_cycle
+        from desk_forward import quote_replay_summary,quote_replay_schema,QUOTE_VERSION,BAR_INTEGRITY_VERSION
+        with tempfile.TemporaryDirectory() as d:
+            a=Archive(str(Path(d)/"quotes.db"))
+            dbfile=str(Path(d)/"main.db")
+            S=types.SimpleNamespace(db=lambda:sqlite3.connect(dbfile))
+            t=time.time()-61000
+            a.flush([("boot",i+1,t+i,t+i,99.8,100) for i in range(60000)]+
+                    [("boot",60001,t+60000,t+60000,112,112.2)])
+            case={"mandatory":{"verified":True,"risk_checks":["passed"],"structure_gate":{"state":"passed"},"decision_at":t},
+                  "signal":{"side":"BUY",**PLAN}}
+            with S.db() as con:
+                con.execute("CREATE TABLE strategy_direct_cases(case_id TEXT PRIMARY KEY, confirmed_at INTEGER, evidence TEXT, signal_id INTEGER)")
+                con.execute("INSERT INTO strategy_direct_cases VALUES(?,?,?,?)",("case",int(t)-1,json.dumps(case),1))
+                quote_replay_schema(con)
+                con.execute("INSERT INTO strategy_direct_quote_outcomes VALUES(?,?,?)",
+                    ("case","oanda-market-sample-v1",json.dumps({"status":"coverage_limit","samples":60000})))
+                con.execute("CREATE TABLE strategy_direct_outcomes(case_id TEXT PRIMARY KEY,result TEXT NOT NULL)")
+                con.execute("INSERT INTO strategy_direct_outcomes VALUES(?,?)",
+                    ("case",json.dumps({"status":"TP2","R":1.2,"integrity_version":BAR_INTEGRITY_VERSION})))
+            replay_cycle(S,a,t+60000)
+            with S.db() as con:
+                r=json.loads(con.execute("SELECT result FROM strategy_direct_quote_outcomes WHERE version=?",(QUOTE_VERSION,)).fetchone()[0])
+                self.assertEqual((r["status"],r["samples"],r["R"],r["observed_seconds"]),("TP2",60001,1.5,60000))
+                summary=quote_replay_summary(con)
+                self.assertEqual(summary["legacy_outcomes"],1)
+                self.assertEqual(summary["matched_case_comparison"]["pairs"],1)
+                self.assertEqual(summary["matched_case_comparison"]["minute"]["avg_R"],1.2)
+                con.execute("UPDATE strategy_direct_outcomes SET result=?",(json.dumps({"status":"TP2","R":2}),))
+                self.assertEqual(quote_replay_summary(con)["matched_case_comparison"]["exclusions"],{"minute_legacy":1})
+
+    def test_full_horizon_can_be_classified_after_candidate_age_cutoff(self):
+        import json,sqlite3,tempfile,time,types
+        from unittest.mock import patch
+        from pathlib import Path
+        from data_reliability import Archive,replay_cycle
+        from desk_forward import quote_replay_summary,HORIZON
+        with tempfile.TemporaryDirectory() as d:
+            a=Archive(str(Path(d)/"quotes.db"))
+            S=types.SimpleNamespace(db=lambda:sqlite3.connect(str(Path(d)/"main.db")))
+            t=time.time()-HORIZON
+            # Frozen archive snapshot before its next retention trim.
+            with patch("data_reliability.time.time",return_value=t+HORIZON):
+                a.flush([("boot",i+1,t+i*2,t+i*2,99.8,100) for i in range(HORIZON//2+1)])
+            case={"mandatory":{"verified":True,"risk_checks":["passed"],"structure_gate":{"state":"passed"},"decision_at":t},
+                  "signal":{"side":"BUY",**PLAN}}
+            with S.db() as con:
+                con.execute("CREATE TABLE strategy_direct_cases(case_id TEXT PRIMARY KEY, confirmed_at INTEGER, evidence TEXT, signal_id INTEGER)")
+                con.execute("INSERT INTO strategy_direct_cases VALUES(?,?,?,?)",("case",int(t)-1,json.dumps(case),1))
+            replay_cycle(S,a,t+HORIZON+20)
+            with S.db() as con:
+                result=quote_replay_summary(con)
+                self.assertEqual(result["statuses"],{"horizon_open":1})
+                self.assertEqual(result["resolved"],0)
+                self.assertEqual(result["matched_case_comparison"]["exclusions"],{"quote_horizon_open":1})
+                raw=json.loads(con.execute("SELECT result FROM strategy_direct_quote_outcomes").fetchone()[0])
+                self.assertEqual(raw["observed_seconds"],HORIZON)
+
+
 class EvidenceVersionIntegrity(unittest.TestCase):
     def test_old_results_remain_but_do_not_order_current_strategies(self):
         import json, sqlite3
