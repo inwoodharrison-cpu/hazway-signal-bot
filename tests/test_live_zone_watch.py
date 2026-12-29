@@ -11,6 +11,37 @@ from scanner import sources as SRC
 from scanner import book as B, gold_guard as G, live_zone_watch as W, sdp_entry_research as SDP
 from scanner.hazview_markers import projection
 
+class WatchOutcomeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.db=lambda:sqlite3.connect(os.path.join(self.temp.name,"o.db"))
+        B.init(self.db);G.init(self.db);W.init(self.db)
+        self.t=dt.datetime(2026,12,28,8,tzinfo=dt.timezone.utc).timestamp()
+    def touch(self,side,entry,top,bottom):
+        with self.db() as con:
+            con.execute("INSERT INTO gold_zone_watch(zone_key,side,color,top,bottom,born,opened,entry,quote_at,last_seen) VALUES('k',?,?,?,?,?,?,?,?,?)",(side,"orange",top,bottom,self.t-600,self.t,entry,self.t,self.t))
+            wid=con.execute("SELECT last_insert_rowid()").fetchone()[0]
+        W.record_outcome(self.db,wid);return wid
+    def test_buy_target_then_summary(self):
+        self.touch("BUY",100.,101.,99.)            # stop 98.0 (1.0 past 99), risk 2, target 104
+        bars={1:[(self.t+60,100,102,99.5,101,1),(self.t+120,101,104.2,100.5,104,1)]}
+        W.settle_outcomes(self.db,bars,self.t+200)
+        o=B.rows(self.db,"SELECT * FROM gold_zone_watch_outcome")[0]
+        self.assertEqual((o["status"],o["r"]),("TARGET",2.0))
+        s=W.outcome_summary(self.db);self.assertEqual(s["all_touches"]["win_rate"],1.0)
+    def test_sell_stop_wins_a_tie_candle(self):
+        self.touch("SELL",100.,101.,99.)           # stop 102.0, risk 2, target 96
+        bars={1:[(self.t+60,100,102.5,95.5,100,1)]}
+        W.settle_outcomes(self.db,bars,self.t+200)
+        o=B.rows(self.db,"SELECT * FROM gold_zone_watch_outcome")[0]
+        self.assertEqual((o["status"],o["r"]),("STOP",-1.0))
+    def test_open_trade_tracks_excursion_and_ignores_candles_before_the_touch(self):
+        self.touch("BUY",100.,101.,99.)
+        bars={1:[(self.t-120,100,150,50,100,1),(self.t+60,100,101,99.0,100.5,1)]}
+        W.settle_outcomes(self.db,bars,self.t+200)
+        o=B.rows(self.db,"SELECT * FROM gold_zone_watch_outcome")[0]
+        self.assertEqual(o["status"],"OPEN");self.assertAlmostEqual(o["mfe_r"],.5);self.assertAlmostEqual(o["mae_r"],.5)
+
 class ZoneWatchTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
