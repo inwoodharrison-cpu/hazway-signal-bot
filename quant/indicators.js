@@ -4,7 +4,7 @@ const INDICATORS = (() => {
   const ma = (id, fn, name) => I(id, 'Moving averages', name, `len = input.int(50, "Length", minval=1)\nplot(ta.${fn}(close, len), "${name}", color=#2962ff, linewidth=2)`);
   return [
     { id: 'b-sdp', group: 'Hazway', name: 'Hazway SDP Plus', about: 'S support · R resistance · 1 base + separate holds, capped at 5 · SWEEP wick rejection · FLIP retest after break', file: 'lib/sdp-levels.txt' },
-    { id: 'b-liq', group: 'Supply, demand and liquidity', name: 'Liquidity + Supply/Demand (BSL / SSL)', about: 'Buy-side and sell-side liquidity pools at equal highs and lows, sweeps when price takes them, and fresh supply and demand zones that vanish once broken', file: 'lib/hazway-liquidity-sd.txt' },
+    { id: 'b-liq', group: 'Supply, demand and liquidity', name: 'Liquidity + Supply/Demand (BSL / SSL)', about: 'Buy-side and sell-side liquidity pools at equal highs and lows, sweeps when price takes them, and supply and demand zones only where the 4-hour chart has already turned price back at least twice (they vanish once broken)', file: 'lib/hazway-liquidity-sd.txt' },
     { id: 'b-struct', group: 'Supply, demand and liquidity', name: 'Market structure (BOS / CHoCH)', about: 'Swing highs and lows labelled HH HL LH LL, break of structure when the trend continues, change of character when it flips', file: 'lib/hazway-structure.txt' },
     { id: 'b-sesr', group: 'Supply, demand and liquidity', name: 'Session highs and lows (Asia, London, New York)', about: 'The range each session has made so far, to trade sweeps and breaks of', file: 'lib/hazway-sessions-range.txt' },
     { id: 'b-sdp7', group: 'Hazway', name: 'SDP V7', about: 'Your own indicator', file: 'lib/sdp-v7.txt' },

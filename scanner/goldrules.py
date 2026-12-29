@@ -172,8 +172,16 @@ def signals(bars, now, london, price=None):
         if side and risk > 0:
             out.append({"rule": key, "core": rule["core"], "side": "BUY" if side > 0 else "SELL", "risk": float(risk),
                         "rr": float(rule["tp"] or NO_TARGET), "trail": float(rule["trail"] * risk), "bar": int(t[-1])})
+    for g in out:                                                   # the owner (29 Dec 2026): no gold stop wider than 150 pips
+        if g["risk"] > GOLD_MAX_RISK:
+            g["risk_was"], g["risk"] = g["risk"], GOLD_MAX_RISK
     return out
 
+
+# A gold pip is $0.10. The swing-based stop of the H4 pullback was 440 pips on 29 Dec 2026. Tested on 16 years of real gold, bringing a wider
+# stop in to 150 pips (the same entry, a nearer stop; the trail and the rule's own exit untouched) made +160R against +134R without a cap,
+# while skipping those trades instead made less (+132R). So the stop is shortened, not the trade dropped.
+GOLD_MAX_RISK = 15.0
 
 NEAR, FAR = 0.15, 0.9              # a level worth waiting for sits this far back towards the stop, as a share of the risk
 RETEST_WAIT = 12 * 3600            # and then turn again on a 15-minute candle within this long, or the signal is dropped
