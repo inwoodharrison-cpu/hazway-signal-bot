@@ -198,13 +198,16 @@ class Chart {
     }
     x.save(); x.font='bold 10px HV,sans-serif'; x.textBaseline='middle'; x.textAlign='center';
     const occupied=new Map();
+    // Simple view: every WATCH and LIVE TEST touch keeps its small triangle, but only the latest few get a text label, so a busy day is not a wall of boxes.
+    const compact=!!window.HzSimple?.on(), isZone=m=>m.kind==='zone_watch'||m.kind==='zone_entry';
+    const labelled=new Set([...groups.values()].filter(isZone).sort((p,q)=>q.i-p.i).slice(0,3));
     for(const m of [...groups.values()].sort((a,b)=>(a.kind==='paper'?0:a.kind==='signal'?1:2)-(b.kind==='paper'?0:b.kind==='signal'?1:2))) {
       const X=this.xOf(m.i), rawY=this.y(m.plot_price??m.entry), Y=Math.max(3,Math.min(this.sc.top+this.sc.h-3,rawY)), offScale=Y!==rawY;
       if(offScale&&(m.kind==='zone_watch'||m.kind==='zone_entry'))continue; // price is outside this viewport, not a chart-edge reaction
       const buy=m.side==='BUY', zoneColours={orange:'#ffab50',blue:'#698dfd',purple:'#a88aff'}, clr=m.zone_color?zoneColours[m.zone_color]||K.ai:m.kind==='paper'?(buy?K.up:K.dn):m.kind==='signal'?K.me:m.kind==='skipped'?K.gold:K.ai;
       const key=m.i+':'+m.side, n=occupied.get(key)||0; occupied.set(key,n+1);
       const label=kinds[m.kind]+' '+m.side+(m.count>1?' ×'+m.count:'')+(offScale?' ↕':'');
-      const w=x.measureText(label).width+8, pos=this.w>=3?this.placeCallLabel(w,X,Y+(buy?1:-1)*(14+n*14),buy?1:-1):null;
+      const quiet=compact&&isZone(m)&&!labelled.has(m), w=x.measureText(label).width+8, pos=!quiet&&this.w>=3?this.placeCallLabel(w,X,Y+(buy?1:-1)*(14+n*14),buy?1:-1):null;
       x.strokeStyle=clr; x.fillStyle=clr; x.beginPath(); x.moveTo(X,Y); x.lineTo(X-4,Y+(buy?6:-6)); x.lineTo(X+4,Y+(buy?6:-6)); x.closePath(); if(m.kind==='paper') x.fill();else x.stroke();
       if(m.zone_color&&m.zone!=null&&m.zone_far!=null){let zy=this.y(m.zone),fy=this.y(m.zone_far);x.save();x.globalAlpha=.24;x.fillRect(Math.max(0,X-8),Math.min(zy,fy),16,Math.max(2,Math.abs(zy-fy)));x.restore();}
       if(pos) { const {x:lx,y:ly}=pos; x.beginPath();x.moveTo(X,Y);x.lineTo(Math.max(lx-w/2,Math.min(lx+w/2,X)),ly+(Y<ly?-7:7));x.stroke();x.fillStyle=K.bg;x.fillRect(lx-w/2,ly-7,w,14);x.strokeRect(lx-w/2,ly-7,w,14);x.fillStyle=clr;x.fillText(label,lx,ly); }
