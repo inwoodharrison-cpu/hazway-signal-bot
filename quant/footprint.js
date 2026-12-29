@@ -145,7 +145,9 @@ const Footprint = (() => {
   }
   // keep new charts and symbol changes in step, and redraw as trades arrive
   if (typeof window !== 'undefined') setInterval(() => { if (!on) return; apply(); for (const c of allCells()) if (c.chart.footprint) c.chart.paint(); }, 1000);
-  function set(v) { on = !!v; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { } apply(); if (on) { const sup = allCells().some(c => MAP[c.sym]); if (!sup && typeof toast === 'function') toast('Footprint needs real trade data: it works on Gold, Bitcoin and Ethereum'); else if (typeof toast === 'function') toast('Footprint on: zoom in on the chart to read each price level'); } }
+  function set(v) { const was = on; on = !!v; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { } apply();
+    // turning it on zooms in so each candle is wide enough to read, a few candles on a phone and more on a desktop
+    if (on && !was) for (const c of allCells()) if (MAP[c.sym] && c.chart.n) { const k = Math.max(4, Math.min(9, Math.floor(c.chart.pw / 60))); c.chart.show(c.chart.n - k, c.chart.n + 1); } if (on) { const sup = allCells().some(c => MAP[c.sym]); if (!sup && typeof toast === 'function') toast('Footprint needs real trade data: it works on Gold, Bitcoin and Ethereum'); else if (typeof toast === 'function') toast('Footprint on: zoom in on the chart to read each price level'); } }
   const api = { on: () => on, set, toggle: () => set(!on), apply, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped } };
   if (typeof module !== 'undefined') module.exports = api;
   return api;

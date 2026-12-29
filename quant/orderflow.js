@@ -135,7 +135,7 @@ const OrderFlow = (() => {
       <select id="ofBucket" aria-label="Price bucket"><option value="0.25">$0.25 rows</option><option value="0.5">$0.50 rows</option><option value="1">$1 rows</option><option value="2">$2 rows</option></select>
       <select id="ofMins" aria-label="Time window"><option value="5">5 min</option><option value="15">15 min</option><option value="30">30 min</option></select>
       <select id="ofBig" aria-label="Bubble size filter"><option value="0">All trades</option><option value="1">1 oz and up</option><option value="5">5 oz and up</option><option value="20">20 oz and up</option></select>
-      <button class="sec" id="ofPause">Pause</button></div>
+      <button class="sec" id="ofPause">Pause</button> <button class="sec" id="ofFoot">Footprint on chart</button></div>
       <p class="note" id="ofStats"></p><p class="note" id="ofAbs"></p></div>
       <canvas id="ofCanvas" style="width:100%;height:calc(100% - 134px);min-height:220px;display:block;border-radius:8px"></canvas>
       <p class="note">Bubbles are executed trades (green = buyers hit the ask, red = sellers hit the bid), sized by amount in ounces. Amber BUYERS ABSORBED means lots of buying hit but price did not rise, so sellers are soaking it up (bearish). Cyan SELLERS ABSORBED is the opposite (bullish). The heatmap is resting orders: brighter means more waiting at that price. This is Binance's gold market, not your broker's, so sizes differ from spot gold, but the buying and selling pressure is real.</p>`;
@@ -143,6 +143,7 @@ const OrderFlow = (() => {
     $('#ofBucket').value = S.opt.bucket; $('#ofMins').value = S.opt.mins; $('#ofBig').value = S.opt.big;
     $('#ofBucket').onchange = e => S.opt.bucket = +e.target.value; $('#ofMins').onchange = e => S.opt.mins = +e.target.value; $('#ofBig').onchange = e => S.opt.big = +e.target.value;
     $('#ofPause').textContent = S.paused ? 'Resume' : 'Pause';
+    $('#ofFoot').onclick = () => { window.Footprint?.set(true); document.querySelector('[data-v=chart]')?.click(); document.body.classList.add('notray'); };
     $('#ofPause').onclick = e => { S.paused = !S.paused; e.target.textContent = S.paused ? 'Resume' : 'Pause'; };
     const tick = () => {
       if (!document.body.contains(cv)) return;
