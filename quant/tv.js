@@ -254,7 +254,7 @@ const TV = (() => {
   };
   function volume(ch) {
     const d = ch.d; if (!P.volume || !d?.v || !ch.sc) return; const [a, b] = ch.range(); let mx = 0; for (let i = a; i <= b; i++) mx = Math.max(mx, d.v[i] || 0); if (!mx) return;
-    const x = ch.x, H = ch.sc.h * .16; x.save(); x.globalAlpha = .32; for (let i = a; i <= b && i < ch.n; i++) { x.fillStyle = d.c[i] >= d.o[i] ? '#089981' : '#f23645'; const v = (d.v[i] || 0) / mx * H; x.fillRect(ch.xOf(i) - ch.w * .35, ch.sc.h - v, Math.max(1, ch.w * .7), v); } x.restore();
+    const x = ch.x, H = ch.sc.h * .16; x.save(); x.globalAlpha = .32; for (let i = a; i <= b && i < ch.n; i++) { x.fillStyle = d.c[i] >= d.o[i] ? '#3db88e' : '#e2706a'; const v = (d.v[i] || 0) / mx * H; x.fillRect(ch.xOf(i) - ch.w * .35, ch.sc.h - v, Math.max(1, ch.w * .7), v); } x.restore();
   }
 
   /* ── volume profile and time-price profile, from the candles on screen ── */
@@ -268,7 +268,7 @@ const TV = (() => {
   }
   function bars(ch, B, x0, width, dirRight) {
     const x = ch.x; B.tot.forEach((v, k) => { if (!v) return; const y1 = ch.y(B.lo + B.step * (k + 1)), y2 = ch.y(B.lo + B.step * k), wu = B.up[k] / B.max * width, wd = B.dn[k] / B.max * width, inside = k >= B.val && k <= B.vah, hgt = Math.max(1, y2 - y1 - 1); x.globalAlpha = inside ? .45 : .2; x.fillStyle = '#26a69a'; x.fillRect(dirRight ? x0 : x0 - wu - wd, y1, wu, hgt); x.fillStyle = '#ef5350'; x.fillRect(dirRight ? x0 + wu : x0 - wd, y1, wd, hgt); }); x.globalAlpha = 1;
-    for (const [k, c, name] of [[B.poc, '#ab47bc', 'POC'], [B.vah, '#2962ff', 'VAH'], [B.val, '#2962ff', 'VAL']]) { const y = ch.y(B.lo + B.step * (k + .5)); x.strokeStyle = x.fillStyle = c; x.lineWidth = 1; x.beginPath(); x.moveTo(dirRight ? x0 : x0 - width, y); x.lineTo(dirRight ? x0 + width : x0, y); x.stroke(); x.textAlign = dirRight ? 'left' : 'right'; x.fillText(name, dirRight ? x0 + width + 3 : x0 - width - 3, y); }
+    for (const [k, c, name] of [[B.poc, '#a68cf0', 'POC'], [B.vah, '#6f94d8', 'VAH'], [B.val, '#6f94d8', 'VAL']]) { const y = ch.y(B.lo + B.step * (k + .5)); x.strokeStyle = x.fillStyle = c; x.lineWidth = 1; x.beginPath(); x.moveTo(dirRight ? x0 : x0 - width, y); x.lineTo(dirRight ? x0 + width : x0, y); x.stroke(); x.textAlign = dirRight ? 'left' : 'right'; x.fillText(name, dirRight ? x0 + width + 3 : x0 - width - 3, y); }
   }
   function profile(ch) {
     const d = ch.d, [a, b0] = ch.range(), b = Math.min(b0, ch.n - 1); if (b <= a) return; const x = ch.x; x.save(); x.beginPath(); x.rect(0, 0, ch.pw, ch.sc.h); x.clip();
