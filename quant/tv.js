@@ -575,6 +575,7 @@ const TV = (() => {
     for (const s of sdp()) { try { await attach(s); } catch (e) { toast(e.message); } }
     cells.forEach(c => c.chart.paint());
   }
+  window.HzZones = () => SCANNER_ZONES;
   window.HzSimple = { on: () => !!P.simple, params: SIMPLE_PARAMS, toggle: simpleView, state: () => ({ simple: !!P.simple, volume: P.volume }) };
   function quantChat(v) { S.set.nochat = v != null ? !v : !S.set.nochat; document.body.classList.toggle('nochat', !!S.set.nochat); save('set'); if (innerWidth < 861) view(S.set.nochat ? 'chart' : 'chat'); setTimeout(() => cells.forEach(c => c.chart.size()), 50); }
 
@@ -599,7 +600,7 @@ const TV = (() => {
     ['Trading coach', () => Coach.open()], ['Lot size calculator', () => Coach.open('lots')],
     ['Pine editor', () => Editor.open()], ['Full screen', fullScreen],
     innerWidth < 1081 ? ['Bot trades', botDlg] : null, innerWidth < 861 ? ['Alerts', alertsDlg] : null, innerWidth < 1081 ? ['Screener', screener] : null, innerWidth < 861 ? ['Layouts', layouts] : null, innerWidth < 861 ? ['Replay', () => $('#replayBtn').click()] : null, innerWidth < 861 ? ['Watchlist', () => toggleWatch()] : null, ['Gold call markers', markersDlg], ['Visible range stats', rangeStats], ['Load older history', historyMenu],
-    [P.simple ? 'Full view (show everything)' : 'Simple view (less clutter)', () => simpleView()], ['Order flow', () => { openTray(true); tab('flow'); }], ['Chart settings', () => Pro.settings()], ['Save a picture of the chart', () => Pro.snapshot()], [P.volume ? 'Hide volume' : 'Show volume', () => { P.volume = !P.volume; saveP(); cells.forEach(c => c.chart.paint()); }], ['Volume profile: visible range', () => setVp('visible')], ['Volume profile: each day', () => setVp('session')], ['Time price opportunity (TPO)', () => setVp('tpo')], P.vp ? ['Turn profile off', () => setVp('')] : null, [P.patterns ? 'Turn chart patterns off' : 'Auto chart patterns', () => { P.patterns = !P.patterns; saveP(); cells.forEach(c => c.chart.paint()); }], ...More.items(), ['Spread chart', compare], ['Back to Hazway Auto', () => { location.href = '/scanner'; }], ['Download chart data', () => exportData().catch(x => toast(x.message))], ['Long and short levels', () => $('#bothNow').click()], [(innerWidth < 861 ? document.body.dataset.v !== 'tray' : document.body.classList.contains('notray')) ? 'Show Pine editor and tester' : 'Hide Pine editor and tester', () => openTray()], ['Testing settings', () => $('#setBtn').click()], ['Full screen', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()]];
+    ['Playbook: ' + ({ off: 'Off', scalp: 'Scalp', swing: 'Swing' }[Playbook.mode()]) + ' (tap to change)', () => { const o = ['off', 'scalp', 'swing']; Playbook.set(o[(o.indexOf(Playbook.mode()) + 1) % 3]); }], [P.simple ? 'Full view (show everything)' : 'Simple view (less clutter)', () => simpleView()], ['Order flow', () => { openTray(true); tab('flow'); }], ['Chart settings', () => Pro.settings()], ['Save a picture of the chart', () => Pro.snapshot()], [P.volume ? 'Hide volume' : 'Show volume', () => { P.volume = !P.volume; saveP(); cells.forEach(c => c.chart.paint()); }], ['Volume profile: visible range', () => setVp('visible')], ['Volume profile: each day', () => setVp('session')], ['Time price opportunity (TPO)', () => setVp('tpo')], P.vp ? ['Turn profile off', () => setVp('')] : null, [P.patterns ? 'Turn chart patterns off' : 'Auto chart patterns', () => { P.patterns = !P.patterns; saveP(); cells.forEach(c => c.chart.paint()); }], ...More.items(), ['Spread chart', compare], ['Back to Hazway Auto', () => { location.href = '/scanner'; }], ['Download chart data', () => exportData().catch(x => toast(x.message))], ['Long and short levels', () => $('#bothNow').click()], [(innerWidth < 861 ? document.body.dataset.v !== 'tray' : document.body.classList.contains('notray')) ? 'Show Pine editor and tester' : 'Hide Pine editor and tester', () => openTray()], ['Testing settings', () => $('#setBtn').click()], ['Full screen', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()]];
   const chartTypeDlg = () => Pro.settings('symbol');
   function symbolSearch(first) {
     const d = panel('Symbol search', '<input id="symq" placeholder="Market or command, for example bot trades" aria-label="Search markets and commands" autocomplete="off"><div id="symr"></div>');
@@ -624,7 +625,7 @@ const TV = (() => {
       if (name === 'Full screen' && seen.has(name)) continue;
       seen.add(name);
       const group = /history|replay|testing|tester/i.test(name) ? 'History & replay'
-        : /theme|layout|chart settings|full screen|picture|simple view|full view/i.test(name) ? 'Chart'
+        : /theme|layout|chart settings|full screen|picture|simple view|full view|playbook/i.test(name) ? 'Chart'
         : /visible range|volume|profile|patterns|spread chart|opportunity|levels|screener/i.test(name) ? 'Analysis' : 'Workspace';
       buckets.get(group).push(item);
     }
@@ -1212,6 +1213,9 @@ const TV = (() => {
       [/^(?:jarvis|jarvis chat|chat|conversation)$/,()=>view('chat')],
       [/^(?:tests|tester|backtests|test panel|strategy tester)$/,()=>{openTray(true);tab('results')}],
       [/^(?:order ?flow|bubbles|bookmap|absorption|heat ?map)$/,()=>{openTray(true);tab('flow')}],
+      [/^(?:scalp|scalp mode|scalping|scalp assistant|scalping mode|start scalping)$/,()=>Playbook.set('scalp')],
+      [/^(?:swing|swing mode|swing trade|swing assistant)$/,()=>Playbook.set('swing')],
+      [/^(?:playbook off|scalp off|swing off|stop scalping|stop playbook|scalp mode off)$/,()=>Playbook.set('off')],
       [/^(?:simple|simple view|simple chart|clean chart|clean view|declutter|declutter chart|less clutter|tidy chart|make it simple)$/,()=>simpleView(true)],
       [/^(?:full view|full chart|show everything|all indicators back|normal view)$/,()=>simpleView(false)],
       [/^(?:results|backtest results)$/,()=>{openTray(true);tab('results')}],
