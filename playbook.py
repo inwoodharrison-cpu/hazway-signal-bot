@@ -243,7 +243,7 @@ def analyse(d, tf, mode="swing", now=None):
     out.update(side=side, trigger=t, trendAligned=trendOk, levelKind=lv["kind"])
     if broke or tooFar or not room or over:
         return out
-    out["plan"] = dict(entry=p, stop=stop, tp1=tp1, tp2=tp2, risk=risk)
-    out["state"] = "ENTER" if t else "SETUP"
     out["alert"] = mode == "swing" and bool(t) and trendOk
+    out["state"] = "ENTER" if out["alert"] else "SETUP"
+    out["plan"] = dict(entry=p, stop=stop, tp1=tp1, tp2=tp2, risk=risk) if out["alert"] else None
     return out

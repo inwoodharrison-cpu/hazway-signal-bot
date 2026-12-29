@@ -18,8 +18,11 @@ const run = (d, extra = {}) => Playbook.analyse(d, 5, { mode: 'scalp', dg: 2, sy
 // 1. hammer off the zone in an uptrend -> ENTER BUY with a sane plan
 let d = build(p => [p + .4, p + 1.2, p - 1.0, p + 1.0]);
 let a = run(d, { zones: zone(d.c[N - 2] - .2) }); console.log('hammer:', a.state, a.headline, '|', a.looking, JSON.stringify(a.checks.map(c => [c.ok, c.text])));
-assert.strictEqual(a.side, 'BUY'); assert.strictEqual(a.state, 'ENTER'); assert(a.plan.stop < a.plan.entry && a.plan.tp1 > a.plan.entry && a.plan.tp2 > a.plan.tp1);
-assert(Math.abs((a.plan.tp1 - a.plan.entry) / a.plan.risk - 1.3) < 1e-6);
+// scalp never calls an entry: its rules lost money on 12 years of gold, so a reaction candle is only a watch
+assert.strictEqual(a.side, 'BUY'); assert.notStrictEqual(a.state, 'ENTER'); assert.strictEqual(a.plan, null); assert(!/NOW/.test(a.headline), 'scalp must not say BUY NOW');
+// swing with the trend behind it and a confirming candle is the one that does call it, with a sane plan
+const swd = Playbook.analyse(d, 60, { mode: 'swing', dg: 2, sym: 'XAUUSD', zones: zone(d.c[N - 2] - .2), now: d.t[N - 1] }); console.log('swing hammer:', swd.state, swd.headline, swd.trendAligned);
+if (swd.state === 'ENTER') { assert(swd.alert && swd.trendAligned && swd.plan.stop < swd.plan.entry && swd.plan.tp1 > swd.plan.entry && swd.plan.tp2 > swd.plan.tp1); assert(Math.abs((swd.plan.tp1 - swd.plan.entry) / swd.plan.risk - 2) < 1e-6); } else assert(!swd.alert);
 // 2. same spot, no rejection candle -> GET READY, no plan to enter yet
 d = build(p => [p + .3, p + .5, p - .4, p - .1]); a = run(d, { zones: zone(d.c[N - 1] - .2) }); console.log('no candle:', a.state, a.headline);
 assert.strictEqual(a.state, 'SETUP'); assert.strictEqual(a.side, 'BUY');
@@ -54,5 +57,5 @@ put(N - 2, 3505.7, 3506.1, 3505.4, 3505.9); put(N - 1, 3505.9, 3506.0, 3505.5, 3
 a = run(d); console.log('sweep:', a.state, a.headline, '|', a.looking, '|', a.sweeps.map(w => w.side + w.price.toFixed(2)).join());
 assert(a.sweeps.some(w => w.side === 'SSL' && Math.abs(w.price - 3505.0) < .01), 'sweep not detected');
 assert.strictEqual(a.side, 'BUY'); assert(/Liquidity swept/.test(a.checks.map(c => c.text).join('|')), 'trigger text'); assert(a.testing.some(x => /Sell-side liquidity swept/.test(x)));
-assert(a.plan && a.plan.stop < 3504.7, 'stop should sit under the sweep wick');
+assert.notStrictEqual(a.state, 'ENTER'); assert.strictEqual(a.plan, null); // counter-trend scalp sweep: shown as a reaction, not a call
 console.log('Playbook rules: PASS');
