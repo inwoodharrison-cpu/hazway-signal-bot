@@ -213,6 +213,16 @@ def city_view(S):
     return {"session_paper_research":paper,"server_time":dt.datetime.now(dt.timezone.utc).isoformat(),"day":day,"phase":phase,
             "latest":dict(attempt) if attempt else None,"rooms":rooms,"scope":"Training room avatars visualise recorded paper workflow, not additional independent live agents."}
 
+async def _research_section(fn,*args):
+    """Isolate each research result; non-JSON/invalid output cannot poison the debrief."""
+    try:
+        value=await asyncio.to_thread(fn,*args)
+        if not isinstance(value,dict): raise ValueError("No structured research result")
+        json.dumps(value,allow_nan=False,default=str)
+        return value,None
+    except Exception as e:
+        return None,type(e).__name__+": "+str(e)[:100]
+
 async def run_day(S,day):
     from sweep_displacement import report
     from strong_policy import closed_minutes
@@ -229,87 +239,108 @@ async def run_day(S,day):
              OR (training_attempts.state='running' AND training_attempts.started<?))""",
             (day,at,"running",at-1800,at-7200))
         if not claim.rowcount: return
+    record={"day":day,"created_at":time.time(),"version":VERSION,"state":"blocked"}
     try:
-        set_phase(day,"loading candles")
-        data=await S._history(dt.datetime.fromtimestamp(start-5*86400,dt.timezone.utc),dt.datetime.fromtimestamp(end,dt.timezone.utc),1)
-        data=closed_minutes(data,end)
-        actual={x["time"] for x in data if start<=x["time"]<end}
-        expected=set(range(start,end,60))
-        missing=len(expected-actual)
-        set_phase(day,"testing sweep strategies")
-        result=await asyncio.to_thread(report,data,start,end) if len(actual)>0 else None
-        intelligence=None
-        intelligence_error=None
-        if actual:
-            try:
-                from trading_intelligence import historical
-                intelligence=await asyncio.to_thread(historical,data,start,end)
-            except Exception as e:
-                intelligence_error=type(e).__name__+": "+str(e)[:100]
-        technical=None
-        technical_error=None
-        if actual:
-            try:
-                with S.db() as con:
-                    row=con.execute("SELECT briefing FROM training_briefings WHERE day=?",(day,)).fetchone()
-                brief=json.loads(row[0]) if row else None
-                if brief:
-                    from chronological_training import simulate
-                    set_phase(day,"chronological technical replay")
-                    technical=await asyncio.to_thread(simulate,data,start,end,brief,S.agents.quant_score,S.agents.scan_candidates)
-                else:
-                    technical_error="No recorded session configuration; cannot reconstruct historical lineup"
-            except Exception as e:
-                technical_error=type(e).__name__+": "+str(e)[:100]
-        record={"day":day,"created_at":time.time(),"version":VERSION,"state":"complete" if not missing and result and intelligence and technical and technical.get("state")=="technical replay complete" else "partial",
+        try:
+            set_phase(day,"loading candles")
+            data=await S._history(dt.datetime.fromtimestamp(start-5*86400,dt.timezone.utc),dt.datetime.fromtimestamp(end,dt.timezone.utc),1)
+            data=closed_minutes(data,end)
+            actual={x["time"] for x in data if start<=x["time"]<end}
+            expected=set(range(start,end,60))
+            missing=len(expected-actual)
+            result=research_error=intelligence=intelligence_error=technical=technical_error=None
+            if actual:
+                set_phase(day,"testing sweep strategies")
+                result,research_error=await _research_section(report,data,start,end)
+                try:
+                    from trading_intelligence import historical
+                    intelligence,intelligence_error=await _research_section(historical,data,start,end)
+                except Exception as e:
+                    intelligence_error=type(e).__name__+": "+str(e)[:100]
+                try:
+                    with S.db() as con:
+                        row=con.execute("SELECT briefing FROM training_briefings WHERE day=?",(day,)).fetchone()
+                    brief=json.loads(row[0]) if row else None
+                    if brief:
+                        from chronological_training import simulate
+                        set_phase(day,"chronological technical replay")
+                        technical,technical_error=await _research_section(simulate,data,start,end,brief,S.agents.quant_score,S.agents.scan_candidates)
+                    else:
+                        technical_error="No recorded session configuration; cannot reconstruct historical lineup"
+                except Exception as e:
+                    technical_error=type(e).__name__+": "+str(e)[:100]
+            record.update({"state":"complete" if not missing and result and intelligence and technical and technical.get("state")=="technical replay complete" else "partial",
                 "technical_replay":technical,"technical_error":technical_error,
                 "intelligence_benchmark":intelligence,"intelligence_error":intelligence_error,
                 "source":"OANDA XAU/USD historical candles","coverage":{"expected_minutes":len(expected),"received_minutes":len(actual),"missing_minutes":missing},
-                "research":result,"cohort":cohort(S,day),
+                "research":result,"research_error":research_error,
                 "limitations":["Chronological technical council plus sweep/radar research; unavailable historical live inputs and operational roles are not reconstructed.","Fixed illustrative execution cost; no broker fills.","Historical news, macro and point-in-time strategy selection not reconstructed.","Unresolved positions and missing data excluded from resolved outcomes."],
-                "debrief":["Compare early rejection vs displacement only on independent samples.","Investigate rejected candidates with actual fill evidence.","Do not promote strategy changes based on a single session."]}
-    except Exception as e:
-        record={"day":day,"created_at":time.time(),"version":VERSION,"state":"blocked","error":str(e)[:180],"cohort":cohort(S,day)}
-    from asia_paper import research_report
-    record["session_paper_research"]=await asyncio.to_thread(research_report,S,start,end)
-    set_phase(day,"saving debrief")
-    try:
+                "debrief":["Compare early rejection vs displacement only on independent samples.","Investigate rejected candidates with actual fill evidence.","Do not promote strategy changes based on a single session."]})
+        except Exception as e:
+            record.update(state="blocked",error=type(e).__name__+": "+str(e)[:160])
+        # These independently persisted cohorts can still be useful when replay is blocked.
+        record["cohort"],record["cohort_error"]=await _research_section(cohort,S,day)
+        try:
+            from asia_paper import research_report
+            record["session_paper_research"],record["session_paper_error"]=await _research_section(research_report,S,start,end)
+        except Exception as e:
+            record.update(session_paper_research=None,session_paper_error=type(e).__name__+": "+str(e)[:100])
+        if record["state"]=="complete" and (record["cohort_error"] or record["session_paper_error"]):
+            record["state"]="partial"
+        set_phase(day,"saving debrief")
+        payload=json.dumps(record,allow_nan=False,default=str)
         with S.db() as con:
-            schema(con); con.execute("INSERT OR REPLACE INTO training_days VALUES(?,?)",(day,json.dumps(record,allow_nan=False,default=str)))
-            con.execute("UPDATE training_attempts SET state=? WHERE day=?",(record["state"],day))
+            schema(con)
+            # A worker whose lease was superseded must not overwrite a newer report.
+            done=con.execute("UPDATE training_attempts SET state=? WHERE day=? AND started=? AND state='running'",(record["state"],day,at))
+            if not done.rowcount: return
+            con.execute("INSERT OR REPLACE INTO training_days VALUES(?,?)",(day,payload))
+        print("TRAINING_DAY",day,record["state"],flush=True)
     finally:
         set_phase(day,"idle")
-    print("TRAINING_DAY",day,record["state"],flush=True)
+
+async def _training_iteration(S,last_review,now=None):
+    now=now or dt.datetime.now(NY)
+    day=now.date()+dt.timedelta(days=1) if now.hour>=17 else now.date()
+    while day.weekday()>=5: day+=dt.timedelta(days=1)
+    # A scheduled debrief must not depend on briefing or periodic diagnostics succeeding.
+    try:
+        uk=now.astimezone(UK)
+        completed_day=latest_day()
+        close_time=dt.datetime.fromtimestamp(bounds(completed_day)[1],UK)
+        due=dt.datetime.combine(close_time.date(),dt.time(23,30),UK)
+        if 0<=(uk-due).total_seconds()<21600:
+            await run_day(S,completed_day)
+    except Exception as e:
+        print("TRAINING_DAY_ERROR",type(e).__name__,str(e)[:100],flush=True)
+    try:
+        await asyncio.to_thread(freeze_briefing,S,day.isoformat())
+    except Exception as e:
+        print("TRAINING_BRIEFING_ERROR",type(e).__name__,str(e)[:100],flush=True)
+    bucket=int(time.time()//300)
+    if bucket!=last_review:
+        try:
+            from asia_paper import research_report
+            start,end=bounds(day.isoformat())
+            paper=await asyncio.to_thread(research_report,S,start,end)
+            if paper["coverage"]:
+                scans=sum(x["scans"] for x in paper["coverage"].values())
+                resolved=sum(x["resolved"] for x in paper["strategies"])
+                note=f"Paper research reviewed: {scans} recorded scans, {resolved} resolved candidates; no promotion"
+                S.record_transfer("researcher","archive",note,"session_paper_review")
+                print("HAZWAY_SESSION_TRAINING",json.dumps(paper,default=str),flush=True)
+        except Exception as e:
+            print("TRAINING_REVIEW_ERROR",type(e).__name__,str(e)[:100],flush=True)
+        # Empty or failed diagnostic reads retry at the next bucket, not every minute.
+        last_review=bucket
+    return last_review
 
 async def loop(S):
     await asyncio.sleep(30)
     last_review=None
     while True:
         try:
-            now=dt.datetime.now(NY)
-            day=now.date()+dt.timedelta(days=1) if now.hour>=17 else now.date()
-            while day.weekday()>=5: day+=dt.timedelta(days=1)
-            await asyncio.to_thread(freeze_briefing,S,day.isoformat())
-            # Consume actual stored scan coverage and outcomes in the existing training worker.
-            bucket=int(time.time()//300)
-            if bucket!=last_review:
-                from asia_paper import research_report
-                start,end=bounds(day.isoformat())
-                paper=await asyncio.to_thread(research_report,S,start,end)
-                if paper["coverage"]:
-                    scans=sum(x["scans"] for x in paper["coverage"].values())
-                    resolved=sum(x["resolved"] for x in paper["strategies"])
-                    note=f"Paper research reviewed: {scans} recorded scans, {resolved} resolved candidates; no promotion"
-                    S.record_transfer("researcher","archive",note,"session_paper_review")
-                    print("HAZWAY_SESSION_TRAINING",json.dumps(paper,default=str),flush=True)
-                    last_review=bucket
-            uk=dt.datetime.now(UK)
-            completed_day=latest_day()
-            close_time=dt.datetime.fromtimestamp(bounds(completed_day)[1],UK)
-            due=dt.datetime.combine(close_time.date(),dt.time(23,30),UK)
-            # Recover after a restart or an interrupted scheduled attempt, within six hours.
-            if 0<=(uk-due).total_seconds()<21600:
-                await run_day(S,completed_day)
+            last_review=await _training_iteration(S,last_review)
         except Exception as e:
             print("TRAINING_LOOP_ERROR",str(e)[:160],flush=True)
         await asyncio.sleep(60)
