@@ -9,7 +9,7 @@ with sync_playwright() as p:
     page.wait_for_timeout(1500)
     d=st(); print("default:", d)
     assert d["h"]["simple"] is True and d["h"]["volume"] is False, d
-    if d["has"]: assert '"Fib from the last range":false' in d["params"] and not d["err"], d
+    if d["has"]: assert '"Fib from the last range":false' in d["params"] and "POC" not in d["params"] and not d["err"], d
     # menu shows the way back, and it restores
     page.click("button[aria-label='More']"); page.click("#pop button:has-text('Full view')")
     page.wait_for_function("!HzSimple.on()", timeout=30000); page.wait_for_timeout(1500)
