@@ -626,7 +626,7 @@ const TV = (() => {
       if (name === 'Full screen' && seen.has(name)) continue;
       seen.add(name);
       const group = /history|replay|testing|tester/i.test(name) ? 'History & replay'
-        : /theme|layout|chart settings|full screen|picture|simple view|full view|playbook/i.test(name) ? 'Chart'
+        : /theme|layout|chart settings|full screen|picture|simple view|full view|playbook|footprint|order flow/i.test(name) ? 'Chart'
         : /visible range|volume|profile|patterns|spread chart|opportunity|levels|screener/i.test(name) ? 'Analysis' : 'Workspace';
       buckets.get(group).push(item);
     }
