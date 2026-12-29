@@ -72,10 +72,44 @@ def schema(con):
         id TEXT PRIMARY KEY, observed REAL NOT NULL, signal TEXT NOT NULL, result TEXT)""")
     con.execute("CREATE TABLE IF NOT EXISTS all_session_scan_audit(checkpoint INTEGER PRIMARY KEY, evidence TEXT NOT NULL)")
 
+def restore_scan_state(S, lineup, now):
+    """Recover fairness from the existing committed audit, not a second ledger."""
+    remaining=set(lineup)
+    attempted={}
+    last=None
+    with S.db() as con:
+        schema(con)
+        for checkpoint,raw in con.execute("""SELECT checkpoint,evidence FROM all_session_scan_audit
+                WHERE checkpoint<=? AND checkpoint>=? ORDER BY checkpoint DESC""",(now,now-35*86400)):
+            if type(checkpoint) is not int or checkpoint%60: continue
+            if last is None: last=checkpoint
+            try: evidence=json.loads(raw)
+            except (TypeError,ValueError): continue
+            if not isinstance(evidence,dict): continue
+            checked=evidence.get("checked")
+            errors=evidence.get("errors")
+            names=checked if isinstance(checked,list) else []
+            names=names+list(errors) if isinstance(errors,dict) else names
+            for name in names:
+                if isinstance(name,str) and name in remaining:
+                    attempted[name]=checkpoint
+                    remaining.remove(name)
+            if not remaining: break
+    return last,attempted
+
+class DuplicateScan(Exception):
+    """The same research checkpoint is already committed."""
+
 def save(S, rows, hits, observed, scan=None):
     events=[]
     with S.db() as con:
         schema(con)
+        if scan is not None:
+            # Reserve this checkpoint inside the same transaction as evidence.
+            # A duplicate worker cannot append fresh candidates to an old audit.
+            inserted=con.execute("INSERT OR IGNORE INTO all_session_scan_audit VALUES(?,?)",
+                (scan["checkpoint"],json.dumps({**scan,"saved":0}))).rowcount
+            if not inserted: raise DuplicateScan()
         con.execute("DELETE FROM asia_paper_cases WHERE observed<?", (observed-35*86400,))
         for cid, at, raw in con.execute("SELECT id,observed,signal FROM asia_paper_cases WHERE result IS NULL AND observed>=?", (observed-3*86400,)).fetchall():
             sig = json.loads(raw)
@@ -92,7 +126,7 @@ def save(S, rows, hits, observed, scan=None):
             if changed:
                 events.append(("listener","researcher",f"{sig['strat']} · {sig['side']} · candidate detected; paper tracking started (fill not confirmed)","paper_candidate_detected"))
         if scan is not None:
-            con.execute("INSERT OR IGNORE INTO all_session_scan_audit VALUES(?,?)", (scan["checkpoint"],json.dumps({**scan,"saved":count})))
+            con.execute("UPDATE all_session_scan_audit SET evidence=? WHERE checkpoint=?", (json.dumps({**scan,"saved":count}),scan["checkpoint"]))
             con.execute("DELETE FROM all_session_scan_audit WHERE checkpoint<?",(observed-35*86400,))
         # Aggregate results only: no licensed raw quote or candle data in logs.
         day = datetime.fromtimestamp(observed, ZoneInfo("Europe/London")).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
@@ -106,6 +140,7 @@ async def loop(S):
     import strategies as SG
     last = None
     attempted_at={}
+    restored=False
     while True:
         try:
             now = time.time()
@@ -115,14 +150,16 @@ async def loop(S):
                 if q.get("provider") == "oanda" and q.get("streaming") and q.get("age_s", 999) <= 15:
                     rows = closed_minutes(spot["c1"], now)
                     checkpoint = rows[-1]["time"]+60 if rows else 0
-                    if checkpoint != last and 0 <= now-checkpoint <= 75:
-                        last = checkpoint
-                        lineup = dict(SG.LINEUP)
+                    lineup = dict(SG.LINEUP)
+                    if not restored:
+                        last,attempted_at=await asyncio.to_thread(restore_scan_state,S,lineup,now)
+                        restored=True
+                    if (last is None or checkpoint>last) and 0 <= now-checkpoint <= 75:
                         session = SG.session_of(checkpoint-1)
-                        hits, checked, errors, due = await asyncio.to_thread(detect, rows, checkpoint, lineup, SG.signals, attempted_at=attempted_at)
+                        trial_attempts=dict(attempted_at)
+                        hits, checked, errors, due = await asyncio.to_thread(detect, rows, checkpoint, lineup, SG.signals, attempted_at=trial_attempts)
                         observed = time.time()
-                        expired = observed-checkpoint > 75
-                        if expired:
+                        if not 0 <= observed-checkpoint <= 75:
                             hits = []
                         if hits:
                             try:
@@ -130,8 +167,16 @@ async def loop(S):
                                 await asyncio.to_thread(assess_research,S,hits,rows,observed)
                             except Exception as exc:
                                 print("HAZWAY_THRESHOLD_STUDY_ERROR",type(exc).__name__,flush=True)
-                        scan = {"version":VERSION,"provider":"oanda","session":session,"checkpoint":checkpoint,"registered":len(lineup),"due":due,"checked":checked,"errors":errors,"not_attempted":max(0,due-len(checked)-len(errors)),"ordering":"least-recently-attempted-v1","partial":len(checked)!=due or expired,"expired":expired}
-                        count, groups, events = await asyncio.to_thread(save, S, rows, hits, observed, scan)
+                        observed=time.time()
+                        expired=not 0 <= observed-checkpoint <= 75
+                        if expired: hits=[]
+                        scan = {"version":VERSION,"provider":"oanda","session":session,"checkpoint":checkpoint,"registered":len(lineup),"due":due,"checked":checked,"errors":errors,"not_attempted":max(0,due-len(checked)-len(errors)),"ordering":"least-recently-attempted-restored-v2","partial":len(checked)!=due or expired,"expired":expired}
+                        try:
+                            count, groups, events = await asyncio.to_thread(save, S, rows, hits, observed, scan)
+                        except DuplicateScan:
+                            last,attempted_at=await asyncio.to_thread(restore_scan_state,S,lineup,time.time())
+                            continue
+                        last,attempted_at=checkpoint,trial_attempts
                         for sender,recipient,note,kind in events:
                             S.record_transfer(sender,recipient,note,kind)
                         print("HAZWAY_SESSION_PAPER", json.dumps({**scan,"saved":count},default=str), flush=True)

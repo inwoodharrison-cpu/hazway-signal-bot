@@ -99,3 +99,105 @@ class AsiaPaperTest(unittest.TestCase):
             count,_,events=save(server,[],[],at+120)
             self.assertEqual([e[3] for e in events],["paper_candidate_outcome"])
             self.assertEqual(save(server,[],[],at+180)[2],[])
+
+    def test_restart_restores_attempts_and_skips_future_or_bad_audit(self):
+        import sqlite3, json, tempfile
+        from pathlib import Path
+        from asia_paper import schema, restore_scan_state
+        from unittest.mock import patch
+        lineup={n:(None,{},1) for n in ("a","b","c","new")}
+        with tempfile.TemporaryDirectory() as d:
+            dbfile=str(Path(d)/"research.db")
+            class Server:
+                def db(self): return sqlite3.connect(dbfile)
+            first=Server()
+            with first.db() as con:
+                schema(con)
+                for checkpoint,evidence in [
+                    (60,{"checked":["a"],"errors":{"b":"detector failure"}}),
+                    (120,{"checked":["c"],"errors":{}}),
+                    (180,{"checked":"not a list","errors":["not a dict"]}),
+                    (360,{"checked":["new"],"errors":{}})]:
+                    con.execute("INSERT INTO all_session_scan_audit VALUES(?,?)",(checkpoint,json.dumps(evidence)))
+                con.execute("INSERT INTO all_session_scan_audit VALUES(?,?)",(240,"malformed"))
+            # Fresh server/SQLite connection, with no process-local attempted map.
+            last,attempted=restore_scan_state(Server(),lineup,300)
+            self.assertEqual(last,240)
+            self.assertEqual(attempted,{"a":60,"b":60,"c":120})
+            order=[]
+            with patch("asia_paper.time.monotonic",side_effect=[0,0,2]):
+                detect([bar(240)],300,lineup,lambda name,*a: order.append(name) or [],budget=1,attempted_at=attempted)
+            self.assertEqual(order,["new"])
+
+    def test_duplicate_checkpoint_cannot_add_candidates_or_overwrite_audit(self):
+        import json,sqlite3, tempfile
+        from pathlib import Path
+        from asia_paper import save, restore_scan_state, DuplicateScan
+        with tempfile.TemporaryDirectory() as d:
+            path=str(Path(d)/"research.db")
+            class Server:
+                def db(self): return sqlite3.connect(path)
+            at=120
+            scan={"checkpoint":at,"checked":["first"],"errors":{},"session":"ASIA","due":1,"partial":False}
+            hit={"strat":"first","side":"BUY","time":60,"tf":"1","entry":100,"sl":99,"tp1":102,"tp2":103}
+            S=Server()
+            self.assertEqual(save(S,[],[hit],at,scan)[0],1)
+            with self.assertRaises(DuplicateScan):
+                save(Server(),[],[{**hit,"strat":"second"}],at+1,{**scan,"checked":["second"]})
+            with S.db() as con:
+                self.assertEqual(con.execute("SELECT COUNT(*) FROM asia_paper_cases").fetchone()[0],1)
+                original=json.loads(con.execute("SELECT evidence FROM all_session_scan_audit").fetchone()[0])
+                self.assertEqual(original["checked"],["first"])
+                self.assertEqual(original["saved"],1)
+            self.assertEqual(restore_scan_state(Server(),{"first":None,"second":None},at+1),(at,{"first":at}))
+
+    def test_failed_save_rolls_back_scan_reservation_and_can_retry(self):
+        import sqlite3
+        from asia_paper import schema,save,restore_scan_state
+        from unittest.mock import patch
+        class Server:
+            con=sqlite3.connect(":memory:")
+            def db(self):return self.con
+        S=Server()
+        with S.db() as con:
+            schema(con)
+            con.execute("INSERT INTO asia_paper_cases VALUES(?,?,?,NULL)",("existing",60,'{"strat":"first","side":"BUY"}'))
+        scan={"checkpoint":120,"checked":["second"],"errors":{},"session":"ASIA","due":1,"partial":False}
+        with patch("asia_paper.paper_result",side_effect=RuntimeError("fixture failure")):
+            with self.assertRaises(RuntimeError):
+                save(S,[],[],120,scan)
+        self.assertEqual(restore_scan_state(S,{"second":None},120),(None,{}))
+        with patch("asia_paper.paper_result",return_value=None):
+            self.assertEqual(save(S,[],[],120,scan)[0],0)
+        self.assertEqual(restore_scan_state(S,{"second":None},120),(120,{"second":120}))
+
+    def test_loop_does_not_save_candidate_expired_during_threshold_review(self):
+        import asyncio, json, sqlite3, tempfile, types
+        from pathlib import Path
+        from unittest.mock import patch
+        from asia_paper import loop
+        import strategies, threshold_study
+        with tempfile.TemporaryDirectory() as d:
+            path=str(Path(d)/"research.db")
+            class Server:
+                agents=types.SimpleNamespace(market_status=lambda:(True,None))
+                def db(self): return sqlite3.connect(path)
+                def _spot_snapshot(self):return {"provider":"oanda","c1":[bar(60)]}
+                def shared_quote(self):return {"provider":"oanda","streaming":True,"age_s":1}
+                def record_transfer(self,*a):raise AssertionError("expired candidate reported")
+            now=[125]
+            def assess(*a): now[0]=196
+            sig=dict(time=60,side="BUY",entry=100,sl=99,tp1=102,tp2=103,risk_pips=10)
+            with patch.object(strategies,"LINEUP",{"candidate":(None,{},1)}), \
+                 patch.object(strategies,"signals",return_value=[sig]), \
+                 patch.object(threshold_study,"assess_research",side_effect=assess), \
+                 patch("asia_paper.time.time",side_effect=lambda:now[0]), \
+                 patch("asia_paper.asyncio.sleep",side_effect=asyncio.CancelledError), \
+                 patch("builtins.print"):
+                with self.assertRaises(asyncio.CancelledError):asyncio.run(loop(Server()))
+            with Server().db() as con:
+                self.assertEqual(con.execute("SELECT COUNT(*) FROM asia_paper_cases").fetchone()[0],0)
+                evidence=json.loads(con.execute("SELECT evidence FROM all_session_scan_audit").fetchone()[0])
+                self.assertTrue(evidence["expired"])
+                self.assertEqual(evidence["checked"],["candidate"])
+                self.assertEqual(evidence["saved"],0)
