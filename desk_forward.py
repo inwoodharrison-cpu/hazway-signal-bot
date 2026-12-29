@@ -5,6 +5,7 @@ import time
 from collections import Counter, defaultdict
 
 VERSION="forward-v1"
+BAR_INTEGRITY_VERSION="minute-integrity-v2"
 HORIZON=24*3600
 ENTRY_WINDOW=180
 COST_PRICE=.25 # fixed research assumption, not an observed broker spread
@@ -197,6 +198,7 @@ def advance(con, minutes, now):
             if (case_id,variant) in done: continue
             r=paper_result(sig,plan,minutes,d["reviewed_at"],now)
             if r is not None:
+                r["integrity_version"]=BAR_INTEGRITY_VERSION
                 if "R" in r:
                     risk=abs(float(plan["entry"])-float(plan["sl"]))
                     if risk>0: r["cost_R"]=round(COST_PRICE/risk,6)
@@ -266,7 +268,10 @@ def report(con):
         entry_comparison[mode]={"pairs":len(both),"original":comparison_metrics([p["original"] for p in both]),
                                 "alternative":comparison_metrics([p[mode] for p in both])}
     from decision_audit import report as decision_report
-    return {"version":VERSION,"decision_audit":decision_report(con,VERSION),"entry_comparison":entry_comparison,"head_challenge":{"version":"head-challenge-v1","groups":{k:metrics(v) for k,v in challenged.items()},
+    integrity=Counter("current" if json.loads(row[0]).get("integrity_version")==BAR_INTEGRITY_VERSION else "legacy"
+                      for row in con.execute("SELECT result FROM desk_forward WHERE version=?",(VERSION,)))
+    return {"version":VERSION,"minute_integrity":{"version":BAR_INTEGRITY_VERSION,"counts":dict(integrity),
+                "scope":"Historical groups retain legacy descriptive observations; old unversioned results are not qualification evidence."},"decision_audit":decision_report(con,VERSION),"entry_comparison":entry_comparison,"head_challenge":{"version":"head-challenge-v1","groups":{k:metrics(v) for k,v in challenged.items()},
             "failed_checks":{k:metrics(v) for k,v in misses.items()},
             "scope":"Prospective candidate outcomes. Held profitable candidates are potential missed opportunities; held losing candidates are potential avoided losses. Overlapping check cohorts, not portfolio returns. No production veto added."},"scope":"Forward paper candidates only; no broker fills. Overlapping thresholds and correlated setups, not independent samples.",
             "assumptions":{"entry_window_s":ENTRY_WINDOW,"horizon_s":HORIZON,"fixed_cost_price":COST_PRICE,"same_bar":"stop first; no target credit on entry bar"},
