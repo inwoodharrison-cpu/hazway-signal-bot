@@ -15,21 +15,46 @@ def paper_result(sig, plan, minutes, reviewed_at, now):
     expiry=start+HORIZON
     if not minutes: return None
     # A provider's current incomplete/late minute is not a historical gap.
-    now=min(now,max(x["time"] for x in minutes)+60)
+    # Ignore malformed clock values rather than letting one crash the whole
+    # research worker. A missing expected minute is still a data gap.
+    valid_times=[b.get("time") for b in minutes if isinstance(b,dict)
+                 and isinstance(b.get("time"),(int,float)) and not isinstance(b["time"],bool)
+                 and math.isfinite(b["time"]) and b["time"]%60==0]
+    if not valid_times: return None
+    now=min(now,max(valid_times)+60)
     if now<start+60: return None
     try:
         e,sl,t1,t2=(float(plan[k]) for k in ("entry","sl","tp1","tp2"))
+        if sig["side"] not in ("BUY","SELL"): return {"status":"invalid"}
         sign=1 if sig["side"]=="BUY" else -1
         risk=sign*(e-sl)
         if not all(math.isfinite(x) and x>0 for x in (e,sl,t1,t2)) or not risk>0 or not 0<sign*(t1-e)<sign*(t2-e): return {"status":"invalid"}
     except (KeyError,TypeError,ValueError,OverflowError): return {"status":"invalid"}
     stop=sl; filled=False; partial=False
-    by_time={b["time"]:b for b in minutes if start<=b["time"]<expiry and b["time"]+60<=now}
+    by_time={}; bad_times=set()
+    for b in minutes:
+        if not isinstance(b,dict): continue
+        ts=b.get("time")
+        if not isinstance(ts,(int,float)) or isinstance(ts,bool) or not math.isfinite(ts) or ts%60: continue
+        if not (start<=ts<expiry and ts+60<=now): continue
+        try:
+            hi,lo=float(b["high"]),float(b["low"])
+            if not (math.isfinite(hi) and math.isfinite(lo) and 0<lo<=hi) or b.get("complete") is False:
+                raise ValueError("invalid range")
+            for key in ("open","close"):
+                if key in b and not lo<=float(b[key])<=hi: raise ValueError("invalid OHLC")
+            price_range={"high":hi,"low":lo}
+            if ts in by_time and by_time[ts]!=price_range: bad_times.add(ts)
+            by_time[ts]=price_range
+        except (KeyError,TypeError,ValueError,OverflowError):
+            bad_times.add(ts)
     for ts in range(start,min(expiry,int(now)//60*60),60):
+        # Once the full entry window has elapsed, later missing candles cannot
+        # retroactively make an unfilled order ambiguous.
+        if not filled and ts>=start+ENTRY_WINDOW: return {"status":"unfilled"}
         b=by_time.get(ts)
-        if b is None: return {"status":"data_gap"}
+        if b is None or ts in bad_times: return {"status":"data_gap"}
         if not filled:
-            if ts>=start+ENTRY_WINDOW: return {"status":"unfilled"}
             if not b["low"]<=e<=b["high"]: continue
             filled=True
             # A stop on the entry bar is conservatively counted; no target credit.
@@ -43,6 +68,7 @@ def paper_result(sig, plan, minutes, reviewed_at, now):
         if hit_2: return {"status":"TP2","R":round(.5*r1+.5*r2-COST_PRICE/risk,4),"tp1":True}
         if hit_1 and not partial:
             partial=True; stop=e
+    if not filled and now>=start+ENTRY_WINDOW: return {"status":"unfilled"}
     if now>=expiry: return {"status":"horizon_open" if filled else "unfilled"}
     return None
 
