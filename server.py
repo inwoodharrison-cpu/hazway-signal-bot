@@ -1634,6 +1634,17 @@ async def _start():
         reset_paper_ledger_once()
     except Exception as exc:   # a failed stats reset must never stop the bot from starting
         print("HAZWAY_LEDGER_RESET_FAILED", type(exc).__name__, str(exc)[:200], flush=True)
+    try:
+        import playbook_alerts as PA, quant_app as QA
+        async def _pb_send(title, body, event):
+            try: await P.publish(db, event, title, body, ttl=900)
+            except Exception as exc: print("PLAYBOOK_PUSH_FAILED", type(exc).__name__, flush=True)
+            if TG_TOKEN and TG_CHAT:
+                try: await tg_send(TG_CHAT, f"{title}\n{body}")
+                except Exception: pass
+        asyncio.create_task(PA.loop(db, lambda: QA.series("XAUUSD", 60)["rows"], _pb_send))
+    except Exception as exc:
+        print("PLAYBOOK_ALERTS_NOT_STARTED", type(exc).__name__, str(exc)[:120], flush=True)
     asyncio.create_task(clear_retired_telegram_calls())
     asyncio.create_task(clear_hazway_group_history_once())
     if _start_feeds():
