@@ -154,6 +154,7 @@ class Scanner:
         B.init(S.db); G.init(S.db); gold_score_research.init(S.db); desk.init(S.db); collab.init(S.db)
         B.reset_paper_once(S.db)
         B.trail_open_gold_once(S.db)
+        B.trail_open_gold_partials_once(S.db)
         self.seen_verdicts = {}
         self.whales = {"available": False, "moves": [], "why": "On-chain feed has not been read yet."}
         self.whale_at = 0
