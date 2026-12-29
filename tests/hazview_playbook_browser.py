@@ -12,6 +12,8 @@ with sync_playwright() as p:
         page.evaluate("Playbook.set('scalp')")
         page.wait_for_function("cell().chart.playbook && cell().chart.playbook.levels.length>0", timeout=15000)
         assert page.evaluate("HzSimple.on()"), "scalp mode should declutter the chart"
+        n=page.evaluate("cell().chart.playbook.levels.length"); assert 1<=n<=8, f"too many lines: {n}"
+        assert page.evaluate("S.scripts.filter(s=>cell().scripts.includes(s.id)).every(s=>s.hide)"), "other indicators should be hidden in the mode"
         if name=="phone":
             assert "What I've set up" not in page.inner_text("#playbook"), "panel should start collapsed on a phone"
             page.click("#playbook [data-pt]")
@@ -25,6 +27,7 @@ with sync_playwright() as p:
         page.evaluate("Playbook.tick()"); assert page.evaluate("Playbook.state()!==null")
         # off puts things back
         page.evaluate("Playbook.set('off')"); page.wait_for_function("!cell().chart.playbook && !HzSimple.on()")
+        assert page.evaluate("S.scripts.filter(s=>cell().scripts.includes(s.id)).every(s=>!s.hide)"), "indicators should come back when the mode is off"
         assert not errs, errs
         print("PASS playbook", name); page.close()
     b.close()

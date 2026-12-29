@@ -58,7 +58,11 @@ const Playbook = (() => {
     let side = null, lv = null;
     const okB = sS && dS(sS) <= P.near && bias !== 'down', okS = rR && dR(rR) <= P.near && bias !== 'up';
     if (okB && (!okS || dS(sS) <= dR(rR))) { side = 'BUY'; lv = sS; } else if (okS) { side = 'SELL'; lv = rR; }
-    const levelsOut = M.filter(l => Math.abs(l.price - p) <= 6 * atr || l.str >= 4).map(l => ({ price: l.price, top: l.top, bottom: l.bottom, kind: l.kind, title: l.label + ' ' + fmt(l.price, dg), color: l.kind === 'zd' ? COL.sup : l.kind === 'zs' ? COL.res : l.kind === 'vwap' ? COL.vwap : l.price > p ? COL.res : COL.sup, dash: l.str < 3 }));
+    // Only the few lines that matter: the two nearest strong levels each side, the one it is trading from, and VWAP. Minor swing points and round numbers appear only if there is nothing stronger.
+    const keep = new Set(); if (lv) keep.add(lv);
+    for (const list of [sup, res]) { const strong = list.filter(l => l.str >= 3).slice(0, 2); strong.forEach(l => keep.add(l)); list.filter(l => l.str < 3).slice(0, 2 - strong.length).forEach(l => keep.add(l)); }
+    const vw0 = M.find(l => l.kind === 'vwap'); if (vw0 && Math.abs(vw0.price - p) <= 8 * atr) keep.add(vw0);
+    const levelsOut = [...keep].map(l => ({ price: l.price, top: l.top, bottom: l.bottom, kind: l.kind, title: (l.kind === 'rn' ? 'Round' : l.label) + ' ' + fmt(l.price, dg), color: l.kind === 'zd' ? COL.sup : l.kind === 'zs' ? COL.res : l.kind === 'vwap' ? COL.vwap : l.price > p ? COL.res : COL.sup, dash: l.str < 4 }));
     const emas = [{ vals: e1, color: '#e3c35a', title: 'EMA ' + P.ema[0] }, { vals: e2, color: '#6ea8ff', title: 'EMA ' + P.ema[1] }];
     const out = { state: 'WAIT', side: null, bias, atr, price: p, levels: levelsOut, emas, plan: null, checks: [], headline: '', looking: '', mode: o.mode };
     const stretched = Math.abs(p - e1[n - 1]) > 2.5 * atr;
@@ -96,13 +100,16 @@ const Playbook = (() => {
   }
 
   // ---------- on-chart assistant ----------
-  const K = 'hzPlaybook'; let mode = 'off', open = false, lastState = null, el = null, timer = 0, restoreFull = false, last = null;
+  const K = 'hzPlaybook', hidden = new Set(); let mode = 'off', open = false, lastState = null, el = null, timer = 0, restoreFull = false, last = null;
   const esc = s => String(s).replace(/[&<>"']/g, x => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[x]));
   try { mode = localStorage.getItem(K) || 'off'; if (!PROF[mode]) mode = 'off'; } catch { }
+  function hideOthers() { try { for (const sc of S.scripts) if (!sc.hide && allCells().some(c => c.scripts.includes(sc.id))) { sc.hide = true; hidden.add(sc.id); } } catch { } allCells().forEach(c => c.chart.paint()); }
+  function showOthers() { try { for (const sc of S.scripts) if (hidden.has(sc.id)) sc.hide = false; } catch { } hidden.clear(); allCells().forEach(c => c.chart.paint()); }
   function setMode(m) {
     if (m === mode) return; const was = mode; mode = m; try { localStorage.setItem(K, m); } catch { }
     if (m !== 'off' && was === 'off' && window.HzSimple && !window.HzSimple.on()) { restoreFull = true; window.HzSimple.toggle(true); }
-    if (m === 'off') { allCells().forEach(c => { c.chart.playbook = null; c.chart.paint(); }); if (restoreFull && window.HzSimple?.on()) window.HzSimple.toggle(false); restoreFull = false; }
+    if (m !== 'off' && was === 'off') hideOthers();
+    if (m === 'off') { showOthers(); allCells().forEach(c => { c.chart.playbook = null; c.chart.paint(); }); if (restoreFull && window.HzSimple?.on()) window.HzSimple.toggle(false); restoreFull = false; }
     open = m !== 'off' ? innerWidth >= 861 : open; lastState = null; tick();
   }
   const allCells = () => (typeof cells !== 'undefined' ? cells : []);
@@ -131,7 +138,7 @@ const Playbook = (() => {
         h += `<div style="font:700 14px system-ui;color:${stateColour(a.state)};margin-bottom:4px">${esc(a.headline)}</div><div style="margin-bottom:8px">${esc(a.looking)}</div>`;
         if (a.checks.length) h += '<div style="margin-bottom:8px">' + a.checks.map(c => `<div style="color:${c.ok ? '#8fe3bd' : '#c0a15a'}">${c.ok ? '✓' : '○'} ${esc(c.text)}</div>`).join('') + '</div>';
         if (a.plan) { const q = a.plan, f = v => fmt(v, a.dg); h += `<div style="margin-bottom:8px;border-top:1px solid #2a3a4e;padding-top:6px"><b>Plan (${a.side})</b><br>Entry ${f(q.entry)} · Stop ${f(q.stop)}<br>TP1 ${f(q.tp1)} (${q.rr1}R) · TP2 ${f(q.tp2)} (${q.rr2}R)</div>`; }
-        h += `<div style="border-top:1px solid #2a3a4e;padding-top:6px;color:#9aa4b2"><b style="color:#cfd6e2">What I've set up on your chart</b><br>Simple view, ${PROF[mode].ema[0]} and ${PROF[mode].ema[1]} EMA trend lines, and ${a.levels.length} marked levels (${mode === 'swing' ? 'prior week and week range, swing points, round numbers' : 'prior day and today range, VWAP, swing points, round numbers'}, plus your scanner zones). Green lines are support, red are resistance. It follows whatever timeframe you open.</div>`;
+        h += `<div style="border-top:1px solid #2a3a4e;padding-top:6px;color:#9aa4b2"><b style="color:#cfd6e2">What I've set up on your chart</b><br>Hidden your other indicators and markers so only this stays, the ${PROF[mode].ema[0]} and ${PROF[mode].ema[1]} EMA trend lines, and ${a.levels.length} key levels (${mode === 'swing' ? 'prior week and week range, swing points, round numbers' : 'prior day and today range, VWAP, swing points, round numbers'}, plus your scanner zones). Green lines are support, red are resistance. It follows whatever timeframe you open.</div>`;
       }
       h += '<div style="margin-top:8px;color:#778;font-size:10px">Rule-based checklist on live prices. Not advice, not a prediction. No order is placed.</div></div>';
     }
@@ -146,7 +153,7 @@ const Playbook = (() => {
     } catch (e) { console.error(e); }
     draw();
   }
-  function start() { if (typeof document === 'undefined' || timer) return; timer = setInterval(() => { if (!document.hidden) tick(); }, 1500); addEventListener('resize', () => place()); setTimeout(tick, 600); }
+  function start() { if (typeof document === 'undefined' || timer) return; timer = setInterval(() => { if (!document.hidden) tick(); }, 1500); addEventListener('resize', () => place()); setTimeout(() => { if (mode !== 'off') hideOthers(); tick(); }, 900); }
   if (typeof document !== 'undefined') (document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', start) : start());
   return { analyse, set: setMode, mode: () => mode, state: () => last, tick, PROF };
 })();
