@@ -100,11 +100,16 @@ const Footprint = (() => {
     const wide = ch.w >= 42 && rowH >= 9, fs = Math.max(7, Math.min(11, rowH * .72));
     const vols = [], cache = [];
     for (let i = Math.max(0, a - 30); i <= Math.min(b, ch.n - 1); i++) { const t0 = d.t[i], t1 = t0 + tf; if (gapped(st, t0, t1)) { cache[i] = null; continue; } const L = levels(st, t0, t1, step), A = analyse(L.rows, st.tick, L.k); cache[i] = A; if (A) vols.push([i, A.vol]); }
+    // Binance futures gold and your broker's gold differ by a few dollars (the basis), so the footprint is shifted to sit on the candles:
+    // the offset is the median gap between the middle of each candle's traded range here and on your chart.
+    const gaps = []; for (let i = Math.max(0, a - 30); i <= Math.min(b, ch.n - 1); i++) { const A = cache[i]; if (!A || !A.list.length) continue; let lo = Infinity, hi = -Infinity; for (const l of A.list) { if (l.r < lo) lo = l.r; if (l.r > hi) hi = l.r; } gaps.push(((lo + hi + 1) / 2) * A.k * st.tick - (d.h[i] + d.l[i]) / 2); }
+    gaps.sort((p, q) => p - q); const off = gaps.length >= 3 ? gaps[gaps.length >> 1] : 0; dbg.offset = off; st.offset = off;
+    const fy = p => ch.y(p - off);
     x.save(); x.beginPath(); x.rect(0, 0, ch.pw, ch.sc.h); x.clip(); x.textBaseline = 'middle';
     for (let i = a; i <= Math.min(b, ch.n - 1); i++) {
       const A = cache[i]; if (!A) continue; dbg.candles++; const X = ch.xOf(i), up = d.c[i] >= d.o[i], col = up ? COL.buy : COL.sell, half = ch.w * .42;
       // stacked imbalance zones run right until price closes through them
-      for (const s of A.stacked) { const lo = ch.y((s.hi + 1) * A.k * st.tick), hi = ch.y(s.lo * A.k * st.tick), top = Math.min(lo, hi), h = Math.abs(hi - lo); let end = ch.pw;
+      for (const s of A.stacked) { const lo = fy((s.hi + 1) * A.k * st.tick), hi = fy(s.lo * A.k * st.tick), top = Math.min(lo, hi), h = Math.abs(hi - lo); let end = ch.pw;
         for (let j = i + 1; j <= Math.min(b, ch.n - 1); j++) { if (s.side > 0 ? d.c[j] < s.lo * A.k * st.tick : d.c[j] > (s.hi + 1) * A.k * st.tick) { end = ch.xOf(j); break; } }
         x.globalAlpha = .13; x.fillStyle = s.side > 0 ? COL.buy : COL.sell; x.fillRect(X - half, top, Math.max(2, end - X + half), Math.max(2, h)); x.globalAlpha = .55; x.fillRect(X - half, top, Math.max(2, end - X + half), 1); x.globalAlpha = 1; dbg.stacked++; }
       // candle body as a bold line, then the volume at each price
@@ -112,7 +117,7 @@ const Footprint = (() => {
       if (wide) {
         x.font = '600 ' + fs + 'px system-ui,sans-serif';
         for (const l of A.list) {
-          const yT = ch.y((l.r + 1) * A.k * st.tick), yB = ch.y(l.r * A.k * st.tick), yc2 = (yT + yB) / 2, h = Math.max(2, Math.abs(yB - yT) - 1);
+          const yT = fy((l.r + 1) * A.k * st.tick), yB = fy(l.r * A.k * st.tick), yc2 = (yT + yB) / 2, h = Math.max(2, Math.abs(yB - yT) - 1);
           if (l.r === A.poc) { x.globalAlpha = .16; x.fillStyle = COL.poc; x.fillRect(X - half, yc2 - h / 2, half * 2, h); x.globalAlpha = 1; }
           for (const [side, v, imb] of [[-1, l.bid, l.sellImb], [1, l.ask, l.buyImb]]) {
             if (!v) continue; const w = half - 4, bx = side < 0 ? X - 3 - w : X + 3;
@@ -127,11 +132,11 @@ const Footprint = (() => {
     }
     // a circle on any candle trading well above its recent norm: teal when buyers were the aggressors, coral when sellers were
     const med = (arr) => { const s = arr.slice().sort((p, q) => p - q); return s.length ? s[s.length >> 1] : 0; };
-    for (const [i, v] of vols) { if (i < a || i > b) continue; const prev = vols.filter(q => q[0] < i && q[0] >= i - 30).map(q => q[1]); if (prev.length < 5) continue; const m = med(prev); if (!m || v < 1.8 * m) continue;
-      const A = cache[i], r = Math.max(10, Math.min(Math.max(14, ch.w * .9), 9 * Math.sqrt(v / m))), X = ch.xOf(i), Y = ch.y(A.pocPrice + A.k * st.tick / 2), c = A.delta >= 0 ? COL.buy : COL.sell;
+    for (const [i, v] of vols) { if (i < a || i > b) continue; const prev = vols.filter(q => q[0] < i && q[0] >= i - 30).map(q => q[1]); if (prev.length < 5) continue; const m = med(prev); if (!m || v < 2.5 * m) continue;
+      const A = cache[i], r = Math.max(10, Math.min(Math.max(14, ch.w * .9), 9 * Math.sqrt(v / m))), X = ch.xOf(i), Y = fy(A.pocPrice + A.k * st.tick / 2), c = A.delta >= 0 ? COL.buy : COL.sell;
       x.globalAlpha = .22; x.fillStyle = c; x.beginPath(); x.arc(X, Y, r, 0, 7); x.fill(); x.globalAlpha = .9; x.strokeStyle = c; x.lineWidth = 1.5; x.stroke(); x.globalAlpha = 1; dbg.circles++; }
     x.restore();
-    const hh = t => new Date(t * 1000).toISOString().slice(11, 16) + ' UTC', since = st.from ? ' · data from ' + hh(st.from) : '';
+    const hh = t => new Date(t * 1000).toISOString().slice(11, 16) + ' UTC', since = (st.from ? ' · data from ' + hh(st.from) : '') + (Math.abs(off) >= .05 ? ' · Binance gold is ' + (off > 0 ? '+' : '−') + Math.abs(off).toFixed(2) + ' vs your chart, shifted to match' : '');
     let msg;
     if ((st.wsFails || 0) >= 2 && !st.trades) msg = 'cannot reach the Binance trade feed from this network';
     else if (!st.trades) msg = st.ws ? 'connected, waiting for the first trades…' : 'connecting to the Binance trade feed…';
