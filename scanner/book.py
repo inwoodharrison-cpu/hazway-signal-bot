@@ -287,7 +287,13 @@ PARTIAL_FRACTIONS_OLD=(.4,.4,.2)          # trades already running on the first 
 PARTIAL_FRACTIONS=(.25,.25,.25,.25)       # the gold ladder: TP1 to TP4 at 1R, 2R, 3R, 4R, a quarter each, stop to entry after TP1, closed at TP4
 GOLD_PARTIAL_PROFILE_OLD="gold-40-40-20-be-v1"
 GOLD_PARTIAL_PROFILE="gold-25x4-be-v1"
-def fractions(t): return PARTIAL_FRACTIONS if t.get("partial_profile")==GOLD_PARTIAL_PROFILE else PARTIAL_FRACTIONS_OLD
+GOLD_RUN_PROFILE="gold-40-run-trail-v1"   # TP1 taken (40%), the other 60% has no target and runs on its trailing stop
+def fractions(t):
+    pr=t.get("partial_profile")
+    return PARTIAL_FRACTIONS if pr==GOLD_PARTIAL_PROFILE else (.4,.6) if pr==GOLD_RUN_PROFILE else PARTIAL_FRACTIONS_OLD
+def n_tiers(t):
+    """How many tiers have a price. A run-on-trail trade has only TP1; the rest is closed by its stop."""
+    return 1 if t.get("partial_profile")==GOLD_RUN_PROFILE else len(fractions(t))
 GOLD_CURRENT_PAPER_ID=6
 GOLD_CURRENT_PAPER_OPENED=1798421465.1483557
 
@@ -298,7 +304,7 @@ def partial_info(t):
     fr=fractions(t)
     return {"tiers":count,"remaining":round(1-sum(fr[:count]),8),
             "realized_r":t.get("partial_realized") or 0,
-            "targets":[{"r":i+1,"fraction":f,"price":t["entry"]+s*risk*(i+1),"filled":i<count} for i,f in enumerate(fr)]}
+            "targets":[{"r":i+1,"fraction":f,"price":t["entry"]+s*risk*(i+1),"filled":i<count} for i,f in enumerate(fr) if i<n_tiers(t)]}
 
 def weighted_r(t, raw):
     info=partial_info(t)
@@ -319,6 +325,7 @@ def exit_plan(t):
 
 
 TRAIL100_KEY = "gold_open_trail_100pips_20261229"
+TRAIL100_V2_KEY = "gold_open_trail_100pips_partials_20261229"
 
 
 def trail_open_gold_once(db, pips=100.0):
@@ -330,6 +337,19 @@ def trail_open_gold_once(db, pips=100.0):
         con.execute("INSERT INTO settings(k,v) VALUES(?,?)", (TRAIL100_KEY, json.dumps(time.time())))
         n = con.execute("UPDATE scanner_paper SET trail=? WHERE status='OPEN' AND sym='XAUUSD' AND setup='Gold H4 pullback' AND partial_at IS NULL AND manual_target IS NULL AND (trail IS NULL OR trail>?)", (pips * 0.10, pips * 0.10)).rowcount
     print("GOLD_OPEN_TRAIL_100PIPS trades", n, flush=True)
+    return n
+
+
+def trail_open_gold_partials_once(db, pips=100.0):
+    """The first run of the 100-pip trail skipped the open gold trade because it already had the first partial plan, so its stop and
+    targets never changed. Here it is: an open gold H4 pullback trade that is on an earlier partial plan keeps the tier it has already
+    taken, loses the far targets (TP2 and up are multiples of a stop that is 440 pips wide) and trails 100 pips behind. Runs once."""
+    with db() as con:
+        con.execute("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT)")
+        if con.execute("SELECT 1 FROM settings WHERE k=?", (TRAIL100_V2_KEY,)).fetchone(): return 0
+        con.execute("INSERT INTO settings(k,v) VALUES(?,?)", (TRAIL100_V2_KEY, json.dumps(time.time())))
+        n = con.execute("UPDATE scanner_paper SET trail=?,partial_profile=? WHERE status='OPEN' AND sym='XAUUSD' AND setup='Gold H4 pullback' AND partial_at IS NOT NULL AND COALESCE(partial_tiers,0)>=1 AND COALESCE(partial_profile,'')!=?", (pips * 0.10, GOLD_RUN_PROFILE, GOLD_PARTIAL_PROFILE)).rowcount
+    print("GOLD_OPEN_TRAIL_100PIPS_PARTIALS trades", n, flush=True)
     return n
 
 
@@ -458,7 +478,7 @@ def track_partial(db, trade_id, market, now):
         risk=abs(t["entry"]-t["stop"])
         if qok and risk>0:
             price=q["bid"] if s>0 else q["ask"]
-            while count<len(fr) and s*(price-t["entry"])/risk>=count+1:
+            while count<n_tiers(t) and s*(price-t["entry"])/risk>=count+1:
                 tier=count+1
                 part=fr[count]
                 fill=t["entry"]+s*risk*tier

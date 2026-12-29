@@ -61,6 +61,18 @@ class PaperPartials(unittest.TestCase):
         self.assertEqual(B.trail_open_gold_once(self.db),1)
         self.assertAlmostEqual(self.row()["trail"],10.0)
         self.assertEqual(B.trail_open_gold_once(self.db),0)
+    def test_open_trade_on_old_partial_plan_trails_and_loses_far_targets(self):
+        self.activate();self.tick(2488,self.now+1)            # TP1 taken, 40% banked
+        self.assertEqual(self.row()["partial_tiers"],1)
+        self.assertEqual(len(B.partial_info(self.row())["targets"]),3)
+        self.assertEqual(B.trail_open_gold_partials_once(self.db),1)
+        self.assertEqual(B.trail_open_gold_partials_once(self.db),0)
+        t=self.row()
+        self.assertAlmostEqual(t["trail"],10.0)
+        self.assertEqual([q["r"] for q in B.partial_info(t)["targets"]],[1])   # no TP2, TP3 left
+        self.tick(2470,self.now+2)                           # far past old TP2: still open, nothing closed
+        self.assertEqual(self.row()["status"],"OPEN")
+        self.assertAlmostEqual(self.row()["partial_realized"],.4)
     def test_stop_and_manual_close_weighted(self):
         self.activate();self.tick(2488,self.now+1)
         # Existing trailing stop at 2503, hit by executable quote.
