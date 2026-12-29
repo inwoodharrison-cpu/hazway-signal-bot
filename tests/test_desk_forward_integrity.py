@@ -46,5 +46,81 @@ class ForwardIntegrity(unittest.TestCase):
     def test_incomplete_latest_minute_not_processed(self):
         self.assertIsNone(run([bar(600,99,101),bar(660,93,113)],690))
 
+
+class SampledQuoteIntegrity(unittest.TestCase):
+    def quotes(self, prices, side="BUY", ts=1000):
+        from desk_forward import sampled_quote_result
+        samples=[("boot",i+1,ts+i*2,ts+i*2,bid,ask) for i,(bid,ask) in enumerate(prices)]
+        plan={"side":side,**PLAN}
+        if side=="SELL":
+            plan.update(sl=106,tp1=94,tp2=88)
+        return sampled_quote_result(plan,samples,ts,samples[-1][3])
+
+    def test_long_market_entry_uses_ask_exit_uses_bid(self):
+        r=self.quotes([(99.8,100),(105.9,106.1),(112,112.2)])
+        self.assertEqual(r["status"],"TP2")
+        self.assertEqual(r["R"],1.5)
+        self.assertEqual(r["samples"],3)
+
+    def test_short_market_entry_uses_bid_exit_uses_ask(self):
+        r=self.quotes([(100,100.2),(93.8,94),(87.8,88)],side="SELL")
+        self.assertEqual(r["status"],"TP2")
+        self.assertEqual(r["R"],1.5)
+
+    def test_stop_gap_uses_observed_quote_not_guaranteed_level(self):
+        r=self.quotes([(99.8,100),(93,93.2)])
+        self.assertEqual(r["status"],"SL")
+        self.assertEqual(r["R"],round(-7/6,4))
+
+    def test_break_even_stop_can_slip_in_sampled_market(self):
+        r=self.quotes([(99.8,100),(106,106.2),(99.7,99.9)])
+        self.assertEqual(r["status"],"BE")
+        self.assertEqual(r["R"],.475)
+
+    def test_sequence_gap_and_restarted_capture_are_unknown(self):
+        from desk_forward import sampled_quote_result
+        for q in [("boot",3,1002,1002,112,112.2),("other",2,1002,1002,112,112.2),
+                  ("boot",2,1020,1020,112,112.2)]:
+            r=sampled_quote_result({"side":"BUY",**PLAN},[("boot",1,1000,1000,99.8,100),q],1000,1020)
+            self.assertEqual(r["status"],"data_gap")
+            self.assertNotIn("R",r)
+
+    def test_no_future_sample_can_create_a_win(self):
+        from desk_forward import sampled_quote_result
+        r=sampled_quote_result({"side":"BUY",**PLAN},
+           [("boot",1,1000,1000,99.8,100),("boot",2,1002,1002,112,112.2)],1000,1001)
+        self.assertIsNone(r)
+
+    def test_pending_vs_unobservable_entry(self):
+        from desk_forward import sampled_quote_result
+        self.assertIsNone(sampled_quote_result({"side":"BUY",**PLAN},[],1000,1005))
+        self.assertEqual(sampled_quote_result({"side":"BUY",**PLAN},[],1000,1020)["status"],"data_gap")
+
+    def test_actual_archive_replays_once_without_touching_signals(self):
+        import json,sqlite3,tempfile,time,types
+        from pathlib import Path
+        from data_reliability import Archive,replay_cycle
+        from desk_forward import quote_replay_summary
+        with tempfile.TemporaryDirectory() as d:
+            a=Archive(str(Path(d)/"quotes.db"))
+            dbfile=str(Path(d)/"main.db")
+            S=types.SimpleNamespace(db=lambda:sqlite3.connect(dbfile))
+            t=time.time()-30
+            a.flush([("boot",1,t-2,t-2,99.8,100),("boot",2,t,t,99.8,100),
+                     ("boot",3,t+2,t+2,106,106.2),("boot",4,t+4,t+4,112,112.2)])
+            case={"mandatory":{"verified":True,"risk_checks":["passed"],"structure_gate":{"state":"passed"},"decision_at":t},
+                  "signal":{"side":"BUY",**PLAN}}
+            with S.db() as con:
+                con.execute("CREATE TABLE strategy_direct_cases(case_id TEXT PRIMARY KEY, confirmed_at INTEGER, evidence TEXT, signal_id INTEGER)")
+                con.execute("INSERT INTO strategy_direct_cases VALUES(?,?,?,?)",("case",int(t)-1,json.dumps(case),1))
+                con.execute("CREATE TABLE signals(id INTEGER)");con.execute("INSERT INTO signals VALUES(1)")
+            replay_cycle(S,a,t+10);replay_cycle(S,a,t+10)
+            with S.db() as con:
+                result=quote_replay_summary(con)
+                self.assertEqual(result["resolved"],1)
+                self.assertEqual(result["statuses"],{"TP2":1})
+                self.assertTrue(result["research_only"])
+                self.assertEqual(con.execute("SELECT COUNT(*) FROM signals").fetchone()[0],1)
+
 if __name__=="__main__":
     unittest.main()

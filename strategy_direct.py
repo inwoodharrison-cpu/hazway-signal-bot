@@ -210,6 +210,8 @@ def report(S):
         rows=con.execute("SELECT case_id,evidence,signal_id FROM strategy_direct_cases ORDER BY confirmed_at,case_id").fetchall()
         outcomes=dict(con.execute("SELECT case_id,result FROM strategy_direct_outcomes")) if exists else {}
         selection=selection_evidence(con)
+        from desk_forward import quote_replay_summary
+        sample_replay=quote_replay_summary(con)
         # Historical cohort: the original desk already stored actual prospective
         # council decisions and modeled outcomes; do not fabricate missing votes.
         past=[]
@@ -257,6 +259,7 @@ def report(S):
         if d.get("baseline_selected"): council.append(outcome)
         if d.get("council") in ("SKIP","WAIT"): rejected.append(outcome)
     return {"version":VERSION,"scope":"Matched candidate shadow outcomes at the same recorded direct decision time; fixed research cost and conservative full-minute fills. Not independent portfolio returns; no extra main ledger trades.",
+            "sampled_quote_replay":sample_replay,
             "strategy_selection":{"scope":"Current-policy prospective spot shadow results; minimum 30 resolved across 10 UTC days; same-side order only; no auto-promotion or extra veto", "strategies":selection},
             "rejection_benchmark":{"scope":"All recorded direct holds by reason; shadow outcomes only for frozen verified risk-clear cases, after actual decision, stop first, fixed modeled cost; no broker fills or inferred missed trades",
                 "groups":{k:{"recorded_holds":n,"classified":len(rejection_groups[k]),"possible_missed_winners":sum(x.get("R",0)>0 for x in rejection_groups[k]),"possible_avoided_losses":sum(x.get("R",0)<0 for x in rejection_groups[k]),**metrics(rejection_groups[k])} for k,n in rejected_counts.items()}},

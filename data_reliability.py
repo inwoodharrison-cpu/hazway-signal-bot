@@ -2,6 +2,7 @@
 import asyncio
 import datetime as dt
 import math
+import json
 import sqlite3
 import time
 import uuid
@@ -52,6 +53,72 @@ class Archive:
                 "queued":len(self.queue),"dropped_this_boot":self.dropped,"write_errors":self.errors,"last_write":self.last_write,
                 "retention_max_rows":CAP,"retention_max_seconds":RETAIN,"source":"OANDA received bid/ask samples; not complete exchange ticks",
                 "scope":"private local archive, no price export or signal authority"}
+
+# Reuse the private, bounded quote store; do not export raw broker prices.
+REPLAY_ROW_CAP=60000
+REPLAY_BATCH=8
+REPLAY_STATE={"state":"waiting","last_run":None,"resolved":0}
+_REPLAY_CURSOR=0
+
+def replay_cycle(S, archive, now=None):
+    from desk_forward import (HORIZON, QUOTE_VERSION, sampled_quote_result,
+                              quote_replay_schema, quote_replay_summary)
+    global _REPLAY_CURSOR
+    now=time.time() if now is None else now
+    with closing(sqlite3.connect(archive.path,timeout=.25)) as quotes:
+        if not quotes.execute("SELECT 1 FROM sqlite_master WHERE name='ticks'").fetchone(): return
+        earliest,watermark=quotes.execute("SELECT MIN(received),MAX(received) FROM ticks").fetchone()
+        if watermark is None: return
+        with S.db() as con:
+            quote_replay_schema(con)
+            if not con.execute("SELECT 1 FROM sqlite_master WHERE name='strategy_direct_cases'").fetchone(): return
+            candidates=con.execute("""SELECT d.case_id,d.evidence FROM strategy_direct_cases d
+                LEFT JOIN strategy_direct_quote_outcomes o ON o.case_id=d.case_id AND o.version=?
+                WHERE o.case_id IS NULL AND d.confirmed_at>=? ORDER BY d.confirmed_at DESC LIMIT 200""",
+                (QUOTE_VERSION,now-RETAIN)).fetchall()
+        results=[]; eligible=[]
+        for key,raw in candidates:
+            try: case=json.loads(raw)
+            except (TypeError,ValueError): continue
+            proof=case.get("mandatory") or {}
+            if not proof.get("verified") or not proof.get("risk_checks"): continue
+            if not proof.get("structure_gate") and not proof.get("timeframe_review") and case.get("council") in (None,"pending","error","unavailable"): continue
+            decision=proof.get("decision_at")
+            if not isinstance(decision,(int,float)) or not math.isfinite(decision) or decision>watermark: continue
+            eligible.append((key,case,decision))
+        if eligible:
+            # Rotate bounded work to prevent a still-open trade from starving
+            # more recent candidates on a busy session.
+            offset=_REPLAY_CURSOR%len(eligible)
+            work=(eligible[offset:]+eligible[:offset])[:REPLAY_BATCH]
+            _REPLAY_CURSOR=(offset+len(work))%len(eligible)
+        else: work=[]
+        for key,case,decision in work:
+            if decision<earliest:
+                result={"status":"outside_archive","samples":0}
+            else:
+                rows=quotes.execute("""SELECT boot,seq,at,received,bid,ask FROM ticks
+                    WHERE received>=? AND received<=? ORDER BY received,rowid LIMIT ?""",
+                    (decision,min(watermark,decision+HORIZON+15),REPLAY_ROW_CAP+1)).fetchall()
+                limited=len(rows)>REPLAY_ROW_CAP
+                # A truncated batch must not imply a gap to the real watermark.
+                observed_until=rows[REPLAY_ROW_CAP-1][3] if limited else watermark
+                result=sampled_quote_result(case.get("signal") or {},rows[:REPLAY_ROW_CAP],decision,observed_until)
+                if limited and result is None: result={"status":"coverage_limit","samples":REPLAY_ROW_CAP}
+            if result is not None: results.append((key,QUOTE_VERSION,json.dumps(result)))
+        with S.db() as con:
+            con.executemany("INSERT OR IGNORE INTO strategy_direct_quote_outcomes VALUES(?,?,?)",results)
+            summary=quote_replay_summary(con)
+        REPLAY_STATE.update(state="sampled quote research",last_run=now,resolved=summary["resolved"],**{"statuses":summary["statuses"]})
+
+async def replay_loop(S, archive):
+    while True:
+        await asyncio.sleep(60)
+        try:
+            await asyncio.to_thread(replay_cycle,S,archive)
+        except Exception as e:
+            REPLAY_STATE.update(state="research unavailable: "+type(e).__name__)
+
 
 def gap_window(rows,now,trading_bar):
     by={b["time"] for b in rows if b.get("complete") and b["time"]+60<=now}
@@ -114,9 +181,10 @@ def install(S):
         S.BROKER.audit_capture=archive.capture
         S.app.state.quote_archive_task=asyncio.create_task(archive.run())
         S.app.state.history_repair_task=asyncio.create_task(repair_loop(S))
+        S.app.state.quote_replay_task=asyncio.create_task(replay_loop(S,archive))
     @S.app.get("/api/desk/data-reliability")
     def status():
         n=S.agents.NEWS
-        return JSONResponse({"quote_archive":archive.status(),"history_repair":dict(REPAIR),
+        return JSONResponse({"quote_archive":archive.status(),"history_repair":dict(REPAIR),"quote_replay":dict(REPLAY_STATE),
             "calendar":{"source":n.get("calendar_source"),"at":n.get("calendar_at"),"valid":n.get("calendar_valid"),"providers":n.get("calendar_health")},
             "scope":"aggregate diagnostics only; no raw broker prices, no trading permissions"},headers={"Cache-Control":"no-store"})
