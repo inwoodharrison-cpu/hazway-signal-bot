@@ -27,6 +27,8 @@ class Handler(BaseHTTPRequestHandler):
             if "test-owner=1" not in self.headers.get("Cookie",""):
                 self.send_response(401);self.end_headers();return
             body=json.dumps({**FIXTURE["shared_plan"],"as_of":time.time()}).encode();ty="application/json"
+        elif self.path.startswith('/api/desk/tracking'):
+            body=json.dumps({"tp1_audit":{"target_pips":200,"band_100_130":{"hits":1,"resolved_tp1":1,"pending":1,"unverified":0},"all_planned":{"hits":2,"resolved_tp1":3,"pending":1,"unverified":2},"exact_200":{"hits":1,"resolved_tp1":2,"pending":1,"unverified":0},"strategies":[]}}).encode();ty="application/json"
         elif self.path.startswith('/api/desk/trade-room'):
             body=json.dumps({**FIXTURE,"as_of":time.time(),"quote":{**FIXTURE["quote"],"at":time.time()-1}}).encode();ty="application/json"
         elif urlsplit(self.path).path in ("/quant/coach-core.js","/quant/coach-lots.js","/quant/preview-chart.js","/quant/chart.js","/quant/engine.js"):
@@ -36,6 +38,10 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith('/api/scanner/chart'):
             if "test-owner=1" not in self.headers.get("Cookie",""):
                 self.send_response(401);self.end_headers();return
+            if "sym=XAUUSD" in self.path:
+                bars=[[b["time"],b["open"],b["high"],b["low"],b["close"]] for b in FIXTURE["charts"]["15"]]
+                body=json.dumps({"sym":"XAUUSD","tf":15,"bars":bars,"digits":2,"name":"Gold","live":True}).encode();ty="application/json"
+                self.send_response(200);self.send_header("Content-Type",ty);self.end_headers();self.wfile.write(body);return
             bars=[[b["time"],b["open"]/3000,b["high"]/3000,b["low"]/3000,b["close"]/3000] for b in FIXTURE["charts"]["15"]]
             body=json.dumps({"sym":"EURUSD","tf":15,"bars":bars,"digits":5,"name":"Euro / dollar","live":True,"trades":[],"levels":[{"price":1.1667,"name":"Fixture level"}],"zones":[{"kind":"demand","from":bars[-10][0],"top":1.167,"bottom":1.166,"tf":60,"fresh":True}],"vwap":[]}).encode();ty="application/json"
         elif self.path.startswith('/api/scanner/state'):
@@ -132,22 +138,36 @@ def run():
                 page.close()
             # Owner-only single-page context; synthetic readiness is isolated
             # to this fixture. It still exercises the actual JS, endpoint and controls.
-            for width in (390,1366):
+            for width in (320,390,1366):
                 page=browser.new_page(viewport={"width":width,"height":844})
                 base=f"http://127.0.0.1:{http.server_port}"
                 page.goto(base+"/scanner#live")
                 page.wait_for_function("D && D.private===false")
                 assert page.locator("#sharedPlan").is_hidden()
+                assert page.locator("#homeChart canvas").count()==0
                 page.context.add_cookies([{"name":"test-owner","value":"1","url":base}])
                 page.reload();page.wait_for_function("D && D.private===true")
-                page.evaluate("""async()=>{D.ready=true;document.querySelector('#app').hidden=false;await sharedPlanRefresh()}""")
+                page.evaluate("""async()=>{D.ready=true;document.querySelector('#app').hidden=false;viewV();await Promise.all([sharedPlanRefresh(),homeRefresh()])}""")
                 assert page.locator("#sharedPlan").is_visible()
                 assert "demand 3,499.00 – 3,501.00" in page.locator("#sharedPlanGrid").inner_text()
                 assert "No armed strategies" in page.locator("#sharedPlanGrid").inner_text()
                 assert page.locator("#sharedPlan").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
-                page.evaluate("D.private=false;sharedPlanRefresh()")
+                assert page.locator("#overview #quickPrograms").is_visible()
+                assert page.locator("#homeChart[data-chart-engine=hazview] canvas").count()==2
+                assert "15m scanner candles" in page.locator("#homeChartStatus").inner_text()
+                assert "Planned 100–130-pip TP1" in page.locator("#homeEvidenceRows > div").first.inner_text()
+                assert "1 / 1 hit (100%)" in page.locator("#homeEvidenceRows > div").first.inner_text()
+                assert "2 / 3 hit (67%)" in page.locator("#homeEvidenceRows").inner_text()
+                assert "1 / 2 hit (50%)" in page.locator("#homeEvidenceRows").inner_text()
+                assert page.locator("#overview iframe").count()==0
+                assert page.locator("#overviewSummary .ovKpis").is_visible()
+                assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
+                page.evaluate("D.private=false;sharedPlanRefresh();homeRefresh()")
                 assert page.locator("#sharedPlan").is_hidden()
                 assert page.locator("#sharedPlanGrid").inner_text()==""
+                assert page.locator("#homeChart canvas").count()==0
+                assert page.locator("#homeEvidenceRows").inner_text()==""
+                assert page.locator("#homeEvidence").is_hidden()
                 page.close()
             # Native Scanner navigation: a real isolated room, no duplicate scanner pages/data.
             for width in (390,1366):

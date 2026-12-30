@@ -13,6 +13,22 @@ def sample(**kw):
     return dict({"id":1,"received":dt.datetime.fromtimestamp(AT,dt.timezone.utc).isoformat(),"side":"BUY","entry":2000.,"sl":1992.,"tp1":2014.,"tp2":2024.,"risk_pips":80.,"raw":"{}","upd_bar":BAR,"r_out":None,"tracking_version":T.VERSION,"tracking_state":"modelled_transition","status":"TP2","setup":"anything"},**kw)
 
 class Audit(unittest.TestCase):
+    def test_tp1_rate_is_separate_and_exact_200(self):
+        rows=[sample(id=1,tp1=2020.,tp2=2030.,status="TP1"),
+              sample(id=2,tp1=2020.,tp2=2030.,status="BE"),
+              sample(id=3,tp1=2020.,tp2=2030.,status="SL"),
+              sample(id=4,tp1=2020.,tp2=2030.,status="OPEN"),
+              sample(id=5,tp1=2020.,tp2=2030.,status="TP2",tracking_version=T.LEGACY_VERSION),
+              sample(id=6,tp1=2014.,tp2=2024.,status="TP2")]
+        a=T.tp1_audit(rows,NOW)
+        self.assertEqual(a["exact_200"]["hits"],2)
+        self.assertEqual(a["exact_200"]["misses"],1)
+        self.assertEqual(a["exact_200"]["pending"],1)
+        self.assertEqual(a["exact_200"]["unverified"],1)
+        self.assertEqual(a["exact_200"]["hit_rate"],.6667)
+        self.assertEqual(a["exact_200"]["including_pending_lower_bound"],.5)
+        self.assertEqual(a["all_planned"]["hits"],3)
+        self.assertEqual(len(a["strategies"]),1)
     def test_stored_plan_not_current_named_config(self):
         r=sample(setup="Hazway SDP 5m (swing 7)")
         self.assertAlmostEqual(T.model_result(r,NOW)[0],2.375-.25/8,places=6)

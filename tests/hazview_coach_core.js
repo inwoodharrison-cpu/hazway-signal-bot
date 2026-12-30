@@ -82,3 +82,12 @@ assert.equal(f(wide,C.lotSize(wide),.25,ex,fnow).fitsStop,false);
 const achieved={...example,equity:12000};
 assert.equal(f(achieved,C.lotSize(achieved),.30,ex,fnow).canIncrease,true);
 console.log('HayZ calculation example in GBP, fixed target, tighter/wider stop and controlled manual review passed');
+// Setup-specific stop rehearsal: anchor beyond both zone and wick, no clamping.
+const qp={side:'BUY',entry:3500,distal:3494,wick:3493,atr:2,spread:.3,slip:.1,cap:100,tp1Pips:200};
+const q1=C.stopRehearsal(qp);assert(q1.ok);assert.equal(q1.anchor,3493);assert.equal(q1.buffer,1);assert.equal(q1.stop,3492);assert.equal(q1.pips,80);assert(q1.withinCap);assert.equal(q1.tp1,3520);assert.equal(q1.tp2,3530);assert.equal(q1.be,3500.4);assert(Math.abs(q1.bankedR-.4*(19.6/8.4))<1e-8);
+const q2=C.stopRehearsal({...qp,side:'SELL',distal:3508,wick:3511});assert(q2.ok);assert.equal(q2.stop,3512);assert(!q2.withinCap);
+const q3=C.stopRehearsal({...qp,side:'SELL',distal:3508,wick:3511,cap:200});assert(q3.withinCap&&q3.researchCap);
+assert(!C.stopRehearsal({...qp,distal:3501}).ok);assert(!C.stopRehearsal({...qp,atr:''}).ok);
+console.log('Coach: zone distal and rejection wick, cap rejection, GBP-independent gold target geometry, partial/BE assumptions passed');
+
+assert.equal(C.stopRehearsal({...qp,tp1Pips:120}).tp1,3512);

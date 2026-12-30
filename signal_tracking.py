@@ -168,9 +168,61 @@ def model_result(row,now):
     except (KeyError,TypeError,ValueError,OverflowError,AttributeError):
         return None,"invalid_stored_evidence"
 
+def tp1_audit(rows,now):
+    """Recent recorded price-level TP1 evidence; never a broker win guarantee.
+    Separate the planned target (varies by strategy) from exact 200-pip plans.
+    Open pre-TP1 is pending, not a loss or a resolved win. No legacy recertification.
+    """
+    from collections import defaultdict
+    def bucket():return {"hits":0,"misses":0,"pending":0,"unverified":0}
+    all_rows=bucket();exact=bucket();band=bucket();groups=defaultdict(lambda:{"all":bucket(),"exact_200":bucket(),"band_100_130":bucket()})
+    for row in rows:
+        try:
+            raw=_json.loads(row.get("raw") or "{}")
+            name=str(raw.get("strat") or row.get("setup") or "Unattributed")[:100]
+        except (TypeError,ValueError,AttributeError):name="Unattributed"
+        group=groups[name];state=row.get("status");dist=None
+        try:
+            side=1 if row.get("side")=="BUY" else -1 if row.get("side")=="SELL" else 0
+            e,sl,t1,t2=(row[k] for k in ("entry","sl","tp1","tp2"))
+            valid=side and all(type(x) in (int,float) and math.isfinite(x) and x>0 for x in (e,sl,t1,t2)) and side*(e-sl)>0 and 0<side*(t1-e)<=side*(t2-e)
+            if valid:dist=round(side*(t1-e)/.1,5)
+        except (KeyError,TypeError,ValueError):valid=False
+        key="unverified"
+        if valid and row.get("tracking_version")==VERSION:
+            if state in TERMINAL:
+                value,reason=model_result(row,now)
+                if reason is None:
+                    key="hits" if state in ("BE","TP2") else "misses"
+            elif state=="OPEN":
+                key="pending"
+            elif state=="TP1":
+                # A current verified partial can prove TP1 even while the
+                # runner is open; require the same settlement-clock geometry.
+                try:
+                    received=dt.datetime.fromisoformat(row["received"])
+                    if received.tzinfo is None:received=received.replace(tzinfo=dt.timezone.utc)
+                    bar=row["upd_bar"]
+                    if type(bar) is int and bar%60==0 and (int(received.timestamp())//60+1)*60<=bar and bar+60<=now and row.get("tracking_state") in ("modelled_transition","monitoring"):
+                        key="hits"
+                except (ValueError,TypeError,KeyError):pass
+        all_rows[key]+=1;group["all"][key]+=1
+        if dist==200:
+            exact[key]+=1;group["exact_200"][key]+=1
+        if dist is not None and 100<=dist<=130:
+            band[key]+=1;group["band_100_130"][key]+=1
+    def stats(x):
+        n=x["hits"]+x["misses"];eligible=n+x["pending"]
+        return {**x,"resolved_tp1":n,"hit_rate":round(x["hits"]/n,4) if n else None,
+                "including_pending_lower_bound":round(x["hits"]/eligible,4) if eligible else None}
+    return {"scope":"Recent 200 Gold Signal Bot rows. Current native MID verified level-touch paths only; not actual fills, all-market Auto, or independent strategy validation. Open pre-target, legacy and unverified rows are separate.",
+            "target_pips":200,"target_range_pips":[100,130],"all_planned":stats(all_rows),"exact_200":stats(exact),"band_100_130":stats(band),
+            "strategies":[{"strategy":k,"all_planned":stats(v["all"]),"exact_200":stats(v["exact_200"]),"band_100_130":stats(v["band_100_130"])} for k,v in sorted(groups.items())]}
+
 def summary(con,now=None):
     stamp=time.time() if now is None else now
-    rows=[dict(r) for r in con.execute("SELECT id,status,received,side,entry,sl,tp1,tp2,risk_pips,raw,upd_bar,r_out,tracking_version,tracking_state FROM signals ORDER BY id DESC LIMIT 200")]
+    has_setup=any(r[1]=="setup" for r in con.execute("PRAGMA table_info(signals)"))
+    rows=[dict(r) for r in con.execute("SELECT id,status,received,side,entry,sl,tp1,tp2,risk_pips,raw,upd_bar,r_out,tracking_version,tracking_state"+(",setup" if has_setup else ",NULL AS setup")+" FROM signals ORDER BY id DESC LIMIT 200")]
     verified=[r for r in rows if r["tracking_version"]==VERSION]
     resolved=[r for r in verified if r["status"] in TERMINAL]
     legacy=sum(r["status"] in TERMINAL and r["tracking_version"]!=VERSION for r in rows)
@@ -189,5 +241,5 @@ def summary(con,now=None):
     return {"version":VERSION,"scope":"Paper native OANDA MID price-level outcomes only; assumed entry, stop-first OHLC ordering; not broker execution. Legacy basis and carried partials are not re-certified.",
             "recent_verified_closed":len(resolved),"recent_legacy_closed":legacy,
             "recent_verified_tp2":sum(r["status"]=="TP2" for r in resolved),
-            "modeled_result_audit":audit,
+            "modeled_result_audit":audit,"tp1_audit":tp1_audit(rows,stamp),
             "open_review":[{k:r[k] for k in ("id","status","tracking_version","tracking_state")} for r in rows if r["status"] in ("OPEN","TP1")]}

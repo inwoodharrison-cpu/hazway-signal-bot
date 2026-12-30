@@ -690,8 +690,9 @@ def track_record(S):
         # Additional read-only, versioned current cohort. Preserve the legacy
         # standing account and historical display rather than rewriting it.
         from signal_tracking import summary as tracking_summary
-        try: audit=tracking_summary(con)["modeled_result_audit"]
-        except (sqlite3.Error,KeyError,TypeError,ValueError): audit=None
+        try:
+            tracking=tracking_summary(con);audit=tracking["modeled_result_audit"];tp1=tracking["tp1_audit"]
+        except (sqlite3.Error,KeyError,TypeError,ValueError): audit=None;tp1=None
     closed = [r for r in rows if r[0] in R_OF]
     def net(r):
         dist = abs((r[3] or 0) - (r[4] or 0))
@@ -706,7 +707,7 @@ def track_record(S):
             "tp2": sum(r[0] == "TP2" for r in closed), "be": sum(r[0] == "BE" for r in closed), "sl": sum(r[0] == "SL" for r in closed),
             "win_rate": round(wins / len(closed), 3) if closed else None, "total_R": round(tot, 1),
             "since": min((r[2] for r in rows), default=None),
-            "modeled_result_audit":audit,
+            "modeled_result_audit":audit,"tp1_audit":tp1,
             "scope":"Legacy status-based account/report; see separate current stored-plan outcome audit",
             "by_strategy": sorted(({"strategy": k, **{**v, "R": round(v["R"], 1)}} for k, v in by.items()), key=lambda x: -x["R"])}
 

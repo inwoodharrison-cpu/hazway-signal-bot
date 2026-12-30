@@ -27,8 +27,9 @@ const Coach = (() => {
    return {sym:c.sym,tf:c.tf,rows,d,n,last:rows.at(-1),dg:MK[c.sym]?.dg??2,spread:sp(c.sym),replay:!!Rep.on};}
   catch{return null;}
  }
- const tabs=[['home','All tools'],['lots','Lot size calculator'],['plan','Plan a trade'],['practice','Blind practice'],['journal','Trading journal'],['review','Performance review'],['lessons','Learn trading']];
+ const tabs=[['home','All tools'],['quality','Setup & TP1 coach'],['lots','Lot size calculator'],['plan','Plan a trade'],['practice','Blind practice'],['journal','Trading journal'],['review','Performance review'],['lessons','Learn trading']];
  const toolCards=[
+  ['quality','Setup & TP1 coach','Protect the zone and wick, size risk, plan the partial and review verified TP1 evidence.','M4 16l5-5 4 3 7-9M4 20h16M17 5h3v3'],
   ['lots','Lot size calculator','Work out lot size from your stop and risk.','M5 5h14v14H5zM8 8h8M8 12h2m4 0h2m-8 4h2m4 0h2'],
   ['plan','Plan a trade','Set entry, stop and target before the move.','M7 4h10l3 3v13H4V4h3m3 1v4h4V5M8 13h8m-8 4h6'],
   ['practice','Blind practice','Take or pass a historical setup, then reveal the move.','M6 3v18m0-14h4v10H6m8-14v18m0-13h4v7h-4'],
@@ -38,9 +39,56 @@ const Coach = (() => {
  ];
  function homeHtml(){
   const saved=state.entries.length,learned=C.LESSONS.filter(x=>state.lessons[x.id]?.correct).length;
-  return '<div class="cc-home-intro"><div class="cc-kicker">YOUR NEXT SESSION</div><h3>What are you working on today?</h3><p>Choose one tool. Start with a plan, practise the decision, then review it.</p></div><div class="cc-tool-grid">'+toolCards.map(([k,title,desc,path])=>'<button type="button" class="cc-tool-card'+(k==='lots'?' cc-highlight':'')+'" data-cc-tab="'+k+'"><span class="cc-tool-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+path+'"/></svg></span><span><b>'+title+'</b><small>'+desc+'</small></span><span class="cc-tool-arrow" aria-hidden="true">›</span></button>').join('')+'</div><div class="cc-home-progress"><span><b>'+saved+'</b> journal records</span><span><b>'+learned+'/'+C.LESSONS.length+'</b> lessons correct</span></div>';
+  return '<div class="cc-home-intro"><div class="cc-kicker">YOUR NEXT SESSION</div><h3>Build a repeatable trading process</h3><p>1. Check the setup and stop. 2. Rehearse the entry. 3. Review the outcome.</p></div><section class="cc-evidence" id="ccTpEvidence"><b>Verified paper TP1 evidence</b><p class="note">Loading recorded Gold Signal Bot evidence…</p></section><div class="cc-tool-grid">'+toolCards.map(([k,title,desc,path])=>'<button type="button" class="cc-tool-card'+(k==='lots'?' cc-highlight':'')+'" data-cc-tab="'+k+'"><span class="cc-tool-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+path+'"/></svg></span><span><b>'+title+'</b><small>'+desc+'</small></span><span class="cc-tool-arrow" aria-hidden="true">›</span></button>').join('')+'</div><div class="cc-home-progress"><span><b>'+saved+'</b> journal records</span><span><b>'+learned+'/'+C.LESSONS.length+'</b> lessons correct</span></div>';
  }
- function bindHome(){}
+ function bindHome(){loadTpEvidence(q('#ccTpEvidence'));}
+ async function loadTpEvidence(box){
+  if(!box)return;
+  try{
+   const res=await fetch('/api/desk/tracking',{cache:'no-store',credentials:'same-origin'});if(!res.ok)throw Error();
+   const e=(await res.json()).tp1_audit;if(!e||!box.isConnected)throw Error();
+   const a=e.all_planned||{},b=e.band_100_130||{},fmt=x=>Number.isInteger(x.resolved_tp1)&&x.resolved_tp1>0&&Number.isFinite(x.hit_rate)?number(100*x.hit_rate,1)+'% · '+x.hits+'/'+x.resolved_tp1:'Not enough verified outcomes';
+   box.innerHTML='<b>Verified paper TP1 evidence</b><div class="cc-grid"><div><small>All planned first targets</small><strong>'+E(fmt(a))+'</strong></div><div><small>TP1 · 100–130 pips</small><strong>'+E(fmt(b))+'</strong></div></div><p class="cc-caption">Pending '+E(a.pending??'—')+' · unverified '+E(a.unverified??'—')+' · 75–80% is a research goal, not a forecast. Targets vary by strategy; no legacy or broker-fill claims.</p>';
+   if(tabName==='quality'){
+    for(const v of (e.strategies||[]).slice(0,12)){
+     const row=document.createElement('div');row.className='cc-line';const name=document.createElement('span'),metric=document.createElement('b');name.textContent=v.strategy;metric.textContent=fmt(v.all_planned||{});row.append(name,metric);box.append(row);
+    }
+   }
+  }catch{if(box.isConnected)box.innerHTML='<b>Verified paper TP1 evidence</b><p class="note">Not enough verified evidence or report unavailable. General win rate is not TP1 hit rate.</p>';}
+ }
+ function qualityHtml(){
+  return '<div class="cc-intro"><h3>Setup &amp; TP1 rehearsal</h3><p>Enter the strategy’s actual zone edge and the rejection wick. No quote or simulated outcome becomes a live trade.</p></div>'+
+   '<button class="sec cc-action" id="ccUseSharedZone" type="button">Use current verified scanner zone</button><p id="ccZoneSource" class="cc-caption">Manual practice inputs. Current observations are never used in chart replay.</p>'+
+   '<div class="cc-grid"><label class="cc-field">Direction<select name="qualitySide"><option>BUY</option><option>SELL</option></select></label>'+
+   field('qualityEntry','Planned entry (gold USD)')+field('qualityDistal','Zone distal / invalidation edge')+field('qualityWick','Protective rejection wick')+field('qualityAtr','ATR (price units)')+field('qualitySpread','Spread (price units)')+field('qualitySlip','Extra slippage/cost buffer (price units)','0')+
+   '<label class="cc-field">TP1 distance<select name="qualityTarget"><option value="100">100 pips</option><option value="110">110 pips</option><option value="120" selected>120 pips</option><option value="130">130 pips</option><option value="200">200 pips · comparison</option></select></label><label class="cc-field">Stop cap<select name="qualityCap"><option value="100">100 pips · paper guard</option><option value="150">150 pips · research only</option><option value="200">200 pips · research only</option></select></label></div>'+
+   '<section id="ccQualityMath" class="cc-evidence" aria-live="polite"></section><p class="cc-caption">TP1 = chosen 100–130 pip distance; 40% hypothetical partial, runner at 300 pips or cost-adjusted break-even. Gaps and slippage can exceed modeled loss. Check actual broker volume steps before any real partials.</p>'+
+   '<section class="cc-evidence" id="ccTpEvidence"><b>Verified paper TP1 evidence</b><p class="note">Loading recorded Gold Signal Bot evidence…</p></section>'+
+   '<button type="button" class="sec cc-action" data-cc-tab="practice">Practise without future candles</button>';
+ }
+ function bindQuality(){
+  const input=k=>q('[name="quality'+k+'"]');
+  function recalc(){
+   const p=C.stopRehearsal({side:input('Side').value,entry:input('Entry').value,distal:input('Distal').value,wick:input('Wick').value,atr:input('Atr').value,spread:input('Spread').value,slip:input('Slip').value,cap:input('Cap').value,tp1Pips:input('Target').value}),box=q('#ccQualityMath');
+   if(!p.ok){box.innerHTML='<b>Stop &amp; targets</b><p class="note">'+E(p.error)+'</p>';return;}
+   box.innerHTML='<b>'+E(p.withinCap?(p.researchCap?'Research only · geometry fits selected cap':'Geometry fits current stop cap'):'Pass the trade · structural stop is beyond the selected cap')+'</b><div class="cc-grid"><div><small>Protected stop</small><strong>'+number(p.stop)+' · '+number(p.pips,1)+' pips</strong></div><div><small>Clearance beyond wick / edge</small><strong>'+number(p.buffer,2)+' USD</strong></div><div><small>TP1 / TP2</small><strong>'+number(p.tp1)+' / '+number(p.tp2)+'</strong></div><div><small>Cost-adjusted break-even</small><strong>'+number(p.be)+'</strong></div><div><small>TP1 reward / full stop risk</small><strong>'+number(p.firstR)+'R</strong></div><div><small>40% TP1 partial, runner at BE</small><strong>'+number(p.bankedR)+'R modeled</strong></div></div><p class="cc-caption">Never tighten inside a zone just to fit the cap. '+(p.withinCap?'This is a geometry check only; strategy confirmation and market conditions are separate.':'Do not treat this as an entry.')+'</p>';
+  }
+  root().oninput=recalc;root().onchange=recalc;recalc();
+  const btn=q('#ccUseSharedZone');
+  btn.disabled=!!chart()?.replay;
+  btn.onclick=async()=>{
+   if(chart()?.replay)return;btn.disabled=true;const note=q('#ccZoneSource');note.textContent='Checking the same live analysis snapshot as Scanner…';
+   try{
+    const res=await fetch('/api/desk/shared-plan',{cache:'no-store',credentials:'same-origin'});if(!res.ok)throw Error();const d=await res.json(),z=d.poi;
+    if(!btn.isConnected||chart()?.replay)return;
+    if(!z||d.state!=='observed'||!Number.isFinite(d.as_of)||Math.abs(Date.now()/1000-d.as_of)>30||!['supply','demand'].includes(z.side)||!Number.isFinite(z.top)||!Number.isFinite(z.bottom))throw Error();
+    input('Side').value=z.side==='demand'?'BUY':'SELL';input('Distal').value=z.side==='demand'?z.bottom:z.top;
+    const x=chart();if(x?.sym==='XAUUSD'&&x.last){if(input('Entry').value==='')input('Entry').value=number(x.last.c,x.dg);if(input('Spread').value===''&&C.finite(x.spread))input('Spread').value=x.spread;}
+    note.textContent='Selected canonical zone · '+d.snapshot_id+' · '+date(d.as_of)+' UK. Check the actual wick and ATR yourself.';recalc();
+   }catch{if(btn.isConnected)note.textContent='No fresh verified zone available. Enter educational inputs manually.';}finally{if(btn.isConnected)btn.disabled=!!chart()?.replay;}
+  };
+  loadTpEvidence(q('#ccTpEvidence'));
+ }
  const options=(list,val)=>list.map(x=>'<option'+(x===val?' selected':'')+'>'+E(x)+'</option>').join('');
  const checks=(list,selected,prefix)=>list.map(([key,label])=>'<label class="cc-check"><input type="checkbox" name="'+prefix+'" value="'+key+'"'+((selected||[]).includes(key)?' checked':'')+'> <span>'+E(label)+'</span></label>').join('');
  const field=(name,label,v='',step='any',extra='')=>'<label class="cc-field">'+E(label)+'<input name="'+name+'" type="number" inputmode="decimal" step="'+step+'" value="'+E(v??'')+'" '+extra+'></label>';
@@ -55,12 +103,12 @@ const Coach = (() => {
   el.innerHTML='<div class="cc-header"><div><div class="cc-kicker">HAZVIEW</div><h2>Trading coach</h2><small>'+contextLine(chart())+'</small></div>'+(tabName==='home'?'<button type="button" class="q" id="coachClose" aria-label="Close trading coach">Close</button>':'')+'</div>'+
     (tabName==='home'?'':'<nav class="cc-tool-nav" aria-label="Trading coach navigation"><button type="button" class="sec" data-cc-tab="home">‹ All tools</button><label><span class="sr-only">Switch tool</span><select id="coachNav" aria-label="Switch trading coach tool">'+tabs.filter(([k])=>k!=='home').map(([k,t])=>'<option value="'+k+'"'+(k===tabName?' selected':'')+'>'+t+'</option>').join('')+'</select></label><button type="button" class="sec cc-nav-close" id="coachClose" aria-label="Close trading coach">×</button>'+(tabName==='lots'?'<div id="lotMini" class="lot-mini" aria-live="polite">— lots</div>':'')+'</nav>')+
     (storageError?'<p class="cc-warn" role="status">'+E(storageError)+'</p>':'')+
-    '<section id="ccBody">'+({home:homeHtml,lots:()=>CoachLots.html(chart()),plan:planHtml,practice:practiceHtml,journal:journalHtml,review:reviewHtml,lessons:lessonHtml}[tabName])()+'</section>'+
+    '<section id="ccBody">'+({home:homeHtml,quality:qualityHtml,lots:()=>CoachLots.html(chart()),plan:planHtml,practice:practiceHtml,journal:journalHtml,review:reviewHtml,lessons:lessonHtml}[tabName])()+'</section>'+
     '<p class="cc-foot">Educational simulation and personal notes only. Never sends an order. Journal stays in this browser; export it to keep a backup.</p>';
   q('#coachClose').onclick=()=>$('#dlg').close();
   root().querySelectorAll('[data-cc-tab]').forEach(b=>b.onclick=()=>{tabName=b.dataset.ccTab;reviewId=null;render();$('#dlg').scrollTop=0});
   const nav=q('#coachNav');if(nav)nav.onchange=()=>{tabName=nav.value;reviewId=null;render();$('#dlg').scrollTop=0};
-  ({home:bindHome,lots:()=>CoachLots.bind(root(),render),plan:bindPlan,practice:bindPractice,journal:bindJournal,review:bindReview,lessons:bindLesson}[tabName])();
+  ({home:bindHome,quality:bindQuality,lots:()=>CoachLots.bind(root(),render),plan:bindPlan,practice:bindPractice,journal:bindJournal,review:bindReview,lessons:bindLesson}[tabName])();
  }
  function planHtml(){
   draft ||= initDraft();const d=draft,x=chart();

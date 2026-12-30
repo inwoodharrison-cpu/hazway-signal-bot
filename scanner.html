@@ -217,6 +217,26 @@ body{background:var(--bg);font-variant-numeric:tabular-nums}.brand{border:0;box-
  /* Everyday desk: completed-scan evidence, not animated predictions. */
 #dlg{max-height:calc(100dvh - 22px);overflow-y:auto;overscroll-behavior:contain}
 #overview{grid-column:1/-1;display:none;min-width:0}
+#homeMarketGrid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:12px;align-items:stretch;margin:0 0 12px}
+#homeMarketGrid:has(#sharedPlan[hidden]){grid-template-columns:1fr}
+#homeMarketGrid>.box{min-width:0;margin:0}
+#homeMarketGrid #sharedPlan{grid-column:auto}
+#homeMarketGrid .shared-plan-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#homeChart{position:relative;height:clamp(270px,36vh,410px);margin:10px -5px 4px;background:#000;border-radius:6px;overflow:hidden}
+#homeChartMessage{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);padding:15px;text-align:center;z-index:2;background:#101012}
+#homeChartStatus{margin:5px 0 0}.ovCoachTitle{font-size:13px;margin:12px 0 0}
+#homeChartCard .ovTitle{align-items:center}
+#homeChartCard .ovTitle a{font-size:12px;min-height:44px;display:inline-flex;align-items:center}
+#homeEvidence{margin:12px 0;min-width:0}#homeTools{margin:12px 0}#homeTools #quickPrograms{border:0;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));padding-top:10px}
+#homeEvidenceRows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#homeEvidenceRows>div{border-top:1px solid var(--line);padding:8px 0;min-width:0}
+#homeEvidenceRows small,#homeEvidenceRows b{display:block}
+#homeEvidenceRows small{color:var(--mute);overflow-wrap:anywhere}
+[data-view=overview] #live{gap:12px}
+[data-view=overview] #viewModes{order:2}
+@media(min-width:901px){html[data-section=live][data-view=overview] nav.tabs button.mobile-extra{display:none}}
+@media(max-width:900px){#homeMarketGrid{grid-template-columns:1fr}#homeChart{height:300px}}
+
 [data-view=overview] #overview{display:block}
 [data-view=overview] :is(#main,#rail,#board,#phoneDesk,#bdYes){display:none!important}
 #viewModes{display:flex;gap:3px;padding:3px;background:#141416;border:1px solid var(--line);border-radius:8px;grid-column:1/-1;justify-self:start}
@@ -332,10 +352,22 @@ nav.tabs .mobile-only,#quickPrograms .mobile-native{display:none}
 <div id="deskStrip"><div><b id="deskClock"></b><span id="deskFeed"></span></div><div><span id="deskNet" hidden role="status">Connection lost</span><span id="deskAuto"></span><button type="button" class="lnk" data-chart="XAUUSD">XAU Map</button></div></div>
 <div id="liveDesk" hidden aria-live="polite"></div>
 <section id="live" class="live" role="tabpanel" aria-label="Live">
-<div id="viewModes" role="group" aria-label="Live view"><button data-lookmode="overview" type="button">Desk</button><button data-lookmode="new" type="button">Brain</button><button data-lookmode="old" type="button">Flow</button></div><section id="sharedPlan" class="box" aria-label="Shared gold trading context" hidden>
+<div id="viewModes" role="group" aria-label="Optional scanner visualisation"><button data-lookmode="overview" type="button">Home</button><button data-lookmode="new" type="button">Brain</button><button data-lookmode="old" type="button">Flow</button></div><section id="overview" aria-label="Trading desk">
+<div id="overviewSummary"></div>
+<div id="homeMarketGrid">
+<section class="box" id="homeChartCard" aria-label="Gold chart">
+<div class="ovTitle"><div><small class="ovEyebrow">XAUUSD</small><h2>Gold chart</h2></div><a class="ovText" href="#workspace-chart" data-tab="workspace-chart">Full HazView →</a></div>
+<div id="homeChart"><div id="homeChartMessage" role="status">Sign in to see private market prices.</div></div>
+<p class="ovNote" id="homeChartStatus">Scanner candles · HazView chart engine</p>
+</section>
+<section id="sharedPlan" class="box" aria-label="Shared gold trading context" hidden>
 <div class="ovTitle"><h2>Gold trading context</h2><small id="sharedPlanAge">Waiting for verified data</small></div>
-<div id="sharedPlanGrid" class="shared-plan-grid"></div><p id="sharedPlanCoach" class="ovNote"></p><div class="shared-plan-links"><a class="btn" href="#trade-room" data-tab="trade-room">Full analysis &amp; news</a><a class="btn" href="#workspace-chart" data-tab="workspace-chart">HazView</a><a class="btn" href="#workspace-lots" data-tab="workspace-lots">Risk &amp; lot size</a></div>
-</section><section id="overview" aria-label="Trading desk"></section>
+<div id="sharedPlanGrid" class="shared-plan-grid"></div><h3 class="ovCoachTitle">Coach’s next step</h3><p id="sharedPlanCoach" class="ovNote"></p><div class="shared-plan-links"><a class="btn" href="#trade-room" data-tab="trade-room">Full analysis &amp; news</a><a class="btn" href="#workspace-chart" data-tab="workspace-chart">HazView</a><a class="btn" href="#workspace-lots" data-tab="workspace-lots">Risk &amp; lot size</a></div>
+</section></div>
+<div id="overviewDetails"></div>
+<section id="homeEvidence" class="box" aria-label="TP1 evidence" hidden><div class="ovTitle"><h2>First target evidence</h2><span>100–130 Hazway pips · paper</span></div><p class="ovNote" id="homeEvidenceStatus">Not enough verified TP1 evidence.</p><div id="homeEvidenceRows"></div><button class="ovText" data-tab="results" type="button">Full results →</button></section>
+<section id="homeTools" class="box"><div class="ovTitle"><h2>More tools</h2><span>Open full workspace tools</span></div></section>
+</section>
  <button class="bdYes" id="bdYes" type="button" hidden></button>
  <div id="board"></div>
  <div class="box" id="phoneDesk" hidden></div>
@@ -503,14 +535,15 @@ function aim(q){if(goal&&goal.x===q.x&&goal.y===q.y&&goal.z===q.z)return;from={.
 function camera(now){if(!goal)return false;const u=calm?1:cl((now-fromT)/1050),e=u<.5?4*u*u*u:1-(-2*u+2)**3/2;cam.x=lerp(from.x,goal.x,e);cam.y=lerp(from.y,goal.y,e);cam.z=Math.exp(lerp(Math.log(from.z),Math.log(goal.z),e));return u<1}
 const still=document.createElement('canvas');still.key='';
 /* new look: on a phone the camera stays on the fan and the ranked column, close enough to read, and the cards below replace the rest */
-let look='overview';try{const saved=localStorage.hazwayDeskView;if(['overview','new','old'].includes(saved))look=saved}catch{}
+// Home is always the native dashboard. Brain and Flow are explicit secondary views.
+let look='overview';
 const phone=matchMedia('(max-width:760px)'),big=()=>!slide&&phone.matches,near={x:352,y:SH/2+6,z:SW/690},home=()=>big()?near:full;
 const setLook=k=>{look=k;try{localStorage.hazwayDeskView=k}catch{}document.documentElement.dataset.look=k;$('lookB').textContent=k==='overview'?'Brain view':k==='new'?'Flow view':'Desk view';document.querySelectorAll('[data-lookmode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.lookmode===k));syncProgramNav();viewV()};
 /* the live board. A replay or a preview runs on the flow view, because the board only shows what is happening now */
 let BD=null,askHome=null,deskOffline=false;const overviewOn=()=>look==='overview'&&!RP&&!SNAP&&!!window.HazwayOverview;
-function paintOverview(){if(!D?.ready||!overviewOn())return;const el=$('overview'),html=HazwayOverview.render(D,Date.now()/1000,deskOffline);if(el.dataset.html!==html){const focus=document.activeElement,sel=el.contains(focus)?[focus.dataset.card?'card':'tab',focus.dataset.card||focus.dataset.tab]:null;el.innerHTML=html;el.dataset.html=html;if(sel&&sel[1])Array.from(el.querySelectorAll('button')).find(b=>b.dataset[sel[0]]===sel[1])?.focus({preventScroll:true})}}
+function paintOverview(){if(!D?.ready||!overviewOn())return;const p=HazwayOverview.renderParts(D,Date.now()/1000,deskOffline);for(const [id,html] of [['overviewSummary',p.summary],['overviewDetails',p.details]]){const el=$(id);if(el.dataset.html!==html){const focus=document.activeElement,sel=el.contains(focus)?[focus.dataset.card?'card':'tab',focus.dataset.card||focus.dataset.tab]:null;el.innerHTML=html;el.dataset.html=html;if(sel&&sel[1])Array.from(el.querySelectorAll('button')).find(b=>b.dataset[sel[0]]===sel[1])?.focus({preventScroll:true})}}}
 const boardOn=()=>look==='new'&&!RP&&!SNAP&&!!window.HazwayBoard;
-function viewV(){const on=boardOn(),h=document.documentElement,was=h.dataset.view;h.dataset.view=overviewOn()?'overview':on?'board':'flow';$('viewModes').hidden=!!RP||!!SNAP;paintOverview();if(!D?.ready)return;if(on&&!BD){BD=HazwayBoard.mount($('board'),{money:balV,card:s=>detail(s),go:t=>show(t),ask:e=>{askHome=e;askV_()}});BD.data(D)}if(BD)BD.show(on&&tab==='live');askV_();if(!on&&!overviewOn()&&was!=='flow'&&tab==='live')size()}
+function viewV(){syncProgramNav();const on=boardOn(),h=document.documentElement,was=h.dataset.view;h.dataset.view=overviewOn()?'overview':on?'board':'flow';$('viewModes').hidden=!!RP||!!SNAP;paintOverview();if(!D?.ready)return;if(on&&!BD){BD=HazwayBoard.mount($('board'),{money:balV,card:s=>detail(s),go:t=>show(t),ask:e=>{askHome=e;askV_()}});BD.data(D)}if(BD)BD.show(on&&tab==='live');askV_();if(!on&&!overviewOn()&&was!=='flow'&&tab==='live')size()}
 function askV_(){const b=$('askB'),to=askHome&&boardOn()&&tab==='live'?askHome:document.body;if(b.parentElement!==to)to===document.body?to.insertBefore(b,$('ask')):to.appendChild(b)}
 function balV(a){if(window.HazwayLive&&LIVE){LIVE.apply({account:{...a,tone:HazwayLive.balanceTone(a.day),bal:a.bal},trades:(LIVE.snapshot()||{}).trades||[]});return}const e=$('hBal');e.hidden=false;const m0=v=>money(v,a.c).replace(/\.\d\d$/,'');e.children[0].textContent=m0(a.bal);e.children[1].innerHTML=`${E(a.tag)}, <span class="${Math.abs(a.day)<.005?'':sg(a.day)}">${Math.abs(a.day)<.005?m0(0):(a.day>0?'+':'')+money(a.day,a.c)}</span> today`}
 let LIVE=null;
@@ -522,7 +555,7 @@ function lookV(){const p=x=>{const v=(x.k||[]).map(b=>b[3]),a=Math.max(...v),b=M
  col=(t,L,c,n)=>`<section><h2>${t}</h2><div>${L.slice(0,5).map(x=>card(x,c)).join('')}${L.length<5?`<p class="empty">${L.length?`${L.length} clean ${n}${L.length>1?'s':''} right now.`:`No clean ${n}s right now.`}</p>`:''}</div></section>`,d=D.today_r;
  $('nkTop').innerHTML=`<div class="kp"><div><b class="${d?sg(d):''}">${Rr(d)}</b><span>Paper today</span></div><div><b><i class="up">${D.count.bull}</i> / <i class="dn">${D.count.bear}</i></b><span>Up / down</span></div><div><b>${D.paper_open.length}</b><span>Paper open</span></div></div>`;
  $('nkCards').innerHTML=`<div class="pk">${col('Strongest',D.longs,'up','buyer')}${col('Weakest',D.shorts,'dn','seller')}</div>`}
-$('lookB').onclick=()=>{setLook(look==='overview'?'new':look==='new'?'old':'overview');if(!D?.ready)return;if(!overviewOn()){railV();phoneV()}if(tab!=='live')show('live');go(0);scrollTo(0,0)};phone.addEventListener('change',()=>geo&&go(slide&&look==='new'&&phone.matches?0:slide));setLook(look);$('viewModes').addEventListener('click',e=>{const b=e.target.closest('[data-lookmode]');if(b){setLook(b.dataset.lookmode);if(D?.ready&&!overviewOn()){railV();phoneV()}}});
+$('lookB').onclick=()=>{setLook(look==='overview'?'new':look==='new'?'old':'overview');if(!D?.ready)return;if(!overviewOn()){railV();phoneV()}if(tab!=='live')show('live');go(0);scrollTo(0,0)};phone.addEventListener('change',()=>geo&&go(slide&&look==='new'&&phone.matches?0:slide));setLook(look);$('viewModes').addEventListener('click',e=>{const b=e.target.closest('[data-lookmode]');if(b){setLook(b.dataset.lookmode);if(D?.ready){sharedPlanRefresh();homeRefresh();if(!overviewOn()){railV();phoneV()}}}});
 function size(){const H=slide?HS:big()?SH*near.z:SH,w=cv.parentElement.clientWidth,d=Math.min(2.5,Math.max(devicePixelRatio||1,w<700?2:1)),h=w*H/SW;if(!w)return;cv.style.height=h+'px';cv.width=Math.round(w*d);cv.height=Math.round(h*d);still.key=''}
 const ALL={fan:1,count:1,col:1,wire:1,white:1,cards:1,f1:1,f2:1,k:1};
 function stageAt(t){if(slide||calm)return ALL;return{fan:seg(t,.15,T.scan),count:seg(t,.6,T.scan),col:seg(t,T.scan,T.sort),wire:seg(t,T.sort,T.short-.2),white:seg(t,T.sort+.2,T.short),cards:seg(t,T.sort+.15,T.short+.2),f1:seg(t,T.short,T.short+.6),f2:seg(t,T.short+.35,T.feat),k:seg(t,T.b0,T.b1-1.7)}}
@@ -571,8 +604,8 @@ function roomMeasure(){if(tab!=='trade-room')return;const f=$('tradeRoomFrame');
 $('tradeRoomFrame').addEventListener('load',roomNotify);
 addEventListener('resize',roomMeasure);window.visualViewport?.addEventListener('resize',roomMeasure);document.addEventListener('visibilitychange',roomSync);
 const WORK=HazwayWorkspace.mount($('workspace'),{owner:()=>!!D?.private,replay:()=>!!RP||!!SNAP,navigate:id=>show(id?'workspace-'+id:'workspace'),native:(id,mode)=>{show(id);if(id==='live'&&mode){setLook(mode);if(D?.ready){viewV();if(!overviewOn()){railV();phoneV();go(0)}}}}});
-function syncProgramNav(){const mobileChart=$('tabs').querySelector('[data-tab=workspace-chart]'),mobileTools=$('tabs').querySelector('[data-tab=workspace]'),r=document.documentElement.dataset.programRoute||'';const chart=['workspace-chart','workspace-orderflow','workspace-replay','workspace-coach','workspace-lots','workspace-screener','workspace-jarvis'].includes(r);mobileChart?.setAttribute('aria-selected',chart);mobileTools?.setAttribute('aria-selected',(tab==='workspace'&&!chart)||['lab','bots','markets','settings'].includes(tab));const route=tab==='live'&&look==='new'?'workspace-brain':document.documentElement.dataset.programRoute;for(const a of $('quickPrograms').querySelectorAll('a')){a.removeAttribute('aria-selected');if(a.dataset.tab===route)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}}
-function show(t,push=true){const workID=HazwayWorkspace.routeID(t);const isWork=workID!==null;const requested=t;if(isWork)t='workspace';else if(t!=='settings'&&!TABS.some(x=>x[0]===t))t='live';$('settings').hidden=t!=='settings';tab=t;document.documentElement.dataset.section=t;document.documentElement.dataset.programRoute=isWork?requested:t;TABS.forEach(([i])=>$(i).hidden=i!==t);document.querySelectorAll('[data-tab]').forEach(b=>{if(!b.closest('#quickPrograms'))b.setAttribute('aria-selected',b.dataset.tab===t)});syncProgramNav();if(push){scrollTo(0,0);try{const hash='#'+(isWork?requested:t);if(location.hash!==hash)history.pushState(null,'',hash)}catch{}}if(D?.ready){viewV();if(!RP&&overviewOn())views()}if(D?.ready&&t==='live'&&!overviewOn())size();if(LIVE)LIVE.paint();if(t==='results')openResults();else if(RP&&t!=='live')views();roomSync();if(isWork)WORK.show(workID);else WORK.hide()}
+function syncProgramNav(){const nav=$('quickPrograms'),home=$('homeTools'),target=D?.ready&&tab==='live'&&look==='overview'&&!RP&&!SNAP?home:document.querySelector('header');if(nav.parentElement!==target)target.append(nav);const mobileChart=$('tabs').querySelector('[data-tab=workspace-chart]'),mobileTools=$('tabs').querySelector('[data-tab=workspace]'),r=document.documentElement.dataset.programRoute||'';const chart=['workspace-chart','workspace-orderflow','workspace-replay','workspace-coach','workspace-lots','workspace-screener','workspace-jarvis'].includes(r);mobileChart?.setAttribute('aria-selected',chart);mobileTools?.setAttribute('aria-selected',(tab==='workspace'&&!chart)||['lab','bots','markets','settings'].includes(tab));const route=tab==='live'&&look==='new'?'workspace-brain':document.documentElement.dataset.programRoute;for(const a of $('quickPrograms').querySelectorAll('a')){a.removeAttribute('aria-selected');if(a.dataset.tab===route)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}}
+function show(t,push=true){const workID=HazwayWorkspace.routeID(t);const isWork=workID!==null;const requested=t;if(isWork)t='workspace';else if(t!=='settings'&&!TABS.some(x=>x[0]===t))t='live';$('settings').hidden=t!=='settings';tab=t;document.documentElement.dataset.section=t;document.documentElement.dataset.programRoute=isWork?requested:t;TABS.forEach(([i])=>$(i).hidden=i!==t);document.querySelectorAll('[data-tab]').forEach(b=>{if(!b.closest('#quickPrograms'))b.setAttribute('aria-selected',b.dataset.tab===t)});syncProgramNav();if(push){scrollTo(0,0);try{const hash='#'+(isWork?requested:t);if(location.hash!==hash)history.pushState(null,'',hash)}catch{}}if(D?.ready){viewV();if(!RP&&overviewOn())views();else{sharedPlanRefresh();homeRefresh()}}if(D?.ready&&t==='live'&&!overviewOn())size();if(LIVE)LIVE.paint();if(t==='results')openResults();else if(RP&&t!=='live')views();roomSync();if(isWork)WORK.show(workID);else WORK.hide()}
 const autoBox=()=>{const m=D.mt5,on=D.auto&&!D.paused,sub=D.paused?'Everything is paused.':!D.auto?'Ideas wait for your yes.':m&&!m.live?'On, but MT5 has dropped out.':m?(m.demo?'Trading your demo account by itself.':D.rules.live&&D.auto_live?'Trading your real account by itself.':'On. Your real account is locked, so it only trades on paper.'):D.private?'On. It starts trading once MT5 is connected.':'Trades by itself, inside the risk limits.';
  return `<div class="box auto" style="--c:${on?UP:'#5d6b75'}"><div class="sw"><div><strong>Auto is ${D.paused?'paused':D.auto?'<span class="up">on</span>':'off'}</strong><span class="mute">${sub}</span></div>${D.private?`<button class="btn" data-tab="settings">Change</button>`:''}</div></div>`};
 function goldBox(wide){const G=D.gold;if(!G)return'';const rec=x=>x.open.length?x.open.map(o=>`<b class="${o.side==='BUY'?'up':'dn'}">${o.side==='BUY'?'Buying':'Selling'} ${Rr(o.r)}</b>`).join(' '):x.n?`<b class="${sg(x.total)}">${Rr(x.total)}</b> <small>${x.n} closed</small>`:'<small>No trades yet</small>';
@@ -820,7 +853,7 @@ function chip(e,c,t){e.hidden=false;e.className=e.className.replace(/ ?\b(ok|bad
 let past=[];                        // saved Ask turns: render() loads them, Ask Hazway reads and adds to them
 function goldChip(){const on=!!D.gold_mode;$('bGold').setAttribute('aria-pressed',on);$('bGold').innerHTML=on?'Gold<span class="long"> mode</span> on':'Gold<span class="long"> mode</span>';document.documentElement.toggleAttribute('data-gold',on)}
 $('bGold').onclick=()=>{if(!D?.private){toast('Sign in to switch Gold mode.');return}post('/api/scanner/control',{bot:'gold',cmd:D.gold_mode?'all':'focus'})};
-function render(j){HazwayGBP.update(j.gbp_fx);deskOffline=false;$('deskNet').hidden=true;D=j;WORK.refresh();if(!j.private&&!RP&&!SNAP&&LIVE?.snapshot()?.prices_private===false)LIVE.apply({prices_private:true,trades:[],account:null});goldChip();const watch=!!j.private||j.role==='collab';$('bSign').hidden=watch;$('inW').hidden=watch||!!SNAP;if($('cmdF'))$('cmdF').hidden=!j.private||!!RP||!!SNAP;if(j.memory?.length&&!past.length)past=j.memory.slice(-6);if(!j.ready){$('wait').hidden=false;$('app').hidden=true;$('waitT').textContent=j.error?'The scan hit a problem and is retrying. '+(typeof j.error==='string'?j.error:''):'First scan is running. It downloads price history for every market, which takes about a minute after a restart.';chip($('cAuto'),'bad','Starting');return}
+function render(j){HazwayGBP.update(j.gbp_fx);deskOffline=false;$('deskNet').hidden=true;D=j;WORK.refresh();if(!j.private&&!RP&&!SNAP&&LIVE?.snapshot()?.prices_private===false)LIVE.apply({prices_private:true,trades:[],account:null});goldChip();const watch=!!j.private||j.role==='collab';$('bSign').hidden=watch;$('inW').hidden=watch||!!SNAP;if($('cmdF'))$('cmdF').hidden=!j.private||!!RP||!!SNAP;if(j.memory?.length&&!past.length)past=j.memory.slice(-6);if(!j.ready){syncProgramNav();sharedPlanRefresh();homeRefresh();$('wait').hidden=false;$('app').hidden=true;$('waitT').textContent=j.error?'The scan hit a problem and is retrying. '+(typeof j.error==='string'?j.error:''):'First scan is running. It downloads price history for every market, which takes about a minute after a restart.';chip($('cAuto'),'bad','Starting');return}
  const first=$('app').hidden;$('wait').hidden=true;$('app').hidden=false;if(SNAP)$('snapNote').hidden=false;const age=Date.now()/1000-j.ts,stale=!SNAP&&!RP&&age>200,m=j.mt5,small_=innerWidth<680;
  if(RP)chip($('cAuto'),'bad','Replay');else chip($('cAuto'),stale||j.paused?'bad':j.auto?'ok':'off',stale?`Scan late ${Math.round(age/60)} min`:j.paused?'Paused':j.auto?`Auto on${m?m.demo?' · demo':' · real':''}`:'Auto off');
  if(j.private&&!RP)chip($('cMt5'),m?.live?'ok':'off',m?m.live?'MT5 connected':'MT5 lost':'MT5 not connected');else $('cMt5').hidden=true;const lb=j.session.label||'';chip($('cSes'),SNAP&&!RP?'bad':j.session.open?'ok':'bad',SNAP&&!RP?SNAP.label:j.session.open?lb.toLowerCase().replace('london','London').replace('new york','New York')+' open':'Out of hours');
@@ -832,17 +865,17 @@ function render(j){HazwayGBP.update(j.gbp_fx);deskOffline=false;$('deskNet').hid
  const fresh=j.ts!==lastTs,flip=render.auto!==j.auto;lastTs=j.ts;render.auto=j.auto;if(fresh||flip||!SL.length){const was=RP&&RP.shown&&!calm&&geo?geo:null,wk=render.tops;build();render.tops=tops();if(was&&was.n===geo.n){MO={a:was,b:geo,t:performance.now(),ms:Math.min(800,RP.gap/RP.rate/RP.spd*800),k:render.tops.map((s,i)=>s!==wk?.[i])};geo=was}else MO=null;if(RP)RP.shown=true;SL=slides();$('pipe').innerHTML=[['scan','Scan',j.count.scored+' markets','--cy'],['sort','Sort','strongest → weakest','--bl'],['target','Shortlist',`top ${Math.max(Math.min(18,j.longs.length),Math.min(18,j.shorts.length))} each side`,'--up'],j.auto?['bolt','Auto trade','no taps, same rules','--dn']:['lock','Your yes','paper first','--dn']].map(([i,a,b,c],k)=>`<button data-pipe="${k}" style="--c:var(${c})"><i>${svg(i)}</i><span><b>${a}</b><small>${E(b)}</small></span></button>`).join('');pipeOn=-1;if(first)go(0);else{headV();if(!slide&&fresh&&!RP)replay()}}
  viewV();headAuto();if(BD&&boardOn())BD.data(j);if(!overviewOn())railV();views();if(LIVE)LIVE.apply(j.live||HazwayLive.fromState(j));else if(j.paper)balV({c:j.mt5&&j.private&&j.mt5.live?j.mt5.currency:'GBP',bal:j.mt5&&j.private&&j.mt5.live?j.mt5.equity:j.paper.equity,day:j.mt5&&j.private&&j.mt5.live?(j.mt5.equity-(j.mt5.day_start||j.mt5.balance)):((j.today_r||0)*(j.paper.per_r||0)),tag:j.mt5&&j.private&&j.mt5.live?(j.mt5.demo?'MT5 demo':'MT5 real'):'paper'})}
 function tgV(){const t=D.private&&!RP?D.telegram:null,e=$('tgW'),bad=t&&t.ok===false;e.hidden=!bad;if(!bad)return;const b=/^\w{4,40}$/.test(t.bot||'')?t.bot:'',W={start:['Telegram can\'t message you yet','Tap Open the bot, then tap Start in Telegram. That connects it. Until then you won\'t get stop warnings or the 9pm summary.'],blocked:['You\'ve blocked the Hazway bot','Unblock it in Telegram to get stop warnings and the 9pm summary again.'],off:['Telegram isn\'t set up properly','The bot\'s key on the server isn\'t being accepted, so no private alerts can be sent.'],other:['Telegram isn\'t answering','Private alerts aren\'t getting through. Hazway keeps trying.']}[t.why]||['Telegram isn\'t answering','Private alerts aren\'t getting through. Hazway keeps trying.'],h=`${svg('warn')}<div><b>${W[0]}</b><span>${W[1]}${t.held?` ${t.held} alert${t.held>1?'s are':' is'} waiting for you.`:''}</span></div>${b&&(t.why==='start'||t.why==='blocked')?`<a class="btn" href="https://t.me/${b}${/^[\w-]{10,64}$/.test(t.code||'')?'?start='+t.code:''}" target="_blank" rel="noopener">Open the bot</a>`:''}`;if(e.dataset.h!==h){e.dataset.h=h;e.innerHTML=h}}
-function views(){roomSync();WORK.refresh();tgV();sharedPlanRefresh();const on=t=>(!RP&&!overviewOn())||tab===t;if(on('markets')){rowsV();mkV()}if(on('auto'))autoV();if(on('lab'))labV();if(on('settings'))setV();if(on('bots'))botsV();if(!overviewOn())phoneV();if(RP)document.querySelectorAll('#app [data-bot],#app [data-id],#app [data-alert],#app [data-style]').forEach(b=>b.disabled=true)}
+function views(){roomSync();WORK.refresh();tgV();sharedPlanRefresh();homeRefresh();const on=t=>(!RP&&!overviewOn())||tab===t;if(on('markets')){rowsV();mkV()}if(on('auto'))autoV();if(on('lab'))labV();if(on('settings'))setV();if(on('bots'))botsV();if(!overviewOn())phoneV();if(RP)document.querySelectorAll('#app [data-bot],#app [data-id],#app [data-alert],#app [data-style]').forEach(b=>b.disabled=true)}
 // Same owner-only backend context as Trade Room. No signal or risk override.
 let sharedAt=0,sharedBusy=false,sharedEpoch=0;
 function clearSharedPlan(){sharedEpoch++;sharedAt=0;$('sharedPlan').hidden=true;$('sharedPlanGrid').replaceChildren();$('sharedPlanCoach').textContent='';}
 async function sharedPlanRefresh(){
  const host=$('sharedPlan'),grid=$('sharedPlanGrid'),note=$('sharedPlanCoach');
- if(!D?.ready||!D.private||RP||SNAP||deskOffline||tab!=='live'||document.hidden){if(!host.hidden||sharedBusy)clearSharedPlan();return;}
+ if(!D?.ready||!D.private||RP||SNAP||deskOffline||tab!=='live'||!overviewOn()||document.hidden){if(!host.hidden||sharedBusy)clearSharedPlan();return;}
  if(sharedBusy||Date.now()-sharedAt<12000)return;sharedBusy=true;sharedAt=Date.now();const stamp=++sharedEpoch;
  try{
   const r=await fetch('/api/desk/shared-plan',{cache:'no-store',credentials:'same-origin'});if(!r.ok)throw Error();const p=await r.json();
-  if(stamp!==sharedEpoch||!D?.private||RP||SNAP||tab!=='live')return;
+  if(stamp!==sharedEpoch||!D?.private||RP||SNAP||tab!=='live'||!overviewOn()||document.hidden)return;
   if(p.version!=='shared-trade-plan-v1'||!Number.isFinite(p.as_of)||Date.now()/1000-p.as_of>30||p.as_of-Date.now()/1000>5)throw Error();
   const z=p.poi,t=p.targets?.find(x=>x.slot===1),sc=p.scanner_context||{},cov=sc.signal_coverage||{};
   const format=x=>Number.isFinite(x)?x.toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
@@ -855,7 +888,56 @@ async function sharedPlanRefresh(){
 }
 setInterval(sharedPlanRefresh,4000);
 document.addEventListener('visibilitychange',sharedPlanRefresh);
-async function load(){if(RP)return;if(SNAP){render(SNAP.data);return}try{const r=await fetch('/api/scanner/state',{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json();if(!RP)render(j)}catch{if(!RP){deskOffline=true;$('deskNet').hidden=false;chip($('cAuto'),'bad','Connection lost');paintOverview()}if(!D)$('waitT').textContent='Could not reach the server. Trying again.'}}
+// Stable in-page read-only chart: the same authorized Scanner candle endpoint and
+// HazView renderer as the existing chart dialog. No new upstream data request.
+let homeChartApi=null,homeEpoch=0,homeBusy=false,homeChartAt=0,homeEvidenceAt=0;
+const homeAllowed=()=>!!D?.ready&&D.private&&!RP&&!SNAP&&!deskOffline&&!document.hidden&&tab==='live'&&overviewOn();
+function homeClear(message){
+ homeEpoch++;homeChartAt=homeEvidenceAt=0;
+ if(homeChartApi){homeChartApi.remove();homeChartApi=null}
+ const msg=$('homeChartMessage');msg.hidden=false;msg.textContent=message;
+ $('homeChartStatus').textContent='Scanner candles · HazView chart engine';$('homeEvidence').hidden=true;$('homeEvidenceRows').replaceChildren();$('homeEvidenceStatus').textContent='Not enough verified TP1 evidence.';
+}
+function showTp1(a){
+ const rows=$('homeEvidenceRows'),status=$('homeEvidenceStatus');rows.replaceChildren();
+ if(!a||typeof a!=='object'){status.textContent='Not enough verified TP1 evidence.';return}
+ const cohorts=[['Planned 100–130-pip TP1',a.band_100_130,true],...(Array.isArray(a.strategies)?a.strategies.slice(0,5).map(x=>[String(x.strategy||'Strategy')+' · 100–130 pips',x.band_100_130,false]):[]),['Comparison · all planned TP1',a.all_planned,false],['Comparison · exact 200-pip TP1',a.exact_200,false]];
+ let verifiedBand=0;
+ for(const [label,c,primary] of cohorts){if(!c||!Number.isInteger(c.resolved_tp1)||c.resolved_tp1<0||!Number.isInteger(c.hits)||c.hits<0||c.hits>c.resolved_tp1)continue;
+ const row=document.createElement('div'),name=document.createElement('small'),value=document.createElement('b'),detail=document.createElement('small');
+ name.textContent=label;value.textContent=c.resolved_tp1?c.hits+' / '+c.resolved_tp1+' hit ('+Math.round(100*c.hits/c.resolved_tp1)+'%)':'Not enough evidence';
+ detail.textContent='Verified resolved outcomes'+(Number.isInteger(c.pending)&&c.pending>=0?' · '+c.pending+' pending':'')+(Number.isInteger(c.unverified)&&c.unverified>=0?' · '+c.unverified+' unverified':'');row.append(name,value,detail);rows.append(row);if(primary)verifiedBand=c.resolved_tp1;
+ }
+ status.textContent=verifiedBand?'Recorded paper price-level outcomes for the 100–130-pip target band, not actual fills or a forecast. Pending and unverified paths are excluded from the hit rate.':'Not enough verified 100–130-pip TP1 evidence. Other target ranges are shown only for comparison.';
+}
+async function homeRefresh(){
+ if(!homeAllowed()){
+  if(homeChartApi||homeBusy||!$('homeEvidence').hidden)homeClear(!D?.private?'Sign in to see private market prices.':'Gold chart unavailable.');
+  return;
+ }
+ $('homeEvidence').hidden=false;if(homeBusy)return;const now=Date.now(),chartDue=now-homeChartAt>=20000,evidenceDue=now-homeEvidenceAt>=60000;
+ if(!chartDue&&!evidenceDue)return;homeBusy=true;const epoch=++homeEpoch,valid=()=>epoch===homeEpoch&&homeAllowed();
+ const chart=async()=>{
+  if(!chartDue)return;homeChartAt=now;const msg=$('homeChartMessage');if(!homeChartApi){msg.hidden=false;msg.textContent='Loading scanner candles…'}
+  try{const r=await fetch('/api/scanner/chart?sym=XAUUSD&tf=15',{cache:'no-store',credentials:'same-origin'});if(!r.ok)throw Error();
+  const data=await r.json(),renderer=await import('/quant/preview-chart.js');if(!valid())return;
+  if(data.sym!=='XAUUSD'||data.tf!==15||!Array.isArray(data.bars))throw Error();
+  const candles=renderer.candleData(data.bars),last=candles.t.at(-1);if(!Number.isFinite(last))throw Error();
+  if(!homeChartApi)homeChartApi=renderer.createChart($('homeChart'),{symbol:'XAUUSD',timeframe:15,digits:2,touchAction:'pan-y'});
+  homeChartApi.setData(data.bars);msg.hidden=true;
+  $('homeChartStatus').textContent='HazView · 15m scanner candles · Last bar '+new Date(last*1000).toLocaleString('en-GB',{timeZone:'Europe/London'})+' UK'+(data.live===false?' · Market closed':'');
+  // Drawn prices retain their source timestamps; no claim of streamed tick freshness.
+  }catch{if(valid()){if(homeChartApi){homeChartApi.remove();homeChartApi=null}msg.hidden=false;msg.textContent='Gold chart unavailable.';$('homeChartStatus').textContent='Scanner candles · HazView chart engine'}}
+ };
+ const evidence=async()=>{
+  if(!evidenceDue)return;homeEvidenceAt=now;
+  try{const r=await fetch('/api/desk/tracking',{cache:'no-store',credentials:'same-origin'});if(!r.ok)throw Error();const j=await r.json();if(valid())showTp1(j.tp1_audit)}
+  catch{if(valid())showTp1(null)}
+ };
+ try{await Promise.all([chart(),evidence()])}finally{homeBusy=false}
+}
+setInterval(homeRefresh,4000);document.addEventListener('visibilitychange',homeRefresh);
+async function load(){if(RP)return;if(SNAP){render(SNAP.data);return}try{const r=await fetch('/api/scanner/state',{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json();if(!RP)render(j)}catch{if(!RP){deskOffline=true;$('deskNet').hidden=false;chip($('cAuto'),'bad','Connection lost');paintOverview();sharedPlanRefresh();homeRefresh()}if(!D)$('waitT').textContent='Could not reach the server. Trying again.'}}
 async function post(u,b){if(RP){toast('This is a replay, so buttons that trade are off.');return}if(SNAP){toast('This is a preview with recorded data, so buttons are off.');return}try{const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json','X-Hazway-Request':'1'},body:JSON.stringify(b)}),j=await r.json();toast(j.message||j.detail||'Done');load()}catch{toast('That did not go through. Nothing was sent.')}}
 
 /* ═══ Ask Hazway: plain questions, answered on this device from the data the page already has. Fixed rules, no AI, no cost, read only. ═══ */
@@ -1016,7 +1098,7 @@ return window.TK})();
 
 /* ═══ input ═══ */
 document.addEventListener('click',e=>{const t=e.target.closest('button,a.brand,a.bal,a[data-tab]');if(!t)return;const d=t.dataset;
- if(t.id==='hBal'){e.preventDefault();return show('auto')}if(t.className==='brand'){e.preventDefault();return show('live')}if(t.id==='bdYes')return show('auto');if(d.tab){if(t.tagName==='A')e.preventDefault();return show(d.tab);}if(d.slide!==undefined)return go(+d.slide);if(d.go)return go(slide+ +d.go);if(d.stop){stop=+d.stop;stopAt=performance.now();return say()}
+ if(t.id==='hBal'){e.preventDefault();return show('auto')}if(t.className==='brand'){e.preventDefault();setLook('overview');return show('live')}if(t.id==='bdYes')return show('auto');if(d.tab){if(t.tagName==='A')e.preventDefault();if(d.tab==='live')setLook('overview');return show(d.tab);}if(d.slide!==undefined)return go(+d.slide);if(d.go)return go(slide+ +d.go);if(d.stop){stop=+d.stop;stopAt=performance.now();return say()}
  if(d.gate){gateF=gateF===+d.gate?0:+d.gate;return rowsV()}
  if(d.pipe!==undefined){const k=+d.pipe;if(k===3)return show('auto');t0=performance.now()-[0,T.scan,T.sort][k]*1000;goal=null;Object.assign(cam,home());still.key='';return}
  if(d.card)return detail(d.card);if(d.chart)return CH.open(d.chart);if(d.rg){RGN=d.rg;return loadShares($('goldV'),1)}if(d.mk){MK=d.mk;return mkV()}if(d.askm)return AK.open(`What's stopping ${d.askm}?`);if(d.close!==undefined)return $('dlg').close();if(d.id){t.disabled=true;return post('/api/scanner/decide',{id:d.id,answer:d.a})}
