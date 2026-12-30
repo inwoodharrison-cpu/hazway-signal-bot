@@ -68,6 +68,7 @@ jobs:
       - run: node tests/hazview_order_flow.js
       - run: node tests/command_live_provenance.js
       - run: node tests/city_agent_coverage.js
+      - run: node tests/city_funnel_arming.js
       - run: node tests/gold_desk_provenance.js
       - run: node tests/hazview_price_efficiency.js
       - run: node tests/scanner_overview.js

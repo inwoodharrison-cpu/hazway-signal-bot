@@ -78,8 +78,23 @@ class Knowledge(unittest.TestCase):
             got=asyncio.run(ask.Asker(sc).ask("Why isn't the Gold Signal Bot trading?",[],now=123))
         self.assertEqual(got["model"],"local-read-only")
         self.assertIn("36 had no fresh",got["text"])
+        self.assertIn("Arming evidence is unavailable",got["text"])
         self.assertIn("1 published receipts and 1 waiting",got["text"])
         self.assertIn("Hazway Auto is separate",got["text"])
+
+    def test_funnel_answer_explains_latest_unarmed_session(self):
+        from scanner import scan_funnel as F
+        r={"hours":3,"counts":{"valid_cycles":40,"cycles_no_detected":40,"distinct_detected":0,"distinct_timing_held":0},
+           "versioned_stage_counts":{"published":0,"pending":0},
+           "arming_coverage":{"unarmed_cycles":12,"armed_no_detection":2,
+                             "latest_versioned":{"session":"ASIA","armed":0,"detected":0,"age_s":25}}}
+        sc=SimpleNamespace(S=SimpleNamespace(DB_PATH="fixture"))
+        with patch.object(F,"cached_summary",return_value=r):
+            text=K.local_funnel_answer(sc,now=123)
+        self.assertTrue(text.startswith("The latest versioned Signal Bot scan (ASIA, 25s ago) recorded zero strategies armed"))
+        self.assertIn("2 had armed strategies but no detections",text)
+        self.assertIn("Older cycles do not establish arming",text)
+        self.assertIn("Hazway Auto is separate",text)
 
     def test_agent_evidence_tool_separate_current_and_legacy(self):
         import tempfile,sqlite3
