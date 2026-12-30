@@ -6,7 +6,6 @@ from urllib.parse import urlsplit
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from playwright.sync_api import sync_playwright,expect
 from workspace_manifest import catalogue
-from scanner.shared_trade_plan import compose
 ROOT=Path(__file__).resolve().parents[1]
 NOW=int(time.time())
 # This is a deterministic browser fixture, never served by production.
@@ -17,7 +16,9 @@ FIXTURE={"version":"trade-room-v1","as_of":NOW,"mode":"paper research only","quo
     "fundamentals":{"available":0,"possible":6,"score":None,"bias":"insufficient data","factors":[{"label":n,"value":None,"score":None,"source":"test fixture"} for n in ("Dollar index","Silver","US nominal 10Y","10Y real yield","Effective Fed funds rate","GLD holdings")]},
     "news":{"events":[],"primary_fresh":False,"official_sources":{}}}
 FIXTURE["poi"]["state"]="observed"
-FIXTURE["shared_plan"]=compose(quote=FIXTURE["quote"],poi=FIXTURE["poi"],analysis=FIXTURE["analysis"],verdict=FIXTURE["verdict"],fundamentals=FIXTURE["fundamentals"],scanner=FIXTURE["scanner_context"],charts=FIXTURE["charts"],previous_levels=[],snapshot=None,now=NOW)
+# Browser fixture mirrors the separately unit-tested shared-plan contract.
+# No quant dependencies needed on the browser-only runner.
+FIXTURE["shared_plan"]={"version":"shared-trade-plan-v1","as_of":NOW,"state":"observed","snapshot_id":"fixture","verdict":"mixed","fundamental_bias":"insufficient data","amd":FIXTURE["analysis"]["amd"],"scanner_context":FIXTURE["scanner_context"],"poi":{**FIXTURE["poi"]["zones"][0],"provenance":"canonical scanner zone","alignment":"mixed"},"research_poi":None,"targets":[],"draws":[],"coach":"Wait for a completed M1 reclaim; no trade inferred."}
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith('/api/live-stream'):
