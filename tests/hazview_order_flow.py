@@ -121,17 +121,13 @@ def run(browser,mobile):
 
 def native_heatmap(browser,mobile):
     from playwright.sync_api import expect
-    from hazview_mobile_browser import NOW
     page=browser.new_page(viewport={"width":390 if mobile else 1366,"height":844},
                           is_mobile=mobile,has_touch=mobile)
     page.add_init_script(INIT)
     calls={"native":0}
     # Real chart fixture's visible latest price is near 2700; samples are direct
     # provider-shaped price buckets at an actual candle time, not interpolated.
-    t=NOW-30
-    from math import sin
-    price=2700+sin(598/12)*8+3.5
-    row={"t":t,"bids":[[price-.1,10000],[price-.3,1000]],"asks":[[price+.1,5000],[price+.3,300]]}
+    row={}
     def native(route):
         calls["native"]+=1
         state="observed" if calls["native"]==1 else "unavailable"
@@ -141,10 +137,15 @@ def native_heatmap(browser,mobile):
           "samples":[row] if calls["native"]==1 else []})
     errors=load(page,lambda pg:pg.route("**/api/chart-quoted-liquidity*",native))
     assert calls["native"]==0
+    row.update(page.evaluate("""()=>{const c=cell().chart,i=c.n-1,t=c.d.t[i],p=c.d.h[i]+.65;
+       return {t:Math.min(Date.now()/1000-1,t+c.tf*60-1),bids:[[p-.1,10000],[p-.2,1000]],asks:[[p+.1,5000],[p+.2,300]]};}"""))
     page.locator("#indBtn").click()
     page.locator('[data-i="x-heatmap"]').click()
     label=page.locator(".quote-heatmap-status")
-    expect(label).to_contain_text("OANDA practice quote liquidity")
+    try:
+        expect(label).to_contain_text("OANDA practice quote liquidity")
+    except AssertionError as e:
+        raise AssertionError((str(e),calls,errors,page.evaluate("({hidden:document.hidden,cells:cells.map(c=>[c.sym,c.chart.sym,c.chart.end,c.chart.el.isConnected,c.chart.el.getClientRects().length])})"))) from e
     expect(label).to_contain_text("Not resting exchange orders / executed volume")
     page.wait_for_function("QuoteHeatmap.debug().cells>0")
     # Canvas pixels at an observed provider bucket differ with overlay toggled.
