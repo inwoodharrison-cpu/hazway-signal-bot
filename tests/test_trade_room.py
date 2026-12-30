@@ -50,6 +50,15 @@ class Room(unittest.TestCase):
         self.assertEqual(out["factors"][0]["score"],-1)
         self.assertIsNone(out["factors"][1]["score"])
         self.assertIsNone(out["score"])
+    def test_scanner_context_reuses_current_verdicts(self):
+        S=service()
+        S.SCANNER.state={"now":NOW-15,"cards":[{"sym":"XAUUSD","side":"BUY","plan":{"tag":"zone retest"},"origin":"scanner","verdict":{"pass":False,"why":"Waiting for confirmation"}},{"sym":"EURUSD","side":"BUY"}],"rest":[]}
+        S.SCANNER.auto=True;S.SCANNER.paused=False;S.SCANNER.gold_mode=True
+        S.SCANNER.news=SimpleNamespace(ok=True)
+        c=R.build(S,NOW)["scanner_context"]
+        self.assertEqual(c["status"],"fresh")
+        self.assertEqual(c["candidates"],[{"side":"BUY","setup":"zone retest","origin":"scanner","pass":False,"reason":"Waiting for confirmation"}])
+        self.assertEqual(R.scanner_context(S,NOW+300)["status"],"stale")
     def test_private_route(self):
         S=service(False);R.install(S)
         with patch.object(S.BROKER,"snapshot",side_effect=AssertionError("must not read private feed")):
@@ -57,6 +66,8 @@ class Room(unittest.TestCase):
             self.assertEqual(r.status_code,401)
             self.assertNotIn("price",r.text)
         self.assertIn("XAUUSD · Gold / USD",TestClient(S.app).get("/trade-room").text)
+        self.assertEqual(TestClient(S.app).get("/trade-room").headers["x-frame-options"],"SAMEORIGIN")
+        self.assertIn("frame-ancestors 'self'",TestClient(S.app).get("/trade-room").headers["content-security-policy"])
     def test_owner_route(self):
         S=service(True);R.install(S)
         with patch("trade_room.time.time",return_value=NOW):

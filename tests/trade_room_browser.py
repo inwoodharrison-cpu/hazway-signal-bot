@@ -2,13 +2,14 @@
 import json,os,sys,threading,time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 NOW=int(time.time())
 # This is a deterministic browser fixture, never served by production.
 FIXTURE={"version":"trade-room-v1","as_of":NOW,"mode":"paper research only","quote":{"state":"streaming","price":3500.0,"at":NOW-1,"source":"test feed"},
-    "sessions":[],"market_open":True,"analysis":{"amd":{"phase":"accumulation"},"liquidity":[],"targets":{"observed_above":[],"observed_below":[],"projected":[]}},
+    "sessions":[],"market_open":True,"scanner_context":{"status":"fresh","scan_at":NOW,"auto":True,"paused":False,"gold_mode":True,"news_ok":True,"candidates":[{"side":"BUY","setup":"zone retest","origin":"scanner","pass":False,"reason":"Waiting for confirmation"}]},"analysis":{"amd":{"phase":"accumulation"},"liquidity":[],"targets":{"observed_above":[],"observed_below":[],"projected":[]}},
     "poi":{"next":"Observe","zones":[{"kind":"M5 supply/demand","side":"demand","top":3501,"bottom":3499,"at_zone":True,"color":"orange"}]},
     "technicals":[],"fib":[],"previous_levels":[],"verdict":"mixed","charts":{str(t):[{"time":NOW-t*60*i,"open":3500,"high":3501,"low":3499,"close":3500} for i in range(40,0,-1)] for t in (1,5,15,30,60,120,240,1440)},
     "fundamentals":{"available":0,"possible":6,"score":None,"bias":"insufficient data","factors":[{"label":n,"value":None,"score":None,"source":"test fixture"} for n in ("Dollar index","Silver","US nominal 10Y","10Y real yield","Effective Fed funds rate","GLD holdings")]},
@@ -21,7 +22,17 @@ class Handler(BaseHTTPRequestHandler):
             body=json.dumps({**FIXTURE,"as_of":time.time(),"quote":{**FIXTURE["quote"],"at":time.time()-1}}).encode();ty="application/json"
         elif self.path in ("/quant/coach-core.js","/quant/coach-lots.js"):
             body=(ROOT/self.path.lstrip("/")).read_bytes();ty="application/javascript"
-        elif self.path=="/trade-room":
+        elif self.path.startswith('/api/scanner/state'):
+            body=json.dumps({"ready":False,"private":False,"gold_mode":False,"rules":{},"auto":False}).encode();ty="application/json"
+        elif self.path.startswith("/scanner-file/"):
+            name=urlsplit(self.path).path.split("/")[-1]
+            q=ROOT/"static"/name
+            if not q.is_file():
+                self.send_response(404);self.end_headers();return
+            body=q.read_bytes();ty="application/javascript" if name.endswith(".js") else "font/woff2"
+        elif urlsplit(self.path).path in ("/scanner","/"):
+            body=(ROOT/"scanner.html").read_bytes();ty="text/html"
+        elif urlsplit(self.path).path=="/trade-room":
             body=(ROOT/"trade_room.html").read_bytes();ty="text/html"
         else:
             self.send_response(404);self.end_headers();return
@@ -41,6 +52,14 @@ try:
             def check_width():
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),width
             check_width()
+            assert page.locator("#scanner-evidence").get_by_text("Waiting for confirmation",exact=True).is_visible()
+            assert page.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(9, 9, 10)"
+            page.locator("#workspace-toggle").click()
+            assert page.locator("#workspace-tools").is_visible()
+            for dest in ["live","auto","results","lab","bots","markets","settings"]:
+                assert page.locator(f'#workspace-tools a[href="/scanner#{dest}"]').count()==1
+            page.get_by_role("button",name="Close workspace tools").click()
+            assert not page.locator("#workspace-tools").is_visible()
             page.get_by_role("button",name="15m",exact=True).click()
             page.wait_for_function("document.querySelector('#chart-status').textContent.includes('15m')")
             page.get_by_role("button",name="Analysis",exact=True).click()
@@ -77,6 +96,28 @@ try:
             page.wait_for_function("document.querySelector('#price').textContent === '$3500.00'")
             assert not errors,errors
             print(f"Trade room {width}px: tabs, chart, scenario lab, lot link, pause/resume passed")
+            page.close()
+        # Native Scanner navigation: a real isolated room, no duplicate scanner pages/data.
+        for width in (390,1366):
+            page=browser.new_page(viewport={"width":width,"height":844})
+            page.goto(f"http://127.0.0.1:{http.server_port}/scanner#trade-room")
+            page.wait_for_selector("#tradeRoomFrame",state="visible")
+            frame=page.frame_locator("#tradeRoomFrame")
+            frame.locator("#price").wait_for(state="visible")
+            page.wait_for_function("document.querySelector('#tradeRoomFrame').contentDocument.querySelector('#price').textContent === '$3500.00'")
+            assert frame.locator("header").is_hidden()
+            frame.get_by_role("button",name="Analysis",exact=True).click()
+            assert frame.locator("#analysis-chart").is_visible()
+            assert page.get_by_role("tab",name="Trade Room").get_attribute("aria-selected")=="true"
+            for label,iname in [("Live","live"),("Auto trader","auto"),("Results","results"),("Strategy lab","lab"),("Bots","bots"),("Markets","markets")]:
+                assert page.get_by_role("tab",name=label,exact=True).get_attribute("aria-controls")==iname
+            page.get_by_role("tab",name="Live",exact=True).click()
+            assert page.locator("#tradeRoomFrame").is_hidden()
+            assert page.get_by_role("tab",name="Live",exact=True).get_attribute("aria-selected")=="true"
+            page.get_by_role("tab",name="Trade Room").click()
+            assert frame.locator("#analysis-chart").is_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),width
+            print(f"Scanner workspace {width}px: same-origin embedded analysis; native tabs preserved; room state survives tab switches")
             page.close()
         browser.close()
 finally:

@@ -41,6 +41,8 @@ MODULES = {
     "scanner/liquidity_entry.py": "Liquidity sweep and reclaim validation.",
     "scanner/labrun.py": "Historical strategy testing and forward paper evidence.",
     "scanner/book.py": "Paper ledger, risk gates, partial exits and trade evidence.",
+    "trade_room.py": "Integrated Scanner Trade Room owner-only read model: shared native OANDA prices, canonical zones, scanner evidence, confirmed structure, macro and news; no execution or strategy change. Open /scanner#trade-room.",
+    "scanner/trade_room_intel.py": "Advisory closed-bar AMD and observed liquidity research. Not a trade signal.",
     "scanner/chart.py": "Scanner candles, levels, zones and gold macro/news context.",
     "agent_evidence.py": "Recorded per-role candidate votes and transfers, separate current and legacy evidence; no causal P&L attribution.",
     "scanner/desk.py": "Agent and risk telemetry, exposure and feed status.",
