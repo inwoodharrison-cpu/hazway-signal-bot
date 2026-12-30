@@ -3,6 +3,8 @@ import asyncio
 import datetime as dt
 import json
 import math
+import secrets
+import threading
 import time
 from collections import deque
 
@@ -18,6 +20,40 @@ def clean_token(raw):
 
 def clean_account(raw):
     return (raw or "").strip().strip("\"'").strip()
+
+# Display only: account-specific quoted price buckets, never exchange depth.
+LIQUIDITY_SAMPLE_S=5
+LIQUIDITY_HISTORY_S=35*60
+LIQUIDITY_MAX_LEVELS=64
+LIQUIDITY_MAX_SAMPLES=LIQUIDITY_HISTORY_S//LIQUIDITY_SAMPLE_S
+
+def quote_liquidity_buckets(event):
+    """Strictly validate complete provider sides. No quote admission changes."""
+    def side(rows, descending):
+        if not isinstance(rows,list) or not 1<=len(rows)<=LIQUIDITY_MAX_LEVELS:
+            return None
+        out=[]
+        prev=None
+        for row in rows:
+            if not isinstance(row,dict):
+                return None
+            try:
+                if isinstance(row.get("price"),bool) or isinstance(row.get("liquidity"),bool):
+                    return None
+                p=float(row["price"]); q=float(row["liquidity"])
+                if not all(map(math.isfinite,(p,q))) or not 0<p<=1e9 or not 0<=q<=1e12:
+                    return None
+                if prev is not None and (p>=prev if descending else p<=prev):
+                    return None
+            except (KeyError,TypeError,ValueError,OverflowError):
+                return None
+            out.append([p,q])
+            prev=p
+        return out
+    bids=side(event.get("bids"),True); asks=side(event.get("asks"),False)
+    if not bids or not asks or bids[0][0]>asks[0][0] or not any(q>0 for _,q in bids) or not any(q>0 for _,q in asks):
+        return None
+    return bids,asks
 
 class BrokerFeed:
     def __init__(self):
@@ -44,6 +80,12 @@ class BrokerFeed:
         self.auth_by_env = {}
         self.auth_checked_at = None
         self.history_loaded_at = {}
+        self.liquidity_lock=threading.RLock()
+        self.quoted_liquidity = deque(maxlen=LIQUIDITY_MAX_SAMPLES)
+        self.liquidity_epoch = secrets.token_hex(8)
+        self.liquidity_last_at = None
+        self.liquidity_valid = False
+        self.liquidity_signature=None
 
     def ingest(self, event, now=None):
         now = time.time() if now is None else now
@@ -69,6 +111,9 @@ class BrokerFeed:
         self.delays.append(max(0,now-ts))
         self.quote = {"bid":bid,"ask":ask,"price":(bid+ask)/2,
                       "timestamp":ts,"received_at":now}
+        # No network, disk, signal or broker-order path. Invalid depth never rejects a valid price.
+        try: self.capture_liquidity(event,ts,now)
+        except Exception: self.liquidity_valid=False
         for tf in (1,5,15,60,240):
             bucket=int(ts)//(60*tf)*(60*tf)
             b=self.bars.get(str(tf))
@@ -83,6 +128,59 @@ class BrokerFeed:
             try: capture(self.quote,self.received)
             except Exception: pass
         return True
+
+    def reset_liquidity(self):
+        with self.liquidity_lock:
+            self.quoted_liquidity.clear()
+            self.liquidity_epoch=secrets.token_hex(8)
+            self.liquidity_last_at=None
+            self.liquidity_valid=False
+            self.liquidity_signature=None
+
+    def capture_liquidity(self,event,ts,now):
+        with self.liquidity_lock:
+            # A duplicate/out-of-order provider timestamp must not renew depth freshness.
+            sides=quote_liquidity_buckets(event)
+            if self.liquidity_last_at is not None and ts<=self.liquidity_last_at:
+                if ts==self.liquidity_last_at and sides!=self.liquidity_signature:
+                    self.liquidity_valid=False
+                return
+            self.liquidity_last_at=ts
+            self.liquidity_signature=sides
+            self.liquidity_valid=bool(sides)
+            if not sides:
+                return
+            rows=self.quoted_liquidity
+            if rows and ts-rows[-1]["t"]<LIQUIDITY_SAMPLE_S:
+                return
+            bids,asks=sides
+            rows.append({"t":ts,"bids":bids,"asks":asks})
+
+    def liquidity_status(self,now=None):
+        """Count-only status safe to expose publicly (no prices, sizes, IDs)."""
+        with self.liquidity_lock:
+            now=time.time() if now is None else now
+            q=self.quote
+            last=self.liquidity_last_at
+            fresh=bool(self.state=="connected" and q and self.liquidity_valid and last is not None and
+                       -3<=now-last<=15 and 0<=now-q["received_at"]<=15)
+            count=sum(1 for r in list(self.quoted_liquidity) if -3<=now-r["t"]<=LIQUIDITY_HISTORY_S)
+            return {"version":"oanda-quoted-liquidity-v1","state":"observed" if fresh else "unavailable",
+                    "sample_count":count,"sample_interval_s":LIQUIDITY_SAMPLE_S,
+                    "history_window_s":LIQUIDITY_HISTORY_S}
+
+    def liquidity_snapshot(self,now=None,after=None,expected_epoch=None):
+        with self.liquidity_lock:
+            now=time.time() if now is None else now
+            status=self.liquidity_status(now)
+            if expected_epoch!=self.liquidity_epoch:
+                after=None
+            rows=[r for r in list(self.quoted_liquidity) if -3<=now-r["t"]<=LIQUIDITY_HISTORY_S and
+                  (after is None or r["t"]>after)]
+            return {**status,"source":"OANDA XAU_USD account-specific quoted liquidity",
+                    "scope":"Sampled provider price buckets; not resting exchange orders or executed volume.",
+                    "as_of_s":now,"epoch":self.liquidity_epoch,"environment":self.environment,
+                    "samples":rows}
 
     def chart_snapshot(self,tf,now=None):
         now=time.time() if now is None else now
@@ -254,6 +352,7 @@ class BrokerFeed:
             self.state="connecting"
             self.quote=None
             self.bars={}
+            self.reset_liquidity()
             try:
                 async with httpx.AsyncClient(timeout=httpx.Timeout(15,connect=10)) as client:
                     async with client.stream("GET",url,params={"instruments":"XAU_USD"},

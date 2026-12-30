@@ -310,7 +310,7 @@ const TV = (() => {
   }
   function indicators() {
     const d = panel('Indicators', `<input class="f2" id="iq" placeholder="Search" aria-label="Search indicators" style="width:100%"><div class="row" style="margin:10px 0"><button class="go" id="inew">Create indicator</button><button class="sec" id="ipaste">Paste Pine Script</button><button class="sec" id="iclear">Clear chart</button></div><div id="il"></div>`);
-    const list = () => { const q = $('#iq').value.toLowerCase(), mine = S.scripts.filter(s => !String(s.lib || '').startsWith('b-')).map(s => ({ id: 's:' + s.id, group: 'My scripts', name: s.name, s })); let g = ''; $('#il').innerHTML = [{ id: 'x-footprint', group: 'Order flow', name: 'Footprint / quote activity' + (window.Footprint?.on() ? ' (on, tap to turn off)' : ''), about: 'Separate-venue executed footprint when available; Gold also shows OANDA price-update activity (not trade volume) when venue data is unavailable.' }, ...INDICATORS, ...mine].filter(i => [i.name, i.id, i.about].some(v => String(v || '').toLowerCase().includes(q))).map(i => `${i.group !== g ? `<h3>${esc(g = i.group)}</h3>` : ''}<button class="irow" data-i="${esc(i.id)}"><span>${esc(i.name)}${i.about ? `<small>${esc(i.about)}</small>` : ''}</span></button>`).join(''); $('#il').querySelectorAll('[data-i]').forEach(b => b.onclick = () => { const id = b.dataset.i; d.close(); if (innerWidth < 861) view('chart'); if (id === 'x-footprint') { window.Footprint.toggle(); return; } const I = INDICATORS.find(i => i.id === id); (I ? addIndicator(I) : attach(S.scripts.find(s => 's:' + s.id === id))).then(() => toast('Added to the chart')).catch(e => toast(e.message)); }); };
+    const list = () => { const q = $('#iq').value.toLowerCase(), mine = S.scripts.filter(s => !String(s.lib || '').startsWith('b-')).map(s => ({ id: 's:' + s.id, group: 'My scripts', name: s.name, s })); let g = ''; $('#il').innerHTML = [{ id: 'x-footprint', group: 'Order flow', name: 'Footprint / quote activity' + (window.Footprint?.on() ? ' (on, tap to turn off)' : ''), about: 'Separate-venue executed footprint when available; Gold also shows OANDA price-update activity (not trade volume) when venue data is unavailable.' }, {id:'x-heatmap', group:'Order flow',name:'OANDA quote liquidity heatmap'+(window.QuoteHeatmap?.on()?' (on, tap to turn off)':''),about:'Observed account-specific broker quote buckets, not exchange resting orders or fills.'}, ...INDICATORS, ...mine].filter(i => [i.name, i.id, i.about, i.group].some(v => String(v || '').toLowerCase().includes(q))).map(i => `${i.group !== g ? `<h3>${esc(g = i.group)}</h3>` : ''}<button class="irow" data-i="${esc(i.id)}"><span>${esc(i.name)}${i.about ? `<small>${esc(i.about)}</small>` : ''}</span></button>`).join(''); $('#il').querySelectorAll('[data-i]').forEach(b => b.onclick = () => { const id = b.dataset.i; d.close(); if (innerWidth < 861) view('chart'); if(id==='x-heatmap'){window.QuoteHeatmap.toggle();return;} if (id === 'x-footprint') { window.Footprint.toggle(); return; } const I = INDICATORS.find(i => i.id === id); (I ? addIndicator(I) : attach(S.scripts.find(s => 's:' + s.id === id))).then(() => toast('Added to the chart')).catch(e => toast(e.message)); }); };
     $('#iq').oninput = list; list();
     $('#inew').onclick = () => { d.close(); Editor.create('indicator'); };
     $('#iclear').onclick = () => { d.close(); clearChart().then(m => toast(m + ' Ctrl+Z or "undo" brings it back.')); };
@@ -600,6 +600,7 @@ const TV = (() => {
     ['Trading coach', () => Coach.open()], ['Lot size calculator', () => Coach.open('lots')],
     ['Pine editor', () => Editor.open()], ['Full screen', fullScreen],
     innerWidth < 1081 ? ['Bot trades', botDlg] : null, innerWidth < 861 ? ['Alerts', alertsDlg] : null, innerWidth < 1081 ? ['Screener', screener] : null, innerWidth < 861 ? ['Layouts', layouts] : null, innerWidth < 861 ? ['Replay', () => $('#replayBtn').click()] : null, innerWidth < 861 ? ['Watchlist', () => toggleWatch()] : null, ['Gold call markers', markersDlg], ['Visible range stats', rangeStats], ['Load older history', historyMenu],
+    ['Quote liquidity heatmap: '+(window.QuoteHeatmap?.on()?'On':'Off')+' (tap to change)',()=>window.QuoteHeatmap?.toggle()],
     ['Footprint: ' + (Footprint.on() ? 'On' : 'Off') + ' (tap to change)', () => Footprint.toggle()],
     ['Playbook: ' + ({ off: 'Off', scalp: 'Scalp', swing: 'Swing' }[Playbook.mode()]) + ' (tap to change)', () => { const o = ['off', 'scalp', 'swing']; Playbook.set(o[(o.indexOf(Playbook.mode()) + 1) % 3]); }], [P.simple ? 'Full view (show everything)' : 'Simple view (less clutter)', () => simpleView()], ['Order flow', () => { openTray(true); tab('flow'); }], ['Chart settings', () => Pro.settings()], ['Save a picture of the chart', () => Pro.snapshot()], [P.volume ? 'Hide volume' : 'Show volume', () => { P.volume = !P.volume; saveP(); cells.forEach(c => c.chart.paint()); }], ['Volume profile: visible range', () => setVp('visible')], ['Volume profile: each day', () => setVp('session')], ['Time price opportunity (TPO)', () => setVp('tpo')], P.vp ? ['Turn profile off', () => setVp('')] : null, [P.patterns ? 'Turn chart patterns off' : 'Auto chart patterns', () => { P.patterns = !P.patterns; saveP(); cells.forEach(c => c.chart.paint()); }], ...More.items(), ['Spread chart', compare], ['Back to Hazway Auto', () => { location.href = '/scanner'; }], ['Download chart data', () => exportData().catch(x => toast(x.message))], ['Long and short levels', () => $('#bothNow').click()], [(innerWidth < 861 ? document.body.dataset.v !== 'tray' : document.body.classList.contains('notray')) ? 'Show Pine editor and tester' : 'Hide Pine editor and tester', () => openTray()], ['Testing settings', () => $('#setBtn').click()], ['Full screen', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()]];
   const chartTypeDlg = () => Pro.settings('symbol');
@@ -626,7 +627,7 @@ const TV = (() => {
       if (name === 'Full screen' && seen.has(name)) continue;
       seen.add(name);
       const group = /history|replay|testing|tester/i.test(name) ? 'History & replay'
-        : /theme|layout|chart settings|full screen|picture|simple view|full view|playbook|footprint|order flow/i.test(name) ? 'Chart'
+        : /theme|layout|chart settings|full screen|picture|simple view|full view|playbook|footprint|heatmap|order flow/i.test(name) ? 'Chart'
         : /visible range|volume|profile|patterns|spread chart|opportunity|levels|screener/i.test(name) ? 'Analysis' : 'Workspace';
       buckets.get(group).push(item);
     }
@@ -1140,6 +1141,7 @@ const TV = (() => {
   async function clearChart(){
     snapChart('clear chart');
     const c=cell(),sym=c.sym;
+    window.QuoteHeatmap?.set(false);window.Footprint?.set(false);
     c.scripts=[];if(S.sel&&!cells.some(x=>x.scripts.includes(S.sel)))S.sel=null;
     c.chart.scripts=[];c.chart.cmp=[];c.chart.notes=[];c.chart.positionFocus=null;c.chart.sel=null;
     c.chart.pz=1;c.chart.po=0;Draw.pick(null);Draw.clear(sym);S.draws=S.draws.filter(d=>(d.sym||GOLD)!==sym);syncDraws();
@@ -1223,6 +1225,8 @@ const TV = (() => {
       [/^(?:tests|tester|backtests|test panel|strategy tester)$/,()=>{openTray(true);tab('results')}],
       [/^(?:order ?flow|bubbles|bookmap|absorption|heat ?map)$/,()=>{openTray(true);tab('flow')}],
       [/^(?:market replay|bar replay|replay)$/,openReplay],
+      [/^(?:show |add |turn on )?(?:quote liquidity |liquidity |order flow )?heat ?map(?: on)?$/,()=>window.QuoteHeatmap.set(true)],
+      [/^(?:(?:remove|hide|stop|turn off) (?:the )?(?:quote liquidity |liquidity |order flow )?heat ?map|heat ?map off)$/,()=>window.QuoteHeatmap.set(false)],
       [/^(?:footprint|footprint chart|show footprint|order flow footprint|footprints?(?: on)?)$/,()=>Footprint.set(true)],
       [/^(?:footprint off|hide footprint|stop footprint|turn off footprint|footprints? off)$/,()=>Footprint.set(false)],
       [/^(?:scalp|scalp mode|scalping|scalp assistant|scalping mode|start scalping)$/,()=>Playbook.set('scalp')],

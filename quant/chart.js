@@ -108,6 +108,7 @@ class Chart {
     x.save(); x.beginPath(); x.rect(0, 0, pw, mh); x.clip(); this.tags = []; this.labelRects = [];
     const legendHeight = this.el.parentElement?.querySelector('.leg')?.offsetHeight || 0;
     this.labelTop = Math.min(Math.max(9,mh-20),Math.max(10,legendHeight+12));
+    window.QuoteHeatmap?.draw(this,a,b);
     this.objects(a, b, false); this.shapes(false); const bw = Math.max(1, Math.floor(this.w * .68));
     const paint = {}; for (const s of this.scripts) if (s.res && !s.hide) for (let i = a; i <= b; i++) {
       const color = s.res.bars?.[i - s.res.from];

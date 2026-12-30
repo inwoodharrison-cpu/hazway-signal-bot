@@ -53,3 +53,24 @@ assert.deepStrictEqual(OF.detect(t1,trades.concat(heavy),mids.concat(rise)),[]);
 assert.deepStrictEqual(OF.detect(t1,trades,mids.concat(flat)),[]);
 assert.deepStrictEqual(OF.detect(t1,trades.concat(heavy),mids.concat(flat),t1-60),[]);
 console.log('PASS pressure/stall heuristic requires sufficient observed baseline');
+
+{
+ const assert=require('assert'), H=require('../quant/orderflow.js').QuoteHeatmap._t;
+ const d={version:'oanda-quoted-liquidity-v1',source:'OANDA XAU_USD account-specific quoted liquidity',environment:'practice',epoch:'1234567890abcdef',as_of_s:1000,state:'observed',sample_interval_s:5,history_window_s:2100,sample_count:1,
+ samples:[{t:995,bids:[[2699,100],[2698,200]],asks:[[2700,50]]}]};
+ assert(H.parse(d));assert(!H.parse({...d,source:'Binance'}));
+ assert(!H.parse({...d,samples:[{...d.samples[0],bids:[[2699,100],[2701,50]]}]}));
+ assert(!H.parse({...d,samples:[{...d.samples[0],asks:[[2700,-50]]}]}));
+ assert(!H.parse({...d,samples:[{...d.samples[0],t:1100}]}));
+ assert(!H.parse({...d,sample_count:0}));
+ const ch={tf:1,n:2,d:{t:[900,1020]},idx:t=>t>=1020?1:0,xOf:i=>10+10*i,w:10,pw:100,sc:{top:0,h:100},y:p=>2750-p};
+ assert.equal(H.plot(ch,0,1,d.samples).length,0); // no bars synthesized in time gap
+ const native={t:945,bids:[[2699,100]],asks:[[2700,50]]};
+ const pts=H.plot(ch,0,1,[native]);
+ assert.equal(pts.length,2);assert.equal(pts[0].p,2699);assert.equal(pts[0].x,12.5);assert.equal(pts[0].q,100);
+ const lastBar={...ch,idx:t=>t>=1050?2:t>=1020?1:0};
+ const later={t:1070,bids:[[2699,100]],asks:[[2700,50]]};
+ const p2=H.plot(lastBar,0,1,[later]);assert.equal(p2.length,2);assert.equal(p2[0].x,20-5+50/60*10);
+ assert.equal(H.plot({...ch,tf:43200},0,1,[native]).length,0);
+ console.log('PASS native quote heatmap validates source and plots exact timestamp/price without interpolation');
+}
