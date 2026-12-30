@@ -1105,7 +1105,7 @@ async def check_trades(candles):
     try:
         import skipped
         with db() as con:
-            skipped.advance(con,minutes,stamp)
+            if spot.get("provider")=="oanda":skipped.advance(con,merged_minutes,stamp)
     except Exception as exc:
         print('HAZWAY_SKIPPED_ERROR',type(exc).__name__,flush=True)
     try:
@@ -1768,10 +1768,13 @@ async def sdp_v4_webhook(req: Request):
     return {"ok":True,"mode":"evidence only","tf":row["tf"],"bar_close":row["bar_close"]}
 
 @app.get("/api/sdp-v4")
-def sdp_v4_api():
-    return JSONResponse({"configured":bool(SDP_BRIDGE_TOKEN),"snapshots":sdp_snapshots(),
-                         "mode":"read-only indicator evidence","server_time":now()},
-                        headers={"Cache-Control":"no-store"})
+def sdp_v4_api(request: Request):
+    from desk_market_projection import public_sdp
+    private=broker_display_enabled() and broker_authorized(request)
+    snapshots=sdp_snapshots()
+    return JSONResponse({"configured":bool(SDP_BRIDGE_TOKEN),"snapshots":snapshots if private else public_sdp(snapshots),
+                         "mode":"read-only indicator evidence","server_time":now(),"prices_private":not private},
+                        headers={"Cache-Control":"private, no-store","Vary":"Cookie"})
 
 @app.post("/webhook")
 async def webhook(req: Request):
@@ -2948,12 +2951,17 @@ def lab_api():
             "market": dict(zip(("open", "note"), agents.market_status()))}
 
 @app.get("/api/skipped")
-def api_skipped(book: str = "auto"):
+def api_skipped(request: Request, book: str = "auto"):
+    from desk_market_projection import public_skipped
     if book == "gold":
         import skipped
-        with db() as con: return JSONResponse(skipped.report(con), headers={"Cache-Control": "no-store"})
-    import mainframe
-    return JSONResponse(mainframe.split(sys.modules[__name__]), headers={"Cache-Control": "no-store"})
+        with db() as con: out=skipped.report(con)
+    else:
+        import mainframe
+        out=mainframe.split(sys.modules[__name__])
+    private=broker_display_enabled() and broker_authorized(request)
+    return JSONResponse(out if private else public_skipped(out),
+                        headers={"Cache-Control":"private, no-store","Vary":"Cookie"})
 
 @app.get("/skipped", response_class=HTMLResponse)
 def skipped_page():

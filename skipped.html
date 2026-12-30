@@ -1,32 +1,85 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Hazway · Skipped trades</title>
+<title>Hazway · Taken and skipped</title>
 <style>
 body{margin:0;background:#07090d;color:#e9e4d6;font:15px/1.45 system-ui,-apple-system,sans-serif}
 main{max-width:680px;margin:0 auto;padding:22px 16px 60px}
-a{color:#d9b25f;text-decoration:none}h1{font-size:22px;margin:14px 0 4px}p.sub{color:#8f9aab;margin:0 0 22px}
-.two{display:flex;gap:28px;margin-bottom:26px}.big{font-size:34px;font-weight:650;font-variant-numeric:tabular-nums}
+a{color:#d9b25f;text-decoration:none}h1{font-size:22px;margin:14px 0 4px}p.sub{color:#8f9aab;margin:0 0 16px}
+.controls{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 18px}.controls button{font:inherit;color:#cbd0d5;background:#151a22;border:1px solid #303844;border-radius:6px;padding:10px 14px;min-height:44px;cursor:pointer}.controls button[aria-pressed=true]{color:#e9d0a1;border-color:#ac8542;background:#262117}
+.two{display:flex;gap:28px;margin-bottom:20px}.big{font-size:34px;font-weight:650;font-variant-numeric:tabular-nums}
 .k{color:#8f9aab;font-size:12px;letter-spacing:.12em;text-transform:uppercase}
 .row{padding:12px 0;border-top:1px solid #1d2430}.top{display:flex;justify-content:space-between;gap:10px}
-.why{color:#8f9aab;font-size:13px;margin-top:3px}.up{color:#4fd18b}.down{color:#ff6b6b}
+.why{color:#8f9aab;font-size:13px;margin-top:3px}.up{color:#4fd18b}.down{color:#ff6b6b}.evidence{margin:0 0 18px;padding:10px 12px;border:1px solid #303844;border-radius:6px;color:#9ca8b7;font-size:13px}[hidden]{display:none!important}
 </style>
-<main><a href="/scanner">&larr; Hazway Auto</a> &nbsp; <a href="/city">City</a><h1>Trades it took vs trades it skipped</h1>
-<p class="sub">From Hazway Auto, all markets, counted from 25 December 2026. Took means the order reached MT5. Skipped means it was good enough to follow on paper but wasn't sent, so you can see what it would have made. 1R is the amount risked on one trade.</p>
-<div class="two"><div><div class="k">Took</div><div class="big" id="t">-</div><div class="why" id="tn"></div></div>
-<div><div class="k">Skipped</div><div class="big" id="s">-</div><div class="why" id="sn"></div></div></div>
-<div id="stop" class="why" style="margin:-10px 0 24px"></div><div id="rows"><p class="sub">Loading</p></div></main>
+<main>
+<a href="/scanner">&larr; Hazway Auto</a> &nbsp; <a href="/city">City</a>
+<h1>Taken and skipped</h1>
+<div class="controls" aria-label="Evidence source"><button id="auto" type="button">Auto execution</button><button id="gold" type="button">Gold Signal research</button></div>
+<p class="sub" id="desc"></p>
+<div class="two"><div><div class="k" id="tk">Took</div><div class="big" id="t">—</div><div class="why" id="tn"></div></div><div><div class="k" id="sk">Skipped</div><div class="big" id="s">—</div><div class="why" id="sn"></div></div></div>
+<div id="evidence" class="evidence" hidden></div>
+<div id="stop" class="why" style="margin:-10px 0 24px"></div>
+<div id="status" class="why" role="status" aria-live="polite">Loading recorded evidence…</div>
+<div id="rows"></div></main>
 <script>
+const $=id=>document.getElementById(id);
 const el=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;return n};
-const R=v=>(v>0?'+':'')+v.toFixed(1)+'R';
-async function load(){try{const d=await(await fetch('/api/skipped',{cache:'no-store'})).json();
-for(const [id,x] of [['t',d.taken],['s',d.skipped]]){const b=document.getElementById(id);b.textContent=R(x.r);b.className='big '+(x.r>0?'up':x.r<0?'down':'');
-document.getElementById(id+'n').textContent=x.finished+' finished · '+x.won+' won · '+x.lost+' lost'}
-const st=d.stopped,sb=document.getElementById('stop');sb.textContent=st&&st.n?'Today '+st.n+' ideas were checked. Most common reasons they stopped: '+st.why.slice(0,3).map(w=>w.why+' ('+w.n+')').join(', ')+'. Those are never followed, so they have no result.':'';
-const box=document.getElementById('rows');box.replaceChildren();
-if(!d.rows.length)box.append(el('p','sub','No trades yet since the fresh start. They show up here as soon as Hazway Auto finds one worth following.'));
-for(const x of d.rows){const r=el('div','row'),top=el('div','top');
-top.append(el('span',null,x.side+' '+x.market+' · '+x.strategy+' · '+new Date(x.time*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})));
-top.append(el('b',x.r>0?'up':x.r<0?'down':null,x.r==null?(x.status==='watching'?'running':'no result yet'):R(x.r)));
-r.append(top,el('div','why',x.taken?'Taken'+(x.r==null?'':x.from==='MT5'?', real MT5 result':', paper result'):'Skipped: '+x.reason));box.append(r)}
-}catch(e){}}
-load();setInterval(load,30000);
+const R=v=>Number.isFinite(v)?(v>0?'+':'')+v.toFixed(1)+'R':'—';
+const modeFromUrl=()=>new URLSearchParams(location.search).get('book')==='gold'?'gold':'auto';
+let mode=modeFromUrl(),generation=0,controller;
+function clear(){
+  for(const id of ['t','s']){$(id).textContent='—';$(id).className='big';$(id+'n').textContent=''}
+  $('rows').replaceChildren();$('stop').textContent='';$('evidence').hidden=true;
+}
+function heading(){
+  $('auto').setAttribute('aria-pressed',String(mode==='auto'));$('gold').setAttribute('aria-pressed',String(mode==='gold'));
+  $('tk').textContent=mode==='gold'?'Published candidates':'Reached MT5';$('sk').textContent=mode==='gold'?'Recorded rejections':'Paper only';
+  $('desc').textContent=mode==='gold'?'Gold Signal Bot candidate research. Simulated outcomes, not fills or account results. R is the modeled amount risked.':'Hazway Auto, since 25 December 2026. Taken means an order reached MT5; reported broker results are used when available, otherwise paper estimates. The totals are descriptive R, not combined account P&L.';
+}
+function choose(v){
+  if(mode===v)return;mode=v;const u=new URL(location.href);u.searchParams.set('book',v);history.replaceState(null,'',u);heading();clear();load();
+}
+$('auto').onclick=()=>choose('auto');$('gold').onclick=()=>choose('gold');
+function drawTotal(id,x){
+  const b=$(id),r=x?.finished>0?x.r:null;b.textContent=R(r);b.className='big '+(Number.isFinite(r)?r>0?'up':r<0?'down':'':'');
+  $(id+'n').textContent=x?[(x.finished??0)+' finished',(x.won??0)+' won',(x.lost??0)+' nonpositive'].join(' · '):'No current result';
+}
+function render(d,selected){
+  drawTotal('t',d.taken);drawTotal('s',d.skipped);
+  const st=d.stopped,sb=$('stop');sb.textContent=st?.n?'Today '+st.n+' ideas checked. Top reason groups: '+(st.why||[]).slice(0,3).map(w=>w.why+' ('+w.n+')').join(', ')+'. These were not followed, so no results.':'';
+  const evidence=$('evidence'),details=[];
+  if(d.note)details.push(d.note);
+  if(selected==='gold'&&d.coverage){
+    details.push((d.coverage.current??0)+' current candidates; '+(d.coverage.legacy??0)+' legacy records.');
+    for(const [title,group] of [['Publication',d.coverage.publication_status],['Outcomes',d.coverage.outcome_status]]){
+      if(group&&typeof group==='object')details.push(title+': '+Object.entries(group).map(([k,n])=>k.replaceAll('_',' ')+' '+n).join(', ')+'.');
+    }
+  }
+  if(selected==='gold'&&d.legacy){
+    const l=d.legacy;
+    details.push('Legacy assumed-entry research (not current proof): published '+R(l.taken?.r)+' across '+(l.taken?.finished??0)+' finished; skipped '+R(l.skipped?.r)+' across '+(l.skipped?.finished??0)+' finished. '+(l.scope||''));
+  }
+  if(d.prices_private)details.push('Detailed candidate evidence is private; sign in for owner details.');
+  evidence.hidden=!details.length;evidence.textContent=details.join(' ');
+  const box=$('rows');box.replaceChildren();
+  if(!d.rows?.length)box.append(el('p','sub',selected==='gold'?'No recorded Gold Signal candidates in this view.':'No recorded Auto candidates since the fresh start.'));
+  for(const x of d.rows||[]){
+    const row=el('div','row'),top=el('div','top'),t=Number(x.time);
+    top.append(el('span',null,[x.side,x.market||(selected==='gold'?'XAUUSD':''), '·', x.strategy, '·', Number.isFinite(t)?new Date(t*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'time unavailable'].join(' ')));
+    top.append(el('b',x.r>0?'up':x.r<0?'down':null,x.r==null?(x.status==='watching'?'pending':x.status||'no result'):R(x.r)));
+    const publication=x.publication_state?.replaceAll('_',' ');
+    const source=selected==='gold'?(publication|| (x.taken?'Published candidate':'Unpublished candidate')):(x.taken?'Reached MT5':'Followed on paper');
+    row.append(top,el('div','why',[source,selected==='gold'?(x.integrity_version?'Current observed-entry model':'Legacy assumed-entry model'):null,selected==='auto'&&x.r!=null?(x.from==='MT5'?'reported MT5 result':'paper result'):null,x.reason].filter(Boolean).join(' · ')));
+    box.append(row);
+  }
+}
+async function load(){
+  const g=++generation,selected=mode;controller?.abort();controller=new AbortController();$('status').textContent='Loading recorded evidence…';
+  try{
+    const res=await fetch('/api/skipped?book='+selected,{cache:'no-store',signal:controller.signal});
+    if(!res.ok)throw Error('unavailable');const d=await res.json();
+    if(g!==generation||selected!==mode)return;
+    render(d,selected);$('status').textContent='';
+  }catch(e){if(g===generation&&e.name!=='AbortError'){clear();$('status').textContent='Recorded evidence unavailable. Retrying automatically.'}}
+}
+heading();load();setInterval(()=>{if(!document.hidden)load()},30000);
 </script>

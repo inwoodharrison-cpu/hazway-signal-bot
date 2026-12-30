@@ -36,25 +36,24 @@ class Focus(unittest.TestCase):
         self.assertIs(PL.focus(base, SG, "live"), base)
 
 class Skipped(unittest.TestCase):
-    row = dict(confirmed_at=6000, side="BUY", entry=4000., sl=3995., tp1=4010., tp2=4015.)
-    def bars(self, *hl): return [dict(time=6000 + 60 * i, open=4000., high=h, low=l, close=4000.) for i, (h, l) in enumerate(hl)]
-    def test_loss(self):
-        self.assertEqual(SK.outcome(self.row, self.bars((4001, 3994)), 9000), ("SL", -1.05))
-    def test_breakeven(self):
-        self.assertEqual(SK.outcome(self.row, self.bars((4011, 4000), (4001, 3999)), 9000), ("BE", .95))
-    def test_full(self):
-        self.assertEqual(SK.outcome(self.row, [dict(time=6000, open=4005., high=4011., low=4004., close=4010.), dict(time=6060, open=4010., high=4016., low=4006., close=4015.)], 9000), ("TP2", 2.45))
-    def test_open(self):
-        self.assertIsNone(SK.outcome(self.row, self.bars((4001, 3999)), 9000))
-    def test_report_splits(self):
-        con = sqlite3.connect(":memory:"); con.execute("CREATE TABLE signals(raw TEXT)")
-        a = dict(strat="A", time=5700, tf="5", side="BUY", entry=4000., sl=3995., tp1=4010., tp2=4015.)
-        b = {**a, "strat": "B"}
-        SK.detected(con, [a, b]); SK.reason(con, b, "team said no")
+    # Older assumed-entry results remain exactly as stored, but never
+    # evaluated under the new observed-entry research contract.
+    def test_legacy_report_splits_without_recertification(self):
+        con=sqlite3.connect(":memory:"); self.addCleanup(con.close)
+        con.execute("CREATE TABLE signals(raw TEXT)")
+        SK.schema(con)
+        a=dict(strat="A",time=5700,tf="5",side="BUY",entry=4000.,sl=3995.,tp1=4010.,tp2=4015.)
+        b={**a,"strat":"B"}
+        for sig,why in ((a,None),(b,"team said no")):
+            con.execute("""INSERT INTO skipped_setups(key,confirmed_at,strat,tf,side,entry,sl,tp1,tp2,reason,status,r)
+                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (SK.key(sig),6000,sig["strat"],"5","BUY",4000.,3995.,4010.,4015.,why,"SL",-1.05))
         con.execute("INSERT INTO signals VALUES(?)", ('{"strat":"A","time":5700,"side":"BUY"}',))
-        SK.advance(con, self.bars((4001, 3994)), 9000)
-        r = SK.report(con, now=9000)
-        self.assertEqual((r["taken"]["lost"], r["skipped"]["lost"]), (1, 1))
-        self.assertIn("team said no", [x["reason"] for x in r["rows"]])
+        SK.advance(con,[],9000)
+        r=SK.report(con,now=9000)
+        self.assertEqual((r["legacy"]["taken"]["lost"],r["legacy"]["skipped"]["lost"]),(1,1))
+        self.assertEqual((r["taken"]["finished"],r["skipped"]["finished"]),(0,0))
+        self.assertIn("team said no",[x["reason"] for x in r["rows"]])
+        self.assertIsNone(SK.outcome({"confirmed_at":6000},[],9000))
 
 if __name__ == "__main__": unittest.main()

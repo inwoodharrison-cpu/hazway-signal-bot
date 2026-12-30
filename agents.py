@@ -1751,6 +1751,7 @@ async def run(S):
             from strong_policy import confirmed_at, MAX_SIGNAL_AGE, timing_block
             WAITING.clear()  # no deferred or stale approval queue
             scan_now = time.time()
+            scan_provider=LAST.get("provider")
             seen = {(n,t) for n,t in seen if scan_now-t<3600}
             compute_start=time.monotonic()
             detection_diagnostics={}
@@ -1781,7 +1782,7 @@ async def run(S):
                 for x in fresh: x["chase_limit"]=chase_limit(x)
                 try:
                     import skipped
-                    with S.db() as con: skipped.detected(con,fresh)
+                    with S.db() as con: skipped.detected(con,fresh,observed_at=time.time(),provider=scan_provider)
                 except Exception as exc:
                     print("HAZWAY_SKIPPED_ERROR",type(exc).__name__,flush=True)
             # Collect actual candidate timings; persist only after live decisions.
