@@ -119,8 +119,11 @@ def level_marks(analysis, mode):
 
 
 def build_context(sc, role, active_view=None, active_symbol=None, active_timeframe=None):
-    view = sc.view(role == "owner", role=role) if sc else {}
-    markets = getattr(getattr(sc, "src", None), "markets", {}) or {}
+    private = role == "owner"
+    view = sc.view(private, role=role) if sc else {}
+    # The public/collab scanner view deliberately offers shapes and scores,
+    # not raw prices. Never bypass that boundary for the assistant/provider.
+    markets = (getattr(getattr(sc, "src", None), "markets", {}) or {}) if private else {}
     quotes = []
     for sym, m in list(markets.items())[:120]:
         q = getattr(m, "quote", None) or {}
@@ -144,8 +147,10 @@ def build_context(sc, role, active_view=None, active_symbol=None, active_timefra
             "train_avg": (s.get("train") or {}).get("avg"), "train_n": (s.get("train") or {}).get("n"),
             "paper_n": (s.get("paper") or {}).get("n"), "paper_avg": (s.get("paper") or {}).get("avg"),
         })
-    mt5 = gbp_display.account_view(view)
+    mt5 = gbp_display.account_view(view) if private else None
     risk = dict(view.get("risk") or {})
+    if not private:
+        risk.pop("mt5", None)
     if risk.get("mt5") and view.get("mt5"):
         fx = gbp_display.from_view(view, view["mt5"].get("currency"))
         risk["mt5"] = {**risk["mt5"], "currency":"GBP", "gbp_estimated":fx.get("estimated"),
@@ -182,7 +187,7 @@ def build_context(sc, role, active_view=None, active_symbol=None, active_timefra
         "scorecard": (view.get("scorecard") or [])[:10],
         "quotes": quotes,
         "chart": chart,
-        "city": city_state(sc),
+        "city": city_state(sc, private=private),
         "repo": repo_index(),
         "dossier": DOSSIER + "\n" + repo_index().get("summary", ""),
     }
@@ -210,7 +215,7 @@ def answer_local(question, ctx, headlines=None):
             if re.search(r"\boverbought|oversold|rsi|momentum\b", q):
                 extra = f" Momentum looks {analysis['momentum']}."
             return {"answer": chart_say(analysis, name if chart.get("sym") else "This chart", tf_name) + extra, "action": {"type": "chart", "sym": chart.get("sym"), "tf": chart.get("tf")}}
-        return {"answer": "Open a chart first, then ask if it is bullish or bearish.", "action": None}
+        return {"answer": "Sign in to analyse private chart prices." if ctx.get("role") in ("public", "collab") else "Open a chart first, then ask if it is bullish or bearish.", "action": None}
 
     if re.search(r"\b(?:p and l|pnl|profit|loss|balance|equity|trades today|my trades)\b", q):
         return {"answer": _pnl(ctx), "action": {"type": "trades"}}
@@ -251,8 +256,8 @@ async def ask(sc, role, question, past=None, active_view=None, active_symbol=Non
     if not question:
         return {"answer": "I didn't catch the question.", "action": None}
     ctx = build_context(sc, role, active_view, active_symbol or _guess_symbol(question, active_symbol), active_timeframe)
-    if not ctx.get("chart") and (active_symbol or _guess_symbol(question, None)):
-        ctx["chart"] = _chart_pack(getattr(getattr(sc, "src", None), "markets", {}) or {}, active_symbol or _guess_symbol(question, None), active_timeframe or 60)
+    # No fallback to the raw provider data for a public/collab request.
+    # build_context already resolves the requested or inferred symbol.
     headlines = []
     qn = J.clean(question)
     if not _cityish(qn) and (_worldish(qn) or re.search(r"\b(?:news|happening|going on|moving)\b", qn)):
@@ -260,12 +265,18 @@ async def ask(sc, role, question, past=None, active_view=None, active_symbol=Non
     local = answer_local(question, ctx, headlines)
     draw = J.draw_intent(J.clean(question))
     if draw:
+        if role != "owner" and draw["mode"] != "clear":
+            return {"answer": "Sign in to draw levels from private chart prices.", "action": None}
         analysis = (ctx.get("chart") or {}).get("analysis")
         name = _nice((ctx.get("chart") or {}).get("sym") or "the chart")
         return {
             "answer": draw_say(analysis, draw["mode"], name),
             "action": {"type": "draw_levels", "mode": draw["mode"], "levels": level_marks(analysis, draw["mode"]), "sym": (ctx.get("chart") or {}).get("sym")},
         }
+    # An unauthorized request for exact prices or account figures needs an
+    # honest access message, not a model improvising unavailable values.
+    if role != "owner" and (local.get("answer") or "").startswith("Sign in"):
+        return local
     llm = await _llm(question, ctx, past or [], headlines)
     if llm:
         return llm
@@ -386,6 +397,8 @@ def _guess_symbol(question, active):
 
 
 def _pnl(ctx):
+    if ctx.get("role") in ("public", "collab"):
+        return "Sign in to see MT5 account balances and profit. Paper results remain visible on the scanner."
     mt5 = ctx.get("mt5")
     if mt5 and mt5.get("live"):
         m = gbp_display.account_view(ctx)
@@ -437,6 +450,8 @@ def _price(q, ctx):
     quotes = {x["s"]: x for x in ctx.get("quotes") or []}
     row = quotes.get(sym) if sym else None
     if not row or row.get("mid") is None:
+        if ctx.get("role") in ("public", "collab") and re.search(r"\b(?:price|spread|quote|at right now)\b", q):
+            return {"answer": "Sign in to see private live market prices and spreads.", "action": None}
         return None
     spread = f", spread {_px(row['spread'])}" if row.get("spread") is not None else ""
     return {"answer": f"{_nice(sym)} is {_px(row['mid'])}{spread} on the {row.get('feed') or 'live'} feed.", "action": {"type": "chart", "sym": sym}}
@@ -445,6 +460,8 @@ def _price(q, ctx):
 def _status(ctx):
     mt5 = ctx.get("mt5")
     link = "MT5 connected" if mt5 and mt5.get("live") else "MT5 not connected"
+    if ctx.get("role") in ("public", "collab"):
+        link = "Sign in to check MT5 connection status"
     risk = (ctx.get("rules") or {}).get("risk_pct", 1)
     kill = ctx.get("kill") or {}
     kill_s = " Kill switch is on." if kill.get("on") else " Kill switch is off."
@@ -481,8 +498,8 @@ def _how(q):
     return "Hazway scans 120 markets, scores them, runs five gates, then Auto or your yes can send a cleared demo trade to MT5. Real money stays locked unless every live switch is on."
 
 
-def city_state(sc):
-    """Live Hazway City snapshot: agents, desk health, events, risk mood. Never London news."""
+def city_state(sc, private=False):
+    """Live City status, with owner-only prices and raw decision evidence."""
     out = {"route": "/city", "agents": {}, "desk_health": [], "events": [], "risk": None, "health": None, "decisions": [], "trades": []}
     if not sc:
         return out
@@ -496,18 +513,23 @@ def city_state(sc):
         pass
     try:
         import city_trade_events
-        out["events"] = city_trade_events.snapshot()[:8]
+        events = city_trade_events.snapshot()[:8]
+        out["events"] = events if private else [
+            {k: e.get(k) for k in ("kind", "at", "mode", "side", "symbol", "tf", "strategy")} for e in events
+        ]
     except Exception:
         pass
     try:
         import mainframe
         S = getattr(sc, "S", None)
         if S is not None:
-            desk = mainframe.desk(S, getattr(getattr(S, "agents", None), "NEWS", None) or {}, True)
-            out["risk"] = desk.get("risk")
+            desk = mainframe.desk(S, getattr(getattr(S, "agents", None), "NEWS", None) or {}, private)
+            out["risk"] = desk.get("risk") if private else {k: (desk.get("risk") or {}).get(k) for k in ("state", "today_r", "week_r", "limit_r")}
             out["health"] = desk.get("health")
-            out["decisions"] = (desk.get("decisions") or [])[:6]
-            out["trades"] = (desk.get("trades") or [])[:6]
+            decisions = (desk.get("decisions") or [])[:6]
+            trades = (desk.get("trades") or [])[:6]
+            out["decisions"] = decisions if private else [{k: d.get(k) for k in ("time", "strategy", "symbol", "side", "verdict")} for d in decisions]
+            out["trades"] = trades if private else [{k: t.get(k) for k in ("side", "status", "opened", "closed")} for t in trades]
             out["agents_board"] = desk.get("agents")
     except Exception:
         pass
@@ -640,12 +662,13 @@ async def _llm(question, ctx, past, headlines):
         return None
     slim = {k: ctx.get(k) for k in ("auto", "rules", "kill", "risk", "news", "mt5", "paper_open", "today_r", "checks", "strategies", "chart", "feed", "count", "city")}
     slim["repo"] = (ctx.get("repo") or {}).get("summary")
+    access = "\nThis is not an owner session. No private live prices, chart levels or MT5 account numbers were supplied. Never guess these; say sign-in is required.\n" if ctx.get("role") != "owner" else ""
     system = (
         "You are Jarvis, Hazway's British trading teammate. Speak 1 to 3 plain sentences. "
         "No markdown, no bullet lists. Use the dossier, live telemetry and headlines. Never invent a live figure. "
         "All monetary balances, risk and P&L in GBP; price quotes and R unchanged. If conversion unavailable say so; indicative FX is approximate, not booked GBP. Never tell the user to buy, sell, or turn on real money. "
         "If a screen would help, you may end with ACTION news, trades, lab, auto, city, chart SYMBOL, or draw support|resistance|both|clear.\n\n"
-        + DOSSIER + "\nLIVE:\n" + json.dumps(slim, default=str)[:6000]
+        + access + DOSSIER + "\nLIVE:\n" + json.dumps(slim, default=str)[:6000]
         + ("\nHEADLINES:\n" + " | ".join(headlines) if headlines else "")
     )
     messages = [{"role": "system", "content": system}]

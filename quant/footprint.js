@@ -1,5 +1,5 @@
 /* Footprint: every candle shows the volume traded at each price, sellers hitting the bid on the left and buyers lifting the ask on the right.
-   Real trades only: live from the Binance USDT-M perpetual (XAUUSDT, BTCUSDT, ETHUSDT) over a WebSocket, with the last hours back-filled from its public
+   Real trades only: live from the Binance USDT-M perpetual (XAUUSDT, BTCUSDT, ETHUSDT) over its documented aggregate-trade WebSocket (same price and taker side), with the last hours back-filled from its public
    aggTrades history. No key, nothing simulated. It is one venue, not your broker's own tape, and sizes are the contract quantity (ounces for gold).
    Candles from before the data starts, or across a dropped connection, are left as plain candles instead of showing a partial picture. */
 const Footprint = (() => {
@@ -99,16 +99,28 @@ const Footprint = (() => {
   // ---------- live feed ----------
   const post = (st, m) => { st.status = m; try { allCells().forEach(c => { if (c.chart.footprint?.sym === st.sym) c.chart.paint(); }); } catch { } };
   const allCells = () => (typeof cells !== 'undefined' ? cells : []);
+  // Binance USD-M now routes aggregate trades under /market. Use the
+  // same aggregate ID namespace for WS and REST; timestamps alone are
+  // insufficient when multiple aggregates share a millisecond.
+  const tradeUrl = sym => 'wss://fstream.binance.com/market/stream?streams=' + sym.toLowerCase() + '@aggTrade';
+  function parseWsTrade(message, sym) {
+    const stream = sym.toLowerCase() + '@aggTrade', d = message?.data;
+    if (message?.stream !== stream || d?.e !== 'aggTrade' || d.s !== sym || (d.st != null && d.st !== 1) ||
+        !Number.isSafeInteger(d.a) || d.a < 0 || !Number.isSafeInteger(d.T) || d.T <= 0 ||
+        !Number.isFinite(+d.p) || +d.p <= 0 || !Number.isFinite(+d.q) || +d.q <= 0 || typeof d.m !== 'boolean') return null;
+    return {id:d.a, time:d.T, price:+d.p, qty:+d.q, sell:d.m};
+  }
+  const beforeLive = (row, endMs, firstId) => +row.T <= endMs && +row.a < firstId;
   function connect(st) {
     if (st.ws || typeof WebSocket === 'undefined') return;
-    let first = true, wsFirstT = Infinity;
+    let wsFirstT = Infinity, wsFirstId = Infinity;
     const open = () => {
-      const ws = st.ws = new WebSocket('wss://fstream.binance.com/stream?streams=' + st.sym.toLowerCase() + '@trade');
-      ws.onmessage = e => { try { const d = JSON.parse(e.data).data || {}; if (d.e !== 'trade') return;
-        const id = +d.t; if (id <= st.lastWsId) return; st.lastWsId = id; if (first) { wsFirstT = +d.T; first = false; }
-        ingest(st, id, +d.T, +d.p, +d.q, !!d.m); st.live = Date.now(); if (st.status !== 'live' && st.loadDone) st.status = 'live'; } catch { } };
+      const ws = st.ws = new WebSocket(tradeUrl(st.sym));
+      ws.onmessage = e => { try { const d = parseWsTrade(JSON.parse(e.data), st.sym); if (!d || d.id <= st.lastWsId) return;
+        st.lastWsId = d.id; if (!Number.isFinite(wsFirstId)) { wsFirstT = d.time; wsFirstId = d.id; }
+        ingest(st, d.id, d.time, d.price, d.qty, d.sell); st.live = Date.now(); if (st.status !== 'live' && st.loadDone) st.status = 'live'; } catch { } };
       ws.onopen = () => { st.wsFails = 0; if (st.dropped) { st.gaps.push([Math.floor(st.dropped / 1000) - 1, Math.floor(Date.now() / 1000) + 1]); st.dropped = 0; } };
-      ws.onclose = () => { st.ws = null; st.wsFails = (st.wsFails || 0) + 1; if (!st.stop) { st.dropped = st.dropped || Date.now(); first = false; setTimeout(open, 2000); } };
+      ws.onclose = () => { st.ws = null; st.wsFails = (st.wsFails || 0) + 1; if (!st.stop) { st.dropped = st.dropped || Date.now(); setTimeout(open, 2000); } };
       ws.onerror = () => { try { ws.close(); } catch { } };
     };
     open();
@@ -118,11 +130,11 @@ const Footprint = (() => {
       try {
         while (!st.stop && st.loaded < st.want) {
           await new Promise(r => setTimeout(r, 100)); if (!isFinite(wsFirstT) && st.loaded === 0) { await new Promise(r => setTimeout(r, 900)); if (!isFinite(wsFirstT)) continue; }
-          const endMs = st.loaded === 0 ? st.lastT + 1 : (st.from - 0) * 1000 - 1, startMs = endMs - 3600 * 1000 + 1; let url = null, n = 0, fromId = null;
+          const endMs = st.loaded === 0 ? wsFirstT : (st.from - 0) * 1000 - 1, startMs = endMs - 3600 * 1000 + 1; let url = null, n = 0, fromId = null;
           for (;;) {
             url = 'https://fapi.binance.com/fapi/v1/aggTrades?symbol=' + st.sym + '&limit=1000&' + (fromId === null ? 'startTime=' + startMs + '&endTime=' + endMs : 'fromId=' + fromId);
             const r = await fetch(url); if (!r.ok) throw new Error('http ' + r.status); const rows = await r.json(); if (!rows.length) break;
-            let stop = false; for (const t of rows) { if (+t.T > endMs || (st.loaded === 0 && +t.T >= wsFirstT)) { stop = true; break; } ingest(st, +t.a, +t.T, +t.p, +t.q, !!t.m); n++; }
+            let stop = false; for (const t of rows) { if (!beforeLive(t, endMs, st.loaded === 0 ? wsFirstId : Infinity)) { stop = true; break; } ingest(st, +t.a, +t.T, +t.p, +t.q, !!t.m); n++; }
             if (stop || rows.length < 1000) break; fromId = +rows[rows.length - 1].a + 1; await new Promise(r => setTimeout(r, 650));   // stay far inside the exchange's request budget
           }
           st.loaded += 3600; if (st.from === null || startMs / 1000 < st.from) st.from = Math.floor(startMs / 1000);
@@ -162,7 +174,7 @@ const Footprint = (() => {
   // level that price fails to break is "buyers absorbed": sellers were resting there. If the next candle's flow flips and it closes down,
   // the sellers have taken over. It is a live read of order flow, not a tested system: every signal is logged with what price did next.
   const LOGK = 'hzAbsLog'; // legacy entries are retained, but never combined with prospective evidence
-  const LOG_VERSION = 4;
+  const LOG_VERSION = 5;
   const frozenByChart = new WeakMap();
   let lvCache = { key: '', list: [] };
   function keyLevels(ch) {
@@ -229,7 +241,7 @@ const Footprint = (() => {
     const absorptionDelta = !!(m > 0 && A && N && A.vol >= 1.5*m && side*A.delta/A.vol <= -.2 && side*N.delta > 0);
     return {version:LOG_VERSION,sym:ch.sym,tf:ch.tf,t:d.t[j],confirmedAt:d.t[j]+tf,recordedAt:now,
       side,px:d.c[j],level:hit.name,levelLo:hit.lo,levelHi:hit.hi,levelObservedAt:frozen.observedAt,
-      contextThrough:frozen.contextThrough,atr,venue:st.sym,coverage:'completed_venue_minute_volume_and_delta',
+      contextThrough:frozen.contextThrough,atr,venue:st.sym,tradeSource:"binance_usdm_aggregate",coverage:'completed_venue_minute_volume_and_delta',
       historyFrom:d.t[i-prior.length],absorptionDelta};
   }
   function observe(ch, st, now) {
@@ -388,7 +400,7 @@ const Footprint = (() => {
   if (typeof window !== 'undefined') setInterval(() => { if (!on) return; apply(); for (const c of allCells()) if (c.chart.footprint) c.chart.paint(); }, 1000);
   function set(v) { on = !!v; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { } apply();
     if (on && typeof toast === 'function') toast(allCells().some(c => MAP[c.sym]) ? 'Footprint on: reading each price level needs a few seconds of live trades' : 'Footprint needs real trade data: it works on Gold, Bitcoin and Ethereum'); }
-  const api = { on: () => on, set, toggle: () => set(!on), apply, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped, absorption, coarse, settleRecord, setKline, researchCoverage, freezeLevels, matchedObservation } };
+  const api = { on: () => on, set, toggle: () => set(!on), apply, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped, absorption, coarse, settleRecord, setKline, researchCoverage, freezeLevels, matchedObservation, tradeUrl, parseWsTrade, beforeLive } };
   if (typeof module !== 'undefined') module.exports = api;
   return api;
 })();

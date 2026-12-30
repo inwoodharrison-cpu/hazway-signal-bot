@@ -66,14 +66,14 @@ ok(T.fq(1234) === '1.2K' && T.fq(86) === '86' && T.fq(0) === '', 'numbers print 
 }
 {
   const d = {t:[600,660,720],h:[101,103,106],l:[99,99,98]};
-  const e = {version:4,t:600,side:1,px:100,atr:5};
+  const e = {version:5,t:600,side:1,px:100,atr:5};
   ok(T.settleRecord(e,d,60,1) === false && !e.res, 'research threshold stays frozen at confirmation');
   ok(T.settleRecord(e,d,60,2) && e.res === 'worked', 'frozen threshold resolves only on later qualifying candle');
-  const old = {version:3,t:600,side:1,px:100,atr:5};
+  const old = {version:4,t:600,side:1,px:100,atr:5};
   ok(!T.settleRecord(old,d,60,2) && !old.res, 'legacy retrospective observations excluded');
-  const gap = {version:4,t:600,side:1,px:100,atr:5};
+  const gap = {version:5,t:600,side:1,px:100,atr:5};
   ok(T.settleRecord(gap,{t:[600,720],h:[101,106],l:[99,98]},60,1) && gap.res === 'data_gap', 'no win assigned across missing chart candle');
-  const both = {version:4,t:600,side:1,px:100,atr:5};
+  const both = {version:5,t:600,side:1,px:100,atr:5};
   ok(T.settleRecord(both,{t:[600,660],h:[101,106],l:[99,94]},60,1) && both.res === 'failed', 'same-candle ambiguity is conservative');
 }
 {
@@ -129,5 +129,15 @@ ok(T.fq(1234) === '1.2K' && T.fq(86) === '86' && T.fq(0) === '', 'numbers print 
   ok(baseline&&!baseline.absorptionDelta&&baseline.px===e?.px&&baseline.atr===e?.atr,'price-only control retained without absorption; identical entry and risk proxy');
   st.kl.delete(42);
   ok(!T.matchedObservation(ch,st,f,3010),'incomplete flow coverage cannot enter either matched cohort');
+}
+{
+  const t=1700000000000,m={stream:'xauusdt@aggTrade',data:{e:'aggTrade',s:'XAUUSDT',st:1,a:123,T:t,p:'2000.00',q:'2.5',m:true}};
+  ok(T.tradeUrl('XAUUSDT')==='wss://fstream.binance.com/market/stream?streams=xauusdt@aggTrade','official routed aggregate stream');
+  ok(T.parseWsTrade(m,'XAUUSDT')?.id===123 && T.parseWsTrade(m,'XAUUSDT')?.sell===true,'parse documented USD-M aggregate event');
+  ok(!T.parseWsTrade({...m,data:{...m.data,e:'trade',t:123}},'XAUUSDT'),'reject old raw ID namespace');
+  ok(!T.parseWsTrade({...m,data:{...m.data,st:2}},'XAUUSDT'),'reject mismatched COIN-M payload');
+  ok(!T.parseWsTrade({...m,data:{...m.data,s:'BTCUSDT'}},'XAUUSDT'),'reject cross-symbol payload');
+  ok(!T.parseWsTrade({...m,data:{...m.data,q:'NaN'}},'XAUUSDT'),'reject malformed aggregate volume');
+  ok(T.beforeLive({a:122,T:t},t,123)&&!T.beforeLive({a:123,T:t},t,123)&&!T.beforeLive({a:124,T:t},t,123),'retain pre-live same-ms aggregate and exclude overlap by ID');
 }
 process.exit(fails ? 1 : 0);
