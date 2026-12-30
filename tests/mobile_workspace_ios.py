@@ -26,7 +26,8 @@ def main():
                 page.route(re.compile(r"^"+re.escape(base)+r"/quant(?:[/?]|$)"),lambda r:fixture_for_host(r,host))
                 page.route("**/api/chart-*",lambda r:fixture_for_host(r,host))
                 page.goto(base+"/scanner#live")
-                page.wait_for_function("D!==null")
+                try:page.wait_for_function("D!==null",timeout=15000)
+                except Exception as exc:raise AssertionError((w,h,"Scanner client did not initialize",errors,page.locator("body").inner_text()[:500])) from exc
                 assert page.evaluate("Math.abs(innerWidth-"+str(w)+")<=1"),(w,h)
                 assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),(w,h)
                 assert page.locator("#tabs button:visible").count()==6
