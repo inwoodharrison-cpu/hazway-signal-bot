@@ -11,7 +11,8 @@ def run(browser):
         page=browser.new_page(viewport={"width":width,"height":height},is_mobile=touch,has_touch=touch)
         errors=load(page)
         assert page.evaluate("!cell().chart.scripts.some(s=>s.name==='Directional price efficiency')")
-        original=page.evaluate("cell().chart.sc.h")
+        page.evaluate("document.fonts.ready.then(()=>true)")
+        original=page.evaluate("cell().chart.scripts.filter(s=>s.res&&!s.hide&&!s.res.meta.overlay&&s.res.plots.some(p=>!p.hide)).length")
         page.locator("#indBtn").click()
         page.locator("#iq").fill("efficiency")
         entry=page.locator("#il [data-i=b-efficiency]")
@@ -25,7 +26,16 @@ def run(browser):
                 && c.sc.h>100
         }"""
         assert page.evaluate(check)
-        assert page.evaluate("cell().chart.sc.h")<original
+        # The chart may resize after fonts and the mobile modal settle. Verify
+        # rendered pane geometry against the current canvas, not a stale
+        # absolute height captured before the picker opened.
+        page.wait_for_function("""n=>{
+            const c=cell().chart, ph=c.H-24;
+            const subs=c.scripts.filter(s=>s.res&&!s.hide&&!s.res.meta.overlay&&s.res.plots.some(p=>!p.hide)).slice(0,8);
+            const expected=ph-Math.min(ph*.55/subs.length,ph*.22,130)*subs.length;
+            return subs.length===n+1 && c.sc.h<ph && Math.abs(c.sc.h-expected)<1;
+        }""",arg=original)
+
         page.evaluate("TV.ui.goTf(15)")
         page.wait_for_function("cell().tf===15&&cell().chart.tf===15&&"+check.replace("() =>","(()=>",1)+")()")
         row=page.locator(".sc").filter(has_text=re.compile(NAME,re.I)).first
