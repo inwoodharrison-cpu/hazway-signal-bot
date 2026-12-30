@@ -108,8 +108,8 @@ def _classify(row, expected, variant, *, pending, decision, now):
     if row is None:
         return "pending" if pending else "unknown"
     kind, value = classified_result(row)
-    observed = value.get("receipt_epoch_observed_at")
-    if kind != "current" or value.get("receipt_epoch_provenance") != expected or not _finite(observed) or not decision <= observed <= now:
+    observed = value.get("receipt_epoch_observed_at") if isinstance(value,dict) else None
+    if not isinstance(value,dict) or kind != "current" or value.get("receipt_epoch_provenance") != expected or not _finite(observed) or not decision <= observed <= now:
         return "unknown"
     if variant.startswith("next_") and value.get("entry_timing_version") != ENTRY_TIMING_VERSION:
         return "unknown"
@@ -170,6 +170,23 @@ def _summary(con, now):
         for key,k,raw in con.execute(sql,(MAX_RESULT_BYTES,*keys,*variants)):
             # Present malformed/oversize rows stay unknown, not pending.
             outcomes[(key,k)] = _decode(raw) or {}
+    # A published next-open comparison requires the exact recorded linked
+    # ledger row as well as the case. Ordinary frozen shadows need no ledger.
+    ledger = {}
+    if con.execute("SELECT 1 FROM sqlite_master WHERE name='signals' AND type='table'").fetchone():
+        cols = {r[1] for r in con.execute("PRAGMA table_info(signals)")}
+        ids = list({row[2] for row in rows if type(row[2]) is int and row[2] > 0})
+        if {"id","raw"} <= cols and ids:
+            marks = ",".join("?" for _ in ids)
+            for sid,raw in con.execute(f"SELECT id,CASE WHEN length(CAST(raw AS BLOB))<=? THEN raw END FROM signals WHERE id IN ({marks})",(MAX_BYTES,*ids)):
+                ledger[sid] = _decode(raw)
+    def linked(key,sid,epoch):
+        try:
+            sig = ledger[sid]
+            stamp = sig.get("_scan_config_epoch")
+            return case_key(sig)==key and valid_stamp(stamp) and stamp["id"]==epoch
+        except (KeyError,TypeError,ValueError,AttributeError,OverflowError):
+            return False
     groups = {}
     for key, ca, sid, raw in rows:
         d = _decode(raw)
@@ -193,8 +210,9 @@ def _summary(con, now):
         for v in planned:
             counts = group["pairs"].setdefault(v,Counter({k:0 for k in FIELDS}))
             a = _classify(outcomes.get((key,"original")), token(key,d,p,"original",sid) if state=="known" else None, "original", pending=pending,decision=p["decision_at"],now=now)
-            b = _classify(outcomes.get((key,v)), token(key,d,p,v,sid) if state=="known" else None, v, pending=pending,decision=p["decision_at"],now=now)
+            linked_variant = not v.startswith("next_") or linked(key,sid,epoch)
+            b = _classify(outcomes.get((key,v)), token(key,d,p,v,sid) if state=="known" and linked_variant else None, v, pending=pending,decision=p["decision_at"],now=now)
             counts[_pair(a,b)] += 1
     out["groups"] = list(groups.values())
-    out["scope"] += " Missing rows inside the research horizon are pending; late, malformed, mixed-epoch, unstamped or mismatched-plan evidence is unknown."
+    out["scope"] += " Missing rows inside the research horizon are pending; late, malformed, mixed-epoch, unstamped, mismatched-plan or unlinked next-open evidence is unknown."
     return out

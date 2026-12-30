@@ -212,19 +212,39 @@ def report(con):
     schema(con); pairs=defaultdict(dict); contexts={}; counts=defaultdict(int); recent=[]
     epoch_coverage=epoch_summary(con,time())
     if not con.execute("SELECT 1 FROM sqlite_master WHERE name='strategy_direct_cases'").fetchone(): return {"version":VERSION,"candidates":0,"receipt_epoch_coverage":epoch_coverage}
-    outcomes=defaultdict(dict)
-    for key,k,r in con.execute("SELECT case_id,variant,result FROM precision_outcomes"): outcomes[key][k]=json.loads(r)
+    outcomes=defaultdict(dict); invalid_outcomes=0; invalid_cases=0
+    for key,k,r in con.execute("SELECT case_id,variant,CASE WHEN length(CAST(result AS BLOB))<=65536 THEN result END FROM precision_outcomes"):
+        try: value=json.loads(r)
+        except (ValueError,TypeError): value=None
+        if not isinstance(value,dict):
+            invalid_outcomes+=1
+            continue
+        outcomes[key][k]=value
     has_ledger=bool(con.execute("SELECT 1 FROM sqlite_master WHERE name='signals'").fetchone())
     ledger_cols={r[1] for r in con.execute("PRAGMA table_info(signals)")} if has_ledger else set()
     for key,raw,sid in con.execute("SELECT case_id,evidence,signal_id FROM strategy_direct_cases ORDER BY confirmed_at,case_id"):
-        d=json.loads(raw); p=(d.get("mandatory") or {}).get("precision") or {}
-        if p.get("version")!=VERSION: continue
+        try:
+            d=json.loads(raw)
+            if not isinstance(d,dict) or not isinstance(d.get("mandatory") or {},dict):
+                raise ValueError("invalid case")
+            p=(d.get("mandatory") or {}).get("precision") or {}
+            if not isinstance(p,dict):
+                raise ValueError("invalid precision")
+            if p.get("version")!=VERSION: continue
+            decision=p["decision_at"]
+            if type(decision) not in (float,int) or not math.isfinite(decision): raise ValueError("invalid decision")
+            dt.datetime.fromtimestamp(decision,dt.timezone.utc)
+            if not isinstance(p["execution"]["state"],str) or not isinstance(p["regime"]["state"],str):
+                raise ValueError("invalid context")
+        except (ValueError,TypeError,KeyError,AttributeError,OSError,OverflowError):
+            invalid_cases+=1
+            continue
         pairs[key]=outcomes[key]; contexts[key]=p; counts[p["execution"]["state"]]+=1
         official=None
         if sid and {"status","tracking_version","tracking_state"}<=ledger_cols:
             row=con.execute("SELECT status,tracking_version,tracking_state FROM signals WHERE id=?",(sid,)).fetchone()
             if row: official={"status":row[0],"tracking_version":row[1],"tracking_state":row[2],"scope":"Official paper ledger, not broker fills"}
-        recent.append({"case":key,"official_signal_id":sid,"official_outcome":official,"strategy":d.get("signal",{}).get("strat"),"state":d.get("state"),"reason":d.get("reason"),"evidence":p,"outcomes":pairs[key]})
+        recent.append({"case":key,"official_signal_id":sid,"official_outcome":official,"strategy":(d.get("signal") or {}).get("strat") if isinstance(d.get("signal"),dict) else None,"state":d.get("state"),"reason":d.get("reason"),"evidence":p,"outcomes":pairs[key]})
     comparisons={}
     days=sorted({dt.datetime.fromtimestamp(p["decision_at"],dt.timezone.utc).date().isoformat() for p in contexts.values()})
     development=set(days[:10]); holdout=set(days[10:])
@@ -247,6 +267,6 @@ def report(con):
             regimes[state].append(v["original"])
             strat_regimes[str(r["strategy"])+" | "+state].append(v["original"])
     return {"version":VERSION,"candidates":len(pairs),"receipt_epoch_coverage":epoch_coverage,"minute_integrity":{"version":BAR_INTEGRITY_VERSION,
-        "legacy_outcomes":sum(r.get("integrity_version")!=BAR_INTEGRITY_VERSION for v in pairs.values() for r in v.values()),
+        "legacy_outcomes":sum(r.get("integrity_version")!=BAR_INTEGRITY_VERSION for v in pairs.values() for r in v.values()),"invalid_outcome_rows":invalid_outcomes,"invalid_case_rows":invalid_cases,
         "scope":"Paired and regime comparisons use only the corrected candle-integrity cohort; legacy outcomes remain in recent."},"execution_counts":dict(counts),"paired":comparisons,"regimes":{k:comparison_metrics(v) for k,v in regimes.items()},"strategy_regimes":{k:comparison_metrics(v) for k,v in strat_regimes.items()},"recent":recent[-30:],
             "holdout":{"development_days":len(development),"later_days":len(holdout),"rule":"First ten observed UTC days development; strictly later days held out; descriptive, overlapping paper candidates only"},"scope":"Frozen forward paper variants, including feasible next-open timing on newly observed published candidates only. Stop-first closed native minute model, fixed cost and stress test; no broker fills or automatic promotion"}

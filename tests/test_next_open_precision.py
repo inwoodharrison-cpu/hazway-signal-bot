@@ -128,9 +128,52 @@ class EpochCohorts(unittest.TestCase):
         self.assertEqual(g[("mixed",None)]["pairs"]["retracement_25"]["unknown"],1)
         self.assertEqual(g[("unknown",None)]["pairs"]["retracement_25"]["unknown"],1)
 
+    def test_malformed_oversize_and_missing_ledger_isolated(self):
+        from scanner.precision_epoch import stamp_result,summary
+        import server
+        from fastapi.testclient import TestClient
+        resolved={"status":"SL","R":-1.0,"integrity_version":BAR_INTEGRITY_VERSION}
+        # Valid standard pair remains known even beside bad/unreadable rows.
+        valid=self.add("valid",self.a)
+        self.put(valid,"original",dict(resolved));self.put(valid,"retracement_25",dict(resolved))
+        for name,raw in (("array",'[1,2]'),("string",'"bogus"'),("badjson","{"),("oversize",json.dumps({"status":"SL","R":-1,"padding":"x"*70000}))):
+            c=self.add(name,self.a)
+            self.put(c,"original",dict(resolved))
+            self.c.execute("INSERT INTO precision_outcomes VALUES(?,?,?)",(c[0],"retracement_25",raw))
+        self.c.execute("INSERT INTO strategy_direct_cases VALUES(?,?,?,?)",("malformed",BASE,"[]",None))
+        self.c.execute("INSERT INTO strategy_direct_cases VALUES(?,?,?,?)",("badjson",BASE,"{",None))
+        nextcase=self.add("next",self.b)
+        key,d,p=nextcase
+        d.update(state="published",published_at=DECISION+1)
+        p["entry_timing"]={"version":P.ENTRY_TIMING_VERSION,"decision_at":DECISION,"variants":{"next_m1_open":60}}
+        self.c.execute("UPDATE strategy_direct_cases SET evidence=?,signal_id=? WHERE case_id=?",(json.dumps(d),9,key))
+        orig=dict(resolved);alt={**resolved,"entry_timing_version":P.ENTRY_TIMING_VERSION}
+        stamp_result(orig,key,d,p,"original",9,self.now);stamp_result(alt,key,d,p,"next_m1_open",9,self.now)
+        for v,r in (("original",orig),("next_m1_open",alt)):
+            self.c.execute("INSERT INTO precision_outcomes VALUES(?,?,?)",(key,v,json.dumps(r)))
+        g=self.groups()
+        self.assertEqual(g[("known",self.a["id"])]["pairs"]["retracement_25"]["matched_resolved"],1)
+        self.assertEqual(g[("known",self.a["id"])]["pairs"]["retracement_25"]["unknown"],4)
+        self.assertEqual(g[("known",self.b["id"])]["pairs"]["next_m1_open"]["unknown"],1)
+        self.assertEqual(g[("unknown",None)]["without_precision"],2)
+        self.c.execute("CREATE TABLE signals(id INTEGER PRIMARY KEY,raw TEXT)")
+        self.c.execute("INSERT INTO signals VALUES(?,?)",(9,json.dumps({**d["signal"],"_scan_config_epoch":self.a})))
+        self.assertEqual(self.groups()[("known",self.b["id"])]["pairs"]["next_m1_open"]["unknown"],1)
+        self.c.execute("UPDATE signals SET raw=? WHERE id=9",(json.dumps({**d["signal"],"_scan_config_epoch":self.b}),))
+        self.assertEqual(self.groups()[("known",self.b["id"])]["pairs"]["next_m1_open"]["matched_resolved"],1)
+        with patch.object(server,"db",return_value=self.c),patch("time.time",return_value=self.now):
+            reply=TestClient(server.app).get("/api/desk/precision")
+        self.assertEqual(reply.status_code,200)
+        self.assertEqual(reply.json()["minute_integrity"]["invalid_outcome_rows"],4)
+        self.assertEqual(reply.json()["minute_integrity"]["invalid_case_rows"],2)
+        self.assertNotIn("padding",reply.text)
+        self.assertEqual(reply.json()["receipt_epoch_coverage"]["state"],"recorded")
+
     def test_missing_receipt_does_not_recertify(self):
         from scanner.config_epoch import first_receipt
         d={"first_receipt_epoch":self.a}
+        first_receipt(d,True,{},decision_receipt=False)
+        self.assertNotIn("receipt_epoch_unverified",d)
         first_receipt(d,True,{},decision_receipt=True)
         self.assertTrue(d["receipt_epoch_unverified"])
         first_receipt(d,True,{"_scan_config_epoch":self.a},decision_receipt=True)
