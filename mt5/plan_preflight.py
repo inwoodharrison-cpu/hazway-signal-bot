@@ -101,7 +101,7 @@ def allocate(total, minimum, maximum, step, kinds, fractions):
 
 def _price_text(value):
     """Validate described price geometry without altering the original string."""
-    if not isinstance(value,str) or len(value)>26 or not re.fullmatch(r"[0-9]+(?:\.[0-9]{1,12})?",value):
+    if not isinstance(value,str) or len(value)>30 or not re.fullmatch(r"[0-9]+(?:\.[0-9]{1,16})?",value):
         return None
     try:
         price=Decimal(value)
@@ -129,6 +129,11 @@ def preflight_plan(plan, total, minimum, maximum, step):
             or plan["partial_tiers_already_filled"] != 0
             or plan.get("uncapped_runner") is not False):
         return _result("plan_unknown")
+    early,lock=plan.get("early_be"),plan.get("profit_lock")
+    if (plan.get("recorded_effective_stop") != plan.get("initial_stop")
+            or not isinstance(early,dict) or early.get("mode") not in ("none","disabled")
+            or not isinstance(lock,dict) or lock.get("mode") != "none"):
+        return _result("unsupported_recorded_exit_state")
     legs = plan.get("legs")
     if not isinstance(legs, list) or not 1 <= len(legs) <= 4:
         return _result("invalid_legs")
@@ -160,7 +165,7 @@ def preflight_plan(plan, total, minimum, maximum, step):
         return _result("invalid_source_profile")
     e=_price_text(plan.get("entry"));stop=_price_text(plan.get("initial_stop"))
     sign=1 if plan["side"]=="BUY" else -1
-    if e is None or stop is None or sign*(e-stop)<=0:
+    if e is None or stop is None or (stop>=e if sign==1 else stop<=e):
         return _result("invalid_target_geometry")
     # Compare prices directly, avoiding a precision loss from subtracting
     # large Decimal operands under their default context.

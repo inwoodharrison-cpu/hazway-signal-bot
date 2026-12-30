@@ -81,7 +81,8 @@ class Grid(unittest.TestCase):
 def explicit_plan():
     return {"version":P.PLAN_VERSION,"source_book":"auto","source_policy":P.AUTO_LEGACY,
             "source_version":P.AUTO_LEGACY,"state":"described","side":"BUY",
-            "entry":"2000.00","initial_stop":"1990.00",
+            "entry":"2000.00","initial_stop":"1990.00","recorded_effective_stop":"1990.00",
+            "early_be":{"mode":"none"},
             "legs":[{"kind":"target","fraction":"0.4","target":"2010.00","filled":False},
                     {"kind":"target","fraction":"0.4","target":"2020.00","filled":False},
                     {"kind":"target","fraction":"0.2","target":"2030.00","filled":False}],
@@ -105,6 +106,22 @@ class ExplicitPlan(unittest.TestCase):
         self.assertEqual([x["steps"] for x in result["legs"]],[4,4,2])
         self.assertNotIn("be",result)
         self.assertFalse(result["activation"])
+
+    def test_exact_price_text_and_recorded_exit_state(self):
+        p=explicit_plan()
+        p["legs"][-1]["target"]="2031.8400000000001"
+        self.assertEqual(self.run_plan(p)["legs"][-1]["target"],"2031.8400000000001")
+        for change in ({"recorded_effective_stop":None},{"recorded_effective_stop":"2000.00"},
+                       {"early_be":None},{"early_be":{"mode":"fixed_distance"}},{"early_be":{"mode":"unknown"}},
+                       {"profit_lock":{"mode":"after_gain"}},{"profit_lock":None}):
+            with self.subTest(change=change):
+                got=self.run_plan(dict(p,**change))
+                self.assertEqual(got["state"],"unsupported_recorded_exit_state")
+                self.assertIsNone(got["legs"])
+        self.assertEqual(self.run_plan(dict(p,early_be={"mode":"disabled"}))["state"],"volume_only_representable")
+        for target in ("2031.84000000000010001","1e4","+2030","0","NaN"):
+            bad=copy.deepcopy(p);bad["legs"][-1]["target"]=target
+            self.assertEqual(self.run_plan(bad)["state"],"invalid_legs")
 
     def test_unknown_unsupported_or_already_partial_never_allocated(self):
         p=explicit_plan()
