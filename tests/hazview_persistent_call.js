@@ -46,3 +46,6 @@ const assert=require('node:assert/strict'), M=require('../quant/callmic.js');
  assert.ok(events.filter(x=>x==='listening').length>=2);
  console.log('Persistent mic: one permission, multi-turn voice clips, no self-recording, hang-up cancels, WAV 16k PASS');
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+// CI's existing persistent-call suite also guards async resume generation races.
+require('./hazview_call_epoch.js');

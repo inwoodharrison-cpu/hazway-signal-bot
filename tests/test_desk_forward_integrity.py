@@ -209,5 +209,63 @@ class EvidenceVersionIntegrity(unittest.TestCase):
         self.assertEqual(result["resolved"],30)
         con.close()
 
+    def test_selection_report_counts_excluded_and_pending_without_changing_ordering(self):
+        import json, sqlite3
+        import strategy_direct as SD
+        from structure_gate import VERSION as GATE
+        from desk_forward import BAR_INTEGRITY_VERSION
+        con=sqlite3.connect(":memory:")
+        SD.schema(con)
+        con.execute("CREATE TABLE strategy_direct_outcomes(case_id TEXT PRIMARY KEY,result TEXT NOT NULL)")
+        now=60*86400.
+        proof={"mandatory":{"structure_gate":{"version":GATE,"state":"passed"}},"signal":{"strat":"fixture"}}
+        current={"integrity_version":BAR_INTEGRITY_VERSION,"observed_at":now-1}
+        cases=[
+            (2,{"status":"TP2","R":2,**current}),
+            (3,{"status":"unfilled",**current}),
+            (4,{"status":"data_gap",**current}),
+            (5,None),
+            (6,{"status":"TP2","R":999}),
+            (7,{"status":"TP2","R":999,**current,"observed_at":now+1}),
+            (8,{"status":"TP2","R":"malformed",**current}),
+            (20,{"status":"SL","R":-1,**current}),
+            (21,{"status":"horizon_open",**current}),
+        ]
+        for i,(days,outcome) in enumerate(cases):
+            key=str(i); t=now-days*86400
+            con.execute("INSERT INTO strategy_direct_cases VALUES(?,?,?,NULL)",(key,t,json.dumps(proof)))
+            if outcome is not None:con.execute("INSERT INTO strategy_direct_outcomes VALUES(?,?)",(key,json.dumps(outcome)))
+        # A held case isn't in the ranking policy cohort.
+        held={"mandatory":{"structure_gate":{"version":GATE,"state":"held"}},"signal":{"strat":"fixture"}}
+        con.execute("INSERT INTO strategy_direct_cases VALUES(?,?,?,NULL)",("held",now-3600,json.dumps(held)))
+        coverage={}
+        ordinary=SD.selection_evidence(con,now)
+        self.assertEqual(ordinary,SD.selection_evidence(con,now,coverage=coverage))
+        c=coverage["fixture"]
+        self.assertEqual(c["all_60d"]["recorded"],9)
+        self.assertEqual(c["all_60d"]["classifiable"],3)
+        self.assertEqual(c["all_60d"]["classifiable_rate"],.3333)
+        self.assertEqual(c["recent_14d"]["status_counts"],{"resolved":1,"unfilled":1,"data_gap":1,"pending":1,"legacy":1,"not_observed_at_cutoff":1,"invalid":1})
+        self.assertEqual(c["recent_14d"]["mean_classifiable_candidate_R"],1.)
+        self.assertEqual(c["prior_46d"]["mean_classifiable_candidate_R"],-1.)
+        self.assertEqual(ordinary["fixture"]["resolved"],2)
+        self.assertFalse(ordinary["fixture"]["eligible_for_ordering"])
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM strategy_direct_outcomes").fetchone()[0],8)
+        con.close()
+
+    def test_all_pending_coverage_without_outcomes_table(self):
+        import json, sqlite3
+        import strategy_direct as SD
+        from structure_gate import VERSION as GATE
+        con=sqlite3.connect(":memory:"); SD.schema(con)
+        now=60*86400.
+        proof={"mandatory":{"structure_gate":{"version":GATE,"state":"passed"}},"signal":{"strat":"pending_only"}}
+        con.execute("INSERT INTO strategy_direct_cases VALUES(?,?,?,NULL)",("pending",now-3600,json.dumps(proof)))
+        coverage={}
+        self.assertEqual(SD.selection_evidence(con,now,coverage=coverage),{})
+        self.assertEqual(coverage["pending_only"]["all_60d"]["status_counts"],{"pending":1})
+        self.assertIsNone(coverage["pending_only"]["all_60d"]["mean_classifiable_candidate_R"])
+        con.close()
+
 if __name__=="__main__":
     unittest.main()

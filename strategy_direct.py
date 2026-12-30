@@ -164,44 +164,66 @@ def metrics(cases):
             "drawdown_R":round(drawdown,4) if n else None,
             "unfilled":sum(x.get("status")=="unfilled" for x in cases)}
 
-def selection_evidence(con, now=None, regime=None):
-    """Comparable prospective results for the current entry/range policy only."""
+def selection_evidence(con, now=None, regime=None, *, coverage=None):
+    """Comparable prospective results for the current entry/range policy only.
+
+    The optional coverage report is diagnostic only; it cannot affect ordering.
+    Include missing, legacy, and unclassifiable outcomes in the denominator,
+    rather than silently describing only successfully modelled outcomes.
+    """
     from structure_gate import VERSION as GATE_VERSION
     from desk_forward import BAR_INTEGRITY_VERSION
     now=time.time() if now is None else now
     schema(con)
-    if not con.execute("SELECT 1 FROM sqlite_master WHERE name='strategy_direct_outcomes'").fetchone(): return {}
+    exists=con.execute("SELECT 1 FROM sqlite_master WHERE name='strategy_direct_outcomes'").fetchone()
+    if not exists and coverage is None:return {}
     groups=defaultdict(list)
-    for raw,outcome,t in con.execute("""SELECT d.evidence,o.result,d.confirmed_at
-        FROM strategy_direct_cases d JOIN strategy_direct_outcomes o ON o.case_id=d.case_id
-        WHERE d.confirmed_at>=? AND d.confirmed_at<? ORDER BY d.confirmed_at""",(now-60*86400,now)):
+    # The hot ordering path retains its original inner join. Only a report
+    # explicitly requesting coverage inspects pending cases.
+    join="LEFT JOIN" if coverage is not None else "JOIN"
+    if exists:
+        sql=f"""SELECT d.evidence,o.result,d.confirmed_at
+            FROM strategy_direct_cases d {join} strategy_direct_outcomes o ON o.case_id=d.case_id
+            WHERE d.confirmed_at>=? AND d.confirmed_at<? ORDER BY d.confirmed_at"""
+    else:
+        sql="""SELECT evidence,NULL,confirmed_at FROM strategy_direct_cases
+            WHERE confirmed_at>=? AND confirmed_at<? ORDER BY confirmed_at"""
+    diagnostics=defaultdict(lambda: defaultdict(list))
+    for raw,outcome,t in con.execute(sql,(now-60*86400,now)):
         try:
-            d=json.loads(raw); result=json.loads(outcome)
-            if not isinstance(d,dict) or not isinstance(result,dict): continue
+            d=json.loads(raw)
+            if not isinstance(d,dict):continue
             g=(d.get("mandatory") or {}).get("structure_gate") or {}
             name=(d.get("signal") or {}).get("strat")
-            observed=result.get("observed_at")
-            # Never use a result first observed after the ranking cutoff. Legacy
-            # rows without this evidence remain reportable but cannot rank.
-            if type(observed) not in (int,float) or not math.isfinite(observed) or not t<=observed<=now: continue
-            status=result.get("status")
-            value=result.get("R")
-            if status=="unfilled":
-                if "R" in result: continue
-            elif status not in ("SL","BE","TP2") or type(value) not in (int,float) or not math.isfinite(value): continue
             if not isinstance(name,str) or not name: continue
-        except (ValueError,TypeError,AttributeError,OverflowError):
-            continue
-        # Outcomes evaluated before the candle-integrity fix are retained for
-        # historical inspection, not used to order today's valid strategies.
-        if result.get("integrity_version")!=BAR_INTEGRITY_VERSION: continue
-        try:
             precision=(d.get("mandatory") or {}).get("precision") or {}
             if precision and precision.get("execution",{}).get("state")!="passed": continue
             if regime is not None and precision.get("regime",{}).get("state")!=regime: continue
             if g.get("version")!=GATE_VERSION or g.get("state")!="passed": continue
-        except (TypeError,AttributeError):
+        except (ValueError,TypeError,AttributeError,OverflowError):
             continue
+        def assess():
+            if outcome is None:return "pending",None
+            try:
+                result=json.loads(outcome)
+                if not isinstance(result,dict):return "invalid",None
+                if result.get("integrity_version")!=BAR_INTEGRITY_VERSION:return "legacy",None
+                observed=result.get("observed_at")
+                if type(observed) not in (int,float) or not math.isfinite(observed) or observed<t:return "invalid",None
+                if observed>now:return "not_observed_at_cutoff",None
+                status=result.get("status")
+                value=result.get("R")
+                if status=="unfilled":
+                    return ("invalid",None) if "R" in result else ("unfilled",result)
+                if status in ("data_gap","horizon_open") and "R" not in result:return status,None
+                if status not in ("SL","BE","TP2") or type(value) not in (int,float) or not math.isfinite(value):return "invalid",None
+                return "resolved",result
+            except (ValueError,TypeError,AttributeError,OverflowError):
+                return "invalid",None
+        category,result=assess()
+        if coverage is not None:
+            diagnostics[name]["recent_14d" if t>=now-14*86400 else "prior_46d"].append((category,result))
+        if result is None:continue
         day=datetime.fromtimestamp(t,timezone.utc).date().isoformat()
         groups[name].append((day,result))
     out={}
@@ -216,6 +238,18 @@ def selection_evidence(con, now=None, regime=None):
         out[name]={"resolved":resolved,"days":len(values),"classifiable":len(items),
                    "mean_daily_candidate_R":round(mean(values),4),"conservative_order_score":round(lower,4) if lower is not None else None,
                    "eligible_for_ordering":eligible,**metrics([r for _,r in items])}
+    if coverage is not None:
+        from collections import Counter
+        def summarize(items):
+            counts=Counter(k for k,_ in items)
+            classifiable=[r for _,r in items if r is not None]
+            return {"recorded":len(items),"classifiable":len(classifiable),
+                    "classifiable_rate":round(len(classifiable)/len(items),4) if items else None,
+                    "status_counts":dict(counts),
+                    "mean_classifiable_candidate_R":round(mean(r.get("R",0.) for r in classifiable),4) if classifiable else None}
+        for name,periods in diagnostics.items():
+            recent,prior=periods["recent_14d"],periods["prior_46d"]
+            coverage[name]={"all_60d":summarize(recent+prior),"recent_14d":summarize(recent),"prior_46d":summarize(prior)}
     return out
 
 def prioritize(con, candidates, now=None, regime=None):
@@ -232,7 +266,8 @@ def report(S):
         exists=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='strategy_direct_outcomes'").fetchone()
         rows=con.execute("SELECT case_id,evidence,signal_id FROM strategy_direct_cases ORDER BY confirmed_at,case_id").fetchall()
         outcomes=dict(con.execute("SELECT case_id,result FROM strategy_direct_outcomes")) if exists else {}
-        selection=selection_evidence(con)
+        selection_coverage={}
+        selection=selection_evidence(con,coverage=selection_coverage)
         from desk_forward import quote_replay_summary,BAR_INTEGRITY_VERSION
         sample_replay=quote_replay_summary(con)
         # Historical cohort: the original desk already stored actual prospective
@@ -285,7 +320,8 @@ def report(S):
     return {"version":VERSION,"minute_integrity":{"version":BAR_INTEGRITY_VERSION,"current":current,
             "legacy":len(outcomes)-current,"scope":"Only the current integrity cohort can affect same-side strategy ordering; historic comparisons remain descriptive."},"scope":"Matched candidate shadow outcomes at the same recorded direct decision time; fixed research cost and conservative full-minute fills. Not independent portfolio returns; no extra main ledger trades.",
             "sampled_quote_replay":sample_replay,
-            "strategy_selection":{"scope":"Current-policy prospective spot shadow results; minimum 30 resolved across 10 UTC days; same-side order only; no auto-promotion or extra veto", "strategies":selection},
+            "strategy_selection":{"scope":"Current-policy prospective spot shadow results; minimum 30 resolved across 10 UTC days; same-side order only; no auto-promotion or extra veto", "strategies":selection,
+                "diagnostic_coverage":{"scope":"Current-policy gate-passed candidates, including otherwise excluded outcomes and unfilled as zero. Recent vs prior descriptive windows only, unequal length and correlated; no deterioration threshold, promotion, veto, or change to ordering.", "strategies":selection_coverage}},
             "rejection_benchmark":{"scope":"All recorded direct holds by reason; shadow outcomes only for frozen verified risk-clear cases, after actual decision, stop first, fixed modeled cost; no broker fills or inferred missed trades",
                 "groups":{k:{"recorded_holds":n,"classified":len(rejection_groups[k]),"possible_missed_winners":sum(x.get("R",0)>0 for x in rejection_groups[k]),"possible_avoided_losses":sum(x.get("R",0)<0 for x in rejection_groups[k]),**metrics(rejection_groups[k])} for k,n in rejected_counts.items()}},
             "post_upgrade_trade_audit":next_trade_audits[-20:],
