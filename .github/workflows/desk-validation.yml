@@ -105,3 +105,14 @@ jobs:
       - run: python tests/hazview_price_efficiency_browser.py
       - run: python tests/hazview_footprint.py
       - run: python tests/hazview_order_flow.py
+  hazview-ios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install playwright
+      - run: python -m playwright install --with-deps webkit
+      - run: python tests/mobile_workspace_ios.py
