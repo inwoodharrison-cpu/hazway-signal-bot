@@ -253,6 +253,9 @@ class Asker:
         """{"ok": True, "text", "check": [figures to double-check]} or {"ok": False, "why": off, busy, key, full or broken}."""
         import asyncio
         question = str(question or "").strip()[:1200]
+        if ask_knowledge.local_signal_coverage_question(question):
+            return {"ok":True,"text":await asyncio.to_thread(ask_knowledge.local_signal_coverage_answer,self.sc,now),
+                    "check":[],"model":"local-read-only"}
         if ask_knowledge.local_funnel_question(question):
             return {"ok":True,"text":await asyncio.to_thread(ask_knowledge.local_funnel_answer,self.sc,now),
                     "check":[],"model":"local-read-only"}

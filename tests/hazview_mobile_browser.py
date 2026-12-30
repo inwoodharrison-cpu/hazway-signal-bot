@@ -26,9 +26,9 @@ def prices(res, end=NOW):
         f"{2701+math.sin(i/12)*8:.2f},100" for i in range(600)
     )
 
-def fixture(route):
+def fixture(route, allowed_host="hazview-test.invalid"):
     url = urlparse(route.request.url)
-    if url.netloc != "hazview-test.invalid":
+    if url.netloc != allowed_host:
         return route.abort()
     path = url.path
     if path.startswith("/quant/data/") and path.endswith(".csv"):

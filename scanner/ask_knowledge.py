@@ -331,6 +331,23 @@ def local_funnel_answer(sc,now=None):
     else:text+=" Overlap S/D input and reaction coverage is unavailable for the latest applicable or older records."
     return text+" Missing cycles or unobserved trades cannot prove there was no opportunity. Hazway Auto is separate."
 
+def local_signal_coverage_question(question):
+    q=" ".join(re.sub(r"[^a-z0-9 ]+"," ",str(question or "").lower()).split())
+    if not re.match(r"^(what|which|how|are|is|why|tell me)\b",q):return False
+    if re.search(r"\b(?:open|draw|remove|clear|set|change|place|execute|enter|close|buy|sell|order|deposit|then|and)\b",q):return False
+    return bool(re.search(r"\bsignal bot\b",q) and re.search(r"\b(?:armed|arming|coverage|active strategies|strategies active)\b",q))
+
+def local_signal_coverage_answer(sc,now=None):
+    from .signal_coverage import current
+    c=current(sc.S,time.time() if now is None else now)
+    if c["state"]=="unavailable":
+        return "No fresh completed Signal Bot scan with arming evidence is available. Gold Auto is separate; missing coverage does not mean no setups."
+    if c["state"]=="unarmed":
+        return f"The latest completed Signal Bot scan for {c['session']} recorded zero armed strategies. This is not proof that the market had no opportunity. Gold Auto has separate conditions."
+    names=c.get("strategies")
+    detail=(" Armed: "+", ".join(names[:12])+("." if len(names)<=12 else " (first 12 shown).")) if names else " Exact strategy names were not retained in this scan."
+    return f"The latest completed Signal Bot scan for {c['session']} recorded {c['armed']} armed strategies and {c['detected']} detected candidates."+detail+" Detection is not a published trade or profitability proof. Gold Auto is separate."
+
 def trade_room_context(sc,now=None):
     """Same read-only native model as the Trade Room, bounded for Jarvis.
     No provider calls, no raw candle dump, no execution action or strategy change.

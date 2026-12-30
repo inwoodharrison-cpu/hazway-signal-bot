@@ -10,7 +10,7 @@ ROOT=Path(__file__).resolve().parents[1]
 NOW=int(time.time())
 # This is a deterministic browser fixture, never served by production.
 FIXTURE={"version":"trade-room-v1","as_of":NOW,"mode":"paper research only","quote":{"state":"streaming","price":3500.0,"at":NOW-1,"source":"test feed"},
-    "sessions":[],"market_open":True,"scanner_context":{"status":"fresh","scan_at":NOW,"auto":True,"paused":False,"gold_mode":True,"news_ok":True,"candidates":[{"side":"BUY","setup":"zone retest","origin":"scanner","pass":False,"reason":"Waiting for confirmation"}]},"analysis":{"amd":{"phase":"accumulation"},"liquidity":[],"targets":{"observed_above":[],"observed_below":[],"projected":[]}},
+    "sessions":[],"market_open":True,"scanner_context":{"status":"fresh","scan_at":NOW,"signal_coverage":{"state":"unarmed","session":"NEW YORK","sampled_at":NOW,"armed":0,"detected":0},"auto":True,"paused":False,"gold_mode":True,"news_ok":True,"candidates":[{"side":"BUY","setup":"zone retest","origin":"scanner","pass":False,"reason":"Waiting for confirmation"}]},"analysis":{"amd":{"phase":"accumulation"},"liquidity":[],"targets":{"observed_above":[],"observed_below":[],"projected":[]}},
     "poi":{"next":"Observe","zones":[{"kind":"M5 supply/demand","side":"demand","top":3501,"bottom":3499,"at_zone":True,"color":"orange"}]},
     "technicals":[],"fib":[],"previous_levels":[],"verdict":"mixed","charts":{str(t):[{"time":NOW-t*60*i,"open":3500,"high":3501,"low":3499,"close":3500} for i in range(40,0,-1)] for t in (1,5,15,30,60,120,240,1440)},
     "fundamentals":{"available":0,"possible":6,"score":None,"bias":"insufficient data","factors":[{"label":n,"value":None,"score":None,"source":"test fixture"} for n in ("Dollar index","Silver","US nominal 10Y","10Y real yield","Effective Fed funds rate","GLD holdings")]},
@@ -61,6 +61,7 @@ try:
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),width
             check_width()
             assert page.locator("#scanner-evidence").get_by_text("Waiting for confirmation",exact=True).is_visible()
+            assert page.locator("#scanner-evidence").get_by_text("No armed strategies",exact=True).is_visible()
             assert page.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(9, 9, 10)"
             page.locator("#workspace-toggle").click()
             assert page.locator("#workspace-tools").is_visible()
@@ -188,6 +189,57 @@ try:
             assert page.locator("#tradeRoomFrame").is_visible()
             print(f"Unified workspace {width}px: native tab preservation, all 27 modules, app switching, owner gate, shared chart route passed")
             page.close()
+        # Unlike the route/focus tests above, load the actual HazView client
+        # inside the native Scanner shell. The existing deterministic market
+        # fixture supplies only synthetic isolated candles. Never use an owner
+        # credential or make provider, brokerage or trading requests.
+        from hazview_mobile_browser import fixture as chart_fixture
+        for width in (390,1366):
+            page=browser.new_page(viewport={"width":width,"height":844})
+            host=f"127.0.0.1:{http.server_port}"
+            base="http://"+host
+            page.context.add_cookies([{"name":"test-owner","value":"1","url":base}])
+            def isolated_chart(r):chart_fixture(r,host)
+            page.route("**/*",lambda r:r.continue_() if urlsplit(r.request.url).netloc==host else r.abort())
+            page.route("**/quant?**",isolated_chart)
+            page.route("**/quant/**",isolated_chart)
+            page.route("**/api/chart-*",isolated_chart)
+            page.goto(base+"/scanner#workspace-chart")
+            chart=page.frame_locator("#workspaceFrame")
+            chart.locator("#cells .cell").wait_for()
+            chart.locator("html").evaluate("""async el=>{
+              for(let i=0;i<200;i++){
+                if(el.ownerDocument.defaultView.eval("typeof cell==='function' && cell()?.chart?.scripts?.some(s=>s.res)"))break;
+                await new Promise(r=>setTimeout(r,50));
+              }
+              const w=el.ownerDocument.defaultView;
+              if(!w.eval("cell()?.chart?.scripts?.some(s=>s.res)"))throw Error("HazView boot unavailable");
+              w.eval("setTf(5)");
+            }""")
+            chart.locator("html").evaluate("""async el=>{
+              const w=el.ownerDocument.defaultView;
+              for(let i=0;i<200;i++){
+                if(w.eval("cell().tf===5 && JSON.parse(localStorage.hq||'{}').ui?.tf?.[0]===5"))return;
+                await new Promise(r=>setTimeout(r,20));
+              }
+              throw Error("Study navigation was not persisted");
+            }""")
+            page.locator("#workspaceSelect").select_option("os")
+            chart.locator("#fixtureProgram").wait_for()
+            assert chart.locator("#fixtureProgram").inner_text()=="/os"
+            page.locator("#workspaceSelect").select_option("chart")
+            chart.locator("#cells .cell").wait_for()
+            chart.locator("html").evaluate("""async el=>{
+              const w=el.ownerDocument.defaultView;
+              for(let i=0;i<200;i++){
+                if(w.eval("typeof cell==='function' && cell()?.tf===5 && cell()?.chart?.d?.t?.length>0"))return;
+                await new Promise(r=>setTimeout(r,50));
+              }
+              throw Error("Saved five-minute chart did not restore");
+            }""")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),width
+            page.close()
+            print(f"Actual HazView in Scanner {width}px: selected timeframe persists across workspace switch")
         browser.close()
 finally:
     http.shutdown()
