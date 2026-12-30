@@ -1,75 +1,192 @@
-/* Order flow tab: a heatmap of resting orders, with a bubble for the executed trades at each price.
-   Real data, free: the public Binance XAUUSDT perpetual (executed trades and the order book). It is not your broker's own volume,
-   but it is real gold order flow and moves with spot gold. The browser talks to Binance directly; nothing is sent to our server. */
+/* Browser-observed Binance XAUUSDT aggregates and sampled resting book.
+   Separate venue; not OANDA/COMEX, not reconciled execution or retained server research.
+   Routed endpoints: https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Important-WebSocket-Change-Notice */
 const OrderFlow = (() => {
-  const STEP = .25, HALF = 80;                        // stored price resolution and half-width of the stored book ($20)
-  const WS = 'wss://fstream.binance.com/stream?streams=xauusdt@trade/xauusdt@bookTicker';
-  const SNAP = 'https://fapi.binance.com/fapi/v1/depth?symbol=XAUUSDT&limit=1000';
-  const S = { ws: null, snapTimer: 0, cols: [], trades: [], mids: [], absorb: [], learning: true, mid: null, status: 'Connecting…', paused: false, retry: 0, opt: { bucket: .5, mins: 15, big: 0 } };
+  const STEP = .25, HALF = 80, FRESH = 15000, MAX_TRADES = 20000;
+  const URLS = { trade: 'wss://fstream.binance.com/market/stream?streams=xauusdt@aggTrade',
+    book: 'wss://fstream.binance.com/public/stream?streams=xauusdt@bookTicker' };
+  const SNAP = 'https://fapi.binance.com/fapi/v1/depth?symbol=XAUUSDT&limit=500';
+  const SNAP_MS = 5000, SERVER_MS = 30000;
+  const feed = () => ({ ws: null, timer: 0, tries: 0, state: 'inactive', id: -1, sign: '', event: 0, received: 0, since: null, segment: 0, gaps: 0 });
+  const S = { feeds: {trade:feed(),book:feed()}, cols: [], trades: [], mids: [], absorb: [], learning: true, mid: null,
+    running: false, generation: 0, panel: null, snap: null, snapAt: -Infinity, depthAt: 0, depthEvent: 0, depthId: -1, depthSign: '', depthState: 'waiting', depthBlocked: false,
+    server: null, serverAt: -Infinity, serverText: 'Retained server research: waiting for status', serverSeen: 0,
+    status: 'Browser observation inactive', paused: false, opt: { bucket: .5, mins: 15, big: 0 } };
   const now = () => Date.now() / 1000;
-  const esc = s => String(s).replace(/[&<>"']/g, x => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[x]));
-
+  const number = v => (typeof v === 'string' && /^\d+(?:\.\d+)?$/.test(v) && v.length <= 32) || typeof v === 'number'
+    ? Number.isFinite(+v) && +v > 0 && +v <= 1e12 ? +v : null : null;
+  const id = v => Number.isSafeInteger(v) && v >= 0;
+  const eventTime = (v,at) => id(v) && v > 0 && at-v >= -2000 && at-v <= FRESH;
+  const fresh = (f,at=Date.now()) => f.state === 'receiving' && f.received > 0 && at-f.received >= 0 && at-f.received <= FRESH && eventTime(f.event,at);
+  function parseTrade(m,at=Date.now()) {
+    const d=m?.data;
+    if(m?.stream!=='xauusdt@aggTrade'||d?.e!=='aggTrade'||d.s!=='XAUUSDT'||(d.st!=null&&d.st!==1)||!id(d.a)||!eventTime(d.T,at)||typeof d.m!=='boolean')return null;
+    const p=number(d.p),q=number(d.q);
+    return p!==null&&q!==null?{id:d.a,t:d.T,p,q,buy:!d.m}:null;
+  }
+  function parseBook(m,at=Date.now()) {
+    const d=m?.data;
+    if(m?.stream!=='xauusdt@bookTicker'||d?.e!=='bookTicker'||d.s!=='XAUUSDT'||!id(d.u)||!eventTime(d.T,at))return null;
+    const bid=number(d.b),ask=number(d.a),bq=number(d.B),aq=number(d.A);
+    return bid!==null&&ask!==null&&bq!==null&&aq!==null&&bid<=ask?{id:d.u,t:d.T,bid,ask,bq,aq}:null;
+  }
+  function parseDepth(d,at=Date.now()) {
+    if(!id(d?.lastUpdateId)||!eventTime(d.T,at)||!eventTime(d.E,at)||d.T>d.E)return null;
+    function side(rows,descending) {
+      if(!Array.isArray(rows)||!rows.length||rows.length>500)return null;
+      let prev=null;const out=[];
+      for(const r of rows){if(!Array.isArray(r)||r.length!==2)return null;
+        const p=number(r[0]),q=number(r[1]);if(p===null||q===null||(prev!==null&&(descending?p>=prev:p<=prev)))return null;
+        out.push([p,q]);prev=p;
+      }return out;
+    }
+    const bids=side(d.bids,true),asks=side(d.asks,false);
+    return bids&&asks&&bids[0][0]<=asks[0][0]?{id:d.lastUpdateId,t:d.E,bids,asks}:null;
+  }
+  function gap(f) { if(f.since!==null)f.gaps++;f.since=null;f.received=0;f.segment++; }
+  function accept(kind,d,at=Date.now()) {
+    const f=S.feeds[kind];if(!d)return false;
+    const sign=JSON.stringify(d);
+    if(d.id<=f.id){
+      // Replays/late IDs never count twice or renew freshness.
+      if(d.id===f.id&&sign!==f.sign)gap(f);
+      return false;
+    }
+    if(d.t<f.event){gap(f);return false;}
+    if((kind==='trade'&&f.id>=0&&d.id!==f.id+1)||(f.received&&at-f.received>FRESH))gap(f);
+    f.id=d.id;f.sign=sign;f.event=d.t;f.received=at;f.state='receiving';f.tries=0;
+    if(f.since===null)f.since=Math.max(d.t,at);
+    if(kind==='trade'){
+      S.trades.push({t:d.t/1000,p:d.p,q:d.q,buy:d.buy});
+      if(S.trades.length>MAX_TRADES){S.trades.splice(0,Math.min(1000,S.trades.length));f.since=Math.max(f.since,S.trades[0].t*1000+1);}
+    }else{
+      S.mid=(d.bid+d.ask)/2;
+      const last=S.mids[S.mids.length-1];
+      if(!last||last[2]!==f.segment||d.t/1000-last[0]>=.25)S.mids.push([d.t/1000,S.mid,f.segment]);
+      if(S.mids.length>9000){S.mids.splice(0,500);f.since=Math.max(f.since,S.mids[0][0]*1000);}
+    }
+    return true;
+  }
   function trim() {
-    const keep = now() - 35 * 60;
-    while (S.cols.length && S.cols[0].t < keep) S.cols.shift();
-    while (S.trades.length && S.trades[0].t < keep) S.trades.shift();
-    while (S.mids.length && S.mids[0][0] < keep) S.mids.shift();
-    while (S.absorb.length && S.absorb[0].t < keep) S.absorb.shift();
+    const keep=now()-35*60;
+    for(const [key,limit] of [['cols',440],['trades',MAX_TRADES],['mids',9000],['absorb',100]]){
+      const rows=S[key];let n=0;while(n<rows.length&&(key==='mids'?rows[n][0]:rows[n].t)<keep)n++;
+      if(n||rows.length>limit)rows.splice(0,Math.max(n,rows.length-limit));
+    }
   }
-  function onTrade(d) {
-    const p = +d.p, q = +d.q, t = (d.T || Date.now()) / 1000;
-    if (!(p > 0 && q > 0)) return;
-    S.mid = p; if (!S.paused) S.trades.push({ t, p, q, buy: d.m === false });   // m=true means the buyer was the resting side, so the seller hit it
+  const visible = () => !!S.panel?.cv?.isConnected && !document.hidden && S.panel.cv.getClientRects().length>0;
+  function retry(kind,gen){
+    const f=S.feeds[kind]; if(!S.running||gen!==S.generation||!visible())return;
+    if(++f.tries>6){f.state='unavailable';return;}
+    f.state='reconnecting';f.timer=setTimeout(()=>connect(kind,gen),Math.min(30000,1000*2**(f.tries-1)));
   }
-  function onBook(d) { const b = +d.b, a = +d.a; if (b > 0 && a > 0) { S.mid = (a + b) / 2; if (!S.paused) { const l = S.mids[S.mids.length - 1]; if (!l || now() - l[0] >= .25) S.mids.push([now(), S.mid]); } } }
-  function connect() {
-    if (S.ws && S.ws.readyState <= 1) return;
-    try { S.ws = new WebSocket(WS); } catch (e) { S.status = 'Could not connect'; return; }
-    S.ws.onopen = () => { S.status = 'Live'; S.retry = 0; };
-    S.ws.onmessage = e => { try { const m = JSON.parse(e.data); if (m.stream.includes('@trade')) onTrade(m.data); else onBook(m.data); } catch { } };
-    S.ws.onclose = () => { S.status = 'Reconnecting…'; S.ws = null; if (S.running) setTimeout(connect, Math.min(15000, 1000 * ++S.retry)); };
-    S.ws.onerror = () => { try { S.ws.close(); } catch { } };
+  function connect(kind,gen){
+    const f=S.feeds[kind]; if(!S.running||gen!==S.generation||!visible()||f.ws)return;
+    let ws;try{ws=new WebSocket(URLS[kind]);}catch{retry(kind,gen);return;}
+    f.ws=ws;f.state='connecting';
+    const current=()=>S.running&&gen===S.generation&&f.ws===ws;
+    ws.onopen=()=>{if(current())f.state='waiting for valid events';};
+    ws.onmessage=e=>{if(!current()||!visible())return;try{
+      if(typeof e.data!=='string'||e.data.length>8192){gap(f);return;}
+      const msg=JSON.parse(e.data), at=Date.now(), d=kind==='trade'?parseTrade(msg,at):parseBook(msg,at);
+      if(!d){gap(f);return;}accept(kind,d,at);
+    }catch{gap(f);}};
+    ws.onclose=()=>{if(!current())return;f.ws=null;gap(f);retry(kind,gen);};
+    ws.onerror=()=>{if(current())try{ws.close();}catch{}};
   }
-  async function snap() {
-    if (S.paused || document.hidden || S.mid == null) return;
-    try {
-      const r = await fetch(SNAP, { cache: 'no-store' }); if (!r.ok) throw Error(r.status);
-      const j = await r.json(), lo = Math.floor(S.mid / STEP) - HALF, arr = new Float32Array(HALF * 2);
-      for (const [p, q] of [...j.bids, ...j.asks]) { const i = Math.floor(+p / STEP) - lo; if (i >= 0 && i < arr.length) arr[i] += +q; }
-      S.cols.push({ t: now(), lo, arr }); trim();
-    } catch { S.status = 'Order book unavailable. Retrying…'; }
+  async function snap(){
+    if(!S.running||!visible()||S.depthBlocked||S.snap||Date.now()-S.snapAt<SNAP_MS||(!fresh(S.feeds.trade)&&!fresh(S.feeds.book)))return;
+    const gen=S.generation,ctrl=new AbortController();S.snap=ctrl;S.snapAt=Date.now();
+    const timer=setTimeout(()=>ctrl.abort(),6000);
+    try{
+      const r=await fetch(SNAP,{cache:'no-store',signal:ctrl.signal});
+      if(!S.running||gen!==S.generation||!visible())return;
+      if([403,418,429,451].includes(r.status)){S.depthBlocked=true;S.depthState='restricted; polling stopped';return;}
+      if(!r.ok)throw Error('snapshot unavailable');
+      const raw=await r.text();if(raw.length>524288)throw Error('oversize snapshot');
+      const at=Date.now(),d=parseDepth(JSON.parse(raw),at);
+      if(!S.running||gen!==S.generation||!visible())return;
+      if(!d||d.id<S.depthId||d.t<S.depthEvent)throw Error('invalid snapshot');
+      const sign=JSON.stringify([d.bids,d.asks]);if(d.id===S.depthId&&sign!==S.depthSign)throw Error('conflicting snapshot');
+      const lo=Math.floor((d.bids[0][0]+d.asks[0][0])/2/STEP)-HALF,arr=new Float32Array(HALF*2);
+      for(const [p,q] of [...d.bids,...d.asks]){const i=Math.floor(p/STEP)-lo;if(i>=0&&i<arr.length)arr[i]+=q;}
+      S.depthId=d.id;S.depthSign=sign;S.depthAt=at;S.depthEvent=d.t;S.depthState='sampled';S.cols.push({t:d.t/1000,lo,arr});trim();
+    }catch{if(S.running&&gen===S.generation&&visible())S.depthState='unavailable';}
+    finally{clearTimeout(timer);if(S.snap===ctrl)S.snap=null;}
   }
-  function start() {
-    if (S.running) return; S.running = true; connect();
-    S.snapTimer = setInterval(snap, 1000);
+  function start(){
+    if(S.running||!visible()||S.paused)return;
+    S.running=true;const gen=++S.generation;
+    for(const kind of ['trade','book']){const f=S.feeds[kind];gap(f);f.tries=0;connect(kind,gen);}
   }
-  function stop() { S.running = false; clearInterval(S.snapTimer); try { S.ws?.close(); } catch { } S.ws = null; }
+  function stop(){
+    if(!S.running)return;
+    S.running=false;++S.generation;
+    for(const f of Object.values(S.feeds)){clearTimeout(f.timer);f.timer=0;const ws=f.ws;f.ws=null;gap(f);f.state='inactive';try{ws?.close();}catch{}}
+    if(S.snap){S.snap.abort();S.snap=null;}S.depthAt=0;if(!S.depthBlocked)S.depthState='waiting';
+  }
+  function refreshFreshness(at=Date.now()){
+    for(const f of Object.values(S.feeds))if(f.state==='receiving'&&!fresh(f,at)&&f.since!==null)gap(f);
+  }
+  const coverage = (at=Date.now()) => {
+    const t=S.feeds.trade,b=S.feeds.book;
+    return {trade:fresh(t,at),book:fresh(b,at),tradeSeconds:fresh(t,at)&&t.since!==null?Math.max(0,(at-t.since)/1000):0,
+      bookSeconds:fresh(b,at)&&b.since!==null?Math.max(0,(at-b.since)/1000):0};
+  };
+  function browserStatus(at=Date.now()){
+    const c=coverage(at),t=S.feeds.trade,b=S.feeds.book;
+    return 'Browser trades: '+(c.trade?'receiving ('+Math.floor(c.tradeSeconds)+'s local coverage)':t.state==='receiving'?'stale / coverage unknown':t.state)
+      +' · book ticker: '+(c.book?'receiving':b.state==='receiving'?'stale':b.state)
+      +' · depth: '+(S.depthBlocked?S.depthState:S.depthState==='unavailable'?'unavailable; previous samples retained':S.depthAt&&at-S.depthAt<=FRESH&&eventTime(S.depthEvent,at)?'sampled':S.depthState==='sampled'?'stale':S.depthState)
+      +(S.paused?' · paused':'');
+  }
+  const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;
+  function formatServer(d){
+    if(d?.version!=='orderflow-status-aggregate-v1')return 'Retained server research: unavailable';
+    const v=d.venue_evidence||{},r=v.recent||{},p=d.prospective||{},c=p.counts||{};
+    const n=count(r.receipt_checked_minutes),den=count(r.expected_completed_minutes),suffix=count(r.contiguous_verified_suffix_minutes),missing=count(r.missing_minutes),conflict=count(r.conflict_minutes);
+    let text='Retained server research: '+(n!==null&&den!==null&&n<=den&&suffix!==null&&suffix<=n?n+'/'+den+' recent minutes checked · '+suffix+' contiguous'+(missing!==null&&conflict!==null&&missing+conflict<=den?' · '+missing+' missing / '+conflict+' conflict':''):v.state==='not_initialized'?'storage not initialized':'coverage unavailable');
+    const pending=count(c.pending),frozen=count(c.frozen),unavailable=count(c.unavailable),unchecked=count(c.uninspected_cases),corrupt=count(c.corrupt_cases),overdue=count(c.pending_past_deadline),orphan=count(c.orphan_observations);
+    if(pending!==null&&frozen!==null&&unavailable!==null&&unchecked!==null&&corrupt!==null){
+      text+=' · '+frozen+' frozen · '+pending+' pending'+(overdue!==null&&overdue<=pending&&overdue?' ('+overdue+' overdue)':'')+' · '+unavailable+' unavailable';
+      if(unchecked||corrupt||orphan)text+=' · '+unchecked+' uninspected / '+corrupt+' corrupt'+(orphan?' / '+orphan+' orphan':'');
+    }else text+=' · '+(p.state==='not_initialized'?'no prospective ledger':'prospective status unavailable');
+    return text+' · not browser coverage or source entitlement';
+  }
+  function stopServer(){if(S.server){S.server.abort();S.server=null;}}
+  async function pollServer(){
+    if(!visible()||S.server||Date.now()-S.serverAt<SERVER_MS)return;
+    const ctrl=new AbortController();S.server=ctrl;S.serverAt=Date.now();const timeout=setTimeout(()=>ctrl.abort(),8000);
+    try{const r=await fetch('/api/desk/orderflow-status',{cache:'no-store',signal:ctrl.signal});if(!r.ok)throw Error();
+      const raw=await r.text();if(raw.length>32768)throw Error();const d=JSON.parse(raw);if(S.server===ctrl&&visible()){S.serverText=formatServer(d);S.serverSeen=Date.now();}
+    }catch{if(S.server===ctrl&&visible()){S.serverText='Retained server research: status unavailable';S.serverSeen=Date.now();}}
+    finally{clearTimeout(timeout);if(S.server===ctrl)S.server=null;}
+  }
 
-
-  /* Absorption: a lot of one side's market orders hit, but price did not move their way, so resting orders on the other side soaked it up.
-     Heavy buying that goes nowhere = buyers absorbed (sellers holding the level, bearish). Heavy selling that goes nowhere = sellers absorbed (bullish).
-     "Heavy" and "went nowhere" are measured against the last ten minutes of this same market, so it adapts to quiet and busy sessions. */
+  /* Experimental pressure/stall heuristic, not verified absorption or a signal. Browser-only observed data. */
   const med = a => { if (!a.length) return 0; const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
-  function detect(t1 = now(), trades = S.trades, mids = S.mids) {
+  function detect(t1 = now(), trades = S.trades, mids = S.mids, since = -Infinity) {
     const W = 30, N = 18; let have = 0; const bv = [], sv = [], rg = [];
     for (let i = 1; i <= N; i++) {
       const a = t1 - (i + 1) * W, b = t1 - i * W, m = mids.filter(q => q[0] >= a && q[0] < b);
+      if(a<since)continue;
       if (m.length < 8) continue; have++;
       let u = 0, d = 0; for (const q of trades) if (q.t >= a && q.t < b) (q.buy ? (u += q.q) : (d += q.q));
       bv.push(u); sv.push(d); rg.push(Math.max(...m.map(q => q[1])) - Math.min(...m.map(q => q[1])));
     }
     S.learning = have < 6; if (S.learning) return [];
-    const w0 = t1 - W, m = mids.filter(q => q[0] >= w0); if (m.length < 8) return [];
+    const w0 = t1 - W, m = mids.filter(q => q[0] >= w0 && q[0] <= t1); if (m.length < 8) return [];
     const typ = Math.max(.3, med(rg)), disp = m[m.length - 1][1] - m[0][1];
-    let u = 0, d = 0, up = 0, dp = 0; for (const q of trades) if (q.t >= w0) { if (q.buy) { u += q.q; up += q.p * q.q; } else { d += q.q; dp += q.p * q.q; } }
+    let u = 0, d = 0, up = 0, dp = 0; for (const q of trades) if (q.t >= w0 && q.t <= t1) { if (q.buy) { u += q.q; up += q.p * q.q; } else { d += q.q; dp += q.p * q.q; } }
     const out = [], need = side => Math.max(4, 2.5 * med(side));
     if (u >= need(bv) && u > 1.5 * d && disp <= .25 * typ) out.push({ side: 'buy', p: up / u, vol: u, t: t1, move: disp });
     if (d >= need(sv) && d > 1.5 * u && disp >= -.25 * typ) out.push({ side: 'sell', p: dp / d, vol: d, t: t1, move: disp });
     return out;
   }
   function scanAbsorb() {
-    if (S.paused) return;
-    for (const e of detect()) { const last = [...S.absorb].reverse().find(a => a.side === e.side); if (!last || e.t - last.t > 25) S.absorb.push(e); else if (e.vol > last.vol) { last.vol = e.vol; last.p = e.p; } }
+    const c=coverage();
+    if(S.paused||!c.trade||!c.book||Math.min(c.tradeSeconds,c.bookSeconds)<210){S.learning=true;return;}
+    for (const e of detect(now(),S.trades,S.mids,Math.max(S.feeds.trade.since,S.feeds.book.since)/1000)) { const last = [...S.absorb].reverse().find(a => a.side === e.side); if (!last || e.t - last.t > 25) S.absorb.push(e); else if (e.vol > last.vol) { last.vol = e.vol; last.p = e.p; } }
   }
 
   const ramp = v => v < .25 ? `rgba(24,52,96,${.25 + v * 2})` : v < .55 ? `rgb(${30 + (v - .25) * 100},${90 + (v - .25) * 330},${150 + (v - .25) * 250})` : v < .8 ? `rgb(${60 + (v - .55) * 700},${190 + (v - .55) * 120},255)` : `rgb(255,${225 + (v - .8) * 120},${110 - (v - .8) * 300})`;
@@ -79,8 +196,8 @@ const OrderFlow = (() => {
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     const x = cv.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.fillStyle = '#0d1824'; x.fillRect(0, 0, w, h);
     const t1 = now(), t0 = t1 - S.opt.mins * 60, padR = 54, padB = 18, W = w - padR, H = h - padB;
-    const mids = S.mids.filter(m => m[0] >= t0), trades = S.trades.filter(t => t.t >= t0);
-    if (!mids.length && !trades.length) { x.fillStyle = '#8b94a3'; x.font = '13px system-ui'; x.fillText(S.status === 'Live' ? 'Waiting for trades…' : S.status, 14, 24); return; }
+    const mids = S.mids.filter(m => m[0] >= t0 && m[0] <= t1), trades = S.trades.filter(t => t.t >= t0 && t.t <= t1);
+    if (!mids.length && !trades.length) { x.fillStyle = '#8b94a3'; x.font = '13px system-ui'; x.fillText(S.status, 14, 24); return; }
     let lo = Infinity, hi = -Infinity; for (const m of mids) { lo = Math.min(lo, m[1]); hi = Math.max(hi, m[1]); } for (const t of trades) { lo = Math.min(lo, t.p); hi = Math.max(hi, t.p); }
     const span = Math.max(hi - lo, 3), mid = (hi + lo) / 2; lo = mid - span * .65; hi = mid + span * .65;
     const X = t => (t - t0) / (t1 - t0) * W, Y = p => H - (p - lo) / (hi - lo) * H, bin = S.opt.bucket;
@@ -97,7 +214,7 @@ const OrderFlow = (() => {
     const bh = Math.max(1.5, (bin / (hi - lo)) * H);
     for (const [t, g] of grid) for (const [k, v] of g) { const f = Math.min(1, Math.sqrt(v / top)); if (f < .08) continue; x.fillStyle = ramp(f); x.fillRect(X(t), Y((k + 1) * bin), cw, bh + .6); }
     // price line
-    x.strokeStyle = '#e8edf5'; x.lineWidth = 1.5; x.beginPath(); mids.forEach((m, i) => i ? x.lineTo(X(m[0]), Y(m[1])) : x.moveTo(X(m[0]), Y(m[1]))); x.stroke();
+    x.strokeStyle = '#e8edf5'; x.lineWidth = 1.5; x.beginPath(); mids.forEach((m, i) => i && m[2]===mids[i-1][2] && m[0]-mids[i-1][0]<=15 ? x.lineTo(X(m[0]), Y(m[1])) : x.moveTo(X(m[0]), Y(m[1]))); x.stroke();
     // executed trades, grouped so a burst reads as one bubble
     const gb = new Map(); for (const t of trades) { const k = Math.floor(t.t / 2) + ':' + Math.floor(t.p / bin); const g = gb.get(k) || { t: 0, p: 0, v: 0, b: 0, s: 0, n: 0 }; g.t += t.t * t.q; g.p += t.p * t.q; g.v += t.q; g[t.buy ? 'b' : 's'] += t.q; g.n++; gb.set(k, g); }
     const bub = [...gb.values()].map(g => ({ t: g.t / g.v, p: g.p / g.v, v: g.v, b: g.b, s: g.s })).filter(g => g.v >= S.opt.big);
@@ -113,7 +230,7 @@ const OrderFlow = (() => {
     for (const a of S.absorb) {
       if (a.t < t0) continue; const cx = X(a.t), cy = Y(a.p), buy = a.side === 'buy', col = buy ? '#ffb020' : '#27d3ff';
       x.strokeStyle = col; x.lineWidth = 2; x.setLineDash([5, 3]); x.beginPath(); x.moveTo(Math.max(0, X(a.t - 30)), cy); x.lineTo(cx, cy); x.stroke(); x.setLineDash([]);
-      const txt = (buy ? 'BUYERS ABSORBED ▼ ' : 'SELLERS ABSORBED ▲ ') + a.vol.toFixed(0) + ' oz', tw = x.measureText(txt).width + 12, lx = Math.min(W - tw - 2, Math.max(2, cx - tw)), ly = buy ? cy - 22 : cy + 6;
+      const txt = (buy ? 'BUY PRESSURE / STALL? ' : 'SELL PRESSURE / STALL? ') + a.vol.toFixed(0) + ' qty', tw = x.measureText(txt).width + 12, lx = Math.min(W - tw - 2, Math.max(2, cx - tw)), ly = buy ? cy - 22 : cy + 6;
       x.fillStyle = 'rgba(13,24,36,.92)'; x.fillRect(lx, ly, tw, 16); x.lineWidth = 1; x.strokeRect(lx, ly, tw, 16); x.fillStyle = col; x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillText(txt, lx + 6, ly + 8);
     }
     // axes
@@ -122,39 +239,51 @@ const OrderFlow = (() => {
     for (let p = Math.ceil(lo / stepP) * stepP; p < hi; p += stepP) { const y = Y(p); x.fillStyle = 'rgba(255,255,255,.06)'; x.fillRect(0, y, W, 1); x.fillStyle = '#9aa4b2'; x.fillText(p.toFixed(2), W + 6, y); }
     x.textBaseline = 'alphabetic'; x.textAlign = 'center';
     for (let m = 0; m <= S.opt.mins; m += S.opt.mins > 15 ? 5 : S.opt.mins > 5 ? 3 : 1) { const t = t1 - m * 60; x.fillStyle = '#9aa4b2'; x.fillText(m ? '-' + m + 'm' : 'now', Math.min(W - 12, X(t)), h - 4); }
-    if (S.mid != null) { const y = Y(S.mid); x.fillStyle = '#2962ff'; x.fillRect(W, y - 8, padR, 16); x.fillStyle = '#fff'; x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillText(S.mid.toFixed(2), W + 6, y); }
+    if (S.mid != null && fresh(S.feeds.book)) { const y = Y(S.mid); x.fillStyle = '#2962ff'; x.fillRect(W, y - 8, padR, 16); x.fillStyle = '#fff'; x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillText(S.mid.toFixed(2), W + 6, y); }
   }
   function stats() {
-    const t = now() - 60, r = S.trades.filter(q => q.t >= t); let b = 0, s = 0, big = 0; for (const q of r) { (q.buy ? (b += q.q) : (s += q.q)); big = Math.max(big, q.q); }
+    const end=now(), t = end - 60, r = S.trades.filter(q => q.t >= t && q.t <= end); let b = 0, s = 0, big = 0; for (const q of r) { (q.buy ? (b += q.q) : (s += q.q)); big = Math.max(big, q.q); }
     return { b, s, big, n: r.length };
   }
   function mount(P) {
-    start();
-    P.innerHTML = `<div class="ofhead"><b>Order flow</b> <span class="mu">XAUUSDT perpetual on Binance · real trades and order book · free</span>
+    if(S.panel?.P===P&&S.panel.cv.isConnected)return;
+    stop();stopServer();
+    P.innerHTML = `<div class="ofhead"><b>Order flow</b> <span class="mu">Binance XAUUSDT perpetual · separate venue, not broker or COMEX data</span>
       <div class="row"><span id="ofStatus" class="note"></span>
-      <select id="ofBucket" aria-label="Price bucket"><option value="0.25">$0.25 rows</option><option value="0.5">$0.50 rows</option><option value="1">$1 rows</option><option value="2">$2 rows</option></select>
+      <select id="ofBucket" aria-label="Price bucket"><option value="0.25">0.25 USDT rows</option><option value="0.5">0.50 USDT rows</option><option value="1">1 USDT rows</option><option value="2">2 USDT rows</option></select>
       <select id="ofMins" aria-label="Time window"><option value="5">5 min</option><option value="15">15 min</option><option value="30">30 min</option></select>
-      <select id="ofBig" aria-label="Bubble size filter"><option value="0">All trades</option><option value="1">1 oz and up</option><option value="5">5 oz and up</option><option value="20">20 oz and up</option></select>
+      <select id="ofBig" aria-label="Bubble size filter"><option value="0">All aggregates</option><option value="1">1 qty and up</option><option value="5">5 qty and up</option><option value="20">20 qty and up</option></select>
       <button class="sec" id="ofPause">Pause</button> <button class="sec" id="ofFoot">Footprint on chart</button></div>
-      <p class="note" id="ofStats"></p><p class="note" id="ofAbs"></p></div>
-      <canvas id="ofCanvas" style="width:100%;height:calc(100% - 134px);min-height:220px;display:block;border-radius:8px"></canvas>
-      <p class="note">Bubbles are executed trades (green = buyers hit the ask, red = sellers hit the bid), sized by amount in ounces. Amber BUYERS ABSORBED means lots of buying hit but price did not rise, so sellers are soaking it up (bearish). Cyan SELLERS ABSORBED is the opposite (bullish). The heatmap is resting orders: brighter means more waiting at that price. This is Binance's gold market, not your broker's, so sizes differ from spot gold, but the buying and selling pressure is real.</p>`;
-    const $ = q => P.querySelector(q), cv = $('#ofCanvas');
+      <p class="note" id="ofStats"></p><p class="note" id="ofAbs"></p><p class="note" id="ofServer"></p></div>
+      <canvas id="ofCanvas" style="width:100%;height:calc(100% - 154px);min-height:220px;display:block;border-radius:8px"></canvas>
+      <p class="note">Browser-observed aggregate fills (green = taker buy, red = taker sell), sized by native venue quantity, not broker volume. Heatmap shows sampled limited-depth resting book (500 levels per side, every 5s when available). Gaps and unseen trades are not filled. Pressure/stall hints are experimental, not proven absorption or trade signals. Server research is a separate retained evidence store.</p>`;
+    const $ = q => P.querySelector(q), cv = $('#ofCanvas'), panel={P,cv};
+    S.panel=panel;
     $('#ofBucket').value = S.opt.bucket; $('#ofMins').value = S.opt.mins; $('#ofBig').value = S.opt.big;
     $('#ofBucket').onchange = e => S.opt.bucket = +e.target.value; $('#ofMins').onchange = e => S.opt.mins = +e.target.value; $('#ofBig').onchange = e => S.opt.big = +e.target.value;
     $('#ofPause').textContent = S.paused ? 'Resume' : 'Pause';
     $('#ofFoot').onclick = () => { window.Footprint?.set(true); document.querySelector('[data-v=chart]')?.click(); document.body.classList.add('notray'); };
-    $('#ofPause').onclick = e => { S.paused = !S.paused; e.target.textContent = S.paused ? 'Resume' : 'Pause'; };
+    $('#ofPause').onclick = e => { S.paused = !S.paused; e.target.textContent = S.paused ? 'Resume' : 'Pause'; if(S.paused)stop();else start(); };
     const tick = () => {
-      if (!document.body.contains(cv)) return;
-      const q = stats(), d = q.b - q.s;
-      $('#ofStatus').textContent = S.status + (S.paused ? ' · paused' : '');
-      $('#ofStats').innerHTML = `Last minute: <b style="color:#4cd6a0">${q.b.toFixed(1)} oz bought</b> · <b style="color:#ff695a">${q.s.toFixed(1)} oz sold</b> · net <b style="color:${d >= 0 ? '#4cd6a0' : '#ff695a'}">${d >= 0 ? '+' : ''}${d.toFixed(1)}</b> · biggest ${q.big.toFixed(1)} oz · ${q.n} trades`;
-      scanAbsorb(); const ab = S.absorb.filter(a => a.t > now() - 45).map(a => a.side === 'buy' ? 'Buyers are being absorbed (sellers holding around ' + a.p.toFixed(2) + ')' : 'Sellers are being absorbed (buyers holding around ' + a.p.toFixed(2) + ')');
-      $('#ofAbs').innerHTML = ab.length ? '<b style="color:#ffb020">' + ab.join(' · ') + '</b>' : S.learning ? 'Absorption: learning this market\'s normal volume (about 3 minutes)…' : 'Absorption: none right now';
-      draw(cv); setTimeout(tick, 400);
+      if(S.panel!==panel)return;
+      if(!cv.isConnected){stop();stopServer();S.panel=null;return;}
+      if(!visible()){stop();stopServer();setTimeout(tick,800);return;}
+      if(!S.paused)start();else stop();
+      refreshFreshness();trim();snap();pollServer();
+      const c=coverage(),q=stats(),d=q.b-q.s;
+      S.status=browserStatus();$('#ofStatus').textContent=S.status;
+      $('#ofStats').textContent=!c.trade?'Browser trades: unavailable / stale; last minute not certified':
+        `Browser observed last minute (${c.tradeSeconds<60?'partial':'local continuity only'}): buy ${q.b.toFixed(1)} qty · sell ${q.s.toFixed(1)} qty · net ${d.toFixed(1)} · ${q.n} aggregates`;
+      scanAbsorb();
+      const ab=c.trade&&c.book&&Math.min(c.tradeSeconds,c.bookSeconds)>=210?S.absorb.filter(a=>a.t>now()-45).map(a=>(a.side==='buy'?'Buy':'Sell')+' pressure/stall hint near '+a.p.toFixed(2)):[];
+      $('#ofAbs').textContent=ab.length?ab.join(' · ')+' (unverified)':S.learning?'Pressure/stall: insufficient continuous local observations':'Pressure/stall: no hint in observed window';
+      $('#ofServer').textContent=S.serverText+(S.serverSeen?' · checked '+Math.max(0,Math.floor((Date.now()-S.serverSeen)/1000))+'s ago':'');
+      draw(cv);setTimeout(tick,400);
     };
     tick();
   }
-  return { mount, start, stop, state: S, draw, detect };
+  if(typeof document!=='undefined')document.addEventListener('visibilitychange',()=>{if(document.hidden){stop();stopServer();}});
+  if(typeof window!=='undefined')window.addEventListener('pagehide',()=>{stop();stopServer();});
+  return {mount,start,stop,state:S,draw,detect,_t:{parseTrade,parseBook,parseDepth,accept,coverage,browserStatus,formatServer,refreshFreshness}};
 })();
+if(typeof module!=='undefined')module.exports=OrderFlow;

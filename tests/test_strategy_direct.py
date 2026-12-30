@@ -70,6 +70,45 @@ class Publication(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.call(quant=(3,{}))); self.assertEqual(self.count(),1)
         row=self.con.execute('SELECT risk_pips,sl,tp1,tp2 FROM signals').fetchone()
         self.assertEqual(tuple(row),(60,1994,2012,2018))
+    async def test_standard_and_as_tested_metadata_are_distinct(self):
+        self.assertTrue(await self.call())
+        raw=json.loads(self.con.execute("SELECT raw FROM signals").fetchone()[0])
+        self.assertEqual(raw["strategy_direct"]["policy_path"],"standard_structural")
+        self.assertEqual(raw["strategy_direct"]["risk_checks"]["market_structure"],"clear")
+        self.con.execute("DELETE FROM signals")
+        self.con.execute("DELETE FROM strategy_direct_cases")
+        s=candidate()
+        s.update(strat="Hazway SDP 5m (swing 7)",setup="Hazway SDP 5m (swing 7)",sl=1994,tp1=2012,tp2=2018,risk_pips=60)
+        from scanner import gold_guard as G
+        # Exercise the actual independent M15/quote guard, not a mocked bypass.
+        m15=[(STAMP-960-(39-i)*900,2000,2002,1999,2000,100) for i in range(40)]
+        m15[-8]=(m15[-8][0],2000,2002,1998,2000,100)
+        m15[-1]=(m15[-1][0],1998.3,2000,1997.9,1999.7,100)
+        m=types.SimpleNamespace(source="oanda",bars={15:m15},quote=dict(ts=STAMP,bid=1999.6,ask=1999.8,tradeable=True))
+        self.env["SCANNER"]=types.SimpleNamespace(src=types.SimpleNamespace(markets={"XAUUSD":m}),gold_status={"session":G.opening(STAMP),"hold":None},scan_finished=STAMP)
+        with patch.dict(os.environ,{"HAZWAY_FOCUS":"1"}):
+            self.assertTrue(await self.call(s),[(a[2:],k) for a,k in self.rejected])
+        row=self.con.execute("SELECT raw,review,risk_pips FROM signals").fetchone()
+        raw=json.loads(row["raw"])
+        self.assertEqual(raw["strategy_direct"]["policy_path"],"strategy_specific_as_tested")
+        self.assertGreaterEqual(row["risk_pips"],60)
+        self.assertLessEqual(row["risk_pips"],100)
+        self.assertIn("independent Gold 60–100 pip guard",raw["strategy_direct"]["risk_checks"]["stop_cap"])
+        self.assertIn("not applied",raw["strategy_direct"]["risk_checks"]["market_structure"])
+        self.assertIn("generic structure gate not applied",row["review"])
+        self.assertFalse(raw["strategy_direct"]["quality_policy"]["standard_structural_planner_applied"])
+
+    async def test_as_tested_wider_stop_still_rejected_by_gold_cap(self):
+        s=candidate()
+        s.update(strat="Hazway SDP 5m (swing 7)",setup="Hazway SDP 5m (swing 7)",sl=1992,tp1=2016,tp2=2024,risk_pips=80)
+        with patch.dict(os.environ,{"HAZWAY_FOCUS":"1"}):
+            self.assertFalse(await self.call(s))
+        self.assertEqual(self.count(),0)
+        args,kw=self.rejected[-1]
+        self.assertIn("outside 60-100",args[3])
+        self.assertEqual(args[1]["strategy_direct"]["risk_checks"]["gold_guard"],"held")
+        self.assertEqual(args[1]["strategy_direct"]["risk_checks"]["stop_cap"],"pending independent Gold guard")
+
     async def test_council_skip(self):
         s=candidate(); s.update(council={"verdict":"SKIP"},strong_review={"approved":False})
         self.assertTrue(await self.call(s)); self.assertEqual(self.count(),1)

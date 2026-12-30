@@ -17,6 +17,7 @@ state={"signals":[
 lab={"lab":{},"cloud":None,"rows":[],"lineup":{},"by_session":{},"sessions":[],
      "rules":{"risk_pct":[0.5,1],"max_stop_pips":100,"max_stop_pips_1h":100,
               "signal_publication":"Strategy Direct; score advisory",
+              "stop_policy_scope":"Independent Gold 60–100 pip cap; standard or as-tested planner",
               "tp":"Auto Gold 25% at 1R/2R/3R/4R; Signal Bot separate",
               "max_calls_day":None,"pause_hours":2,"pause_after_stops":3,
               "news_before_min":30,"news_after_min":15,"entry_zone_pct":0.25}}
@@ -46,6 +47,7 @@ with sync_playwright() as p:
         assert "£25.00" in page.locator("#paper").inner_text()
         assert "Strategy Direct; score advisory" in page.locator("#ctl").inner_text()
         assert "1R/2R/3R/4R" in page.locator("#ctl").inner_text()
+        assert "Independent Gold 60–100 pip cap" in page.locator("#ctl").inner_text()
         page.locator('#nav button[data-i="5"]').click()
         closed=page.locator("#closed").inner_text()
         assert "Gold manual" in closed and "Gold timeout" in closed,closed

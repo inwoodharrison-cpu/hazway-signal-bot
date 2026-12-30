@@ -15,6 +15,7 @@ class LabPolicy(unittest.TestCase):
                     self.assertIs(rules["strategy_direct"],direct)
                     self.assertEqual(rules["min_stop_pips"],60)
                     self.assertEqual(rules["max_stop_pips"],100)
+                    self.assertIn("strategy-specific stop",rules["stop_policy_scope"])
                     self.assertIn("strategy-specific",rules["tp"])
                     self.assertIn("not independent validation",rules["qualify"])
                     self.assertEqual(rules["auto_gold_exit"]["profile"],B.GOLD_PARTIAL_PROFILE)

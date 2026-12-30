@@ -287,6 +287,7 @@ def report(S):
     all_valid=[]; direct=[]; council=[]; rejected=[]; pending=0; published_count=0
     structure_groups={"passed":[],"held":[]}; structure_counts={"passed":0,"held":0}
     structure_reasons={}
+    policy_paths=defaultdict(int)
     rejection_groups=defaultdict(list); rejected_counts=defaultdict(int); next_trade_audits=[]
     for key,raw,sid in rows:
         d=json.loads(raw); proof=d.get("mandatory") or {}
@@ -296,6 +297,9 @@ def report(S):
             if key in outcomes: rejection_groups[reason].append(json.loads(outcomes[key]))
         if not proof.get("verified") or not proof.get("risk_checks"): continue
         all_valid.append(d)
+        path=proof.get("policy_path")
+        if path not in ("strategy_specific_as_tested","standard_structural"):path="legacy_unclassified"
+        policy_paths[path]+=1
         if sid:
             published_count+=1
             q=proof.get("quality_policy") or d.get("quality_policy") or {}
@@ -326,6 +330,7 @@ def report(S):
                 "groups":{k:{"recorded_holds":n,"classified":len(rejection_groups[k]),"possible_missed_winners":sum(x.get("R",0)>0 for x in rejection_groups[k]),"possible_avoided_losses":sum(x.get("R",0)<0 for x in rejection_groups[k]),**metrics(rejection_groups[k])} for k,n in rejected_counts.items()}},
             "post_upgrade_trade_audit":next_trade_audits[-20:],
             "verified_risk_clear":len(all_valid),"direct_published":published_count,"pending":pending,
+            "publication_policy_paths":{"scope":"Reported direct case policy metadata; older rows lack path classification; no inferred generic gate pass or policy change.","counts":dict(policy_paths)},
             "direct":metrics(direct),"council_selected":metrics(council),
             "structure_gate":{"scope":"Prospective matched candidate paper outcomes at the same decision time; held setups never enter the official ledger.",
                 "counts":structure_counts,"reasons":structure_reasons,

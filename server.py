@@ -857,7 +857,8 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     if SIGNAL_MODE == "paper" and tested:
         block=timing_block(sig,agents.LAST.get("c1") or [],_time.time(),shared_quote(),ZONE_PCT)
         if block: return reject(block)
-        sig["quality_policy"]={"state":"as tested","reason":"strategy's own stop and targets"}
+        sig["quality_policy"]={"state":"as tested","reason":"strategy's own stop and targets",
+                               "standard_structural_planner_applied":False,"generic_structure_gate_applied":False}
         import paper_v2 as V2
         why=V2.apply(sig)
         if why: return reject("tested plan: "+why)
@@ -881,7 +882,10 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
         st=agents.get_settings(sys.modules[__name__])
         rb=agents.hedge(sys.modules[__name__],sig,st) or agents.hedge(sys.modules[__name__],{**sig,"setup":f"SNIPER · {sig['strat']}"},st)
         if rb: return reject(rb)
-        sig["strategy_direct"]["risk_checks"]={"calendar":"clear","market":"open","spot":"fresh","timing":"clear","geometry":"valid","stop_cap":"clear","hedge":"clear"}
+        sig["strategy_direct"]["risk_checks"]={"calendar":"clear","market":"open","spot":"fresh","timing":"clear",
+            "geometry":"valid","stop_cap":"pending independent Gold guard" if tested else "standard structural boundary clear","hedge":"clear"}
+        sig["strategy_direct"]["policy_path"]="strategy_specific_as_tested" if tested else "standard_structural"
+        if tested:sig["strategy_direct"]["quality_policy"]=sig["quality_policy"]
         sig["strategy_direct"]["decision_at"]=_time.time()
     if SIGNAL_MODE == "paper" and not tested:
         import structure_gate as SGATE
@@ -928,8 +932,10 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
                 return reject("precision final timing: "+(final_block or final_execution["reason"]))
         raw=json.dumps(sig)
     if direct:
-        sig["strategy_direct"]["risk_checks"]["market_structure"]="clear"
-        ai={"score":None,"verdict":"STRATEGY DIRECT","review":"Mandatory strategy and market-structure checks passed; council research pending"}
+        sig["strategy_direct"]["risk_checks"]["market_structure"]="pending independent Gold guard; generic structure gate not applied" if tested else "clear"
+        ai={"score":None,"verdict":"STRATEGY DIRECT",
+            "review":("Mandatory strategy and configured as-tested safety checks passed; generic structure gate not applied; council research pending"
+                      if tested else "Mandatory strategy and market-structure checks passed; council research pending")}
         raw=json.dumps(sig)
     elif quant is not None:
         ai = quant_review(*quant)
@@ -948,7 +954,15 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
     if SIGNAL_MODE == "paper":
         from scanner.gold_guard import signal_block
         gold_reason=signal_block(globals().get("SCANNER"),sig,_time.time())
-        if gold_reason: return reject(gold_reason)
+        if gold_reason:
+            if direct:sig["strategy_direct"]["risk_checks"]["gold_guard"]="held"
+            return reject(gold_reason)
+        if direct:
+            checks=sig["strategy_direct"]["risk_checks"]
+            checks["gold_guard"]="clear"
+            checks["stop_cap"]="clear: independent Gold 60–100 pip guard"
+            if tested:checks["market_structure"]="independent Gold guard clear; generic structure gate not applied"
+            raw=json.dumps(sig)
     if SIGNAL_MODE == "paper" and direct and (sig.get("paper_v2") or {}).get("pending"):
         return queue_pending(sig)
     import trade_rating
@@ -2908,6 +2922,8 @@ def lab_api():
                       "min_score": st.get("min_score"), "entry_zone_pct": ZONE_PCT, "pause_after_stops": 3, "pause_hours": 2, "news_before_min": 30, "news_after_min": 15,
                       "qualify": "Legacy 60-day research screen: 8+ trades, profitable overall and over the last 20 days; not independent validation",
                       "strategy_direct":direct,"signal_publication":signal_policy,"auto_gold_exit":auto_policy,
+                      "stop_policy_scope":("Independent Gold 60–100 pip cap applies to all paper publications; standard structural planner or approved strategy-specific stop and target plans" if SIGNAL_MODE=="paper" else "Configured non-paper cap"),
+                      "as_tested_focus_enabled":bool(direct and os.getenv("HAZWAY_FOCUS","1")=="1"),
                       "tp": "Signal Bot: strategy-specific stored targets/exit plans. Auto Gold origin: 25% at 1R/2R/3R/4R, BE after TP1; existing stored overrides/runners may differ."},
             "market": dict(zip(("open", "note"), agents.market_status()))}
 

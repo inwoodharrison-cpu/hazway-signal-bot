@@ -1,76 +1,124 @@
-"""Order flow tab: heatmap of resting orders and bubbles for executed trades, from the public gold perpetual feed (mocked here)."""
-import json, sys
+"""Synthetic Chromium regression of actual HazView Order Flow panel.
+All WebSocket/depth/status messages are local fixtures, no external collection.
+"""
+import os
+import time
 from playwright.sync_api import sync_playwright
 from hazview_mobile_browser import load
-INIT = """
-window.__sent=0;
-class FakeWS{constructor(u){this.url=u;this.readyState=0;window.__ws=this;setTimeout(()=>{this.readyState=1;this.onopen&&this.onopen();
- let p=3600,n=0;this.iv=setInterval(()=>{n++;p+=Math.sin(n/9)*.12;
-  this.onmessage&&this.onmessage({data:JSON.stringify({stream:'xauusdt@bookTicker',data:{b:(p-.005).toFixed(3),a:(p+.005).toFixed(3)}})});
-  if(n%2===0){const big=n%23===0;this.onmessage&&this.onmessage({data:JSON.stringify({stream:'xauusdt@trade',data:{p:(p-(n%3===0?1.5:0)).toFixed(2),q:(big?60:Math.random()*3+.1).toFixed(3),T:Date.now(),m:(n%3===0)}})})}
- },60)},20)}
- close(){clearInterval(this.iv);this.readyState=3;this.onclose&&this.onclose()}}
+
+TRADE="wss://fstream.binance.com/market/stream?streams=xauusdt@aggTrade"
+BOOK="wss://fstream.binance.com/public/stream?streams=xauusdt@bookTicker"
+INIT="""
+window.__flowSockets=[];
+class FakeWS {
+ constructor(url){this.url=url;this.readyState=0;window.__flowSockets.push(this);
+   setTimeout(()=>{if(this.readyState===0){this.readyState=1;this.onopen?.();}},20);}
+ emit(payload){this.onmessage?.({data:JSON.stringify(payload)});}
+ close(){if(this.readyState===3)return;this.readyState=3;this.onclose?.();}
+}
 window.WebSocket=FakeWS;
 """
-def snapshot(route):
-    bids=[[f"{3599.99-i*.01:.2f}", str(1+((i*37)%50))] for i in range(1000)]; asks=[[f"{3600.01+i*.01:.2f}", str(1+((i*53)%60)+(300 if i==400 else 0))] for i in range(1000)]
-    route.fulfill(json={"bids":bids,"asks":asks},headers={"access-control-allow-origin":"*"})
-with sync_playwright() as p:
-    b=p.chromium.launch(); page=b.new_page(viewport={"width":1366,"height":900})
+EMIT="""() => {
+ const t=Date.now()-5000, a=__flowSockets.findLast(s=>s.url.endsWith('@aggTrade')&&s.readyState===1),
+       b=__flowSockets.findLast(s=>s.url.endsWith('@bookTicker')&&s.readyState===1);
+ if(!a||!b)throw Error('routed sockets not open');
+ const trade=(id,tm,p,q,m)=>({stream:'xauusdt@aggTrade',data:{e:'aggTrade',s:'XAUUSDT',a:id,T:tm,p:String(p),q:String(q),m}});
+ a.emit({...trade(999,t,3600,100,false),stream:'xauusdt@trade'});
+ a.emit(trade(999,t,3600,100,'false'));
+ for(let i=1;i<=20;i++){
+   a.emit(trade(i,t+i*100,i%2?3599:3601,i%2?8:10,i%2===0));
+   b.emit({stream:'xauusdt@bookTicker',data:{e:'bookTicker',s:'XAUUSDT',u:i,T:t+i*200,b:'3599.99',a:'3600.01',B:'5',A:'6'}});
+ }
+ a.emit(trade(20,t+2000,3601,10,true)); // duplicate cannot renew or add
+ a.emit(trade(22,t+2200,3601,10,true)); // gap: no full-minute coverage
+}"""
+
+def setup(page):
     page.add_init_script(INIT)
-    errs=[]; page.on("pageerror",lambda e:errs.append(str(e)))
-    load(page, lambda pg: pg.route("https://fapi.binance.com/**", snapshot))
-    page.evaluate("document.body.classList.remove('notray');tab('flow')")
-    page.wait_for_function("OrderFlow.state.trades.length>25 && OrderFlow.state.cols.length>=3", timeout=20000)
-    page.wait_for_timeout(1500)
-    txt=page.inner_text("#ofStats"); assert "oz bought" in txt and "oz sold" in txt, txt
-    page.screenshot(path="/tmp/orderflow.png")
-    print(page.evaluate("JSON.stringify({tr:OrderFlow.state.trades.length,cols:OrderFlow.state.cols.length,mids:OrderFlow.state.mids.length,cv:[document.querySelector('#ofCanvas').width,document.querySelector('#ofCanvas').height],cw:document.querySelector('#ofCanvas').clientWidth,ch:document.querySelector('#ofCanvas').clientHeight})"))
-    px=page.evaluate("""(()=>{const cv=document.querySelector('#ofCanvas'),x=cv.getContext('2d');const d=x.getImageData(0,0,cv.width,cv.height).data;let green=0,red=0,heat=0;for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],bl=d[i+2];if(g>180&&r<140&&bl>120&&bl<200)green++;if(r>120&&r>g+50&&r>bl+50)red++;if(bl>150&&r<100&&g>90)heat++}return {green,red,heat}})()""")
-    assert px["green"]>100 and px["red"]>100 and px["heat"]>500, px
-    page.screenshot(path="/tmp/orderflow.png")
-    assert not errs, errs
-    print("PASS order flow tab draws the heatmap and buy/sell bubbles", px)
-    b.close()
+    counts={"depth":0,"server":0}
+    def depth(route):
+        counts["depth"]+=1
+        bids=[[f"{3599.99-i*.01:.2f}",str(1+((i*37)%50))] for i in range(500)]
+        asks=[[f"{3600.01+i*.01:.2f}",str(1+((i*53)%60))] for i in range(500)]
+        now=int(time.time()*1000)
+        route.fulfill(json={"lastUpdateId":counts["depth"],"T":now-1,"E":now,"bids":bids,"asks":asks},
+                      headers={"access-control-allow-origin":"*"})
+    def server(route):
+        counts["server"]+=1
+        route.fulfill(json={"version":"orderflow-status-aggregate-v1",
+             "venue_evidence":{"recent":{"receipt_checked_minutes":3,"expected_completed_minutes":60,
+             "contiguous_verified_suffix_minutes":2,"missing_minutes":56,"conflict_minutes":1}},
+             "prospective":{"counts":{"pending":1,"frozen":2,"unavailable":0,"uninspected_cases":0,
+             "corrupt_cases":0,"pending_past_deadline":1}},"raw_price":"DO_NOT_DISPLAY"})
+    errors=load(page,lambda pg:(pg.route("https://fapi.binance.com/**",depth),pg.route("**/api/desk/orderflow-status",server)))
+    return counts,errors
 
-# absorption detector: heavy buying that goes nowhere is flagged, heavy buying that moves price is not
-with sync_playwright() as p:
-    b=p.chromium.launch(); page=b.new_page(viewport={"width":1366,"height":900}); page.add_init_script(INIT)
-    load(page, lambda pg: pg.route("https://fapi.binance.com/**", snapshot))
-    r=page.evaluate("""(()=>{const t1=10000,mids=[],trades=[];
-      for(let t=t1-620;t<t1-30;t+=.25){mids.push([t,3600+Math.sin(t/7)*.4])}
-      for(let t=t1-620;t<t1-30;t+=4){trades.push({t,p:3600,q:1,buy:true});trades.push({t:t+1,p:3600,q:1,buy:false})}
-      const flat=[],rise=[];for(let t=t1-30;t<=t1;t+=.25){flat.push([t,3600+(t%2)*.02]);rise.push([t,3600+(t-(t1-30))/10])}
-      const heavy=[];for(let t=t1-28;t<t1;t+=2)heavy.push({t,p:3600.3,q:4,buy:true});
-      const a=OrderFlow.detect(t1,trades.concat(heavy),mids.concat(flat)),b=OrderFlow.detect(t1,trades.concat(heavy),mids.concat(rise)),c=OrderFlow.detect(t1,trades,mids.concat(flat));
-      return {a:a.map(e=>e.side),b:b.map(e=>e.side),c:c.map(e=>e.side)}})()""")
-    assert r["a"]==["buy"], r
-    assert r["b"]==[], r
-    assert r["c"]==[], r
-    print("PASS absorption: heavy buying going nowhere flagged; trending buys and quiet tape not", r)
-    b.close()
+def open_panel(page,mobile=False):
+    if mobile:
+        page.evaluate("view('tray');tab('flow')")
+    else:
+        page.locator("button[aria-label='More']").click()
+        page.locator("#pop button",has_text="Order flow").click()
+    page.wait_for_function("__flowSockets.some(s=>s.url.endsWith('@aggTrade')&&s.readyState===1)&&__flowSockets.some(s=>s.url.endsWith('@bookTicker')&&s.readyState===1)")
+    urls=page.evaluate("__flowSockets.filter(s=>s.url.includes('fstream.binance.com')).map(s=>s.url)")
+    assert sorted(urls)==sorted([TRADE,BOOK]),urls
 
-# the absorption marker is drawn on the chart
-with sync_playwright() as p:
-    b=p.chromium.launch(); page=b.new_page(viewport={"width":1366,"height":900}); page.add_init_script(INIT)
-    load(page, lambda pg: pg.route("https://fapi.binance.com/**", snapshot))
-    page.evaluate("document.body.classList.remove('notray');tab('flow')")
-    page.wait_for_function("OrderFlow.state.mids.length>10", timeout=20000)
-    page.evaluate("OrderFlow.state.absorb.push({side:'buy',p:OrderFlow.state.mid,vol:42,t:Date.now()/1000-2})")
-    page.wait_for_timeout(900)
-    n=page.evaluate("""(()=>{const cv=document.querySelector('#ofCanvas'),d=cv.getContext('2d').getImageData(0,0,cv.width,cv.height).data;let k=0;for(let i=0;i<d.length;i+=4)if(d[i]>240&&d[i+1]>150&&d[i+1]<200&&d[i+2]<60)k++;return k})()""")
-    assert n>60, n
-    assert "absorbed" in page.inner_text("#ofAbs").lower(), page.inner_text("#ofAbs")
-    print("PASS absorption marker drawn and described", n); b.close()
+def run(browser,mobile):
+    page=browser.new_page(viewport={"width":390 if mobile else 1366,"height":844 if mobile else 900},
+                          is_mobile=mobile,has_touch=mobile)
+    counts,errors=setup(page)
+    assert counts=={"depth":0,"server":0},counts
+    open_panel(page,mobile)
+    page.wait_for_function("document.querySelector('#ofStatus')?.textContent.includes('waiting for valid events')")
+    assert "receiving" not in page.inner_text("#ofStatus"),page.inner_text("#ofStatus")
+    page.wait_for_function("document.querySelector('#ofServer')?.textContent.includes('3/60')")
+    assert "DO_NOT_DISPLAY" not in page.inner_text("#ofServer")
+    assert "not browser coverage" in page.inner_text("#ofServer")
+    page.evaluate(EMIT)
+    page.wait_for_function("OrderFlow.state.trades.length===21 && OrderFlow.state.cols.length>=1")
+    page.wait_for_function("document.querySelector('#ofStats')?.textContent.includes('21 aggregates')")
+    assert "partial" in page.inner_text("#ofStats") and "qty" in page.inner_text("#ofStats")
+    assert "receiving" in page.inner_text("#ofStatus")
+    px=page.evaluate("""(()=>{const cv=document.querySelector('#ofCanvas'),d=cv.getContext('2d').getImageData(0,0,cv.width,cv.height).data;
+      let green=0,red=0,heat=0;for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],b=d[i+2];
+      if(g>150&&r<140&&b>80&&b<210)green++;if(r>120&&r>g+40&&r>b+40)red++;if(b>120&&r<120&&g>65)heat++}
+      return {green,red,heat,width:cv.width,height:cv.height}})()""")
+    assert px["width"]>100 and px["height"]>100 and px["green"]>0 and px["red"]>0 and px["heat"]>0,px
+    assert counts["server"]==1,counts
+    # A documented HTTP restriction stops the existing depth polling, not an
+    # alternate route/provider. Entirely intercepted fixture, no network.
+    if not mobile:
+        def restricted(route):
+            counts["depth"]+=1;route.fulfill(status=429,body="",headers={"access-control-allow-origin":"*"})
+        page.route("https://fapi.binance.com/**",restricted)
+        page.evaluate("OrderFlow.state.snapAt=Date.now()-6000")
+        page.wait_for_function("OrderFlow.state.depthBlocked")
+        dcount=counts["depth"]
+        page.evaluate("OrderFlow.state.snapAt=Date.now()-6000")
+        page.wait_for_timeout(900)
+        assert counts["depth"]==dcount
+        assert "restricted" in page.inner_text("#ofStatus")
+    page.locator("#ofPause").click()
+    page.wait_for_function("__flowSockets.every(s=>s.readyState===3)")
+    n=page.evaluate("OrderFlow.state.trades.length")
+    page.evaluate("""__flowSockets[0].emit({stream:'xauusdt@aggTrade',data:{e:'aggTrade',s:'XAUUSDT',a:23,T:Date.now(),p:'1',q:'1',m:false}})""")
+    assert page.evaluate("OrderFlow.state.trades.length")==n
+    page.locator("#ofPause").click()
+    page.wait_for_function("__flowSockets.length===4 && __flowSockets.slice(2).every(s=>s.readyState===1)")
+    # Hidden but still mounted tray must stop both sources and not poll even if due.
+    if mobile:page.evaluate("view('chart')")
+    else:page.evaluate("document.body.classList.add('notray')")
+    page.wait_for_function("__flowSockets.every(s=>s.readyState===3)")
+    dc,sc=counts["depth"],counts["server"]
+    page.evaluate("OrderFlow.state.serverAt=Date.now()-31000;OrderFlow.state.snapAt=Date.now()-6000")
+    page.wait_for_timeout(1300)
+    assert counts=={"depth":dc,"server":sc},counts
+    assert not errors,errors
+    page.close()
+    print("PASS actual "+("mobile" if mobile else "desktop")+" panel: routed streams, rendered observed bubbles/depth, retained status, pause/hidden lifecycle",px)
 
-# reachable from the menu without knowing about the hidden tray
-with sync_playwright() as p:
-    b=p.chromium.launch(); page=b.new_page(viewport={"width":1366,"height":900}); page.add_init_script(INIT)
-    load(page, lambda pg: pg.route("https://fapi.binance.com/**", snapshot))
-    assert page.evaluate("document.body.classList.contains('notray')")
-    page.click("button[aria-label='More']")
-    page.click("#pop button:has-text('Order flow')")
-    page.wait_for_function("!document.body.classList.contains('notray') && document.querySelector('#ofCanvas')", timeout=5000)
-    assert page.evaluate("document.querySelector('#tabs [aria-selected=true]').textContent")=="Order flow"
-    print("PASS Order flow opens from the More menu even with the tray closed")
-    b.close()
+if __name__=="__main__":
+    with sync_playwright() as p:
+        kw={"executable_path":os.environ["HAZVIEW_CHROMIUM"],"args":["--no-sandbox"]} if os.environ.get("HAZVIEW_CHROMIUM") else {}
+        browser=p.chromium.launch(**kw)
+        run(browser,False);run(browser,True);browser.close()
