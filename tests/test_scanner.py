@@ -342,7 +342,7 @@ class Paper(Base):
 
     def test_outcomes(self):
         t0 = int(NOW // 900 + 1) * 900; bar = lambda o, h, l, c: [(t0, o, h, l, c, 1)]
-        s = lambda b, q=None: B.paper_step(self.T, b, q, NOW)
+        s = lambda b, q=None: B.paper_step(dict(self.T), b, q, t0+900 if b else NOW)
         self.assertEqual(s(bar(100, 107, 97, 101))[0], "STOP")
         self.assertEqual(s(bar(100, 106.02, 99, 106))[0], "OPEN"); self.assertEqual(s(bar(100, 106.06, 99, 106))[0], "TARGET")
         st, px, r, *_ = s(bar(96, 97, 95, 96)); self.assertEqual(st, "STOP"); self.assertLess(r, -1.5)
