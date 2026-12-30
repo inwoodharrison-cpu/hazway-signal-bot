@@ -49,7 +49,7 @@ def summary(path,now=None):
     stamp=time.time() if now is None else now
     out={"version":VERSION,"scope":SCOPE,"as_of_s":stamp,"hours":HOURS,"state":"unavailable",
          "counts":None,"versioned_stage_counts":None,"arming_coverage":None,"config_epoch_coverage":None,
-         "detector_observation_coverage":None,"london_midpoint_input_coverage":None}
+         "detector_observation_coverage":None,"london_midpoint_input_coverage":None,"overlap_sd_input_coverage":None}
     if type(stamp) not in (int,float) or not math.isfinite(stamp) or stamp<HOURS*3600:return {**out,"reason":"invalid_clock"}
     start=stamp-HOURS*3600
     try:
@@ -66,6 +66,7 @@ def summary(path,now=None):
             epochs=Counter();epoch_unknown=0;epoch_latest=None;epoch_latest_seen=False
             detector_totals=Counter({k:0 for k in DC.COUNT_FIELDS});detector_known=0;detector_latest=None
             london_states=Counter();london_no_detection=Counter();london_latest=None;london_unattributed=0
+            overlap_states=Counter();overlap_zone_states=Counter();overlap_no_detection=Counter();overlap_latest=None;overlap_unattributed=0
             for at,raw in con.execute("""SELECT at,CASE WHEN length(CAST(evidence AS BLOB))<=? THEN evidence END
                 FROM training_scan_audit WHERE at>=? AND at<=? ORDER BY at DESC LIMIT ?""",(MAX_ROW_BYTES,start,stamp,MAX_ROWS)):
                 if isinstance(raw,str):
@@ -124,6 +125,17 @@ def summary(path,now=None):
                         if not f["detected"]:london_no_detection[state]+=1
                         if london_latest is None:
                             london_latest={"at":at,"detected":f["detected"],"state":state,"coverage":coverage}
+                if session=="OVERLAP" and f["armed"]:
+                    if names is None:overlap_unattributed+=1
+                    elif DC.OVERLAP in names:
+                        coverage=DC.valid_overlap_input(r.get("overlap_sd_input"),at)
+                        specific=DC.active_counts(r,{DC.OVERLAP})
+                        if coverage is not None and (specific is None or coverage["risk_cap_rejections"]>specific["raw"]):coverage=None
+                        state=coverage["state"] if coverage is not None else "unavailable"
+                        zone_state=coverage["zone_state"] if coverage is not None else "unavailable"
+                        overlap_states[state]+=1;overlap_zone_states[zone_state]+=1
+                        if not f["detected"]:overlap_no_detection[zone_state]+=1
+                        if overlap_latest is None:overlap_latest={"at":at,"detected":f["detected"],"state":state,"coverage":coverage}
                 diag=r.get("detector_counts")
                 if isinstance(diag,list) and len(diag)<=250:
                     for row in diag:
@@ -154,6 +166,12 @@ def summary(path,now=None):
                         "unknown_cycles":london_states["unavailable"],"unattributed_london_armed_cycles":london_unattributed,
                         "states":dict(london_states),"armed_no_detection_states":dict(london_no_detection),"latest":london_latest,
                         "scope":"Midpoint strategy only, actual scan input M5 timestamp constituent coverage for due closed M15 buckets. A due candle can still be arriving. First possible confirmation time is not a trade. No price, valid-setup or feed-fault proof."},
+                    "overlap_sd_input_coverage":{"version":DC.OVERLAP_VERSION,
+                        "known_cycles":sum(overlap_states.values())-overlap_states["unavailable"],
+                        "unknown_cycles":overlap_states["unavailable"],"unattributed_overlap_armed_cycles":overlap_unattributed,
+                        "states":dict(overlap_states),"zone_states":dict(overlap_zone_states),
+                        "armed_no_detection_zone_states":dict(overlap_no_detection),"latest":overlap_latest,
+                        "scope":"Actual S/D zone-rejection 5m (1h zones) detector traversal, counts of its finite observed M5 slice and due overlaps. Zone pool is unconsumed in observed inputs only, not proven history or distinct opportunities. First encounter/break/rejection and detector spacing/risk-cap counts are not publication or trade eligibility. No price geometry, rerun or strategy change."},
                     "near_expiry_scope":"Bounded recently expired candidate identities preserved in versioned scans; observation only, no eligibility or timing change."}
     except (sqlite3.Error,OSError,ValueError,TypeError,OverflowError):return {**out,"reason":"storage_unavailable"}
 

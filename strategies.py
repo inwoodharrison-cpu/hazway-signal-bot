@@ -360,27 +360,47 @@ def _sd_zones(b):
             break
     return out
 
-def sd_zone(c, ztf=60, mode="touch", tf=15):
+def sd_zone(c, ztf=60, mode="touch", tf=15, diagnostic=None):
     """Trade the FIRST return to a fresh supply/demand zone from a higher timeframe.
-    touch: limit entry at the zone edge, stop beyond the far side. rejection: wait for a candle to touch and close back out."""
-    zs = _sd_zones(_bars_up(c, tf, ztf)); sig = []
+    touch: limit entry at the zone edge, stop beyond the far side. rejection: wait for a candle to touch and close back out.
+    Optional diagnostic records only event times/categories actually visited in this run."""
+    higher = _bars_up(c, tf, ztf)
+    zs = _sd_zones(higher); sig = []
+    trace = [] if diagnostic is not None else None
     for z in zs:
         buf = 0.15 * z["a"]
+        event_time=None; outcome="waiting"
         for x in c:
             if x["time"] <= z["known"]: continue
             if z["type"] == "D":
-                if x["close"] < z["bot"]: break                      # broken before it was traded
+                if x["close"] < z["bot"]:
+                    event_time=x["time"]; outcome="broken"; break
                 if x["low"] <= z["top"]:
-                    if mode == "touch": sig.append(make(x["time"], "BUY", z["top"], z["bot"] - buf))
-                    elif x["close"] > z["top"]: sig.append(make(x["time"], "BUY", x["close"], min(x["low"], z["bot"]) - buf))
+                    event_time=x["time"]; outcome="touch_no_rejection"
+                    if mode == "touch":
+                        sig.append(make(x["time"], "BUY", z["top"], z["bot"] - buf))
+                    elif x["close"] > z["top"]:
+                        result=make(x["time"], "BUY", x["close"], min(x["low"], z["bot"]) - buf)
+                        sig.append(result); outcome="rejection_built" if result else "rejection_build_held"
                     break
             else:
-                if x["close"] > z["top"]: break
+                if x["close"] > z["top"]:
+                    event_time=x["time"]; outcome="broken"; break
                 if x["high"] >= z["bot"]:
-                    if mode == "touch": sig.append(make(x["time"], "SELL", z["bot"], z["top"] + buf))
-                    elif x["close"] < z["bot"]: sig.append(make(x["time"], "SELL", x["close"], max(x["high"], z["top"]) + buf))
+                    event_time=x["time"]; outcome="touch_no_rejection"
+                    if mode == "touch":
+                        sig.append(make(x["time"], "SELL", z["bot"], z["top"] + buf))
+                    elif x["close"] < z["bot"]:
+                        result=make(x["time"], "SELL", x["close"], max(x["high"], z["top"]) + buf)
+                        sig.append(result); outcome="rejection_built" if result else "rejection_build_held"
                     break
-    return spaced([s for s in sig if s])
+        if trace is not None:trace.append((z["known"],event_time,outcome))
+    out=spaced([s for s in sig if s])
+    if diagnostic is not None:
+        diagnostic.update(higher_times=[x["time"] for x in higher],zone_events=trace,
+                          spaced_times=[x["time"] for x in out])
+    return out
+
 
 def swing_sweep(c, look=40, zone_tf=None, tf=15):
     """Liquidity sweep: price runs a recent swing low/high (where stops sit) and closes back inside, then we trade the reversal.
@@ -948,13 +968,18 @@ def tf_of(name):
     if name in ZONE_LINEUP: return ZONE_LINEUP[name][2]
     return LINEUP[name][2]
 
-def signals(name, c, entry="market", c1=None):
+def signals(name, c, entry="market", c1=None, diagnostic=None):
     """c = 5-min candles; c1 = 1-min candles (needed only for 1m strategies)."""
     f, kw, tf = ALL[name]
     base = c1 if tf == 1 else c
     if not base: return []
     cap = STOP_OVERRIDE.get(name, STOP_CAP[tf])
-    sig = [x for x in f(base if tf == 1 else resample(base, tf), **kw) if x and x["risk_pips"] <= cap]
+    args=kw
+    if diagnostic is not None and name=="S/D zone rejection 5m (1h zones)" and f is sd_zone and tf==5 and kw=={"ztf":60,"mode":"rejection","tf":5} and entry=="market":
+        args={**kw,"diagnostic":diagnostic}
+    sig = [x for x in f(base if tf == 1 else resample(base, tf), **args) if x and x["risk_pips"] <= cap]
+    if diagnostic is not None and "zone_events" in diagnostic:
+        diagnostic["risk_cap_times"]=[x["time"] for x in sig]
     if ENTRIES.get(entry):
         sig = [x for x in fib_entry(sig, base, 5 if tf == 1 else tf, ENTRIES[entry]) if x["risk_pips"] <= cap]
     import paper_lineup as PL

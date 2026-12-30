@@ -1589,7 +1589,20 @@ def scan_candidates(c, c1, bys, dropped, entry_mode, seen, scan_now, diagnostics
             counts["excluded"]="benched" if n in dropped else "entry_mode"
             continue
         tf=str(SG.LINEUP[n][2])
-        for x in SG.signals(n,c,"market",c1):
+        # Only the approved currently armed overlap detector gets a trace;
+        # no second detector run and no trace can enter publication logic.
+        trace=None
+        if diagnostics is not None and n=="S/D zone rejection 5m (1h zones)" and SG.session_of(scan_now)=="OVERLAP" and n in (bys.get("OVERLAP") or []):
+            trace={}
+        outputs=SG.signals(n,c,"market",c1) if trace is None else SG.signals(n,c,"market",c1,diagnostic=trace)
+        if trace is not None:
+            try:
+                from scanner import detector_coverage as dc
+                coverage=dc.overlap_input(c,scan_now,trace)
+                if coverage is not None:counts["overlap_input"]=coverage
+            except Exception as exc:
+                print("OVERLAP_INPUT_COVERAGE_ERROR",type(exc).__name__,flush=True)
+        for x in outputs:
             counts["raw"]+=1
             sig0={**x,"strat":n,"tf":tf}
             age=scan_now-confirmed_at(sig0)
@@ -1990,6 +2003,9 @@ async def run(S):
                         if coverage is not None:audit["london_midpoint_input"]=coverage
                     except Exception as exc:
                         print("LONDON_INPUT_COVERAGE_ERROR",type(exc).__name__,flush=True)
+                if now_ses=="OVERLAP" and dc.OVERLAP in active:
+                    coverage=(detection_diagnostics.get(dc.OVERLAP) or {}).get("overlap_input")
+                    if coverage is not None:audit["overlap_sd_input"]=coverage
                 audit["detector_counts"]=[{"strategy":name, **{k:counts[k] for k in ("raw","expired","eligible","duplicate","future","session_excluded","expiry_180_candidates","expiry_300_candidates") if k in counts},
                     "excluded":counts.get("excluded"),
                     "recent_expired":[{k:r[k] for k in ("side","tf","confirmed_at","age_s")} for r in counts.get("recent_expired",[])[:10]]}
