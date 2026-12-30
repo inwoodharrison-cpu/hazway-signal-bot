@@ -23,7 +23,7 @@ from . import universe as U
 from .sources import _iso
 
 STEP, FRAME = 900, 1800
-VERSION = "scanner-paper-replay-v2"
+VERSION = "scanner-paper-replay-v3"
 
 
 def at(m, t, step=STEP):
@@ -108,18 +108,34 @@ def day_of(v):
     except ValueError: return None
 
 
-def candles(payload):
-    """Require actual midpoint and both executable sides; reject invalid bars."""
-    rows, sides = {}, {}
+def merge_candles(rows, sides, conflicts, payload, *, step=None, start=None, end=None):
+    """Retain identical repeats, but quarantine conflicting completed observations.
+
+    Keep the conflict set across pages so a later repeat cannot resurrect a gap.
+    Bounds describe the requested full interval (not each individual page).
+    """
     for x in (payload or {}).get("candles",[]):
         try:
             if x.get("complete") is not True: continue
             vals=[tuple(float(x[s][k]) for k in "ohlc") for s in ("mid","bid","ask")]
             if not all(all(math.isfinite(z) and z>0 for z in v) and v[2]<=min(v[0],v[3])<=max(v[0],v[3])<=v[1] for v in vals): continue
-            m,b,a=vals; t=int(_iso(x["time"])); vol=float(x.get("volume") or 0)
-            if not math.isfinite(vol) or vol<0 or not b[3]<a[3] or not b[0]<=a[0]: continue
-            rows[t]=(t,*m,vol); sides[t]=((t,*b,vol),(t,*a,vol))
+            m,b,a=vals; raw=_iso(x["time"]); vol=float(x.get("volume") or 0)
+            if not math.isfinite(raw) or raw%1: continue
+            t=int(raw)
+            if (step is not None and t%step) or (start is not None and t<start) or (end is not None and t+(step or 0)>end): continue
+            if not math.isfinite(vol) or vol<0 or not b[3]<a[3] or not b[0]<=a[0] or t in conflicts: continue
+            row=(t,*m,vol); pair=((t,*b,vol),(t,*a,vol))
+            if t in rows and (rows[t]!=row or sides[t]!=pair):
+                conflicts.add(t); rows.pop(t,None); sides.pop(t,None)
+                continue
+            rows[t]=row; sides[t]=pair
         except (KeyError,TypeError,ValueError,OverflowError): continue
+
+
+def candles(payload):
+    """Require actual midpoint and both executable sides; reject invalid/conflicting bars."""
+    rows,sides={},{}
+    merge_candles(rows,sides,set(),payload)
     return [rows[t] for t in sorted(rows)],sides
 
 
@@ -157,11 +173,11 @@ class Desk:
             t0 = dt.datetime.fromisoformat(job["day"]).replace(tzinfo=dt.timezone.utc).timestamp(); ms = {}
             async with httpx.AsyncClient(timeout=30) as client:
                 async def get(m, gran, a, b):
-                    rows, sides, step, t = {}, {}, {"M5":300,"M15":900,"H1":3600,"H4":14400,"D":86400}[gran], a
+                    rows, sides, conflicts, step, t = {}, {}, set(), {"M5":300,"M15":900,"H1":3600,"H4":14400,"D":86400}[gran], a
                     while t < b:
                         r=await client.get(f"{cfg[0]}/instruments/{m.code}/candles",headers={"Authorization":"Bearer "+cfg[1]},
                             params={"price":"MBA","granularity":gran,"from":str(int(t)),"to":str(int(min(b,t+4900*step))),"alignmentTimezone":"UTC","dailyAlignment":0})
-                        r.raise_for_status(); x,y=candles(r.json()); rows.update({q[0]:q for q in x}); sides.update(y); t+=4900*step
+                        r.raise_for_status(); merge_candles(rows,sides,conflicts,r.json(),step=step,start=a,end=b); t+=4900*step
                         await asyncio.sleep(.05)
                     return [rows[t] for t in sorted(rows)],sides
                 for k,m in enumerate(live):

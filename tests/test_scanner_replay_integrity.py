@@ -31,6 +31,20 @@ class Integrity(unittest.TestCase):
         y=candle(T+300);y.pop("mid")
         z=candle(T+600);z["mid"]["l"]="3000"
         self.assertEqual(replay.candles({"candles":[x,y,z]}),([],{}))
+    def test_conflicting_executable_duplicates_are_a_gap_in_either_order(self):
+        x=candle(); y=candle(); y["bid"]["l"]="1997.0"
+        for pair in ([x,y,x],[y,x,y]):
+            self.assertEqual(replay.candles({"candles":pair}),([],{}))
+        m=market(); m.bars[5],m.execution[5]=replay.candles({"candles":[x,y,candle(T+300)]})
+        self.assertIsNone(replay.at(m,T+300,300).quote)
+    def test_conflicting_page_cannot_resurrect_candle_and_bounds_apply(self):
+        rows,sides,conflicts={}, {}, set()
+        x=candle(); y=candle(); y["mid"]["h"]="2003"
+        for page in ([x,candle(T+300)],[y,candle(T+150),candle(T+600)],[x]):
+            replay.merge_candles(rows,sides,conflicts,{"candles":page},step=300,start=T,end=T+600)
+        self.assertEqual(conflicts,{T})
+        self.assertEqual(set(rows),{T+300})
+        self.assertEqual(set(sides),{T+300})
     def test_close_boundary_no_stale_or_future(self):
         m=market()
         self.assertIsNone(replay.at(m,T+299,300).quote)
@@ -65,5 +79,6 @@ class Integrity(unittest.TestCase):
             def put(data):
                 with db() as c: c.execute("INSERT OR REPLACE INTO scanner_replays VALUES(?,?,?)",(day,T,gzip.compress(json.dumps(data).encode())))
             put({"total_r":5});self.assertIsNone(desk.saved(day))
+            put({"version":"scanner-paper-replay-v2","gold_only":True});self.assertIsNone(desk.saved(day))
             put({"version":replay.VERSION,"gold_only":False});self.assertIsNone(desk.saved(day))
             put({"version":replay.VERSION,"gold_only":True});self.assertIsNotNone(desk.saved(day))

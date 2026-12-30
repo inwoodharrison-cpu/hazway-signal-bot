@@ -24,7 +24,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-SECRET          = os.getenv("WEBHOOK_SECRET", "change-me")
+SECRET          = os.getenv("WEBHOOK_SECRET", "")
 TG_TOKEN        = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TG_CHAT         = os.getenv("TELEGRAM_CHAT_ID", "")
 DB_PATH         = os.getenv("DB_PATH", "signals.db")
@@ -1729,17 +1729,28 @@ def sdp_v4_api():
 
 @app.post("/webhook")
 async def webhook(req: Request):
+    import hmac
+    # Never accept the example/default password, even if it was set explicitly.
+    if not SECRET.strip() or SECRET.strip().lower() == "change-me":
+        raise HTTPException(503, "TradingView webhook secret not configured")
     ip = client_ip(req)
     if TV_IP_ONLY and ip not in TV_IPS:
         mark("listener", "failed", f"blocked sender {ip} (not TradingView)")
         raise HTTPException(403, "not tradingview")
-    raw = (await req.body()).decode("utf-8", "replace").strip()   # TradingView posts text/plain
+    raw = bytearray()  # TradingView may send text/plain or JSON; enforce a streaming limit.
+    async for chunk in req.stream():
+        if len(raw) + len(chunk) > 16000:
+            raise HTTPException(413, "webhook payload too large")
+        raw.extend(chunk)
     try:
         sig = json.loads(raw)
-    except json.JSONDecodeError:
+        if not isinstance(sig, dict):
+            raise ValueError("webhook requires a JSON object")
+    except (ValueError, RecursionError):
         mark("listener", "failed", "bad JSON from TradingView")
         raise HTTPException(400, "bad json")
-    if sig.pop("secret", None) != SECRET:
+    supplied = sig.pop("secret", None)
+    if not isinstance(supplied, str) or not hmac.compare_digest(supplied.encode("utf-8", "surrogatepass"), SECRET.encode()):
         mark("listener", "failed", "wrong secret — check the indicator input")
         raise HTTPException(401, "bad secret")
     missing = [k for k in ("symbol", "tf", "side", "entry", "sl", "tp1", "tp2", "risk_pips") if k not in sig]
@@ -1925,19 +1936,15 @@ async def broker_health_loop():
         await asyncio.sleep(30)
 
 @app.get("/api/disk")
-def api_disk():
-    """What is using the volume: free space plus the biggest files beside the database."""
+def api_disk(request: Request):
+    """Private aggregate storage diagnostic; never expose paths or walk files."""
+    if not broker_authorized(request):
+        raise HTTPException(401,"Sign in to Hazway to see storage diagnostics")
     import shutil
-    root = os.path.dirname(os.path.abspath(DB_PATH)); du = shutil.disk_usage(root); files = []
-    for base, _dirs, names in os.walk(root):
-        for n in names:
-            p = os.path.join(base, n)
-            try: files.append((os.path.getsize(p), os.path.relpath(p, root)))
-            except OSError: pass
-    files.sort(reverse=True)
-    mb = lambda b: round(b / 2**20, 1)
-    return {"folder": root, "total_mb": mb(du.total), "used_mb": mb(du.used), "free_mb": mb(du.free),
-            "biggest_files_mb": [{"file": f, "mb": mb(sz)} for sz, f in files[:15]]}
+    du=shutil.disk_usage(os.path.dirname(os.path.abspath(DB_PATH)))
+    mb=lambda n:round(n/2**20,1)
+    return JSONResponse({"total_mb":mb(du.total),"used_mb":mb(du.used),"free_mb":mb(du.free),
+        "scope":"aggregate volume utilization only"},headers={"Cache-Control":"no-store"})
 
 @app.get("/api/live-quote")
 async def live_quote(request: Request, display: bool = False, tf: int = 5):

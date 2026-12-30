@@ -1,4 +1,4 @@
-"""Operational contracts for the 24 real Hazway roles.
+"""Operational contracts for reported Hazway roles and their shared workers.
 Heartbeat is not proof of data freshness or trading performance.
 """
 import datetime as dt
@@ -16,6 +16,7 @@ ROLES = {
     "atlas":("Trading","Key levels and target barriers","technical_loop",900),
     "manager":("Trading","Position supervision","manager_loop",180),
     "analyst":("Signals","Quant quality score","run",240),
+    "dappa":("Signals","Dappzway context checks (shared scan worker)","run",240),
     "copy":("Signals","External signal research only","copy_loop",900),
     "crowd":("Signals","Retail positioning","intel_loop",2400),
     "tide":("Signals","CFTC positioning","intel_loop",25200),
@@ -85,7 +86,7 @@ def roster(agents, stamps, tasks, news, quote, market_open, now, telegram_ok=Non
         state="unreported" if age is None else "stale heartbeat" if age>ttl else "reported"
         if a.get("status")=="off": state="offline"
         if worker=="stopped": state="worker stopped"
-        if not market_open and key in ("head","listener","analyst","risk","regime","manager","archive") and worker!="stopped":
+        if not market_open and key in ("head","listener","analyst","dappa","risk","regime","manager","archive") and worker!="stopped":
             state="off-session"
         ev=evidence_state(key,stamps,now) if key in TTL else None
         if key=="news":
@@ -98,4 +99,4 @@ def roster(agents, stamps, tasks, news, quote, market_open, now, telegram_ok=Non
         rows[key]={"department":dept,"job":job,"worker":loop,"worker_state":worker,
                    "heartbeat":state,"heartbeat_age_s":round(max(0,age),1) if age is not None else None,
                    "evidence":ev,"reported_status":a.get("status"),"note":a.get("note")}
-    return {"total":len(rows),"roles":rows,"scope":"reported operational state, not proof of independent AI reasoning or profitable trading"}
+    return {"total":len(rows),"registered_worker_loops":len({x["worker"] for x in rows.values()}),"roles":rows,"scope":"reported roles share worker loops; operational state, not proof of independent AI reasoning or profitable trading"}
