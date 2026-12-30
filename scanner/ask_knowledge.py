@@ -41,6 +41,7 @@ MODULES = {
     "scanner/liquidity_entry.py": "Liquidity sweep and reclaim validation.",
     "scanner/labrun.py": "Historical strategy testing and forward paper evidence.",
     "scanner/book.py": "Paper ledger, risk gates, partial exits and trade evidence.",
+    "workspace_manifest.py": "Canonical app catalogue and same-origin Scanner workspace shell. All programs reuse their existing APIs.",
     "trade_room.py": "Integrated Scanner Trade Room owner-only read model: shared native OANDA prices, canonical zones, scanner evidence, confirmed structure, macro and news; no execution or strategy change. Open /scanner#trade-room.",
     "scanner/trade_room_intel.py": "Advisory closed-bar AMD and observed liquidity research. Not a trade signal.",
     "scanner/chart.py": "Scanner candles, levels, zones and gold macro/news context.",
@@ -75,6 +76,7 @@ PLATFORM_SECTIONS = (
 )
 
 def project(query):
+    from workspace_manifest import MODULES as WORKSPACE_MODULES
     needle = str(query or "").lower()[:120]
     terms = re.findall(r"[a-z0-9]+", needle)
     found = [(p, a) for p, a in MODULES.items() if (ROOT / p).is_file()]
@@ -83,6 +85,7 @@ def project(query):
             "modules": [{"file": p, "role": a} for p, a in ranked[:8]],
             "pages": list(dict.fromkeys([route.split("#",1)[0] for _,_,route,_ in PLATFORM_SECTIONS])),
             "sections": [{"id": key,"title": title,"path": route,"scope": scope} for key,title,route,scope in PLATFORM_SECTIONS],
+            "workspace_modules":[{"id":m["id"],"title":m["title"],"path":m["href"] if m["native"] else "/scanner#workspace-"+m["id"],"scope":m["description"]} for m in WORKSPACE_MODULES],
             "additional_views":[{"title":"Taken and skipped","path":"/skipped?book=gold","scope":"Separate current and legacy Gold candidate research; Auto execution is a different tab"}],
             "real_order_permission": "none"}
 

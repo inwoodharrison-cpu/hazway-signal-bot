@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from playwright.sync_api import sync_playwright
+from workspace_manifest import catalogue
 ROOT=Path(__file__).resolve().parents[1]
 NOW=int(time.time())
 # This is a deterministic browser fixture, never served by production.
@@ -22,8 +23,15 @@ class Handler(BaseHTTPRequestHandler):
             body=json.dumps({**FIXTURE,"as_of":time.time(),"quote":{**FIXTURE["quote"],"at":time.time()-1}}).encode();ty="application/json"
         elif self.path in ("/quant/coach-core.js","/quant/coach-lots.js"):
             body=(ROOT/self.path.lstrip("/")).read_bytes();ty="application/javascript"
+        elif self.path.startswith('/api/workspace/modules'):
+            body=json.dumps(catalogue()).encode();ty="application/json"
         elif self.path.startswith('/api/scanner/state'):
-            body=json.dumps({"ready":False,"private":False,"gold_mode":False,"rules":{},"auto":False}).encode();ty="application/json"
+            body=json.dumps({"ready":False,"private":"test-owner=1" in self.headers.get("Cookie",""),"gold_mode":False,"rules":{},"auto":False}).encode();ty="application/json"
+        elif urlsplit(self.path).path in ("/quant","/command","/os","/city","/gold","/training"):
+            # Fixture program document only: real route and shell navigation tested,
+            # no simulated market data added to production.
+            path=urlsplit(self.path).path
+            body=('<!doctype html><html><head><title>Test '+path+'</title></head><body><h1 id="fixtureProgram">'+path+'</h1><a href="/os" id="goOS">Open OS</a></body></html>').encode();ty="text/html"
         elif self.path.startswith("/scanner-file/"):
             name=urlsplit(self.path).path.split("/")[-1]
             q=ROOT/"static"/name
@@ -118,6 +126,44 @@ try:
             assert frame.locator("#analysis-chart").is_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),width
             print(f"Scanner workspace {width}px: same-origin embedded analysis; native tabs preserved; room state survives tab switches")
+            page.close()
+        for width in (390,1366):
+            page=browser.new_page(viewport={"width":width,"height":844})
+            page.goto(f"http://127.0.0.1:{http.server_port}/scanner#workspace")
+            page.wait_for_selector(".ws-card")
+            for label in ("Hazway H · Brain","Strategy OS","Core · Command Centre","Gold Trade Room","HazView charts","Hazway City"):
+                assert page.get_by_role("link",name=label,exact=False).is_visible(),label
+            assert page.locator(".ws-card").count()==26
+            # Owner-only chart stays locked when the scanner session is not private.
+            page.get_by_role("link",name="HazView charts",exact=False).click()
+            page.wait_for_selector("#workspaceOwner",state="visible")
+            assert page.locator("#workspaceFrame").is_hidden()
+            page.locator("#workspaceAll").click()
+            page.get_by_role("link",name="Core · Command Centre",exact=False).click()
+            frame=page.frame_locator("#workspaceFrame")
+            frame.locator("#fixtureProgram").wait_for()
+            assert frame.locator("#fixtureProgram").inner_text()=="/command"
+            assert page.url.endswith("#workspace-command")
+            frame.locator("html.hazway-shell").wait_for()
+            frame.locator("#goOS").click()
+            page.wait_for_function("location.hash==='#workspace-os'")
+            frame.locator("#fixtureProgram").wait_for()
+            assert frame.locator("#fixtureProgram").inner_text()=="/os"
+            page.get_by_role("tab",name="Live",exact=True).click()
+            assert page.locator("#workspace").is_hidden()
+            page.locator("#cCharts").click()
+            page.wait_for_selector(".ws-card",state="visible")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),width
+            # Sign-in in this isolated test is simulated by a fixture-only cookie.
+            page.context.add_cookies([{"name":"test-owner","value":"1","url":f"http://127.0.0.1:{http.server_port}"}])
+            page.reload()
+            page.wait_for_function("D && D.private===true")
+            page.get_by_role("link",name="Trading Coach",exact=False).click()
+            frame=page.frame_locator("#workspaceFrame")
+            frame.locator("#fixtureProgram").wait_for()
+            assert frame.locator("#fixtureProgram").inner_text()=="/quant"
+            assert page.locator("#workspaceFrame").get_attribute("src")=="/quant?workspace=scanner#coach"
+            print(f"Unified workspace {width}px: native tab preservation, all 26 modules, app switching, owner gate, shared chart route passed")
             page.close()
         browser.close()
 finally:
