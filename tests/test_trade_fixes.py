@@ -64,7 +64,7 @@ class BreakevenReplay(unittest.TestCase):
 
 class Fill(unittest.TestCase):
     def reset(self):
-        GF._bars.clear(); GF._settled.clear(); GF._last_try = 0
+        GF._bars.clear(); GF._settled.clear(); GF._conflicts.clear(); GF._seen.clear(); GF._last_try = 0
     setUp = tearDown = reset
 
     def test_real_gap_waits_until_filled(self):

@@ -125,6 +125,18 @@ def public_snapshot(out):
     if isinstance(result.get("strategy_direct"),dict):result["strategy_direct"]=_public_direct(result["strategy_direct"])
     if isinstance(result.get("waiting"),list):
         result["waiting"]=[_only(x,("side","strat","until")) for x in _items(result["waiting"])]
+    if isinstance(result.get("current_cohort"),dict):
+        result["current_cohort"]=_public_cohort(result["current_cohort"])
+        result["prices_private"]=True
+    if isinstance(result.get("reports"),list):
+        result["reports"]=[_public_training_report(r) for r in _items(result["reports"])]
+        result["prices_private"]=True
+    if isinstance(result.get("session_paper_research"),dict) and "official_scans" in result["session_paper_research"]:
+        result["session_paper_research"]=_public_training_city(result["session_paper_research"])
+        result["prices_private"]=True
+        if isinstance(result.get("rooms"),list):
+            # Only the review room embeds individual free-form rejection reasons.
+            result["rooms"]=[{**r,"rows":list(r.get("rows") or [])[:2]+["Detailed rejection evidence private · sign in"]} if r.get("name")=="Review Room" else r for r in _items(result["rooms"])]
     return result
 
 # Unpublished execution geometry belongs to the existing owner/price
@@ -176,7 +188,7 @@ def _public_quality(out):
     result=_only(out,("policy",))
     result["loss_reviews"]=[]
     for row in _items(out.get("loss_reviews")):
-        r=_only(row,("version","signal_id","official_status","state","start","end","mae_pips","mfe_pips","observed_max_stop_overshoot_pips"))
+        r=_only(row,("version","review_version","official_tracking_version","price_basis","signal_id","official_status","state","start","end","mae_pips","mfe_pips","observed_max_stop_overshoot_pips"))
         r["original"]=_only(row.get("original"),("risk_pips","tf","side","setup"))
         for k in ("alternatives","fixed_target_alternatives"):
             if isinstance(row.get(k),dict):
@@ -244,3 +256,53 @@ def _public_technical_intel(out):
     for k,fields in (("execution_review",("version","state")),("strong_review",("version","state","score","support","verdict")),("dappa",("state","buy_n","sell_n","bias"))):
         if isinstance(out.get(k),dict):result[k]={**_only(out[k],fields),"prices_private":True}
     return result
+
+def _public_training_scan(row):
+    r=_only(row,("at","session","armed","conflict","funnel"))
+    r["scan"]=_only(row.get("scan"),("at","fetch_ms","strategy_ms","newest_confirmed_minute_age_s","fresh_candidates","candidate_ages_s","funnel"))
+    r["quote_at_detection"]=_only(row.get("quote_at_detection"),("status","timestamp","age_s"))
+    r["detected"]=[_only(v,("strat","tf","time","side")) for v in _items(row.get("detected"))]
+    r["rejected"]=[{**_only(v,("strategy","tf","time","side")),"reason":"Detailed evidence private · sign in"} for v in _items(row.get("rejected"))]
+    return {**r,"prices_private":True}
+
+def _public_cohort(co):
+    if not isinstance(co,dict):return co
+    result=_only(co,("groups","roles","scope"))
+    result["cases"]=[{**_only(r,("time","strategy","score","selection","decision")),
+                      "signal":_only(r.get("signal"),("side",)),
+                      "result":_public_outcome(r.get("result"))} for r in _items(co.get("cases"))]
+    if isinstance(co.get("scan_audit"),dict):
+        sa=co["scan_audit"]
+        result["scan_audit"]={**_only(sa,("scans_recorded","timing_rejections")),
+                              "recent":[_public_training_scan(r) for r in _items(sa.get("recent"))]}
+    return {**result,"prices_private":True}
+
+def _public_training_report(row):
+    out=_only(row,("day","created_at","version","state","source","coverage","limitations","intelligence_benchmark","session_paper_research"))
+    if isinstance(row.get("cohort"),dict):out["cohort"]=_public_cohort(row["cohort"])
+    if isinstance(row.get("technical_replay"),dict):
+        x=row["technical_replay"]
+        out["technical_replay"]={**_only(x,("version","state","scope","configuration_before_session","armed","checkpoints","cases","roles","metrics")),
+                "errors":["Details private"]*len(x.get("errors") or []),
+                "examples":[{**_only(v,("at","strategy","side","score","technical_verdict")),"reasons":["Details private"] if v.get("reasons") else []} for v in _items(x.get("examples"))],
+                "positions_private":True,"position_count":len(x.get("positions") or [])}
+    if isinstance(row.get("research"),dict):
+        x=row["research"]
+        out["research"]={**_only(x,("version","scope","groups")),"examples":[{**_only(v,("confirmed_at","mode","tf","side")),"outcome":_public_outcome(v.get("outcome"))} for v in _items(x.get("examples"))]}
+    if row.get("debrief"):out["debrief"]=["Detailed saved debrief private · sign in"]
+    return {**out,"prices_private":True}
+
+def _public_training_city(p):
+    if not isinstance(p,dict):return p
+    out=dict(p)
+    for key in ("recent_cases",):
+        out[key]=[{**_only(v,("id","observed","session","strategy","side","tf")),"result":_public_outcome(v.get("result")),"prices_private":True} for v in _items(p.get(key))]
+    out["official_scans"]=[_public_training_scan(r) for r in _items(p.get("official_scans"))]
+    if isinstance(p.get("latest_review"),dict):out["latest_review"]={**_only(p["latest_review"],("t","agent","recipient","kind","status")),"note":"Detailed review private · sign in"}
+    for key in ("recent_scans","latest_scan"):
+        def safe_scan(r):
+            if not isinstance(r,dict):return r
+            return {**_only(r,("version","provider","session","checkpoint","registered","due","checked","not_attempted","ordering","partial","expired","saved")),
+                    "errors":{f"error_{i+1}":"Details private" for i,_ in enumerate(r.get("errors") or {})}}
+        if key in p:out[key]=[safe_scan(v) for v in _items(p[key])] if key=="recent_scans" else safe_scan(p[key])
+    return {**out,"prices_private":True}

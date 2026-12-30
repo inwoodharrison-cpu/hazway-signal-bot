@@ -9,6 +9,7 @@ import math
 PIP = 0.10
 EOD_HOUR = 21           # UTC
 PULLBACK_WINDOW = 3600  # a limit order is cancelled an hour after the signal confirmed
+FILL_VERSION = "pending-contiguous-mid-v2"
 FILL_THROUGH = 0.05     # price must trade this far through the limit to count as filled
 
 # depth: share of the stop distance the limit sits back from the signal entry (0 = market)
@@ -100,23 +101,40 @@ def apply(sig):
     return None
 
 
-def scan_fill(minutes, sig, ca):
-    """Walk closed minutes from the signal's confirmation looking for the limit fill.
+def scan_fill(minutes, sig, ca, *, now=None):
+    """Walk only consecutive completed minutes from confirmation.
 
-    Returns ("waiting", None), ("filled", bar), ("stopped", bar), or ("cancel", reason)."""
-    side = 1 if sig["side"] == "BUY" else -1
-    lim, sl, t1 = float(sig["entry"]), float(sig["sl"]), float(sig["paper_v2"]["cancel_level"])
-    last = None
-    for b in sorted(minutes, key=lambda x: x["time"]):
-        if b["time"] < ca:
-            continue
-        last = b
-        if b["time"] >= ca + PULLBACK_WINDOW:
-            return "cancel", "limit order expired after an hour"
-        adv = b["low"] if side == 1 else b["high"]
-        fav = b["high"] if side == 1 else b["low"]
-        if side * (adv - lim) <= -FILL_THROUGH:
-            return ("stopped", b["time"]) if side * (adv - sl) <= 0 else ("filled", b["time"])
-        if side * (fav - t1) >= 0:
-            return "cancel", "price reached the first target before the pullback"
-    return "waiting", None
+    Fill-through, stop-first on fill, target-before-fill and the one-hour
+    deadline are unchanged. A missing/invalid/conflicting minute leaves the
+    path unknown; later extrema cannot fabricate a fill or expiry.
+    Returns waiting, data_gap (first unverified minute), filled, stopped, cancel.
+    """
+    from strong_policy import closed_minutes
+    minutes=list(minutes or [])
+    if type(ca) is not int or ca%60:
+        return "data_gap",ca
+    if now is None:
+        # Compatibility for direct research callers supplying closed bars.
+        times=[]
+        for b in minutes or []:
+            try:
+                t=float(b["time"])
+                if math.isfinite(t) and t%60==0:times.append(t)
+            except (KeyError,TypeError,ValueError,OverflowError):continue
+        now=max(times,default=ca-60)+60
+    by={b["time"]:b for b in closed_minutes(minutes,now)}
+    side=1 if sig["side"]=="BUY" else -1
+    lim,sl,t1=float(sig["entry"]),float(sig["sl"]),float(sig["paper_v2"]["cancel_level"])
+    deadline=ca+PULLBACK_WINDOW
+    upto=min(deadline,int(now)//60*60)
+    for t in range(ca,upto,60):
+        b=by.get(t)
+        if b is None:return "data_gap",t
+        adv=b["low"] if side==1 else b["high"]
+        fav=b["high"] if side==1 else b["low"]
+        if side*(adv-lim)<=-FILL_THROUGH:
+            return ("stopped",t) if side*(adv-sl)<=0 else ("filled",t)
+        if side*(fav-t1)>=0:
+            return "cancel","price reached the first target before the pullback"
+    if upto>=deadline:return "cancel","limit order expired after an hour"
+    return "waiting",None

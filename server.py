@@ -147,9 +147,9 @@ def training_page():
     return HTMLResponse(hazway_brand.page((HERE / "training_center.html").read_text(),"training"),headers={"Cache-Control":"no-store"})
 
 @app.get("/api/training/city")
-def training_city_api():
+def training_city_api(request: Request):
     import training_center as TC
-    return JSONResponse(TC.city_view(sys.modules[__name__]),headers={"Cache-Control":"no-store"})
+    return _desk_read_response(request,TC.city_view(sys.modules[__name__]))
 
 @app.get("/api/training/status")
 def training_status():
@@ -736,9 +736,22 @@ async def resolve_pending(minutes,stamp):
     closed=closed_minutes(minutes,stamp)
     for w in waiting:
         sig=json.loads(w["sig"]); ca=int(w["ca"])
-        verdict,info=V2.scan_fill(closed,sig,ca)
-        if verdict=="waiting" and stamp>ca+V2.PULLBACK_WINDOW+180: verdict,info="cancel","limit order expired after an hour"
-        if verdict=="waiting": continue
+        verdict,info=V2.scan_fill(closed,sig,ca,now=stamp)
+        if verdict=="data_gap":
+            issue=f"limit fill unverified: missing confirmed MID minute {info}"
+            expired=stamp>ca+V2.PULLBACK_WINDOW+180
+            with db() as con:
+                con.execute("UPDATE paper_pending SET state=?,reason=? WHERE case_id=? AND state='pending'",
+                            ("unresolved" if expired else "pending",issue,w["case_id"]))
+            if expired:
+                SD.record(sys.modules[__name__],sig,"unresolved",reason=issue)
+                mark("archive","ok",f"limit order unresolved: {sig.get('strat')} · {issue}",feed=False)
+            continue
+        if verdict=="waiting":
+            if str(w.get("reason") or "").startswith("limit fill unverified:"):
+                with db() as con:
+                    con.execute("UPDATE paper_pending SET reason=NULL WHERE case_id=? AND state='pending' AND reason=?",(w["case_id"],w["reason"]))
+            continue
         if verdict=="cancel":
             with db() as con: _skip_pending(con,w["case_id"],sig,info)
             mark("archive","ok",f"limit order cancelled: {sig.get('strat')} · {info}",feed=False); continue
@@ -757,6 +770,7 @@ async def resolve_pending(minutes,stamp):
         if reason:
             with db() as con: _skip_pending(con,w["case_id"],sig,reason)
             mark("risk","ok","NO TRADE · "+reason,feed=False); continue
+        sig["pending_fill_version"]=V2.FILL_VERSION
         await open_filled(w["case_id"],sig,int(info),verdict=="stopped")
 
 async def open_filled(key,sig,fill_bar,stopped):
@@ -785,11 +799,13 @@ async def open_filled(key,sig,fill_bar,stopped):
                      sig.get("setup",""),ai["score"],ai["verdict"],ai["review"],raw))
         sid=cur.lastrowid
         if stopped:
-            con.execute("UPDATE signals SET status='SL',upd_bar=?,tracking_version=?,tracking_state='modelled_transition' WHERE id=?",(fill_bar,"post-publication-minute-v1",sid))
+            from signal_tracking import transition_version
+            con.execute("UPDATE signals SET status='SL',upd_bar=?,tracking_version=?,tracking_state='modelled_transition' WHERE id=?",
+                        (fill_bar,transition_version({"raw":raw}),sid))
         evidence={"version":SD.VERSION,"signal":{k:sig.get(k) for k in ("strat","tf","side","time","entry","sl","tp1","tp2","risk_pips")},
                   "mandatory":sig["strategy_direct"],"state":"published","reason":None,"council":"pending","updated_at":_time.time()}
         con.execute("INSERT OR REPLACE INTO strategy_direct_cases VALUES(?,?,?,?)",(key,confirmed_at(sig),json.dumps(evidence),sid))
-        con.execute("UPDATE paper_pending SET state='filled' WHERE case_id=?",(key,))
+        con.execute("UPDATE paper_pending SET state='filled',reason=NULL WHERE case_id=?",(key,))
     SD.record(sys.modules[__name__],sig,"published",signal_id=sid,council="pending")
     mark("archive","ok",f"limit filled {sig['side']} {sig['symbol']} @ {sig['entry']}")
     record_city_event("trade_called",sig,signal_id=sid,score=None,support=(sig.get("council") or {}).get("support"),review_id=sig.get("city_review_id"),
@@ -1068,7 +1084,7 @@ def spread_summary():
 async def check_trades(candles):
     # Only authoritative, closed spot minutes. Ignore the legacy five-minute argument.
     log_spread()
-    from signal_tracking import evaluate, VERSION
+    from signal_tracking import evaluate, transition_version
     spot=_spot_snapshot()
     if not spot or spot.get("source")!="spot":
         _pause_gold_tracking(spot)
@@ -1078,9 +1094,12 @@ async def check_trades(candles):
     with db() as con:
         rows=[dict(r) for r in con.execute("SELECT * FROM signals WHERE status IN ('OPEN','TP1') ORDER BY id")]
     import trade_quality as TQ
+    merged_minutes=GF.merged(minutes,stamp); settled_minutes=GF.settled()
     try:
         with db() as con:
-            TQ.advance(con,minutes,stamp)
+            # Research uses the same corrected native MID repaired view
+            # without requesting source history solely for an old result.
+            TQ.advance(con,merged_minutes,stamp)
     except Exception as exc:
         print('QUALITY_RESEARCH_ERROR',type(exc).__name__,flush=True)
     try:
@@ -1090,27 +1109,28 @@ async def check_trades(candles):
     except Exception as exc:
         print('HAZWAY_SKIPPED_ERROR',type(exc).__name__,flush=True)
     try:
-        await resolve_pending(GF.merged(minutes),stamp)
+        await resolve_pending(merged_minutes,stamp)
     except Exception as exc:
         print("HAZWAY_PENDING_ERROR",type(exc).__name__,str(exc)[:200],flush=True)
     with db() as con:
         rows=[dict(r) for r in con.execute("SELECT * FROM signals WHERE status IN ('OPEN','TP1') ORDER BY id")]
     for row in rows:
-        outcome=evaluate(row,GF.merged(minutes),stamp,GF.settled())
+        outcome=evaluate(row,merged_minutes,stamp,settled_minutes)
         if outcome["state"] in ("data_gap","missing_publication_minute") and await GF.fill(outcome["missing_minute"],stamp):
-            outcome=evaluate(row,GF.merged(minutes),stamp,GF.settled())
+            merged_minutes=GF.merged(minutes,stamp); settled_minutes=GF.settled()
+            outcome=evaluate(row,merged_minutes,stamp,settled_minutes)
         new=outcome.get("status")
         with db() as con:
             if new:
                 changed=con.execute("UPDATE signals SET status=?, upd_bar=?, tracking_version=?, tracking_state=?, r_out=? WHERE id=? AND status=? AND upd_bar IS ?",
-                    (new,outcome["bar"],VERSION,outcome["state"],outcome.get("r_out"),row["id"],row["status"],row["upd_bar"])).rowcount
+                    (new,outcome["bar"],transition_version(row),outcome["state"],outcome.get("r_out"),row["id"],row["status"],row["upd_bar"])).rowcount
             else:
                 con.execute("UPDATE signals SET tracking_state=? WHERE id=? AND status=? AND upd_bar IS ?",
                     (outcome["state"],row["id"],row["status"],row["upd_bar"]))
                 changed=0
                 if row["status"]=="OPEN" and outcome.get("be80_bar") is not None and row.get("be80_bar") is None:
-                    if con.execute("UPDATE signals SET be80_bar=? WHERE id=? AND status='OPEN' AND be80_bar IS NULL",
-                                   (outcome["be80_bar"],row["id"])).rowcount:
+                    if con.execute("UPDATE signals SET be80_bar=?,tracking_version=? WHERE id=? AND status='OPEN' AND be80_bar IS NULL",
+                                   (outcome["be80_bar"],transition_version(row),row["id"])).rowcount:
                         new="BE80"; changed=1
         if not changed:
             if outcome["state"] not in ("monitoring","waiting_for_closed_minute") and outcome["state"]!=row.get("tracking_state"):
@@ -3256,6 +3276,12 @@ def health(request: Request):
                          "go_live": gl, "feed": gl.get("feed"), "faults": gl.get("faults"), "orderflow_source_probe": dict(ORDERFLOW_PROBE),
                          "db_path": db["path"] if broker_authorized(request) else None, "db_persistent": db["persistent"], "kill_token_set": db["kill_token_set"]},
                         headers={"Cache-Control":"private, no-store","Vary":"Cookie"})
+
+@app.get("/api/desk/scan-funnel")
+def scan_funnel_status():
+    """Aggregate current and legacy recorded scan-stage coverage; read-only."""
+    from scanner.scan_funnel import cached_summary
+    return JSONResponse(cached_summary(DB_PATH),headers={"Cache-Control":"no-store"})
 
 @app.get("/api/desk/orderflow-status")
 def desk_orderflow_status():

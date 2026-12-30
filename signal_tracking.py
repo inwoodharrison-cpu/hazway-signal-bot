@@ -3,7 +3,10 @@ import datetime as dt
 import math
 import time
 from strong_policy import closed_minutes
-VERSION="post-publication-minute-v1"
+LEGACY_VERSION="post-publication-minute-v1"
+VERSION="post-publication-minute-mid-v2"
+CONTINUATION_VERSION="post-publication-minute-mid-v2-legacy-prefix"
+FOLLOW_VERSIONS=(VERSION,LEGACY_VERSION,CONTINUATION_VERSION)
 # Owner rule: once a call is 80 pips (8.00 on XAUUSD) in profit, its stop moves to entry.
 BE_TRIGGER=8.0
 # Only minutes from deployment onward can arm the rule, so nothing is closed retroactively.
@@ -17,6 +20,31 @@ def be80_on():
 def _plan(signal):
     try: return (_json.loads(signal.get("raw") or "{}").get("paper_v2")) or {}
     except (ValueError, TypeError, AttributeError): return {}
+
+def transition_version(signal):
+    """MID-only version for freshly verified paths, not carried legacy prefixes.
+
+    Continue an existing verified TP1/cursor/BE, but distinguish the outcome of
+    a partly legacy path from a fully current MID tracking record. An existing
+    limit fill lacking the contiguous MID admission version is also a legacy
+    prefix. No historical row is rewritten or re-certified.
+    """
+    v=signal.get("tracking_version")
+    if v==CONTINUATION_VERSION:
+        return v
+    if v!=VERSION and (signal.get("be80_bar") is not None or
+                       (v==LEGACY_VERSION and (signal.get("status")=="TP1" or signal.get("upd_bar") is not None))):
+        return CONTINUATION_VERSION
+    try:
+        raw=_json.loads(signal.get("raw") or "{}")
+        if raw.get("paper_v2",{}).get("pending"):
+            from paper_v2 import FILL_VERSION
+            if raw.get("pending_fill_version")!=FILL_VERSION:
+                return CONTINUATION_VERSION
+    except (TypeError,ValueError,AttributeError):
+        return CONTINUATION_VERSION
+    return VERSION
+
 
 def _eod(signal):
     if _plan(signal).get("exit")!="eod": return None
@@ -38,7 +66,7 @@ def evaluate(signal, minutes, now, settled=frozenset()):
     t0=received.timestamp()
     first=(int(t0)//60+1)*60
     old=signal["status"]
-    verified=signal.get("tracking_version")==VERSION
+    verified=signal.get("tracking_version") in FOLLOW_VERSIONS
     if old=="TP1" and not verified:
         return {"state":"legacy_tp1_unverified"}
     by={b["time"]:b for b in closed_minutes(minutes,now)}
@@ -86,7 +114,7 @@ def evaluate(signal, minutes, now, settled=frozenset()):
     return {"state":"monitoring","last_closed_minute":last,"be80_bar":armed}
 
 TERMINAL=("SL","BE","BE0","TP2","EOD")
-RESULT_VERSION="signal-stored-plan-result-audit-v1"
+RESULT_VERSION="signal-stored-plan-result-audit-v2-mid-path"
 MODEL_COST=.25
 
 def model_result(row,now):
@@ -121,6 +149,9 @@ def model_result(row,now):
         sign=1 if side=="BUY" else -1
         risk=sign*(e-sl); a=sign*(t1-e); b=sign*(t2-e)
         if not 0<risk or not 0<a<=b or abs(risk*10-risk_pips)>.11:return None,"invalid_geometry"
+        if p.get("pending"):
+            from paper_v2 import FILL_VERSION
+            if raw.get("pending_fill_version")!=FILL_VERSION:return None,"legacy_pending_fill_basis"
         mode=p.get("exit")
         if mode not in (None,"part","single","eod"):return None,"invalid_exit_plan"
         single=(a==b)
@@ -148,12 +179,14 @@ def summary(con,now=None):
         value,reason=model_result(row,stamp)
         if reason:exclusions[reason]=exclusions.get(reason,0)+1
         else:values.append(value)
-    audit={"version":RESULT_VERSION,"scope":"Recent 200 recorded Gold Signal Bot calls only. Current tracking-version stored levels and fixed illustrative 0.25 price-unit cost; not actual fills, account GBP, portfolio or independent profitability. Older outcomes excluded, not rewritten.",
-           "recent_rows":len(rows),"current_closed":len(resolved),"legacy_closed":legacy,"classifiable":len(values),
+    audit={"version":RESULT_VERSION,"scope":"Recent 200 Gold Signal Bot calls only. Current native OANDA MID tracking, contiguous MID pending-fill paths, stored levels and fixed illustrative 0.25 price-unit cost; not actual fills, account GBP, portfolio or independent profitability. Old v1 basis and continued legacy prefixes excluded, not rewritten.",
+           "recent_rows":len(rows),"current_closed":len(resolved),"legacy_closed":legacy,
+           "v1_unknown_basis_closed":sum(r["status"] in TERMINAL and r["tracking_version"]==LEGACY_VERSION for r in rows),
+           "legacy_prefix_continuation_closed":sum(r["status"] in TERMINAL and r["tracking_version"]==CONTINUATION_VERSION for r in rows),"classifiable":len(values),
            "unclassified":len(resolved)-len(values),"exclusions":exclusions,
            "modeled_net_R":round(sum(values),4) if values else None,
            "modeled_win_rate":round(sum(v>0 for v in values)/len(values),4) if values else None}
-    return {"version":VERSION,"scope":"Paper price-level outcomes only; assumed entry, stop-first OHLC ordering; not broker execution. Older results are not re-certified.",
+    return {"version":VERSION,"scope":"Paper native OANDA MID price-level outcomes only; assumed entry, stop-first OHLC ordering; not broker execution. Legacy basis and carried partials are not re-certified.",
             "recent_verified_closed":len(resolved),"recent_legacy_closed":legacy,
             "recent_verified_tp2":sum(r["status"]=="TP2" for r in resolved),
             "modeled_result_audit":audit,
