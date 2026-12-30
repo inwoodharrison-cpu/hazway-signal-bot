@@ -1747,7 +1747,10 @@ async def run(S):
             bys = st.get("by_session") or {}
             now_ses = SG.session_of(time.time())
             from paper_lineup import effective_armed
-            active = effective_armed({**st,"dropped":dropped},SG.LINEUP).get(now_ses,[])
+            effective_config = effective_armed({**st,"dropped":dropped},SG.LINEUP)
+            active = effective_config.get(now_ses,[])
+            from scanner.config_epoch import stamp as config_epoch_stamp
+            config_epoch = config_epoch_stamp(S,st,SG,effective_config)
             from strong_policy import confirmed_at, MAX_SIGNAL_AGE, timing_block
             WAITING.clear()  # no deferred or stale approval queue
             scan_now = time.time()
@@ -1785,8 +1788,12 @@ async def run(S):
                     with S.db() as con: skipped.detected(con,fresh,observed_at=time.time(),provider=scan_provider)
                 except Exception as exc:
                     print("HAZWAY_SKIPPED_ERROR",type(exc).__name__,flush=True)
+            # Report-only configuration stamp from the same selected scan inputs.
+            # Neither an absent stamp nor a changed one can affect publication.
+            if config_epoch is not None and SD.enabled(S.SIGNAL_MODE):
+                for x in fresh: x["_scan_config_epoch"] = config_epoch
             # Collect actual candidate timings; persist only after live decisions.
-            audit={"session":now_ses,"armed":active,"paper_lineup":st.get("paper_lineup"),"scan":dict(SCAN_TIMING["last"]),
+            audit={"session":now_ses,"config_epoch":config_epoch,"armed":active,"paper_lineup":st.get("paper_lineup"),"scan":dict(SCAN_TIMING["last"]),
                    "detected":[{k:x.get(k) for k in ("strat","tf","time","side","entry","sl","tp1","tp2")} for x in fresh],
                    "rejected":[],"conflict":False}
             audit["shadow_detector"]=dict(STREAM_SCAN)
