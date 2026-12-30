@@ -220,10 +220,12 @@ const autoClosed=x=>["TP2","SL","EOD","MANUAL","BE","BE0"].includes(x.status)&&v
 const autoResult=x=>autoClosed(x)?x.auto_r:x.status==="OPEN"&&validNumber(x.live_r)?x.live_r:null;
 const money=x=>validNumber(x)?(x<0?"−£":"£")+Math.abs(x).toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2}):"—";
 let L=null,S=null,cur=0,auto=false,sel=null,cloudPts=[];
+const embeddedOS=window.parent!==window&&new URLSearchParams(location.search).get('workspace')==='scanner',phaseKey='hazway.workspace.os.phase';
+function savedPhase(){if(!embeddedOS)return 0;try{const v=Number(sessionStorage.getItem(phaseKey));return Number.isInteger(v)&&v>=0&&v<PH.length?v:0}catch{return 0}}
 /* nav */
 nav.innerHTML=PH.map((p,i)=>`<button data-i="${i}">${i<4?"0"+(i+1)+" ":""}${p[0]}</button>`).join("");
 nav.onclick=e=>{const b=e.target.closest("button");if(b){auto=false;autoB();go(+b.dataset.i)}};
-function go(i){cur=i;document.querySelectorAll("section").forEach((s,j)=>s.classList.toggle("on",j===i));nav.querySelectorAll("button").forEach((b,j)=>b.classList.toggle("on",j===i));
+function go(i){if(!Number.isInteger(i)||i<0||i>=PH.length)return;cur=i;if(embeddedOS)try{sessionStorage.setItem(phaseKey,String(i))}catch{};document.querySelectorAll("section").forEach((s,j)=>s.classList.toggle("on",j===i));nav.querySelectorAll("button").forEach((b,j)=>b.classList.toggle("on",j===i));
   ptag.textContent=i<4?`>>> PHASE 0${i+1} // ${PH[i][0]}`:`>>> ${PH[i][0]}`;psub.textContent=PH[i][1];requestAnimationFrame(draw)}
 const autoB=()=>{document.getElementById("auto").classList.toggle("on",auto);document.getElementById("auto").textContent=auto?"AUTO ■":"AUTO ▶"};
 document.getElementById("auto").onclick=()=>{auto=!auto;autoB()};
@@ -383,7 +385,7 @@ function renderLab(){if(!L)return;renderP1();renderP2();renderP3();renderP4();re
 function draw(t){t=t||performance.now();if(!L)return;if(cur===1){drawCloud(t);drawEq()}if(cur===2)drawMC();if(cur===5)drawPaper();if(cur===6)drawWF()}
 (function loop(t){if(cur===1&&L)drawCloud(t);requestAnimationFrame(loop)})();
 addEventListener("resize",()=>draw());
-go(0);loadLab();loadState();setInterval(loadState,3000);setInterval(loadLab,30000);
+go(savedPhase());loadLab();loadState();setInterval(loadState,3000);setInterval(loadLab,30000);
 </script>
 <script src="/static/hz.js"></script>
 </body></html>

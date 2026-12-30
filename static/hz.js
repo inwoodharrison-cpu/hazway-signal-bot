@@ -4,7 +4,7 @@
   document.body.classList.add("hz", page);
   const bar = document.createElement("div"); bar.className = "hzbar";
   bar.innerHTML = `<a class="hzlogo" href="/"><i></i>HAZWAY</a>
-    <nav class="hznav"><a href="/" class="${page==="desk"?"on":""}">DESK<small>LIVE CONTROL ROOM</small></a><a href="/os" class="${page==="os"?"on":""}">OS<small>STRATEGY ENGINE</small></a></nav>
+    <nav class="hznav"><a href="/gold" class="${page==="desk"?"on":""}">DESK<small>LIVE CONTROL ROOM</small></a><a href="/os" class="${page==="os"?"on":""}">OS<small>STRATEGY ENGINE</small></a></nav>
     <span class="hzsp"></span><span class="hzp b" id="hzBias">◆ NEUTRAL</span><span class="hzp" id="hzMkt">—</span><span class="hzclk" id="hzClk">—</span>`;
   document.body.prepend(bar);
   const why = document.createElement("div"); why.className = "hzwhy"; bar.after(why);

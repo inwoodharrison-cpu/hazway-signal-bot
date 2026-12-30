@@ -26,7 +26,10 @@ def prices(res, end=NOW):
         f"{2701+math.sin(i/12)*8:.2f},100" for i in range(600)
     )
 
-def fixture(route, allowed_host="hazview-test.invalid"):
+def fixture(route):
+    return fixture_for_host(route,"hazview-test.invalid")
+
+def fixture_for_host(route,allowed_host):
     url = urlparse(route.request.url)
     if url.netloc != allowed_host:
         return route.abort()

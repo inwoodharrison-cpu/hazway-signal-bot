@@ -193,7 +193,7 @@ try:
         # inside the native Scanner shell. The existing deterministic market
         # fixture supplies only synthetic isolated candles. Never use an owner
         # credential or make provider, brokerage or trading requests.
-        from hazview_mobile_browser import fixture as chart_fixture
+        from hazview_mobile_browser import fixture_for_host as chart_fixture
         for width in (390,1366):
             page=browser.new_page(viewport={"width":width,"height":844})
             host=f"127.0.0.1:{http.server_port}"
@@ -240,6 +240,45 @@ try:
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),width
             page.close()
             print(f"Actual HazView in Scanner {width}px: selected timeframe persists across workspace switch")
+        # Exercise actual OS and Training pages, including selected tab survival,
+        # shared neutral colours and original semantic market-bias accent.
+        for width in (390,1366):
+            page=browser.new_page(viewport={"width":width,"height":844})
+            host=f"127.0.0.1:{http.server_port}";base="http://"+host
+            def actual_modules(r):
+                u=urlsplit(r.request.url)
+                if u.netloc!=host:return r.abort()
+                files={"/os":"os.html","/training":"training_center.html","/static/hz.js":"static/hz.js","/static/hz.css":"static/hz.css"}
+                if u.path in files:
+                    path=ROOT/files[u.path]
+                    r.fulfill(body=path.read_bytes(),content_type="text/css" if path.suffix==".css" else "application/javascript" if path.suffix==".js" else "text/html")
+                elif u.path=="/api/pulse":r.fulfill(json={"bias":{"bias":"BULLISH","parts":[]},"market":{"open":True}})
+                elif u.path=="/api/training/centre":
+                    r.fulfill(json={"readiness":{"ready":True,"checks":[]},"current_cohort":{"scope":"Fixture","groups":{},"roles":{},"cases":[]},"reports":[],"briefings":[],"attempts":[]})
+                elif u.path.startswith("/api/") and u.path!="/api/scanner/state" and u.path!="/api/workspace/modules":r.fulfill(status=503,body="Fixture unavailable")
+                else:r.continue_()
+            page.route("**/*",actual_modules)
+            page.goto(base+"/scanner#workspace-os")
+            f=page.frame_locator("#workspaceFrame")
+            f.locator("html.hazway-shell[data-program=os]").wait_for()
+            assert f.locator("body").evaluate("el=>getComputedStyle(el).backgroundColor")=="rgb(9, 9, 10)"
+            f.locator("#nav button[data-i='4']").click()
+            assert f.locator("#s4").is_visible()
+            page.locator("#workspaceSelect").select_option("training")
+            f.locator("html.hazway-shell[data-program=training]").wait_for()
+            f.locator("#status").wait_for()
+            f.get_by_role("button",name="Performance",exact=True).click()
+            assert f.get_by_role("button",name="Performance",exact=True).evaluate("el=>getComputedStyle(el).backgroundColor")=="rgb(242, 196, 98)"
+            assert f.get_by_text("Recorded candidate performance",exact=True).is_visible()
+            page.locator("#workspaceSelect").select_option("os")
+            f.locator("#s4").wait_for(state="visible")
+            assert f.locator("#nav button[data-i='4']").evaluate("el=>el.classList.contains('on')")
+            page.locator("#workspaceSelect").select_option("training")
+            f.get_by_text("Recorded candidate performance",exact=True).wait_for(state="visible")
+            assert f.get_by_role("button",name="Performance",exact=True).evaluate("el=>el.classList.contains('active')")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),width
+            page.close()
+            print(f"Actual OS and Training {width}px: same Scanner theme, real tabs and view persistence")
         browser.close()
 finally:
     http.shutdown()
