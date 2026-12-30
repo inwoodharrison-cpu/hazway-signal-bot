@@ -2,7 +2,7 @@
 (function(root,factory){
  const api=factory(); if(typeof module==='object'&&module.exports)module.exports=api;else root.CoachCore=api;
 })(typeof self!=='undefined'?self:this,function(){
- const finite=x=>x!==null&&x!==''&&x!==undefined&&Number.isFinite(Number(x));
+ const finite=x=>(typeof x==='number'||(typeof x==='string'&&/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(x.trim())))&&Number.isFinite(Number(x));
  const CHECKS=[['context','Higher-timeframe direction / range identified'],['level','Specific zone or structure level identified'],['trigger','Confirmed entry trigger, not just a moving candle'],['sweep','Liquidity sweep or failed breakout considered'],['stop','Invalidation beyond structure, not an arbitrary stop'],['target','Target and nearby opposing levels checked'],['cost','Spread, news and trading session checked'],['risk','Risk budget decided before entry']];
  const MISTAKES=[['chase','Chased the move / late entry'],['early','Entered before confirmation'],['sweep','Mistook a sweep for a breakout'],['stop','Stop inside the zone / moved stop'],['exit','Exited outside the plan'],['size','Risk or size inconsistent'],['news','Ignored news / spread'],['overtrade','Overtraded / emotional decision']];
  const SETUPS=['Zone reaction','Break and retest','Liquidity sweep reversal','Trend pullback','Range breakout','Other'];
@@ -118,12 +118,12 @@
   const delta=dir*(e.actualEntry-e.entry);return {delta,r:delta/risk};
  }
  function summarize(entries){
-  const result=entries.filter(e=>finite(e.r)), wins=result.filter(e=>+e.r>0).length, losses=result.filter(e=>+e.r<0).length, sum=result.reduce((a,e)=>a+Number(e.r),0);
+  const result=entries.filter(e=>e.status==='closed'&&finite(e.r)), excludedOutcome=entries.filter(e=>(e.status==='closed'&&!finite(e.r))||(e.status!=='closed'&&e.r!==null&&e.r!==undefined&&e.r!=='')).length, wins=result.filter(e=>+e.r>0).length, losses=result.filter(e=>+e.r<0).length, sum=result.reduce((a,e)=>a+Number(e.r),0);
   const reviewed=entries.filter(e=>['yes','no'].includes(e.followed)), followed=reviewed.filter(e=>e.followed==='yes').length;
   const mistakes={};for(const e of entries)for(const x of new Set(e.mistakes||[]))if(MISTAKES.some(m=>m[0]===x))mistakes[x]=(mistakes[x]||0)+1;
   const by={};for(const e of result){const k=e.setup||'Unclassified';(by[k]||=[]).push(+e.r);}
   const offsets=entries.filter(e=>(e.source==='manual'||e.source==='replay')&&e.status==='closed').map(entryOffset).filter(Boolean);
-  return {offsetN:offsets.length,offsetAvg:offsets.length?offsets.reduce((a,x)=>a+x.r,0)/offsets.length:null,n:result.length,wins,losses,flat:result.length-wins-losses,total:sum,avg:result.length?sum/result.length:null,winRate:result.length?wins/result.length:null,
+  return {excludedOutcome,offsetN:offsets.length,offsetAvg:offsets.length?offsets.reduce((a,x)=>a+x.r,0)/offsets.length:null,n:result.length,wins,losses,flat:result.length-wins-losses,total:sum,avg:result.length?sum/result.length:null,winRate:result.length?wins/result.length:null,
    followed,reviewed:reviewed.length,passed:entries.filter(e=>e.status==='passed').length,pending:entries.filter(e=>e.status==='planned').length,
    mistakes:Object.entries(mistakes).sort((a,b)=>b[1]-a[1]),by:Object.entries(by).map(([setup,a])=>({setup,n:a.length,avg:a.reduce((s,v)=>s+v,0)/a.length})).sort((a,b)=>b.n-a.n)};
  }
