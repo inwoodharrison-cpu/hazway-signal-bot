@@ -1470,12 +1470,12 @@ function renderArmedLineup(parent,snapshot){
 function agentEvidence(l,k){
  const i=l?.intel||{},a=i[k]||{},rows=[],add=(name,value)=>{if(value!==undefined&&value!==null&&value!=='')rows.push(name+': '+value)},level=v=>v&&Number.isFinite(v.price)?(v.name||'Level')+' '+v.price:null;
  if(k==='structure'){for(const [tf,v] of Object.entries(a.tfs||{}))add(tf,[v.trend,v.event,v.swing_high!=null?'High '+v.swing_high:null,v.swing_low!=null?'Low '+v.swing_low:null].filter(Boolean).join(' · '))}
- if(k==='liquidity'){add('Nearest above',level(a.nearest_above));add('Nearest below',level(a.nearest_below));for(const v of (a.sweeps||[]).slice(-4))add(v.dir,[v.level,v.price].join(' '))}
- if(k==='smc')for(const z of (a.zones||[]).slice(0,5))add(z.type,z.bot+' – '+z.top);
+ if(k==='liquidity'){if(a.prices_private){add('Levels',a.level_count+' recorded · sign in for prices');add('Sweeps',a.sweep_count)}add('Nearest above',level(a.nearest_above));add('Nearest below',level(a.nearest_below));for(const v of (a.sweeps||[]).slice(-4))add(v.dir,[v.level,v.price].join(' '))}
+ if(k==='smc'){if(a.prices_private)add('Zones',a.zone_count+' recorded · sign in for prices');for(const z of (a.zones||[]).slice(0,5))add(z.type,z.bot+' – '+z.top)}
  if(k==='atlas'){add('Support',level(a.support));add('Resistance',level(a.resistance));add('4H trend',a.trend_4h);add('Daily trend',a.trend_daily)}
  if(k==='manager')for(const v of (l.signals||[]).filter(v=>['OPEN','TP1'].includes(v.status)).slice(0,4))add(v.side+' '+v.status,'Entry '+v.entry+' · SL '+v.sl+' · TP1 '+v.tp1+' · TP2 '+v.tp2);
  if(k==='risk'){add('Paper drawdown',l.paper?.max_dd_pct==null?null:l.paper.max_dd_pct+'%');add('News blackout',l.news?.at?(l.news.blackout?'ACTIVE':'Inactive'):null)}
- if(k==='listener'||k==='analyst'){for(const v of (l.waiting||[]).slice(0,3))add('Waiting '+v.side,v.strat+' @ '+v.entry)}
+ if(k==='listener'||k==='analyst'){for(const v of (l.waiting||[]).slice(0,3))add('Waiting '+v.side,v.strat+(Number.isFinite(v.entry)?' @ '+v.entry:' · price private'))}
  if(['researcher','optimizer','vault'].includes(k))for(const v of (l.research||[]).slice(0,3))add(v.strategy,[v.verdict,v.return_oos!=null?'OOS return '+v.return_oos:null].filter(Boolean).join(' · '));
  if(k==='news'){add('News bias',l.news?.bias);add('Assessment',l.news?.why)}
  if(k==='archive'){add('Closed paper calls',l.record?.closed);add('Total R',l.record?.total_R)}

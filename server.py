@@ -2054,7 +2054,7 @@ def desk_roles_api(request: Request):
     return _desk_read_response(request, desk_roster())
 
 @app.get("/api/desk/strategy-direct")
-def strategy_direct_api():
+def strategy_direct_api(request: Request):
     S=sys.modules[__name__]
     import trade_quality as TQ
     from structure_gate import config as structure_config
@@ -2062,31 +2062,31 @@ def strategy_direct_api():
     with db() as con:
         quality=TQ.report(con)
         precision=precision_report(con)
-    return JSONResponse({"precision":precision,"enabled":SD.enabled(SIGNAL_MODE),"mode":SIGNAL_MODE,
-        "recent":SD.recent(S),"comparison":SD.report(S),"quality":quality,"structure_policy":structure_config()},headers={"Cache-Control":"no-store"})
+    return _desk_read_response(request,{"precision":precision,"enabled":SD.enabled(SIGNAL_MODE),"mode":SIGNAL_MODE,
+        "recent":SD.recent(S),"comparison":SD.report(S),"quality":quality,"structure_policy":structure_config()},kind="direct")
 
 @app.get("/static/timeframe-review.js")
 def timeframe_review_script():
     return FileResponse(HERE / "static" / "timeframe-review.js",media_type="application/javascript",headers={"Cache-Control":"no-store"})
 
 @app.get("/api/desk/timeframes")
-def timeframe_api():
+def timeframe_api(request: Request):
     import timeframe_review as MTF
     with db() as con: comparison=MTF.report(con)
     from structure_gate import config as structure_config
-    return JSONResponse({"current":agents.INTEL.get("timeframe_review"),"comparison":comparison,
-        "structure_policy":structure_config(),"last_structure_gate":agents.INTEL.get("structure_gate")},headers={"Cache-Control":"no-store"})
+    return _desk_read_response(request,{"current":agents.INTEL.get("timeframe_review"),"comparison":comparison,
+        "structure_policy":structure_config(),"last_structure_gate":agents.INTEL.get("structure_gate")},kind="timeframes")
 
 @app.get("/api/desk/precision")
-def precision_api():
+def precision_api(request: Request):
     from precision_engine import report
     with db() as con: data=report(con)
-    return JSONResponse({"current":agents.INTEL.get("precision_entry"),**data},headers={"Cache-Control":"no-store"})
+    return _desk_read_response(request,{"current":agents.INTEL.get("precision_entry"),**data},kind="precision")
 
 @app.get("/api/desk/quality")
-def trade_quality_api():
+def trade_quality_api(request: Request):
     import trade_quality as TQ
-    with db() as con: return JSONResponse(TQ.report(con),headers={"Cache-Control":"no-store"})
+    with db() as con: return _desk_read_response(request,TQ.report(con),kind="quality")
 
 @app.get("/api/chart-trades")
 def chart_trades_api(request: Request, sym: str = "XAUUSD"):
@@ -2148,12 +2148,12 @@ def state_api(request: Request, book: str = "auto"):
         out = {**out, **got, "strategy_direct": {**out["strategy_direct"], "recent": []}, "events": log + out["events"], "trade_source": "Hazway Auto"}
     return _desk_read_response(request, out)
 
-def _desk_read_response(request, out):
+def _desk_read_response(request, out, *, kind=None):
     # Same entitlement as /api/live-quote and /api/desk/scanner-chart.
-    from desk_market_projection import public_snapshot
+    from desk_market_projection import public_snapshot, public_desk_report
     from fastapi.encoders import jsonable_encoder
     private = broker_display_enabled() and broker_authorized(request)
-    return JSONResponse(jsonable_encoder(out if private else public_snapshot(out)),
+    return JSONResponse(jsonable_encoder(out if private else public_desk_report(out,kind) if kind else public_snapshot(out)),
                         headers={"Cache-Control":"private, no-store","Vary":"Cookie"})
 
 def state():
@@ -3232,13 +3232,21 @@ def db_health():
 
 
 @app.get("/health")
-def health():
+def health(request: Request):
     import go_live
     gl = go_live.public_status(sys.modules[__name__])
     db = db_health()
     return JSONResponse({"ok": True, "build": BUILD, "signal_mode": SIGNAL_MODE,"strategy_direct":SD.enabled(SIGNAL_MODE),
                          "go_live": gl, "feed": gl.get("feed"), "faults": gl.get("faults"), "orderflow_source_probe": dict(ORDERFLOW_PROBE),
-                         "db_path": db["path"], "db_persistent": db["persistent"], "kill_token_set": db["kill_token_set"]})
+                         "db_path": db["path"] if broker_authorized(request) else None, "db_persistent": db["persistent"], "kill_token_set": db["kill_token_set"]},
+                        headers={"Cache-Control":"private, no-store","Vary":"Cookie"})
+
+@app.get("/api/desk/orderflow-status")
+def desk_orderflow_status():
+    """Aggregate retained evidence only; read-only, no raw records or network."""
+    from scanner.orderflow_status import cached_summary
+    return JSONResponse(cached_summary(DB_PATH,int(_time.time()*1000)),headers={"Cache-Control":"no-store"})
+
 
 @app.get("/api/desk/feed")
 async def desk_feed():

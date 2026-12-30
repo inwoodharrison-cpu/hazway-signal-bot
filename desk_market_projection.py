@@ -15,8 +15,12 @@ def _atlas_note(row,agent=None):
     Limit redaction to the periodic price snapshot format (not published
     signal decisions or ordinary operational messages).
     """
-    if not isinstance(row,dict) or (agent or row.get("agent"))!="atlas":return row
+    if not isinstance(row,dict):return row
+    who=agent or row.get("agent")
     note=row.get("note")
+    if who in ("liquidity","smc") and isinstance(note,str) and row.get("status")!="failed":
+        return {**row,"note":"Technical price details private · sign in"}
+    if who!="atlas":return row
     if isinstance(note,str) and re.match(r"^gold\s+[-+]?\d",note,re.IGNORECASE):
         m=re.match(r"^gold\s+[-+]?\d[^·]*·\s*4h\s+(UP|DOWN|\?)\s*·\s*daily\s+(UP|DOWN|\?)",note,re.IGNORECASE)
         label=f"4h {m.group(1)} · daily {m.group(2)} · " if m else ""
@@ -52,8 +56,8 @@ def _public_tracks(rows):
 
 def _public_role_container(out):
     roles=out.get("roles")
-    if isinstance(roles,dict) and "atlas" in roles:
-        return {**out,"roles":{**roles,"atlas":_atlas_note(roles["atlas"],"atlas")}}
+    if isinstance(roles,dict):
+        return {**out,"roles":{k:_atlas_note(v,k) for k,v in roles.items()}}
     return dict(out)
 
 
@@ -84,10 +88,10 @@ def public_snapshot(out):
             **{k:at.get(k) for k in ("at","trend_4h","trend_daily")},
             "price":None,"levels":[],"support":None,"resistance":None,"prices_private":True,
         }}
-    if isinstance(out.get("agents"),dict) and "atlas" in out["agents"]:
-        result["agents"]={**out["agents"],"atlas":_atlas_note(out["agents"]["atlas"],"atlas")}
-    if isinstance(out.get("agent_log"),dict) and "atlas" in out["agent_log"]:
-        result["agent_log"]={**out["agent_log"],"atlas":[_atlas_note(row,"atlas") for row in out["agent_log"]["atlas"]]}
+    if isinstance(out.get("agents"),dict):
+        result["agents"]={k:_atlas_note(v,k) for k,v in out["agents"].items()}
+    if isinstance(out.get("agent_log"),dict):
+        result["agent_log"]={k:[_atlas_note(row,k) for row in rows] if isinstance(rows,list) else rows for k,rows in out["agent_log"].items()}
     if isinstance(out.get("desk_roles"),dict):
         result["desk_roles"]=_public_role_container(out["desk_roles"])
     if isinstance(out.get("sdp_v4"),dict):
@@ -117,4 +121,126 @@ def public_snapshot(out):
     for key in ("chat","events","transfers"):
         if isinstance(out.get(key),list):
             result[key]=[_atlas_note(row) for row in out[key]]
+    if isinstance(result.get("intel"),dict):result["intel"]=_public_technical_intel(result["intel"])
+    if isinstance(result.get("strategy_direct"),dict):result["strategy_direct"]=_public_direct(result["strategy_direct"])
+    if isinstance(result.get("waiting"),list):
+        result["waiting"]=[_only(x,("side","strat","until")) for x in _items(result["waiting"])]
+    return result
+
+# Unpublished execution geometry belongs to the existing owner/price
+# entitlement. These projections keep aggregate research, status and safe
+# classifications; they are not blanket anonymization of published trades.
+def _items(rows):
+    return [x for x in (rows or []) if isinstance(x,dict)]
+
+def _public_outcome(row):
+    result=_only(row,("status","R","closed_at","integrity_version","version","cost_R"))
+    if isinstance(row,dict) and type(row.get("tp1")) is bool:result["tp1"]=row["tp1"]
+    return result
+
+def _public_mtf(out):
+    if not isinstance(out,dict): return out
+    result=_only(out,("version","mode","cutoff","aligned","complete","strict_shadow_eligible"))
+    for k in ("4h_direction","1h_structure","15m_setup","5m_entry"):
+        if isinstance(out.get(k),dict):
+            result[k]=_only(out[k],("direction","bars","closed_at","rule","alignment","structure_event","trend_before_break","setup"))
+    return {**result,"prices_private":True}
+
+def _public_gate(out):
+    if not isinstance(out,dict): return out
+    data=_only(out,("version","state","confirmed_at","passed"))
+    if isinstance(out.get("checks"),list):
+        data["checks"]=[_only(x,("name","passed")) for x in _items(out["checks"])]
+    return {**data,"prices_private":True}
+
+def _public_precision(out, *, report=False):
+    if not isinstance(out,dict): return out
+    if report:
+        result=_only(out,("version","candidates","minute_integrity","execution_counts","paired","regimes","strategy_regimes","holdout","scope"))
+        if "current" in out:result["current"]=_public_precision(out["current"])
+        result["recent"]=[]
+        for row in _items(out.get("recent")):
+            r=_only(row,("official_signal_id","strategy","state"))
+            if isinstance(row.get("official_outcome"),dict):r["official_outcome"]=_only(row["official_outcome"],("status","tracking_version","tracking_state","scope"))
+            r["evidence"]=_public_precision(row.get("evidence"))
+            r["outcomes"]={k:_public_outcome(v) for k,v in (row.get("outcomes") or {}).items() if isinstance(v,dict)}
+            result["recent"].append(r)
+    else:
+        result=_only(out,("version","decision_at","state"))
+        for k,fields in (("execution",("state","source","spread_state","quote_age_s")),("regime",("state",)),("entry_stage",("state",))):
+            if isinstance(out.get(k),dict):result[k]=_only(out[k],fields)
+    return {**result,"prices_private":True}
+
+def _public_quality(out):
+    if not isinstance(out,dict): return out
+    result=_only(out,("policy",))
+    result["loss_reviews"]=[]
+    for row in _items(out.get("loss_reviews")):
+        r=_only(row,("version","signal_id","official_status","state","start","end","mae_pips","mfe_pips","observed_max_stop_overshoot_pips"))
+        r["original"]=_only(row.get("original"),("risk_pips","tf","side","setup"))
+        for k in ("alternatives","fixed_target_alternatives"):
+            if isinstance(row.get(k),dict):
+                r[k]={p:_only(v,("status","tp1","stop_survived_observed_horizon","rr1","model")) for p,v in row[k].items() if isinstance(v,dict)}
+        result["loss_reviews"].append(r)
+    return {**result,"prices_private":True}
+
+def _public_direct(out):
+    if not isinstance(out,dict): return out
+    result=_only(out,("enabled","mode","structure_policy"))
+    result["recent"]=[]
+    for row in _items(out.get("recent")):
+        r=_only(row,("version","state","updated_at","signal_id","trade_outcome","council","score"))
+        r["delivery"]=[_only(v,("channel","state","confirmation_age_s","quote_age_s","request_ms")) for v in _items(row.get("delivery"))]
+        # The published signal ledger is already a separate public contract.
+        # Do not expose unpublished candidate plans or private delivery IDs.
+        r["signal"]=_only(row.get("signal"),("strat","side","tf","time","risk_pips"))
+        m=row.get("mandatory")
+        if isinstance(m,dict):
+            r["mandatory"]=_only(m,("version","strategy","tf","verified","required","satisfied"))
+            if "timeframe_review" in m:r["mandatory"]["timeframe_review"]=_public_mtf(m["timeframe_review"])
+            if "structure_gate" in m:r["mandatory"]["structure_gate"]=_public_gate(m["structure_gate"])
+        result["recent"].append(r)
+    if "precision" in out:result["precision"]=_public_precision(out["precision"],report=True)
+    if "quality" in out:result["quality"]=_public_quality(out["quality"])
+    if isinstance(out.get("comparison"),dict):
+        c=out["comparison"]
+        safe=_only(c,("version","scope","minute_integrity","sampled_quote_replay","strategy_selection","verified_risk_clear","direct_published","pending","direct","council_selected","profitable_council_rejects","losing_council_rejects","historical"))
+        if isinstance(c.get("structure_gate"),dict):
+            safe["structure_gate"]=_only(c["structure_gate"],("scope","counts","cohorts"))
+        if isinstance(c.get("rejection_benchmark"),dict):
+            b=c["rejection_benchmark"]
+            groups=b.get("groups") or {}
+            # Keys are free-form rejection reasons and can contain raw prices.
+            # Keep anonymous group metrics instead of leaking the reason string.
+            safe["rejection_benchmark"]={"scope":b.get("scope"),"groups":{f"group_{i+1}":v for i,v in enumerate(groups.values())},"reason_details_private":True}
+        safe["post_upgrade_trade_audit"]=[{**_only(x,("signal_id","strategy","side","risk_pips","clearance_pips","spread_source")),"outcome":_public_outcome(x.get("outcome"))} for x in _items(c.get("post_upgrade_trade_audit"))]
+        result["comparison"]=safe
+    return {**result,"prices_private":True}
+
+def public_desk_report(out,kind):
+    if kind=="direct":return _public_direct(out)
+    if kind=="precision":return _public_precision(out,report=True)
+    if kind=="quality":return _public_quality(out)
+    if kind=="timeframes":
+        return {**_only(out,("comparison","structure_policy")),
+                "current":_public_mtf(out.get("current")),
+                "last_structure_gate":_public_gate(out.get("last_structure_gate")),"prices_private":True}
+    raise ValueError("unknown desk public projection")
+
+def _public_technical_intel(out):
+    result=dict(out)
+    if isinstance(out.get("structure"),dict):
+        v=out["structure"]
+        result["structure"]={**_only(v,("bias","aligned")),"tfs":{k:_only(t,("trend","event")) for k,t in (v.get("tfs") or {}).items()},"prices_private":True}
+    if isinstance(out.get("liquidity"),dict):
+        v=out["liquidity"]
+        result["liquidity"]={**_only(v,("bias",)),"levels":[],"sweeps":[],"level_count":len(v.get("levels") or []),"sweep_count":len(v.get("sweeps") or []),"prices_private":True}
+    if isinstance(out.get("smc"),dict):
+        v=out["smc"]
+        result["smc"]={**_only(v,("bias",)),"zones":[],"zone_count":len(v.get("zones") or []),"prices_private":True}
+    if "timeframe_review" in out:result["timeframe_review"]=_public_mtf(out["timeframe_review"])
+    if "structure_gate" in out:result["structure_gate"]=_public_gate(out["structure_gate"])
+    if "precision_entry" in out:result["precision_entry"]=_public_precision(out["precision_entry"])
+    for k,fields in (("execution_review",("version","state")),("strong_review",("version","state","score","support","verdict")),("dappa",("state","buy_n","sell_n","bias"))):
+        if isinstance(out.get(k),dict):result[k]={**_only(out[k],fields),"prices_private":True}
     return result
