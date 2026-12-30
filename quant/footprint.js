@@ -8,6 +8,85 @@ const Footprint = (() => {
   const COL = { buy: '#3db88e', sell: '#e2706a', ink: '#b9c3cf', dim: '#7d8896', poc: '#d6b35a' };
   let on = false; try { on = localStorage.getItem(KEY) === '1'; } catch { }
   const store = {}; let dbg = { cells: 0, circles: 0, candles: 0, stacked: 0 };
+  let proxy = null, proxyAt = -Infinity, proxyRequest = null;
+  const PROXY_MS = 30000;
+  // These are the broker's own completed candle counts of price updates,
+  // not a buy/sell split or estimated executed volume. Do not reuse tick/second
+  // samples, synthetic spreads, or aggregated bars with possible time gaps.
+  function quoteBars(ch,a,b) {
+    if(ch.sym!=='XAUUSD'||![1,5,15,60,1440].includes(ch.tf)||
+       !['candles','hollow','bars','heikin','line','area'].includes(ch.type))return [];
+    const d=ch.d,out=[];
+    for(let i=Math.max(0,a);i<=Math.min(b,ch.n-1);i++){
+      const v=d.v?.[i]; if(d.complete?.[i]===true&&Number.isSafeInteger(v)&&v>0)out.push({i,v});
+    }
+    return out;
+  }
+  // Only show completed, contiguous archive window totals. The aggregate
+  // has no per-candle price/time allocation and is never plotted as trades.
+  function parseProxy(d) {
+    const p=d?.oanda_quote_activity_proxy,q=p?.quote_activity;
+    if(d?.version!=='orderflow-status-aggregate-v1'||p?.version!=='oanda-received-quote-activity-v1'||
+       p?.state!=='observed_contiguous_samples'||p.source!=='OANDA XAU_USD stored bid/ask samples'||
+       p.window_s!==300||![p.start_s,p.end_exclusive_s,p.as_of_s,p.window_age_s].every(Number.isFinite)||
+       p.end_exclusive_s-p.start_s!==300||p.window_age_s<0||
+       Math.abs(p.as_of_s-p.end_exclusive_s-p.window_age_s)>2)return null;
+    const [up,down,flat,n]=[q?.up_midpoint,q?.down_midpoint,q?.unchanged_midpoint,q?.unique_provider_observations];
+    if(![up,down,flat,n].every(v=>Number.isSafeInteger(v)&&v>=0)||n<1||up+down+flat!==n-1)return null;
+    return {up,down,flat,age:p.window_age_s};
+  }
+  function proxyText(at=Date.now()) {
+    if(!proxy)return 'OANDA 5m quote window unavailable';
+    const age=proxy.age+Math.max(0,(at-proxyAt)/1000);
+    // Last completed 5m window may be nearly 5 minutes old by design.
+    if(age>600)return 'OANDA 5m quote window stale';
+    return `5m quotes ↑${proxy.up} ↓${proxy.down} =${proxy.flat} · ended ${Math.floor(age/60)}m ${Math.floor(age%60)}s ago`;
+  }
+  async function pollProxy() {
+    if(proxyRequest||Date.now()-proxyAt<PROXY_MS||document.hidden||
+       !on||!allCells().some(c=>c.sym==='XAUUSD'&&c.chart.el.getClientRects().length))return;
+    const ctrl=new AbortController();proxyRequest=ctrl;proxyAt=Date.now();
+    const timer=setTimeout(()=>ctrl.abort(),8000);
+    try{
+      const r=await fetch('/api/desk/orderflow-status',{cache:'no-store',signal:ctrl.signal});if(!r.ok)throw Error();
+      const raw=await r.text();if(raw.length>32768)throw Error();
+      if(proxyRequest===ctrl&&on){proxy=parseProxy(JSON.parse(raw));proxyAt=Date.now();}
+    }catch{if(proxyRequest===ctrl){proxy=null;proxyAt=Date.now();}}
+    finally{clearTimeout(timer);if(proxyRequest===ctrl)proxyRequest=null;}
+  }
+  function showStatus(ch,lines){
+    if(typeof document==='undefined'||!ch.el)return;
+    let el=ch.footprintStatus;
+    if(!el||!el.isConnected){
+      el=document.createElement('div');el.className='footprint-status';
+      el.setAttribute('aria-label','Order-flow indicator data status');
+      Object.assign(el.style,{position:'absolute',left:'42px',right:'64px',zIndex:'4',pointerEvents:'none',
+        width:'fit-content',maxWidth:'calc(100% - 106px)',padding:'4px 7px',borderRadius:'5px',
+        background:'rgba(8,10,14,.88)',color:'#d6dde6',font:'600 10px/1.4 system-ui,sans-serif',
+        whiteSpace:'pre-line',overflowWrap:'anywhere',textAlign:'left'});
+      ch.el.append(el);ch.footprintStatus=el;
+    }
+    el.style.bottom=Math.max(28,(ch.H||0)-(ch.sc?.top||0)-(ch.sc?.h||0)+4)+'px';
+    const txt=lines.filter(Boolean).join('\n');
+    if(el.textContent!==txt)el.textContent=txt;
+  }
+  function clearStatus(ch){ch.footprintStatus?.remove();ch.footprintStatus=null;}
+  // A compact activity strip remains legible even at normal phone zoom.
+  // OANDA counts use a single neutral colour: never directional trade colours.
+  function activityStrip(ch,rows,kind){
+    if(!rows.length||ch.pw<40||ch.sc.h<110)return 0;
+    const x=ch.x,hi=Math.max(...rows.map(r=>r.v)),height=Math.min(36,ch.sc.h*.12),base=ch.sc.top+ch.sc.h-90;
+    if(!(hi>0)||base-height<ch.sc.top+8)return 0;
+    let count=0;x.save();x.beginPath();x.rect(0,ch.sc.top,ch.pw,ch.sc.h);x.clip();
+    for(const r of rows){
+      const X=ch.xOf(r.i);if(X<0||X>ch.pw)continue;
+      const w=Math.max(1,Math.min(18,ch.w*.55)),h=Math.max(2,height*r.v/hi);
+      x.fillStyle=kind==='quote'?'#64a7e4':r.delta>=0?COL.buy:COL.sell;
+      x.globalAlpha=.78;x.fillRect(X-w/2,base-h,w,h);count++;
+      if(ch.w>=46){x.globalAlpha=1;x.fillStyle='#d6dde6';x.textAlign='center';x.textBaseline='bottom';x.font='600 9px system-ui';x.fillText(fq(r.v),X,base-h-2);}
+    }
+    x.restore();return count;
+  }
 
   // ---------- data (pure, tested in node) ----------
   const newStore = (sym, tick) => ({ sym, tick, mins: new Map(), kl: new Map(), klConflict: new Set(), klFrom: null, klAt: 0, from: null, gaps: [], lastWsId: -Infinity, trades: 0, ws: null, status: 'idle', loaded: 0, want: 0, lastT: 0 });
@@ -46,12 +125,12 @@ const Footprint = (() => {
   const gapped = (st, t0, t1) => st.from === null || t0 < st.from || (st.dropped && t1 > Math.floor(st.dropped / 1000)) || st.gaps.some(g => t0 < g[1] && t1 > g[0]);
   // Candle-level volume and buyer/seller delta from the exchange's own 1-minute candles (taker buy volume), for any timeframe and any
   // stretch the live trades do not cover. No price levels in it, just what traded and who was the aggressor.
-  function coarse(st, t0, t1) {
+  function coarse(st, t0, t1, requireComplete=false) {
     if (st.klFrom === null) return null; const m0 = Math.floor(t0 / 60), m1 = Math.ceil(t1 / 60); if (m0 < st.klFrom) return null;
     let vol = 0, delta = 0; for (let m = m0; m < m1; m++) {
       const c = st.kl.get(m);
       // Never show a partial sum as a complete candle's aggressor volume.
-      if (!c || !Number.isFinite(c[0]) || !Number.isFinite(c[1]) || c[0] < 0 || Math.abs(c[1]) > c[0] + 1e-8) return null;
+      if (!c || (requireComplete && c[2]!==true) || !Number.isFinite(c[0]) || !Number.isFinite(c[1]) || c[0] < 0 || Math.abs(c[1]) > c[0] + 1e-8) return null;
       vol += c[0]; delta += c[1];
     }
     return vol > 0 ? { coarse: true, list: [], vol, delta, poc: null, pocPrice: null, max: 0, stacked: [], k: 1 } : null;
@@ -308,14 +387,13 @@ const Footprint = (() => {
 
   // ---------- drawing ----------
   function draw(ch, a, b) {
-    const fp = ch.footprint; if (!fp || ch.end != null) return; const st = store[fp.sym]; const x = ch.x, d = ch.d, tf = ch.tf * 60; dbg = { cells: 0, circles: 0, candles: 0, stacked: 0 };
-    const hud = (txt) => { x.save(); x.font = '600 11px system-ui,sans-serif'; x.textAlign = 'left'; x.textBaseline = 'middle'; const w = x.measureText(txt).width + 14, y = ch.sc.top + ch.sc.h - 20; x.fillStyle = 'rgba(8,10,14,.82)'; x.fillRect(6, y - 10, w, 20); x.fillStyle = '#d6dde6'; x.fillText(txt, 13, y); x.restore(); };
-    if (!st) return;
+    const fp = ch.footprint; if (!fp || fp.key!==ch.sym || ch.end != null) {clearStatus(ch);return;} const st = store[fp.sym]; const x = ch.x, d = ch.d, tf = ch.tf * 60; dbg = { cells: 0, circles: 0, candles: 0, stacked: 0 };
+    if (!st){showStatus(ch,['Executed footprint unavailable on this market']);return;}
     if (ch.w >= 26 && a < ch.n) { const need = Date.now() / 1000 - d.t[Math.max(0, a)]; if (ch.tf <= 15 && need > st.want && st.want < 24 * 3600) ensure(ch, fp.key, need + 3600); if ((st.klFrom === null || st.klFrom * 60 > d.t[Math.max(0, a - 2)]) && !st.klBusy && !st.klError) loadKlines(st, d.t[Math.max(0, a - 2)]); if (Date.now() - st.klAt > 30000 && !st.klBusy) refreshKlineTail(st); }
     const ref = d.c[Math.min(b, ch.n - 1)], px = Math.abs(ch.y(ref + 1) - ch.y(ref)), step = nice(px, st.tick, 10), rowH = px * step;
     const wide = ch.w >= 42 && rowH >= 9, fs = Math.max(7, Math.min(11, rowH * .72));
-    const vols = [], cache = [];
-    for (let i = Math.max(0, a - 30); i <= Math.min(b, ch.n - 1); i++) { const t0 = d.t[i], t1 = t0 + tf; let A = null; if (!gapped(st, t0, t1) && ch.tf <= 15) { const L = levels(st, t0, t1, step); A = analyse(L.rows, st.tick, L.k); } if (!A) A = coarse(st, t0, t1); cache[i] = A; if (A) vols.push([i, A.vol]); }
+    const vols = [], cache = [], compact=[];
+    for (let i = Math.max(0, a - 30); i <= Math.min(b, ch.n - 1); i++) { const t0 = d.t[i], t1 = t0 + tf; let A = null; if (!gapped(st, t0, t1) && ch.tf <= 15) { const L = levels(st, t0, t1, step); A = analyse(L.rows, st.tick, L.k); } if (!A) A = coarse(st, t0, t1, true); cache[i] = A; if (A) vols.push([i, A.vol]); if(i>=a){const total=coarse(st,t0,t1,true);if(total)compact.push({i,v:total.vol,delta:total.delta});} }
     // Binance futures gold and your broker's gold differ by a few dollars (the basis), so the footprint is shifted to sit on the candles:
     // the offset is the median gap between the middle of each candle's traded range here and on your chart.
     const gaps = []; for (let i = Math.max(0, a - 30); i <= Math.min(b, ch.n - 1); i++) { const A = cache[i]; if (!A || A.coarse || !A.list.length) continue; let lo = Infinity, hi = -Infinity; for (const l of A.list) { if (l.r < lo) lo = l.r; if (l.r > hi) hi = l.r; } gaps.push(((lo + hi + 1) / 2) * A.k * st.tick - (d.h[i] + d.l[i]) / 2); }
@@ -329,7 +407,7 @@ const Footprint = (() => {
         for (let j = i + 1; j <= Math.min(b, lastClosed(ch)); j++) { if (s.side > 0 ? d.c[j] < s.lo * A.k * st.tick - off : d.c[j] > (s.hi + 1) * A.k * st.tick - off) { end = ch.xOf(j); break; } }
         x.globalAlpha = .13; x.fillStyle = s.side > 0 ? COL.buy : COL.sell; x.fillRect(X - half, top, Math.max(2, end - X + half), Math.max(2, h)); x.globalAlpha = .55; x.fillRect(X - half, top, Math.max(2, end - X + half), 1); x.globalAlpha = 1; dbg.stacked++; }
       // candle body as a bold line, then the volume at each price
-      x.fillStyle = col; const yo = ch.y(d.o[i]), yc = ch.y(d.c[i]); if (ch.w >= 26) x.fillRect(X - 1, Math.min(yo, yc), 3, Math.max(2, Math.abs(yc - yo)));
+      x.fillStyle = col; const yo = ch.y(d.o[i]), yc = ch.y(d.c[i]); if (wide && !A.coarse) x.fillRect(X - 1, Math.min(yo, yc), 3, Math.max(2, Math.abs(yc - yo)));
       if (A.coarse) dbg.coarse = (dbg.coarse || 0) + 1;
       if (!wide && A.coarse && ch.w >= 30) {
         x.font = '700 9px system-ui,sans-serif'; x.textAlign = 'center'; x.fillStyle = '#e8edf2'; x.fillText(fq(A.vol), X, ch.y(d.h[i]) - 9);
@@ -373,34 +451,53 @@ const Footprint = (() => {
       }
       var absLog = log.filter(e => e.version === LOG_VERSION && e.sym === ch.sym && e.tf === ch.tf); }
     x.restore();
-    const hh = t => new Date(t * 1000).toISOString().slice(11, 16) + ' UTC', since = (st.from ? ' · data from ' + hh(st.from) : '') + (Math.abs(off) >= .05 ? ' · Binance gold is ' + (off > 0 ? '+' : '−') + Math.abs(off).toFixed(2) + ' vs your chart, shifted to match' : '');
-    let msg;
-    if ((st.wsFails || 0) >= 2 && !st.trades) msg = 'cannot reach the Binance trade feed from this network';
-    else if (!st.trades) msg = st.ws ? 'connected, waiting for the first trades…' : 'connecting to the Binance trade feed…';
-    else if (!wide && !(dbg.coarse && ch.w >= 30)) msg = 'zoom in (pinch the chart) so each candle is wide enough to read';
-    else if (dbg.coarse && !dbg.cells) msg = 'volume and buyer/seller delta per candle' + (ch.tf > 15 ? ' (price-level detail is on 1m to 15m)' : '') + (st.klBusy ? ' · loading history…' : '');
-    else if (!dbg.candles) msg = 'collecting trades, the first full ' + ch.tf + 'm candle will be ready at ' + hh(Math.ceil(((st.from || Date.now() / 1000) + 1) / tf) * tf) + (st.status === 'loading' ? ' (loading history…)' : '');
-    else msg = st.status === 'loading' ? 'loading history…' : st.status === 'error' ? 'history unavailable (' + st.error + '), live trades only' : 'live';
+    // The ordinary candles remain visible; at compact zoom show verified
+    // completed venue totals, or a distinctly labelled OANDA count strip.
+    dbg.venueBars=wide?0:activityStrip(ch,compact,'venue');
+    const venueVisible=dbg.cells>0||dbg.venueBars>0||(wide&&dbg.coarse>0);
+    dbg.quoteBars=venueVisible?0:activityStrip(ch,quoteBars(ch,a,b),'quote');
+    const fresh=Number.isFinite(st.live)&&Date.now()-st.live>=0&&Date.now()-st.live<=15000&&!st.dropped;
+    let venueState=fresh?'observed recent trades':(st.trades?'trade feed stale':(st.error||st.klError||(st.wsFails||0)>=2?'venue unavailable':'waiting for trades'));
+    const lines=[];
+    if(venueVisible){
+      lines.push(st.sym+' · Binance separate venue');
+      lines.push(dbg.venueBars?'Completed venue qty / signed delta (colour)':dbg.cells?'Observed price levels · not fully reconciled':'Completed venue qty/delta');
+      if(Math.abs(off)>=.05&&dbg.cells)lines.push('Price levels shifted to chart (estimated basis)');
+      lines.push(venueState);
+    }else{
+      lines.push(dbg.quoteBars?'OANDA tick activity · '+dbg.quoteBars+' closed candles':'Executed footprint unavailable');
+      if(dbg.quoteBars)lines.push('Price updates, not executed volume');
+      lines.push('Venue footprint unavailable · '+venueState);
+      if(ch.sym==='XAUUSD')lines.push(proxyText());
+    }
+    dbg.source=venueVisible?'venue':dbg.quoteBars?'oanda_quote_activity':'unavailable';
     const dn = (typeof absLog !== 'undefined' ? absLog : []).filter(e => e.res);
     const pending = (typeof absLog !== 'undefined' ? absLog : []).filter(e => !e.res).length;
     const comparable = dn.filter(e=>e.res!=='data_gap'), enhanced=comparable.filter(e=>e.absorptionDelta);
-    msg += dn.length || pending ? ' · level/rejection baseline: ' + comparable.filter(e=>e.res==='worked').length+'/'+comparable.length+' moved 1 ATR first; absorption+delta subset: '+enhanced.filter(e=>e.res==='worked').length+'/'+enhanced.length+'; '+pending+' pending; '+dn.filter(e=>e.res==='data_gap').length+' outcome gaps' : ch.sym==='XAUUSD' && ch.tf===5 ? ' · no matched 5m observations yet' : '';
-    hud('Footprint · ' + st.sym + ' (Binance)' + since + ' · ' + msg);
+    if(venueVisible&&(dn.length||pending))lines.push('Matched research: '+comparable.filter(e=>e.res==='worked').length+'/'+comparable.length+' baseline; '+enhanced.filter(e=>e.res==='worked').length+'/'+enhanced.length+' subset; '+pending+' pending');
+    showStatus(ch,lines);
   }
 
   // ---------- control ----------
   function apply() {
     for (const c of allCells()) {
-      if (!on) { if (c.chart.footprint) { c.chart.footprint = null; c.chart.paint(); } continue; }
-      const m = MAP[c.sym]; if (!m) { c.chart.footprint = null; continue; }
-      const had = c.chart.footprint; ensure(c.chart, c.sym, c.chart.tf >= 60 ? 1800 : 4 * 3600); c.chart.footprint = { sym: m[0], key: c.sym }; if (!had) { const k = Math.max(4, Math.min(9, Math.floor(c.chart.pw / 60))); if (c.chart.n) c.chart.show(c.chart.n - k, c.chart.n + 1); } if (!had || had.sym !== m[0]) c.chart.paint();
+      if (!on) {clearStatus(c.chart); if(c.chart.footprint){c.chart.footprint=null;c.chart.paint();}continue; }
+      const m = MAP[c.sym]; if (!m) { c.chart.footprint = null;showStatus(c.chart,['Executed footprint unavailable on this market']);c.chart.paint();continue; }
+      const had = c.chart.footprint; ensure(c.chart, c.sym, c.chart.tf >= 60 ? 1800 : 4 * 3600); c.chart.footprint = { sym: m[0], key: c.sym }; if (!had || had.sym !== m[0]) c.chart.paint();
     }
   }
   // keep new charts and symbol changes in step, and redraw as trades arrive
-  if (typeof window !== 'undefined') setInterval(() => { if (!on) return; apply(); for (const c of allCells()) if (c.chart.footprint) c.chart.paint(); }, 1000);
-  function set(v) { on = !!v; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { } apply();
-    if (on && typeof toast === 'function') toast(allCells().some(c => MAP[c.sym]) ? 'Footprint on: reading each price level needs a few seconds of live trades' : 'Footprint needs real trade data: it works on Gold, Bitcoin and Ethereum'); }
-  const api = { on: () => on, set, toggle: () => set(!on), apply, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped, absorption, coarse, settleRecord, setKline, researchCoverage, freezeLevels, matchedObservation, tradeUrl, parseWsTrade, beforeLive } };
+  if (typeof window !== 'undefined') setInterval(() => { if (!on||document.hidden) return; apply();pollProxy(); for (const c of allCells()) if (c.chart.footprint) c.chart.paint(); }, 1000);
+  function set(v) { on = !!v; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { } apply();if(on)pollProxy();else{proxyRequest?.abort();proxyRequest=null;proxy=null;proxyAt=-Infinity;}
+    if (on && typeof toast === 'function') toast(allCells().some(c => MAP[c.sym]) ? 'Footprint on: executed venue data where available; OANDA quote activity is separate' : 'Footprint needs real trade data: it works on Gold, Bitcoin and Ethereum'); }
+  function replaceBody(ch,i){
+    const st=store[ch.footprint?.sym];if(!st||ch.footprint?.key!==ch.sym||ch.w<42||ch.tf>15||ch.tf<1||!ch.d?.t)return false;
+    const t0=ch.d.t[i],t1=t0+ch.tf*60,ref=ch.d.c[i],px=Math.abs(ch.y(ref+1)-ch.y(ref));
+    if(px*nice(px,st.tick,10)<9||gapped(st,t0,t1))return false;
+    for(let m=Math.floor(t0/60);m<Math.ceil(t1/60);m++)if(st.mins.get(m)?.size)return true;
+    return false;
+  }
+  const api = { on: () => on, set, toggle: () => set(!on), apply, replaceBody, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped, absorption, coarse, settleRecord, setKline, researchCoverage, freezeLevels, matchedObservation, tradeUrl, parseWsTrade, beforeLive,quoteBars,parseProxy } };
   if (typeof module !== 'undefined') module.exports = api;
   return api;
 })();
