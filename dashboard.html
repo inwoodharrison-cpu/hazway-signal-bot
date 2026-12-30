@@ -283,7 +283,7 @@ tbody tr:hover td{background:rgba(76,141,255,.05)}
       <div class="toast" id="toast"></div>
       <div class="roomp" id="roomp"><div class="rp-hd"><span id="rpTitle"></span><button id="rpClose">✕</button></div><div class="rp-body" id="rpBody"></div></div>
       <div class="view" id="vChart">
-        <div class="cbar"><button class="on" data-c="hz">HAZWAY LIVE CHART</button><button data-c="tvw">TRADINGVIEW LIVE</button>
+        <div class="cbar"><button class="on" data-c="hz">HAZVIEW LIVE CHART</button><button data-c="tvw">FULL HAZVIEW</button>
           <span class="tfs"><button data-tf="1">1m</button><button class="on" data-tf="5">5m</button><button data-tf="15">15m</button><button data-tf="60">1h</button><button data-tf="240">4h</button></span>
           <span id="cinfo">loading…</span></div>
         <div id="hz" class="cpane"></div><div id="tvw" class="cpane" style="display:none"><div id="tv" style="height:100%"></div></div>
@@ -332,8 +332,8 @@ tbody tr:hover td{background:rgba(76,141,255,.05)}
   <button class="sim" id="sim">▶ SIMULATE SIGNAL</button>
 </footer>
 
-<script src="https://s3.tradingview.com/tv.js"></script>
-<script src="/static/lwc.js"></script>
+
+
 <script>
 /* ═════════ CREW & STATION LAYOUT ═════════ */
 const CREW = {
@@ -917,23 +917,16 @@ document.addEventListener("click",e=>{const b=e.target.closest(".tfs button");if
   document.querySelectorAll(".tfs button").forEach(x=>x.classList.toggle("on",x===b));chartTF=+b.dataset.tf;
   if(hzChart){hzChart.timeScale().applyOptions({secondsVisible:false});loadChart().then(()=>hzChart.timeScale().fitContent())}});
 let hzChart=null,hzCandles,hzLines=[],hzSigLines=[],chartTimer=null,cmode="hz";
-function openChart(){ if(cmode==="hz"){ if(!hzChart) makeChart(); loadChart(); clearInterval(chartTimer); chartTimer=setInterval(loadChart,20000);} }
-function makeChart(){
-  const el=document.getElementById("hz");
-  hzChart=LightweightCharts.createChart(el,{autoSize:true,
-    layout:{background:{type:"solid",color:"#020512"},textColor:"#8db8ff",fontFamily:"JetBrains Mono, monospace"},
-    grid:{vertLines:{color:"rgba(61,123,255,.07)"},horzLines:{color:"rgba(61,123,255,.07)"}},
-    rightPriceScale:{borderColor:"#1d3f9a"},timeScale:{borderColor:"#1d3f9a",timeVisible:true,secondsVisible:false,tickMarkFormatter:(t,type)=>{const d=new Date(t*1000);return type<=2?d.toLocaleDateString("en-GB",{day:"numeric",month:"short",timeZone:"Europe/London"}):d.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})}},
-    crosshair:{mode:0},localization:{timeFormatter:t=>new Date(t*1000).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})}});
-  hzCandles=hzChart.addCandlestickSeries({upColor:"#3dffa2",downColor:"#ff4d6d",borderVisible:false,wickUpColor:"#3dffa2",wickDownColor:"#ff4d6d"});
-}
+let hzReady=null;
+async function openChart(){if(cmode!=="hz")return;if(!hzChart)await makeChart();if(!hzChart)return;loadChart();clearInterval(chartTimer);chartTimer=setInterval(loadChart,20000);}
+function makeChart(){return hzReady||(hzReady=import('/quant/preview-chart.js').then(({createChart})=>{hzChart=createChart(document.getElementById("hz"),{symbol:"XAUUSD",timeframe:chartTF,digits:2});hzCandles=hzChart.addCandlestickSeries();}).catch(()=>{cinfo.textContent="HazView unavailable";hzReady=null;}));}
 function cmsgShow(t){cmsg.style.display=t?"block":"none";cmsg.innerHTML=t||""}
 async function loadChart(){
   try{
-    const d=await (await fetch("/api/chart?tf="+chartTF)).json();
-    if(!d.ok){cmsgShow(`${esc(d.error)}<br><br><small>Meanwhile, tap <b>TRADINGVIEW LIVE</b> for the plain gold chart.</small>`);cinfo.textContent="no data";return}
+    if(!hzChart)return;const tf=chartTF;const d=await (await fetch("/api/chart?tf="+tf)).json();if(tf!==chartTF)return;
+    if(!d.ok){cmsgShow(`${esc(d.error)}<br><br><small>Tap <b>FULL HAZVIEW</b> to open the full chart.</small>`);cinfo.textContent="no data";return}
     cmsgShow("");
-    hzCandles.setData(d.candles);hzCandles.setMarkers(d.markers);
+    hzChart.setTimeframe(tf);hzCandles.setData(d.candles);hzCandles.setMarkers(d.markers);
     hzLines.forEach(l=>hzChart.removeSeries(l));hzLines=d.lines.map(l=>{const s=hzChart.addLineSeries({color:l.kind==="sup"?"rgba(61,255,162,.55)":"rgba(255,77,109,.55)",
       lineWidth:1,lineStyle:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:()=>null});s.setData(l.points);return s});
     hzSigLines.forEach(p=>hzCandles.removePriceLine(p));hzSigLines=[];
@@ -944,12 +937,7 @@ async function loadChart(){
     cinfo.innerHTML=`${esc(d.symbol)} · ${({1:"1m",5:"5m",15:"15m",60:"1h",240:"4h"})[d.tf]||"5m"} · <b style="color:var(--gold)">${esc(d.strategy||"")}</b> · ${d.signals.length} setups · ${(d.called||[]).length} called${d.last_call?` · <b style="color:var(--gold)">LIVE ${esc(d.last_call.side)} @ ${esc(d.last_call.entry)}</b>`:""}${d.armed?` · <b style="color:${d.armed==="BUY"?"var(--g)":"var(--r)"}">${d.armed} SWEEP ARMED</b>`:""} · ${esc(d.feed||"")} · updated ${tm(d.updated)}`;
   }catch(e){cinfo.textContent="chart offline"}
 }
-document.querySelectorAll(".cbar button[data-c]").forEach(b=>b.onclick=()=>{
-  document.querySelectorAll(".cbar button[data-c]").forEach(x=>x.classList.remove("on"));b.classList.add("on");cmode=b.dataset.c;
-  hz.style.display=cmode==="hz"?"":"none";tvw.style.display=cmode==="tvw"?"":"none";cmsgShow("");
-  if(cmode==="tvw"&&!tvMade){tvMade=true;try{new TradingView.widget({container_id:"tv",autosize:true,symbol:"OANDA:XAUUSD",interval:"5",timezone:"Europe/London",theme:"dark",style:"1",hide_side_toolbar:true,backgroundColor:"#020512"})}catch(e){tv.textContent="Chart unavailable"}}
-  if(cmode==="hz")openChart();
-});
+document.querySelectorAll(".cbar button[data-c]").forEach(b=>b.onclick=()=>{if(b.dataset.c==="tvw"){location.href="/scanner#workspace-chart";return;}cmode="hz";hz.style.display="";cmsgShow("");openChart();});
 // local animation only: sends nothing to Telegram or Claude
 sim.onclick=()=>{
   simUntil=Date.now()+FLOW.length*1700+6000;
@@ -969,7 +957,7 @@ async function poll(){try{const r=await fetch("/api/state?book=gold");apply(awai
 function setMode(m,save){document.body.classList.remove("mobile","desktop");document.body.classList.add(m);
   modeBtn.textContent=m==="mobile"?"🖥 DESKTOP":"📱 MOBILE";
   if(save){try{localStorage.setItem("hazMode",m)}catch(e){}}
-  setTimeout(()=>{resize();if(typeof hzChart!=="undefined"&&hzChart){const el=document.getElementById("hz");hzChart.resize(el.clientWidth,el.clientHeight)}},60)}
+  setTimeout(()=>{resize();if(typeof hzChart!=="undefined"&&hzChart){const el=document.getElementById("hz");hzChart.chart.size()}},60)}
 let savedMode=null;try{savedMode=localStorage.getItem("hazMode")}catch(e){}
 setMode(savedMode||(innerWidth<820?"mobile":"desktop"),false);
 modeBtn.onclick=()=>setMode(document.body.classList.contains("mobile")?"desktop":"mobile",true);

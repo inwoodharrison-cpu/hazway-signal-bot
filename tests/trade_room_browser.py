@@ -21,12 +21,17 @@ class Handler(BaseHTTPRequestHandler):
             body=b': test stream\n\n';ty='text/event-stream'
         elif self.path.startswith('/api/desk/trade-room'):
             body=json.dumps({**FIXTURE,"as_of":time.time(),"quote":{**FIXTURE["quote"],"at":time.time()-1}}).encode();ty="application/json"
-        elif self.path in ("/quant/coach-core.js","/quant/coach-lots.js"):
-            body=(ROOT/self.path.lstrip("/")).read_bytes();ty="application/javascript"
+        elif urlsplit(self.path).path in ("/quant/coach-core.js","/quant/coach-lots.js","/quant/preview-chart.js","/quant/chart.js","/quant/engine.js"):
+            body=(ROOT/urlsplit(self.path).path.lstrip("/")).read_bytes();ty="application/javascript"
         elif self.path.startswith('/api/workspace/modules'):
             body=json.dumps(catalogue()).encode();ty="application/json"
+        elif self.path.startswith('/api/scanner/chart'):
+            if "test-owner=1" not in self.headers.get("Cookie",""):
+                self.send_response(401);self.end_headers();return
+            bars=[[b["time"],b["open"]/3000,b["high"]/3000,b["low"]/3000,b["close"]/3000] for b in FIXTURE["charts"]["15"]]
+            body=json.dumps({"sym":"EURUSD","tf":15,"bars":bars,"digits":5,"name":"Euro / dollar","live":True,"trades":[],"levels":[{"price":1.1667,"name":"Fixture level"}],"zones":[{"kind":"demand","from":bars[-10][0],"top":1.167,"bottom":1.166,"tf":60,"fresh":True}],"vwap":[]}).encode();ty="application/json"
         elif self.path.startswith('/api/scanner/state'):
-            body=json.dumps({"ready":False,"private":"test-owner=1" in self.headers.get("Cookie",""),"gold_mode":False,"rules":{},"auto":False}).encode();ty="application/json"
+            body=json.dumps({"ready":False,"private":"test-owner=1" in self.headers.get("Cookie",""),"gold_mode":False,"rules":{},"auto":False,"markets":[{"s":"EURUSD","raw":55}]}).encode();ty="application/json"
         elif urlsplit(self.path).path in ("/quant","/command","/os","/city","/gold","/training"):
             # Fixture program document only: real route and shell navigation tested,
             # no simulated market data added to production.
@@ -60,6 +65,11 @@ try:
             def check_width():
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),width
             check_width()
+            page.wait_for_selector('#chart[data-chart-engine=hazview] canvas')
+            page.wait_for_function("document.querySelector('#chart-status').textContent.includes('HazView · Closed')")
+            assert page.locator("#chart canvas").count()==2
+            page.wait_for_function("""()=>{const c=document.querySelector('#chart canvas'),a=c?.getContext('2d').getImageData(0,0,c.width,c.height).data;if(!a)return false;for(let i=0;i<a.length;i+=4)if(a[i]===41&&a[i+1]===98&&a[i+2]===255)return true;return false}""")
+
             assert page.locator("#scanner-evidence").get_by_text("Waiting for confirmation",exact=True).is_visible()
             assert page.locator("#scanner-evidence").get_by_text("No armed strategies",exact=True).is_visible()
             assert page.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(9, 9, 10)"
@@ -75,6 +85,9 @@ try:
             page.get_by_text("C · Key liquidity zones",exact=True).click()
             assert page.locator("#zones").is_visible() and "M5 supply/demand · demand" in page.locator("#zones").inner_text()
             assert page.locator("#analysis-chart").is_visible()
+            page.wait_for_selector('#analysis-chart[data-chart-engine=hazview] canvas')
+            page.wait_for_function("document.querySelector('#analysis-chart-status').textContent.includes('HazView')")
+
             assert page.locator("#poi-title").inner_text().startswith("Demand")
             check_width()
             page.get_by_role("button",name="News",exact=True).click()
@@ -138,11 +151,11 @@ try:
             page.goto(f"http://127.0.0.1:{http.server_port}/scanner#workspace")
             page.wait_for_selector(".ws-card")
             for label in ("Hazway H · Brain","Strategy OS","Core · Command Centre","Gold Trade Room","HazView charts","Hazway City"):
-                assert page.get_by_role("link",name=label,exact=False).is_visible(),label
+                assert page.locator("#workspaceMenu").get_by_role("link",name=label,exact=False).is_visible(),label
             assert page.locator(".ws-card").count()==27
             page.get_by_role("searchbox",name="Find a Hazway program").fill("order flow")
             assert page.locator(".ws-card").count()==1
-            assert page.get_by_role("link",name="Order flow",exact=False).is_visible()
+            assert page.locator("#workspaceMenu").get_by_role("link",name="Order flow",exact=False).is_visible()
             page.get_by_role("searchbox",name="Find a Hazway program").fill("zznoresults")
             assert page.locator(".ws-card").count()==0
             assert page.get_by_text("No matching program. Try a different search.").is_visible()
@@ -189,6 +202,57 @@ try:
             assert page.locator("#tradeRoomFrame").is_visible()
             print(f"Unified workspace {width}px: native tab preservation, all 27 modules, app switching, owner gate, shared chart route passed")
             page.close()
+        # Always-visible direct programs on every shell page, including the narrow phone.
+        for width in (320,390,1366):
+            page=browser.new_page(viewport={"width":width,"height":844})
+            page.goto(f"http://127.0.0.1:{http.server_port}/scanner#trade-room")
+            nav=page.get_by_role("navigation",name="Quick program navigation")
+            nav.locator("a").first.wait_for()
+            assert nav.locator("a").count()==10
+            result=nav.locator("a").evaluate_all("""els=>els.map(a=>{const r=a.getBoundingClientRect();return {label:a.textContent,left:r.left,right:r.right,top:r.top,bottom:r.bottom,height:r.height}})""")
+            assert all(r["left"]>=-1 and r["right"]<=width+1 and r["top"]>=0 and r["bottom"]<844 and r["height"]>=39 for r in result),result
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),width
+            nav.get_by_role("link",name="Core",exact=True).click()
+            page.wait_for_function("location.hash==='#workspace-command'")
+            page.frame_locator("#workspaceFrame").locator("#fixtureProgram").wait_for()
+            assert nav.get_by_role("link",name="Core",exact=True).get_attribute("aria-current")=="page"
+            nav.get_by_role("link",name="Strategy OS",exact=True).click()
+            page.wait_for_function("location.hash==='#workspace-os'")
+            assert nav.get_by_role("link",name="Strategy OS",exact=True).get_attribute("aria-current")=="page"
+            assert not nav.get_by_role("link",name="Core",exact=True).get_attribute("aria-current")
+            nav.get_by_role("link",name="HazView",exact=True).click()
+            page.wait_for_selector("#workspaceOwner",state="visible")
+            assert page.locator("#workspaceFrame").is_hidden()
+            nav.get_by_role("link",name="Brain",exact=True).click()
+            page.wait_for_function("document.documentElement.dataset.look==='new'")
+            assert nav.get_by_role("link",name="Brain",exact=True).get_attribute("aria-current")=="page"
+            page.get_by_role("tab",name="Trade Room",exact=True).click()
+            assert nav.get_by_role("link",name="Replay",exact=True).is_visible()
+            page.locator("#cCharts").click()
+            page.wait_for_selector(".ws-card",state="visible")
+            assert page.locator(".ws-card").count()==27
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),width
+            page.close()
+            print(f"Quick programs {width}px: ten visible direct links, active state, owner gate and all 27 tools preserved")
+        # The actual native scanner market modal keeps its existing levels,
+        # overlay controls and owner restriction while instantiating HazView.
+        for width in (390,1366):
+            page=browser.new_page(viewport={"width":width,"height":844})
+            base=f"http://127.0.0.1:{http.server_port}"
+            page.context.add_cookies([{"name":"test-owner","value":"1","url":base}])
+            errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
+            page.goto(base+"/scanner")
+            page.wait_for_function("D?.private===true")
+            page.evaluate("CH.open('EURUSD',15)")
+            page.wait_for_selector('#cht[open] #chC[data-chart-engine=hazview] canvas',timeout=12000)
+            page.wait_for_function("document.querySelector('#chN').textContent==='EURUSD' && document.querySelector('#chS').textContent.includes('Euro')")
+            assert page.locator('#chC canvas').count()==2
+            assert page.get_by_role("button",name="Zones",exact=True).is_visible()
+            page.get_by_role("button",name="Zones",exact=True).click()
+            assert page.get_by_role("button",name="Zones",exact=True).get_attribute("aria-pressed")=="false"
+            assert not errors,errors
+            page.close()
+            print(f"Native Scanner modal {width}px: actual HazView engine, owner, preserved overlay controls")
         # Unlike the route/focus tests above, load the actual HazView client
         # inside the native Scanner shell. The existing deterministic market
         # fixture supplies only synthetic isolated candles. Never use an owner
