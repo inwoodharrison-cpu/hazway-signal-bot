@@ -69,6 +69,54 @@ class Room(unittest.TestCase):
         self.assertEqual(c["signal_coverage"]["armed"],0)
         self.assertEqual(R.scanner_context(S,NOW+300)["signal_coverage"]["state"],"unavailable")
 
+    def test_shared_plan_same_authority_and_private_route(self):
+        S=service(True);R.install(S)
+        with patch("trade_room.time.time",return_value=NOW):
+            client=TestClient(S.app);room=client.get("/api/desk/trade-room").json()
+            direct=client.get("/api/desk/shared-plan").json()
+        self.assertEqual(room["shared_plan"],direct)
+        self.assertEqual(direct["poi"]["provenance"],"canonical scanner zone")
+        self.assertEqual(direct["scanner_context"],room["scanner_context"])
+        self.assertEqual(direct["targets"],[])  # mixed structure must not invent a target
+        denied=service(False);R.install(denied)
+        with patch.object(denied.BROKER,"snapshot",side_effect=AssertionError("must not access prices")):
+            self.assertEqual(TestClient(denied.app).get("/api/desk/shared-plan").status_code,401)
+
+    def test_h1_research_poi_causal_and_invalidated(self):
+        from scanner.shared_trade_plan import h1_poi
+        end=NOW//3600*3600
+        rows=[dict(time=end-(30-i)*3600,open=100.,high=102.,low=98.,close=100.,complete=True) for i in range(30)]
+        # A strict confirmed pivot at 105, followed by displacement and FVG.
+        rows[20].update(high=105.)
+        rows[27].update(open=100.,high=102.,low=98.,close=101.)
+        rows[28].update(open=101.,high=109.,low=101.,close=108.)
+        rows[29].update(open=108.,high=113.,low=107.,close=111.)
+        snap=dict(source="oanda",sym="XAUUSD",price_basis="mid",observed_at=end,bars={60:rows,15:[]})
+        z=h1_poi(snap,end,111.)
+        self.assertIsNotNone(z)
+        self.assertEqual((z["side"],z["bottom"],z["top"]),("demand",102.,112.))
+        self.assertEqual((z["fvg_bottom"],z["fvg_top"]),(102.,107.))
+        self.assertEqual(z["swing_break"],105.)
+        self.assertEqual(z["width_pips"],100)
+        # No claim if an intervening M15 is missing, or closes beyond distal.
+        snap["observed_at"]=end+900
+        self.assertIsNone(h1_poi(snap,end+900,111.))
+        snap["bars"][15]=[dict(time=end,open=103.,high=105.,low=99.,close=100.,complete=True)]
+        self.assertIsNone(h1_poi(snap,end+900,100.))
+        snap["bars"][15]=[dict(time=end,open=104.,high=110.,low=103.,close=109.,complete=True)]
+        self.assertEqual(h1_poi(snap,end+900,109.)["touch_bars"],1)
+        # Forming H1 candle cannot create the gap.
+        rows[29]["complete"]=False
+        self.assertIsNone(h1_poi(snap,end+900,109.))
+
+    def test_targets_observed_before_projected(self):
+        from scanner.shared_trade_plan import compose
+        def level(px,tf):return {"price":px,"name":str(px),"tf_minutes":tf}
+        out=compose(quote={"price":3500.,"state":"streaming"},poi={"state":"observed","zones":[]},analysis={"amd":{"phase":"accumulation"},"targets":{"observed_above":[level(3499.,5),level(3501.,5),level(3501.,60),level(3510.,60)],"observed_below":[level(3490.,15)]}},
+            verdict="bullish structure",fundamentals={"bias":"mixed"},scanner={"status":"fresh"},charts={},previous_levels=[],snapshot=None,now=NOW)
+        self.assertEqual([(t["slot"],t["level"]["price"],t["kind"]) for t in out["targets"]],[(1,3501.,"observed"),(2,3510.,"observed")])
+        self.assertEqual(out["draws"][1]["level"]["price"],3490.)
+
     def test_private_route(self):
         S=service(False);R.install(S)
         with patch.object(S.BROKER,"snapshot",side_effect=AssertionError("must not read private feed")):

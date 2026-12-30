@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from scanner import trade_room_intel as TI
+from scanner.shared_trade_plan import compose
 from scanner.elder_context import _price_window
 
 VERSION="trade-room-v1"
@@ -167,13 +168,32 @@ def previous_levels(snap,now):
     if not snap:return []
     daily=[r for r in snap["bars"].get(1440,[]) if r.get("complete") is True and type(r.get("time")) is int and r["time"]+86400<=now and all(finite(r.get(k)) for k in ("open","high","low","close")) and 0<r["low"]<=min(r["open"],r["close"])<=max(r["open"],r["close"])<=r["high"]]
     if not daily:return []
-    latest=max(daily,key=lambda b:b["time"]);out=[{"name":"Latest completed daily high","price":latest["high"],"time":latest["time"]},{"name":"Latest completed daily low","price":latest["low"],"time":latest["time"]}]
+    latest=max(daily,key=lambda b:b["time"]);out=[{"name":"Latest completed daily high","price":latest["high"],"time":latest["time"],"tf_minutes":1440},{"name":"Latest completed daily low","price":latest["low"],"time":latest["time"],"tf_minutes":1440}]
     today=dt.datetime.fromtimestamp(now,UTC).date()
     start=dt.datetime.combine(today-dt.timedelta(days=today.weekday()+7),dt.time(),UTC).timestamp()
     week=[r for r in daily if start<=r["time"]<start+7*86400]
     # A previous week may be shortened by holiday closes: report observed native bars, not unsampled levels.
     if len(week)>=4:
-        out.extend([{"name":"Previous UTC week observed high","price":max(r["high"] for r in week),"time":start},{"name":"Previous UTC week observed low","price":min(r["low"] for r in week),"time":start}])
+        out.extend([{"name":"Previous UTC week observed high","price":max(r["high"] for r in week),"time":start,"tf_minutes":10080},{"name":"Previous UTC week observed low","price":min(r["low"] for r in week),"time":start,"tf_minutes":10080}])
+    first=today.replace(day=1);last=first-dt.timedelta(days=1)
+    month_start=dt.datetime.combine(last.replace(day=1),dt.time(),UTC).timestamp()
+    month_end=dt.datetime.combine(first,dt.time(),UTC).timestamp()
+    month=[r for r in daily if month_start<=r["time"]<month_end]
+    if len({r["time"] for r in month})>=15:
+        out.extend([{"name":"Previous UTC month observed high","price":max(r["high"] for r in month),"time":month_start,"tf_minutes":43200},
+                    {"name":"Previous UTC month observed low","price":min(r["low"] for r in month),"time":month_start,"tf_minutes":43200}])
+    # Current or most recent local weekday session, only with complete native M1 coverage.
+    for label,zone,start_hour,end_hour in (("Tokyo","Asia/Tokyo",9,18),("London","Europe/London",8,17),("New York","America/New_York",8,17)):
+        tz=ZoneInfo(zone);local=dt.datetime.fromtimestamp(now,tz);day=local.date()
+        while day.weekday()>=5 or dt.datetime.combine(day,dt.time(start_hour),tz)>local:day-=dt.timedelta(days=1)
+        start=int(dt.datetime.combine(day,dt.time(start_hour),tz).timestamp())
+        end=min(int(now)//60*60,int(dt.datetime.combine(day,dt.time(end_hour),tz).timestamp()))
+        count=(end-start)//60
+        if count<=0 or count>600:continue
+        cov,rows=_price_window(snap,1,end,count)
+        if cov["state"]=="complete":
+            out.extend([{"name":label+" observed session high","price":max(r["high"] for r in rows),"time":end,"tf_minutes":1},
+                        {"name":label+" observed session low","price":min(r["low"] for r in rows),"time":end,"tf_minutes":1}])
     return out
 
 def scanner_context(S,now):
@@ -231,9 +251,13 @@ def build(S,now):
                 levels=[{"ratio":r,"from_low":lo+(hi-lo)*r,"from_high":hi-(hi-lo)*r} for r in (.5,.618,.705,.786,.882)]
     directions=[t["trend"] for t in tech if t["tf"] in (15,60,240) and t["state"]=="observed"]
     verdict=("bullish structure" if len(directions)==3 and all(x=="UP" for x in directions) else "bearish structure" if len(directions)==3 and all(x=="DOWN" for x in directions) else "mixed or ranging" if len(directions)==3 else "insufficient confirmed context")
+    analysis=TI.observe(snap,now);fundamentals=macro(S.agents.INTEL or {},now)
+    scanner=scanner_context(S,now);previous=previous_levels(snap,now)
+    plan=compose(quote=quote,poi=poi,analysis=analysis,verdict=verdict,fundamentals=fundamentals,
+                 scanner=scanner,charts=charts,previous_levels=previous,snapshot=snap,now=now)
     return {"version":VERSION,"as_of":now,"mode":"paper research only","quote":quote,"sessions":sessions(now),
-            "market_open":bool(S.agents.market_status()[0]),"scanner_context":scanner_context(S,now),"analysis":TI.observe(snap,now),"poi":poi,"fib":levels,"previous_levels":previous_levels(snap,now),"verdict":verdict,
-            "technicals":tech,"charts":charts,"fundamentals":macro(S.agents.INTEL or {},now),"news":calendar(S.agents.NEWS or {},now)}
+            "market_open":bool(S.agents.market_status()[0]),"scanner_context":scanner,"analysis":analysis,"poi":poi,"fib":levels,"previous_levels":previous,"verdict":verdict,
+            "technicals":tech,"charts":charts,"fundamentals":fundamentals,"news":calendar(S.agents.NEWS or {},now),"shared_plan":plan}
 
 def fed_fetch():
     import feeds
@@ -264,6 +288,12 @@ def install(S):
         if not (S.broker_display_enabled() and S.broker_authorized(request)):
             return JSONResponse({"detail":"Owner sign-in required"},status_code=401,headers=hdr)
         return JSONResponse(build(S,time.time()),headers=hdr)
+    @S.app.get("/api/desk/shared-plan")
+    def shared_plan(request:Request):
+        hdr={"Cache-Control":"private, no-store","Vary":"Cookie","X-Content-Type-Options":"nosniff"}
+        if not (S.broker_display_enabled() and S.broker_authorized(request)):
+            return JSONResponse({"detail":"Owner sign-in required"},status_code=401,headers=hdr)
+        return JSONResponse(build(S,time.time())["shared_plan"],headers=hdr)
     @S.app.on_event("startup")
     async def _fed():
         S.app.state.trade_room_fed_task=asyncio.create_task(fed_loop())

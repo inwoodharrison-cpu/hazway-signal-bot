@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from playwright.sync_api import sync_playwright,expect
 from workspace_manifest import catalogue
+from scanner.shared_trade_plan import compose
 ROOT=Path(__file__).resolve().parents[1]
 NOW=int(time.time())
 # This is a deterministic browser fixture, never served by production.
@@ -15,10 +16,16 @@ FIXTURE={"version":"trade-room-v1","as_of":NOW,"mode":"paper research only","quo
     "technicals":[],"fib":[],"previous_levels":[],"verdict":"mixed","charts":{str(t):[{"time":NOW-t*60*i,"open":3500,"high":3501,"low":3499,"close":3500} for i in range(40,0,-1)] for t in (1,5,15,30,60,120,240,1440)},
     "fundamentals":{"available":0,"possible":6,"score":None,"bias":"insufficient data","factors":[{"label":n,"value":None,"score":None,"source":"test fixture"} for n in ("Dollar index","Silver","US nominal 10Y","10Y real yield","Effective Fed funds rate","GLD holdings")]},
     "news":{"events":[],"primary_fresh":False,"official_sources":{}}}
+FIXTURE["poi"]["state"]="observed"
+FIXTURE["shared_plan"]=compose(quote=FIXTURE["quote"],poi=FIXTURE["poi"],analysis=FIXTURE["analysis"],verdict=FIXTURE["verdict"],fundamentals=FIXTURE["fundamentals"],scanner=FIXTURE["scanner_context"],charts=FIXTURE["charts"],previous_levels=[],snapshot=None,now=NOW)
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith('/api/live-stream'):
             body=b': test stream\n\n';ty='text/event-stream'
+        elif self.path.startswith('/api/desk/shared-plan'):
+            if "test-owner=1" not in self.headers.get("Cookie",""):
+                self.send_response(401);self.end_headers();return
+            body=json.dumps({**FIXTURE["shared_plan"],"as_of":time.time()}).encode();ty="application/json"
         elif self.path.startswith('/api/desk/trade-room'):
             body=json.dumps({**FIXTURE,"as_of":time.time(),"quote":{**FIXTURE["quote"],"at":time.time()-1}}).encode();ty="application/json"
         elif urlsplit(self.path).path in ("/quant/coach-core.js","/quant/coach-lots.js","/quant/preview-chart.js","/quant/chart.js","/quant/engine.js"):
@@ -109,6 +116,8 @@ def run():
                 assert page.locator("#lot-forecast tr").count()==10
                 page.locator("#lot-save").click()
                 assert "Saved 0.01 lots" in page.locator("#lot-saved").inner_text()
+                assert "10R goal £1,082.40" in page.locator("#lot-saved").inner_text()
+                assert "Max stop 10.00" in page.locator("#lot-saved").inner_text()
                 assert page.locator(".nav").evaluate("el=>Math.abs(el.getBoundingClientRect().bottom-innerHeight)<2")
                 check_width()
                 page.get_by_role("button",name="Analysis",exact=True).click()
@@ -119,6 +128,25 @@ def run():
                 page.wait_for_function("document.querySelector('#price').textContent === '$3500.00'")
                 assert not errors,errors
                 print(f"Trade room {width}px: tabs, chart, scenario lab, lot link, pause/resume passed")
+                page.close()
+            # Owner-only single-page context; synthetic readiness is isolated
+            # to this fixture. It still exercises the actual JS, endpoint and controls.
+            for width in (390,1366):
+                page=browser.new_page(viewport={"width":width,"height":844})
+                base=f"http://127.0.0.1:{http.server_port}"
+                page.goto(base+"/scanner#live")
+                page.wait_for_function("D && D.private===false")
+                assert page.locator("#sharedPlan").is_hidden()
+                page.context.add_cookies([{"name":"test-owner","value":"1","url":base}])
+                page.reload();page.wait_for_function("D && D.private===true")
+                page.evaluate("""async()=>{D.ready=true;document.querySelector('#app').hidden=false;await sharedPlanRefresh()}""")
+                assert page.locator("#sharedPlan").is_visible()
+                assert "demand 3,499.00 – 3,501.00" in page.locator("#sharedPlanGrid").inner_text()
+                assert "No armed strategies" in page.locator("#sharedPlanGrid").inner_text()
+                assert page.locator("#sharedPlan").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+                page.evaluate("D.private=false;sharedPlanRefresh()")
+                assert page.locator("#sharedPlan").is_hidden()
+                assert page.locator("#sharedPlanGrid").inner_text()==""
                 page.close()
             # Native Scanner navigation: a real isolated room, no duplicate scanner pages/data.
             for width in (390,1366):

@@ -97,6 +97,8 @@ class Knowledge(unittest.TestCase):
         self.assertEqual(context["state"],"streaming")
         self.assertNotIn("charts",context)
         self.assertIn("scanner",context)
+        self.assertEqual(context["poi"]["selected"]["provenance"],"canonical scanner zone")
+        self.assertIn("shared_plan",context["targets"])
         self.assertIn("trade_room_context",{t["function"]["name"] for t in ask.TOOLS})
         sc.S.BROKER.snapshot=lambda now:{"fresh":False}
         self.assertIn("unavailable",K.local_trade_room_answer(sc,NOW,q))

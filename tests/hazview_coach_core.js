@@ -63,3 +63,22 @@ const fallen={...fi,equity:800,riskPct:2};const fall=f(fallen,C.lotSize(fallen),
 assert(f(fi,fp,.01,saved,fnow+7*86400000-1).warnings.length===0);
 assert(!f(fi,{ok:false},.01,saved,fnow).ok);
 console.log('Fixed-lot coach: exact R values, verified specs, volume boundaries, independent budgets, equity decline and review deadline passed');
+// HayZ display example: USD 10,000 / 5% / 20 dollars / 100 oz = 0.25 lots.
+// GBP-equivalent inputs use explicit FX; keep margin and actual outcomes separate.
+vm.runInContext('globalThis.createFixedPlan=CoachLots.createFixedPlan;',ctx);
+const example={...fi,equity:8000,riskPct:5,stopMode:'price',distance:20,spread:0,contract:100,fx:.8,verified:true};
+const ep=C.lotSize(example);
+assert.equal(ep.lots,.25);assert.equal(ep.risk,400);
+const ex=ctx.createFixedPlan(example,ep,.25,3,null,fnow);
+assert.equal(ex.maxDistance,20);assert.equal(ex.oneR,400);assert.equal(ex.goalEquity,12000);
+const tight={...example,distance:10},tp=C.lotSize(tight);
+assert.equal(f(tight,tp,.25,ex,fnow).risk,200);
+assert.equal(f(tight,tp,.25,ex,fnow).rows[9].balance,10000);
+assert.equal(f(tight,tp,.50,ex,fnow).canIncrease,false);
+assert.equal(ctx.createFixedPlan(tight,tp,.50,3,ex,fnow),null);
+assert.equal(ctx.createFixedPlan(tight,tp,.25,3,ex,fnow).goalEquity,12000);
+const wide={...example,distance:25,riskPct:6.25};
+assert.equal(f(wide,C.lotSize(wide),.25,ex,fnow).fitsStop,false);
+const achieved={...example,equity:12000};
+assert.equal(f(achieved,C.lotSize(achieved),.30,ex,fnow).canIncrease,true);
+console.log('HayZ calculation example in GBP, fixed target, tighter/wider stop and controlled manual review passed');
