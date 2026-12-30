@@ -357,7 +357,7 @@ function drawSky() {
   const q = D.quote?.quote; x.font = '500 20px system-ui'; x.fillStyle = '#9fb4d0'; x.fillText(String(q?.status || (demo ? 'DEMO DATA' : '')) + (q?.source ? ' · ' + q.source : ''), px + 430, 56);
   if (cs.length > 1) {
     const hi = Math.max(...cs.map(k => k.high)), lo = Math.min(...cs.map(k => k.low)), rg = (hi - lo) || 1, bw = cw / cs.length, Y = v => py + ch * (1 - (v - lo) / rg);
-    cs.forEach((k, i) => { const up = k.close >= k.open, col = up ? '#34D399' : '#FB7185', cx = px + i * bw + bw / 2; x.strokeStyle = col; x.fillStyle = col; x.lineWidth = 2; x.beginPath(); x.moveTo(cx, Y(k.high)); x.lineTo(cx, Y(k.low)); x.stroke(); x.fillRect(cx - bw * .32, Math.min(Y(k.open), Y(k.close)), bw * .64, Math.max(2, Math.abs(Y(k.open) - Y(k.close)))); });
+    cs.forEach((k, i) => { const up=k.close>=k.open,col=up?'#2962ff':'#b2b5be',cx=px+i*bw+bw/2;globalThis.HazwayChartCore?.paintCandleGlyph(x,{X:cx,yo:Y(k.open),yc:Y(k.close),yh:Y(k.high),yl:Y(k.low),bw:bw*.64,c:col,wickWidth:2,minBody:2}); });
     const t = openTrade();
     if (t && isGold(t) && t.sl != null) [['entry', t.entry, '#E8F1FF'], ['SL', t.sl, '#FB7185'], ['TP1', t.tp1, '#34D399'], ['TP2', t.tp2, '#B28CFF']].forEach(([n, v, col]) => { if (v == null || v < lo || v > hi) return; x.strokeStyle = col; x.setLineDash([12, 8]); x.beginPath(); x.moveTo(px, Y(v)); x.lineTo(px + cw, Y(v)); x.stroke(); x.setLineDash([]); x.fillStyle = col; x.font = '600 20px ui-monospace'; x.fillText(n + ' ' + (+v).toFixed(1), px + cw - 150, Y(v) - 6); });
     else { x.fillStyle = 'rgba(159,180,208,.8)'; x.font = '500 24px system-ui'; x.fillText(t ? `${t.side} ${t.symbol || 'XAUUSD'} open` + (t.live_r != null ? ` · ${t.live_r > 0 ? '+' : ''}${t.live_r}R` : '') : 'No open trade · Hazway Auto is scanning', px, H - 50); }
@@ -655,10 +655,10 @@ const CH = {tf:5, on:{ema:true, vwap:true, zones:true, fib:true, lv:true, calls:
 const TFS = [[1, '1M'], [5, '5M'], [15, '15M'], [60, '1H'], [240, '4H']];
 const pn = document.createElement('div'); pn.id = 'chartpn'; pn.className = 'hud glass';
 pn.style.cssText = 'left:366px;right:386px;bottom:64px;height:300px;z-index:8;display:flex;flex-direction:column;padding:0;overflow:hidden;transition:height .35s,top .35s';
-pn.innerHTML = `<div id="chhead" style="display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:nowrap"><b style="letter-spacing:.14em;font-size:12px;color:var(--gold)">XAUUSD</b><span id="chpx" class="m" style="font-size:15px;font-weight:700"></span><span id="chpl" class="m" style="font-size:12px"></span><span id="chtf" style="display:flex;gap:2px"></span><span id="chind" style="display:flex;gap:3px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-left:6px;flex:1;min-width:0"></span><span id="chfeed" style="display:none"></span><button class="vb" id="chbig" aria-label="Expand chart">⤢</button><button class="vb" id="chx" aria-label="Hide chart">▾</button></div><div id="chwrap" style="position:relative;flex:1;min-height:0"><canvas id="chov" style="position:absolute;inset:0;cursor:crosshair;touch-action:none"></canvas><div id="chtip" style="position:absolute;left:10px;top:6px;font-size:11px;color:#9fb4d0;pointer-events:none"></div></div>`;
+pn.innerHTML = `<div id="chhead" style="display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:nowrap"><b style="letter-spacing:.14em;font-size:12px;color:var(--gold)">XAUUSD</b><span id="chpx" class="m" style="font-size:15px;font-weight:700"></span><span id="chpl" class="m" style="font-size:12px"></span><span id="chtf" style="display:flex;gap:2px"></span><span id="chind" style="display:flex;gap:3px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-left:6px;flex:1;min-width:0"></span><span id="chfeed" style="display:none"></span><button class="vb" id="chbig" aria-label="Expand chart">⤢</button><button class="vb" id="chx" aria-label="Hide chart">▾</button></div><div id="chwrap" style="position:relative;flex:1;min-height:0"><div id="chov" style="position:absolute;inset:0" aria-label="HazView XAUUSD chart"></div><div id="chtip" style="position:absolute;left:10px;top:6px;font-size:11px;color:#9fb4d0;pointer-events:none"></div></div>`;
 document.body.appendChild(pn);
 const tfBox = $('chtf'), indBox = $('chind'), cv = $('chov');
-TFS.forEach(([m, n]) => { const b = document.createElement('button'); b.className = 'vb'; b.textContent = n; b.dataset.tf = m; b.style.padding = '4px 9px'; b.setAttribute('aria-pressed', m === CH.tf); b.onclick = () => { CH.tf = m; CH.view = null; [...tfBox.children].forEach(x => x.setAttribute('aria-pressed', +x.dataset.tf === m)); loadChart(true); }; tfBox.appendChild(b); });
+TFS.forEach(([m, n]) => { const b = document.createElement('button'); b.className = 'vb'; b.textContent = n; b.dataset.tf = m; b.style.padding = '4px 9px'; b.setAttribute('aria-pressed', m === CH.tf); b.onclick = () => { CH.tf = m; CH.view = null; CH.fitNext=true; [...tfBox.children].forEach(x => x.setAttribute('aria-pressed', +x.dataset.tf === m)); loadChart(true); }; tfBox.appendChild(b); });
 const INDL = {ema:'EMA 50/200', vwap:'VWAP', zones:'Supply/Demand', fib:'Fib', lv:'Levels', calls:'Calls', grabs:'Grabs', div:'RSI div', sq:'Squeeze', swings:'Swings', hud:'Heads-up', edge:'Edge lab'};
 Object.entries(INDL).forEach(([k, n]) => { const b = document.createElement('button'); b.className = 'vb'; b.textContent = n; b.style.cssText = 'padding:3px 7px;font-size:10.5px;white-space:nowrap'; b.setAttribute('aria-pressed', CH.on[k]); b.onclick = () => { CH.on[k] = !CH.on[k]; b.setAttribute('aria-pressed', CH.on[k]); paintChart(); }; indBox.appendChild(b); });
 $('chx').onclick = () => { CH.open = !CH.open; pn.style.height = CH.open ? (CH.big ? '' : '300px') : '40px'; $('chwrap').style.display = CH.open ? 'block' : 'none'; $('chx').textContent = CH.open ? '▾' : '▴'; setTimeout(sizeChart, 380); };
@@ -671,6 +671,7 @@ function swings(cs, p = 5) { const hi = [], lo = []; for (let i = p; i < cs.leng
 
 /* the open trade: the bot marks it status OPEN or TP1. Demo mode makes a pretend one so you can see how it looks. */
 function chartTrade() {
+  if(CH.rp)return null;
   const s = snap() || {}, live = (s.signals || []).find(x => x && isGold(x) && (x.status === 'OPEN' || x.status === 'TP1') && x.sl != null);
   if (live) return {...live, t0:Date.parse(live.received) / 1000 || 0, tp1hit:live.status === 'TP1', demo:!!live.demo};
   const dt = D.desk?.trades?.find(x => x && !x.closed && x.sl != null); if (dt) return {...dt, t0:dt.time || 0};
@@ -682,22 +683,22 @@ async function loadChart(fit) {
   if (CH.rp || CH.tf!==requestedTf) return;
   if (!d?.candles?.length) {
     $('chfeed').textContent = demo?'Preview · no market data':CH.data&&CH.data.tf===CH.tf?'Last chart · reconnecting':'Chart unavailable';
-    if (!CH.data || CH.data.tf!==CH.tf) { CH.data=null;CH.cs=[];CH.view=null;CH.A=null; $('chpx').textContent='—'; $('chpl').textContent=''; cv.getContext('2d').clearRect(0,0,cv.width,cv.height); hudDraw(); }
+    if (!CH.data || CH.data.tf!==CH.tf) { CH.data=null;CH.cs=[];CH.view=null;CH.A=null; $('chpx').textContent='—'; $('chpl').textContent=''; CH.renderer?.setData([]); hudDraw(); }
     return;
   } const same = CH.data && CH.data.tf === CH.tf; CH.data = {...d, tf:CH.tf}; paintChart(fit || !same);
 }
-function sizeChart() { const w = $('chwrap'), r = w.getBoundingClientRect(); if (r.width < 10) return; cv.width = Math.round(r.width * devicePixelRatio); cv.height = Math.round(r.height * devicePixelRatio); cv.style.width = r.width + 'px'; cv.style.height = r.height + 'px'; drawChart(); }
+function sizeChart() {CH.renderer?.chart.size();drawChart();}
 new ResizeObserver(sizeChart).observe($('chwrap'));
 function paintChart(fit) {
   const d = CH.data; if (!d) return; let cs = d.candles.filter(c => c && c.time).sort((a, b) => a.time - b.time); if (CH.rp) cs = cs.slice(0, CH.rp.i); CH.cs = cs; if (!cs.length) return;
   CH.e50 = ema(cs, 50); CH.e200 = ema(cs, 200); CH.vw = vwapSeries(cs); CH.A = analyse(cs); CH.sw = swings(cs, 5);
-  if (fit || !CH.view) { CH.view = {from:Math.max(0, cs.length - 110), to:cs.length + 14}; } else if (CH.view.to > cs.length + 40) CH.view.to = cs.length + 14;
-  const last = cs[cs.length - 1], prev = cs[cs.length - 2], q = D.quote?.quote?.price, px = q || last.close; $('chpx').textContent = px.toFixed(2); $('chpx').style.color = last.close >= (prev?.close ?? last.close) ? 'var(--grn)' : 'var(--red)';
+  if(fit||!CH.view){CH.view={from:Math.max(0,cs.length-110),to:cs.length+6};CH.fitNext=true;}
+  const last = cs[cs.length - 1], prev = cs[cs.length - 2], q = commandQuote(), px = q??last.close; $('chpx').textContent = px.toFixed(2); $('chpx').style.color = last.close >= (prev?.close ?? last.close) ? 'var(--grn)' : 'var(--red)';
   const t = chartTrade(), pl = $('chpl'); if (t) { const risk = Math.abs(t.entry - t.sl) || 1, r = (t.side === 'BUY' ? px - t.entry : t.entry - px) / risk; pl.textContent = `${t.side} · ${r >= 0 ? '+' : ''}${r.toFixed(2)}R`; pl.style.color = r >= 0 ? 'var(--grn)' : 'var(--red)'; } else pl.textContent = '';
   $('chfeed').textContent = (d.feed || '') + (d.feed_status ? ' · ' + d.feed_status : '') + (demo ? ' · demo' : ''); drawChart(); hudDraw();
 }
 function marksList(cs) {
-  const d = CH.data, A = CH.A, mk = [], idx = new Map(cs.map((c, i) => [c.time, i])), at = t => { if (idx.has(t)) return idx.get(t); let lo = 0, hi = cs.length - 1; if (t < cs[0].time || t > cs[hi].time + 1e5) return -1; while (lo < hi) { const m = (lo + hi) >> 1; if (cs[m].time < t) lo = m + 1; else hi = m; } return lo; };
+  const d = CH.data, A = CH.A, mk = [], idx = new Map(cs.map((c, i) => [c.time, i])), at = t => { if (idx.has(t)) return idx.get(t); let lo = 0, hi = cs.length - 1; if (t < cs[0].time || t > cs[hi].time + (CH.rp?0:CH.tf*60)) return -1; while (lo < hi) { const m = (lo + hi) >> 1; if (cs[m].time < t) lo = m + 1; else hi = m; } return lo; };
   if (CH.on.calls) { (d.markers || []).forEach(m => { const i = at(m.time); if (i >= 0) mk.push({i, up:m.position === 'belowBar', color:m.color || '#F5C451', shape:m.shape === 'arrowUp' || m.shape === 'arrowDown' ? 'arrow' : 'dot', text:m.text || ''}); }); (d.called || []).forEach(c => { const i = at(c.time); if (i >= 0) mk.push({i, up:c.side === 'BUY', color:c.side === 'BUY' ? '#34D399' : '#FB7185', shape:'arrow', text:c.side + ' ' + String(c.setup || '').replace('STRATEGY DIRECT · ', '').slice(0, 20)}); }); }
   if (CH.on.div) A.divs.forEach(m => { const i = at(m.time); if (i >= 0) mk.push({i, up:m.bull, color:m.bull ? '#34D399' : '#FB7185', shape:'arrow', text:'DIV'}); });
   if (CH.on.sq) A.sqBreaks.forEach(m => { const i = at(m.time); if (i >= 0) mk.push({i, up:m.up, color:'#B28CFF', shape:'dot', text:'SQ'}); });
@@ -705,52 +706,49 @@ function marksList(cs) {
   if (CH.on.swings) { CH.sw.hi.slice(-14).forEach(s => mk.push({i:s.i, up:false, color:'#9fb4d0', shape:'dot', text:''})); CH.sw.lo.slice(-14).forEach(s => mk.push({i:s.i, up:true, color:'#9fb4d0', shape:'dot', text:''})); }
   return mk;
 }
-function drawChart() {
-  const cs = CH.cs, v = CH.view; if (!cs?.length || !v || !cv.width) return; const x = cv.getContext('2d'), dpr = devicePixelRatio; x.setTransform(dpr, 0, 0, dpr, 0, 0); const W = cv.width / dpr, H = cv.height / dpr, PR = 66, PB = 22, pw = W - PR, ph = H - PB; x.clearRect(0, 0, W, H); x.fillStyle = 'rgba(4,9,20,.6)'; x.fillRect(0, 0, W, H);
-  const i0 = Math.max(0, Math.floor(v.from)), i1 = Math.min(cs.length - 1, Math.ceil(v.to)), bw = pw / (v.to - v.from), X = i => (i - v.from + .5) * bw, trade = chartTrade(); let lo = 1e9, hi = -1e9; for (let i = i0; i <= i1; i++) { lo = Math.min(lo, cs[i].low); hi = Math.max(hi, cs[i].high); }
-  if (trade) [trade.entry, trade.sl, trade.tp1, trade.tp2].forEach(p => { if (p != null) { lo = Math.min(lo, p); hi = Math.max(hi, p); } }); if (!(hi > lo)) { hi = lo + 1; } const padv = (hi - lo) * .07; lo -= padv; hi += padv; CH.lo = lo; CH.hi = hi; const Y = p => ph * (1 - (p - lo) / (hi - lo)), P = y => lo + (1 - y / ph) * (hi - lo); CH.X = X; CH.Y = Y; CH.P = P; CH.geo = {pw, ph, bw, PR, PB, W, H};
-  // grid + price scale
-  x.font = '10.5px ui-monospace,Menlo,monospace'; const step = niceStep((hi - lo) / 6); x.textAlign = 'left'; for (let p = Math.ceil(lo / step) * step; p < hi; p += step) { const y = Y(p); x.strokeStyle = 'rgba(178,140,255,.07)'; x.beginPath(); x.moveTo(0, y); x.lineTo(pw, y); x.stroke(); x.fillStyle = '#7f93b0'; x.fillText(p.toFixed(step < 1 ? 2 : 1), pw + 6, y + 3); }
-  const tstep = Math.max(1, Math.round(90 / bw)); x.textAlign = 'center'; for (let i = Math.ceil(v.from / tstep) * tstep; i < v.to; i += tstep) { if (i < 0 || i >= cs.length) continue; const xx = X(i); x.strokeStyle = 'rgba(178,140,255,.05)'; x.beginPath(); x.moveTo(xx, 0); x.lineTo(xx, ph); x.stroke(); const dd = new Date(cs[i].time * 1000); x.fillStyle = '#7f93b0'; x.fillText(CH.tf >= 240 ? dd.toISOString().slice(5, 10) : dd.toISOString().slice(11, 16), xx, H - 7); } x.textAlign = 'left';
-  x.save(); x.beginPath(); x.rect(0, 0, pw, ph); x.clip(); const A = CH.A;
+function commandQuote(){const q=D.quote?.quote;if(CH.rp||!q||!Number.isFinite(q.price)||!Number.isFinite(q.timestamp)||Date.now()/1000-q.timestamp>15||Date.now()/1000-q.timestamp<-3)return null;return q.price;}
+function drawCommandLayers(layer,ch,i0,i1){
+ const cs=CH.cs,A=CH.A;if(!cs?.length||!A||!ch.sc)return;const x=ch.x,pw=ch.pw,ph=ch.sc.h,bw=ch.w,X=i=>ch.xOf(i),Y=p=>ch.y(p),trade=chartTrade();
+ if(layer==='bottom'){
   // squeeze bands
   if (CH.on.sq) A.sqBands.forEach(b => { const a = cs.findIndex(c => c.time >= b.from), c2 = cs.findIndex(c => c.time >= b.to); if (a < 0) return; const xa = X(a) - bw / 2, xb = (c2 < 0 ? X(cs.length - 1) : X(c2)) + bw / 2; x.fillStyle = 'rgba(92,150,255,.10)'; x.fillRect(xa, 0, Math.max(2, xb - xa), ph); x.fillStyle = 'rgba(178,140,255,.7)'; x.font = '9px ui-monospace'; x.fillText('SQUEEZE', xa + 3, 11); });
   // supply / demand zones
-  if (CH.on.zones) (CH.data.zones || []).forEach(z => { if (z.tf && z.tf < CH.tf) return; let a = cs.findIndex(c => c.time >= z.start); if (a < 0) a = 0; const xa = Math.max(0, X(a) - bw / 2), y1 = Y(z.top), y2 = Y(z.bottom), dem = z.type === 'demand', col = dem ? '52,211,153' : '251,113,133'; x.fillStyle = `rgba(${col},${z.fresh ? .17 : .08})`; x.fillRect(xa, y1, pw - xa, y2 - y1); x.strokeStyle = `rgba(${col},.6)`; x.strokeRect(xa + .5, y1 + .5, pw - xa, y2 - y1); x.fillStyle = `rgba(${col},.95)`; x.font = '10px ui-monospace'; x.fillText((dem ? 'DEMAND' : 'SUPPLY') + (z.fresh ? ' · fresh' : ''), xa + 4, y1 + 11); });
+  if (CH.on.zones&&!CH.rp) (CH.data.zones || []).forEach(z => { if (z.tf && z.tf < CH.tf) return; let a = cs.findIndex(c => c.time >= z.start); if (a < 0) a = 0; const xa = Math.max(0, X(a) - bw / 2), y1 = Y(z.top), y2 = Y(z.bottom), dem = z.type === 'demand', col = dem ? '52,211,153' : '251,113,133'; x.fillStyle = `rgba(${col},${z.fresh ? .17 : .08})`; x.fillRect(xa, y1, pw - xa, y2 - y1); x.strokeStyle = `rgba(${col},.6)`; x.strokeRect(xa + .5, y1 + .5, pw - xa, y2 - y1); x.fillStyle = `rgba(${col},.95)`; x.font = '10px ui-monospace'; x.fillText((dem ? 'DEMAND' : 'SUPPLY') + (z.fresh ? ' · fresh' : ''), xa + 4, y1 + 11); });
   // open trade position box (like TradingView's long/short tool)
   if (trade) { const ent = trade.entry, long = trade.side === 'BUY'; let a = cs.findIndex(c => c.time >= trade.t0); if (a < 0) a = trade.t0 && trade.t0 < cs[0].time ? 0 : Math.max(0, cs.length - 12); const xa = Math.max(0, X(a) - bw / 2), xb = pw; const box = (p1, p2, col) => { x.fillStyle = col; x.fillRect(xa, Math.min(Y(p1), Y(p2)), xb - xa, Math.abs(Y(p1) - Y(p2))); };
-    box(ent, trade.sl, 'rgba(251,113,133,.20)'); box(ent, trade.tp2, 'rgba(52,211,153,.16)'); if (trade.tp1 != null) box(ent, trade.tp1, 'rgba(52,211,153,.14)');
+    box(ent, trade.sl, 'rgba(251,113,133,.20)'); if(trade.tp2!=null)box(ent, trade.tp2, 'rgba(52,211,153,.16)'); if (trade.tp1 != null) box(ent, trade.tp1, 'rgba(52,211,153,.14)');
     const risk = Math.abs(ent - trade.sl) || 1, ln = (p, col, lab, dash, w) => { if (p == null) return; const y = Y(p); x.strokeStyle = col; x.lineWidth = w || 1.5; x.setLineDash(dash || []); x.beginPath(); x.moveTo(xa, y); x.lineTo(pw, y); x.stroke(); x.setLineDash([]); x.lineWidth = 1; x.fillStyle = col; x.font = '600 11px ui-monospace'; const rr = Math.abs(p - ent) / risk; x.fillText(`${lab}  ${p.toFixed(2)}${lab !== 'ENTRY' ? `  ${lab === 'SL' ? '−1.0' : '+' + rr.toFixed(1)}R` : ''}`, xa + 8, y - 5); };
     ln(trade.tp2, '#B28CFF', 'TP2', [6, 4]); ln(trade.tp1, '#34D399', 'TP1' + (trade.tp1hit ? ' ✓' : ''), [6, 4]); ln(ent, '#E8F1FF', 'ENTRY', [], 2); ln(trade.sl, '#FB7185', 'SL', [6, 4]);
     x.fillStyle = long ? '#34D399' : '#FB7185'; x.font = '700 11px ui-monospace'; x.fillText((long ? '▲ LONG' : '▼ SHORT') + (trade.demo ? ' · demo trade' : ''), xa + 8, Y(ent) + (long ? 16 : -18)); }
   // levels
   if (CH.on.lv) { const hl = (p, col, lab, dash) => { const y = Y(p); if (y < 0 || y > ph) return; x.strokeStyle = col; x.setLineDash(dash || [2, 4]); x.beginPath(); x.moveTo(0, y); x.lineTo(pw, y); x.stroke(); x.setLineDash([]); x.fillStyle = col; x.font = '10px ui-monospace'; x.fillText(lab, 6, y - 3); };
     const pd = {}; cs.forEach(c => { const day = Math.floor(c.time / 86400); (pd[day] = pd[day] || {h:-1e9, l:1e9}); pd[day].h = Math.max(pd[day].h, c.high); pd[day].l = Math.min(pd[day].l, c.low); }); const days = Object.keys(pd).map(Number).sort((a, b) => a - b); if (days.length > 1) { const y = pd[days[days.length - 2]]; hl(y.h, 'rgba(245,196,81,.8)', 'Yesterday high ' + y.h.toFixed(1)); hl(y.l, 'rgba(245,196,81,.8)', 'Yesterday low ' + y.l.toFixed(1)); }
-    (CH.data.levels || []).slice(0, 6).forEach(l => l.price && hl(l.price, 'rgba(245,196,81,.45)', String(l.name || '').slice(0, 16), [3, 5])); A.levels.forEach(l => hl(l.price, l.res ? 'rgba(251,113,133,.8)' : 'rgba(52,211,153,.8)', `${l.res ? 'Resistance' : 'Support'} · ${l.touches} touches`, [])); }
+    (CH.rp?[]:CH.data.levels||[]).slice(0,6).forEach(l => l.price && hl(l.price, 'rgba(245,196,81,.45)', String(l.name || '').slice(0, 16), [3, 5])); A.levels.forEach(l => hl(l.price, l.res ? 'rgba(251,113,133,.8)' : 'rgba(52,211,153,.8)', `${l.res ? 'Resistance' : 'Support'} · ${l.touches} touches`, [])); }
   // fib
   if (CH.on.fib && CH.sw.hi.length && CH.sw.lo.length) { const H1 = CH.sw.hi[CH.sw.hi.length - 1], L1 = CH.sw.lo[CH.sw.lo.length - 1], bull = L1.i < H1.i, a = bull ? L1.v : H1.v, b = bull ? H1.v : L1.v; x.strokeStyle = 'rgba(139,124,255,.5)'; x.setLineDash([4, 4]); x.beginPath(); x.moveTo(X(L1.i), Y(L1.v)); x.lineTo(X(H1.i), Y(H1.v)); x.stroke(); x.setLineDash([]); [.5, .618, .705, .786].forEach(r => { const p = b + (a - b) * r, y = Y(p); x.strokeStyle = r === .618 || r === .705 ? 'rgba(139,124,255,.85)' : 'rgba(139,124,255,.45)'; x.beginPath(); x.moveTo(Math.min(X(H1.i), X(L1.i)), y); x.lineTo(pw, y); x.stroke(); x.fillStyle = 'rgba(167,150,255,.95)'; x.font = '10px ui-monospace'; x.fillText(`FIB ${r}  ${p.toFixed(1)}`, pw - 100, y - 3); }); }
   // lines
   const line = (arr, col, dash) => { x.strokeStyle = col; x.lineWidth = 1.2; x.setLineDash(dash || []); x.beginPath(); let st = false; for (let i = i0; i <= i1; i++) { const xx = X(i), yy = Y(arr[i].value); if (!st) { x.moveTo(xx, yy); st = true; } else x.lineTo(xx, yy); } x.stroke(); x.setLineDash([]); x.lineWidth = 1; }; if (CH.on.ema) { line(CH.e50, '#fb923c'); line(CH.e200, '#a78bfa'); } if (CH.on.vwap) line(CH.vw, '#B28CFF', [5, 4]);
-  // candles
-  const cw = Math.max(1, bw * .68); for (let i = i0; i <= i1; i++) { const c = cs[i], up = c.close >= c.open, col = up ? '#34D399' : '#FB7185', xx = X(i); x.strokeStyle = col; x.fillStyle = col; x.beginPath(); x.moveTo(xx, Y(c.high)); x.lineTo(xx, Y(c.low)); x.stroke(); const yo = Y(c.open), yc = Y(c.close); x.fillRect(xx - cw / 2, Math.min(yo, yc), cw, Math.max(1.5, Math.abs(yo - yc))); }
+
+ }else{
   // markers
   marksList(cs).forEach(m => { if (m.i < i0 || m.i > i1) return; const c = cs[m.i], xx = X(m.i), y = m.up ? Y(c.low) + 8 : Y(c.high) - 8; x.fillStyle = m.color; x.strokeStyle = m.color; if (m.shape === 'arrow') { x.beginPath(); if (m.up) { x.moveTo(xx, y); x.lineTo(xx - 5, y + 9); x.lineTo(xx + 5, y + 9); } else { x.moveTo(xx, y); x.lineTo(xx - 5, y - 9); x.lineTo(xx + 5, y - 9); } x.closePath(); x.fill(); } else if (m.shape === 'sq') x.fillRect(xx - 4, y - 4, 8, 8); else { x.beginPath(); x.arc(xx, y, 3.5, 0, TAU); x.fill(); } if (m.text) { x.font = '9px ui-monospace'; x.textAlign = 'center'; x.fillText(m.text, xx, m.up ? y + 21 : y - 13); x.textAlign = 'left'; } });
-  x.restore();
-  // last price tag
-  const last = cs[cs.length - 1], q = D.quote?.quote?.price, lp = q || last.close, yl = Y(lp); if (yl > 0 && yl < ph) { x.strokeStyle = 'rgba(245,196,81,.7)'; x.setLineDash([2, 3]); x.beginPath(); x.moveTo(0, yl); x.lineTo(pw, yl); x.stroke(); x.setLineDash([]); x.fillStyle = '#F5C451'; x.fillRect(pw, yl - 9, PR, 18); x.fillStyle = '#1a1304'; x.font = '700 11px ui-monospace'; x.fillText(lp.toFixed(2), pw + 6, yl + 4); }
-  if (trade) [[trade.entry, '#E8F1FF', '#0b1526'], [trade.sl, '#FB7185', '#240a10'], [trade.tp1, '#34D399', '#04180f'], [trade.tp2, '#B28CFF', '#04161c']].forEach(([p, bg, fg]) => { if (p == null) return; const y = Y(p); if (y < 0 || y > ph) return; x.fillStyle = bg; x.fillRect(pw, y - 8, PR, 16); x.fillStyle = fg; x.font = '600 10.5px ui-monospace'; x.fillText(p.toFixed(2), pw + 6, y + 4); });
-  // crosshair
-  const mo = CH.mouse; if (mo && mo.x < pw && mo.y < ph) { x.strokeStyle = 'rgba(245,196,81,.4)'; x.setLineDash([3, 3]); x.beginPath(); x.moveTo(mo.x, 0); x.lineTo(mo.x, ph); x.moveTo(0, mo.y); x.lineTo(pw, mo.y); x.stroke(); x.setLineDash([]); x.fillStyle = '#7a5c14'; x.fillRect(pw, mo.y - 8, PR, 16); x.fillStyle = '#fff'; x.font = '10.5px ui-monospace'; x.fillText(P(mo.y).toFixed(2), pw + 6, mo.y + 4); const bi = Math.round(mo.x / bw + v.from - .5), c = cs[bi]; $('chtip').textContent = c ? `${new Date(c.time * 1000).toISOString().slice(5, 16).replace('T', ' ')}   O ${c.open.toFixed(2)}  H ${c.high.toFixed(2)}  L ${c.low.toFixed(2)}  C ${c.close.toFixed(2)}` : ''; } else $('chtip').textContent = '';
+
+ }
 }
-function niceStep(raw) { const p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
-/* pan, zoom, reset */
-let drag = null;
-cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); drag = {x:e.clientX, from:CH.view.from, to:CH.view.to}; });
-cv.addEventListener('pointerup', () => { drag = null; });
-cv.addEventListener('pointermove', e => { const r = cv.getBoundingClientRect(); CH.mouse = {x:e.clientX - r.left, y:e.clientY - r.top}; if (drag && CH.geo) { const db = (e.clientX - drag.x) / CH.geo.bw; CH.view.from = drag.from - db; CH.view.to = drag.to - db; } drawChart(); });
-cv.addEventListener('pointerleave', () => { CH.mouse = null; drawChart(); });
-cv.addEventListener('wheel', e => { e.preventDefault(); if (!CH.geo) return; const v = CH.view, r = cv.getBoundingClientRect(), fx = (e.clientX - r.left) / CH.geo.pw, c = v.from + (v.to - v.from) * fx, k = e.deltaY > 0 ? 1.12 : .89, n = Math.max(15, Math.min(1500, (v.to - v.from) * k)); v.from = c - n * fx; v.to = c + n * (1 - fx); drawChart(); }, {passive:false});
-cv.addEventListener('dblclick', () => { CH.view = null; paintChart(true); });
+let chartRows=null,chartPeriod=null,commandLine=null,commandLinePrice=null;
+const commandRenderer=import('/quant/preview-chart.js').then(({createChart})=>{
+ CH.renderer=createChart(cv,{symbol:'XAUUSD',timeframe:CH.tf,digits:2,layers:drawCommandLayers,
+ scalePrices:()=>{const t=chartTrade(),q=commandQuote();return [q,...(t?[t.entry,t.sl,t.tp1,t.tp2]:[])].filter(Number.isFinite)},
+ hover:(i,d)=>{$('chtip').textContent=i==null||!d||!Number.isFinite(d.c[i])?'':new Date(d.t[i]*1000).toISOString().slice(5,16).replace('T',' ')+'   O '+d.o[i].toFixed(2)+' H '+d.h[i].toFixed(2)+' L '+d.l[i].toFixed(2)+' C '+d.c[i].toFixed(2);}});
+ drawChart();
+}).catch(()=>{$('chfeed').textContent='HazView chart unavailable'});
+function drawChart(){
+ const o=CH.renderer,cs=CH.cs;if(!o||!cs?.length)return;
+ if(chartRows!==cs||chartPeriod!==CH.tf){o.setTimeframe(CH.tf);o.setData(cs);chartRows=cs;chartPeriod=CH.tf;}
+ if(CH.fitNext&&CH.view){o.timeScale().setVisibleLogicalRange(CH.view);CH.fitNext=false;}
+ const q=commandQuote();if(q!==commandLinePrice){if(commandLine)o.series.removePriceLine(commandLine);commandLine=q==null?null:o.series.createPriceLine({price:q,color:'#F5C451',title:'Live midpoint',lineStyle:2,autoscale:true});commandLinePrice=q;}
+ o.chart.size();o.chart.paint();
+}
 function startChart() { sizeChart(); loadChart(true); setInterval(() => loadChart(false), 5000); } 
 
 /* ================= Hazway V7 extras ported to the page: RSI divergence, squeeze, strong levels, heads-up panel, Edge lab ================= */

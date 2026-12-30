@@ -5,6 +5,17 @@ const O = { tz: 'Europe/London', countdown: true, lastLine: true, percent: false
 const lonOff = t => HQ.tzOff(O.tz, t);
 const lon = t => new Date((t + lonOff(t)) * 1000), P2 = n => String(n).padStart(2, '0'), MON = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 const fmtT = (t, tf) => { const d = lon(t); return `${d.getUTCDate()} ${MON[d.getUTCMonth()]}${tf >= 1440 ? ' ' + d.getUTCFullYear() : ' ' + P2(d.getUTCHours()) + ':' + P2(d.getUTCMinutes())}`; };
+// Shared candle glyph used by interactive HazView and compact 3D market displays.
+// The host supplies observed OHLC and coordinate transforms, never a second feed.
+function paintCandleGlyph(x,{X,yo,yc,yh,yl,bw,c,wick=c,edge=null,type='candles',up=true,body=true,back=K.bg,wickWidth=1,minBody=1,half=bw/2}){
+  x.fillStyle=x.strokeStyle=c;x.lineWidth=1;
+  if(type==='bars'){x.fillRect(X,yh,1,yl-yh||1);x.fillRect(X-bw/2,yo,bw/2,1);x.fillRect(X,yc,bw/2,1);return;}
+  x.fillStyle=wick;x.fillRect(X,yh,wickWidth,Math.max(1,yl-yh));x.fillStyle=c;
+  if(!body)return;
+  const top=Math.min(yo,yc),h=Math.max(minBody,Math.abs(yc-yo));
+  if(type==='hollow'&&up){x.fillStyle=back;x.fillRect(X-half,top,bw,h);x.strokeRect(X-half+.5,top+.5,Math.max(1,bw-1),Math.max(1,h-1));}
+  else{x.fillRect(X-half,top,bw,h);if(edge){x.strokeStyle=edge;x.strokeRect(X-half+.5,top+.5,Math.max(1,bw-1),Math.max(1,h-1));}}
+}
 class Chart {
   constructor(el, on) {
     this.el = el; this.on = on; this.cv = document.createElement('canvas'); this.cv.tabIndex = 0; this.cv.setAttribute('role', 'img'); this.cv.setAttribute('aria-label', 'Price chart. Drag to move, scroll or pinch to zoom.'); el.append(this.cv); this.x = this.cv.getContext('2d');
@@ -53,7 +64,7 @@ class Chart {
   tOf(i) { const a = this.d.t; return i < a.length ? a[Math.max(0, i)] : a[a.length - 1] + (i - a.length + 1) * this.tf * 60; }
   range() { return [Math.max(0, this.iOf(0) - 1), Math.min(this.n - 1, this.iOf(this.pw) + 1)]; }
   show(i0, i1) { const n = Math.max(10, i1 - i0); this.w = Math.max(.6, Math.min(this.footprint ? 160 : 40, this.pw / n)); this.off = -(this.n - 1 - i1); this.pz = 1; this.po = 0; this.paint(); }
-  paint() { if (this.raf) return; this.raf = requestAnimationFrame(() => { this.raf = 0; try { this.draw(); this.drawCross(); } catch (e) { console.error(e); } }); }
+  paint() { if (this.raf) return; this.raf = requestAnimationFrame(() => { this.raf = 0; try { this.draw(); this.externalRendered?.(); this.drawCross(); } catch (e) { console.error(e); } }); }
   paintCross() {
     // Data window is wired to the full draw hook; preserve its live values.
     if (document.getElementById?.('dwin')) { this.paint(); return; }
@@ -90,7 +101,7 @@ class Chart {
     return this.ha=r;
   }
   draw() {
-    const x = this.x, W = this.W, H = this.H; if (!W || !this.d?.t?.length || !this.n || W <= 62 || H <= 24) { this.sc = null; return; } this.syncViewport(); const pw = this.pw, ph = H - 24; let back = K.bg; if (O.gradient && K.bg2) { back = x.createLinearGradient(0, 0, 0, H); back.addColorStop(0, K.bg); back.addColorStop(1, K.bg2); } x.fillStyle = back; x.fillRect(0, 0, W, H); if (O.watermark && this.mark) { x.save(); x.fillStyle = K.mute; x.globalAlpha = .13; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `700 ${Math.min(64, pw / 9)}px HV,sans-serif`; x.fillText(this.mark, pw / 2, ph * .45); x.restore(); } x.font = O.fs + 'px HV,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Ubuntu,sans-serif'; x.lineJoin = 'round';
+    const x = this.x, W = this.W, H = this.H; if (!W || !this.d?.t?.length || !this.n || W <= 62 || H <= 24) { this.sc = null; if(W&&H){x.fillStyle=K.bg;x.fillRect(0,0,W,H)} return; } this.syncViewport(); const pw = this.pw, ph = H - 24; let back = K.bg; if (O.gradient && K.bg2) { back = x.createLinearGradient(0, 0, 0, H); back.addColorStop(0, K.bg); back.addColorStop(1, K.bg2); } x.fillStyle = back; x.fillRect(0, 0, W, H); if (O.watermark && this.mark) { x.save(); x.fillStyle = K.mute; x.globalAlpha = .13; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `700 ${Math.min(64, pw / 9)}px HV,sans-serif`; x.fillText(this.mark, pw / 2, ph * .45); x.restore(); } x.font = O.fs + 'px HV,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Ubuntu,sans-serif'; x.lineJoin = 'round';
     const subs = this.scripts.filter(s => s.res && !s.hide && !s.res.meta.overlay && s.res.plots.some(p => !p.hide)).slice(0, 8), sh = subs.length ? Math.min(ph * .55 / subs.length, ph * .22, 130) : 0, mh = ph - sh * subs.length, [a, b] = this.range(), d = this.type === 'heikin' ? this.heikin() : this.d;
     let mn = Infinity, mx = -Infinity; for (let i = a; i <= b; i++) { if (d.l[i] < mn) mn = d.l[i]; if (d.h[i] > mx) mx = d.h[i]; } if (mn > mx) { this.sc = null; x.fillStyle = K.mute; x.textAlign = 'center'; x.fillText('No candles here. Drag back to the price.', pw / 2, ph / 2); return; }
     if(this.positionFocus!=null&&this.end==null&&b===this.n-1){
@@ -98,6 +109,7 @@ class Chart {
       if(t)for(const q of this.positionLevels(t)){mn=Math.min(mn,q.price);mx=Math.max(mx,q.price);}
       else this.positionFocus=null;
     }
+    for(const value of this.externalScalePrices?.(a,b)||[])if(Number.isFinite(value)&&value>0){mn=Math.min(mn,value);mx=Math.max(mx,value)}
     for(const q of this.draws)if((q.quick||q.studyTf)&&this.idx(q.t1)<=b&&this.idx(q.t1)<this.n){mn=Math.min(mn,q.p1,q.p2??q.p1);mx=Math.max(mx,q.p1,q.p2??q.p1)}
     const cmp = this.cmpLines(a, b); for (const c of cmp) for (const q of c.pts) { if (q.v < mn) mn = q.v; if (q.v > mx) mx = q.v; }
     if (this.log) { mn = Math.log(mn); mx = Math.log(mx); } const pad = (mx - mn || 1) * .09, mid = (mn + mx) / 2, half = ((mx - mn) / 2 + pad) / this.pz, sft = this.po * half * 2; this.sc = { top: 0, h: mh, min: mid - half + sft, max: mid + half + sft };
@@ -109,15 +121,15 @@ class Chart {
     const legendHeight = this.el.parentElement?.querySelector('.leg')?.offsetHeight || 0;
     this.labelTop = Math.min(Math.max(9,mh-20),Math.max(10,legendHeight+12));
     window.QuoteHeatmap?.draw(this,a,b);
-    this.objects(a, b, false); this.shapes(false); const bw = Math.max(1, Math.floor(this.w * .68));
+    this.objects(a, b, false); this.shapes(false); this.externalLayers?.('bottom',a,b); const bw = Math.max(1, Math.floor(this.w * .68));
     const paint = {}; for (const s of this.scripts) if (s.res && !s.hide) for (let i = a; i <= b; i++) {
       const color = s.res.bars?.[i - s.res.from];
       if (color !== undefined) paint[i] = color;
     }
     if (this.type === 'line' || this.type === 'area') { x.beginPath(); for (let i = a; i <= b; i++) { const X = this.xOf(i), Y = this.y(d.c[i]); i === a ? x.moveTo(X, Y) : x.lineTo(X, Y); } x.strokeStyle = K.gold; x.lineWidth = 1.6; x.stroke(); if (this.type === 'area') { x.lineTo(this.xOf(b), mh); x.lineTo(this.xOf(a), mh); x.fillStyle = '#d7bb8022'; x.fill(); } }
-    else for (let i = a; i <= b; i++) { const up = d.c[i] >= d.o[i], X = Math.round(this.xOf(i) * (this.pixelRatio || 1)) / (this.pixelRatio || 1), c = paint[i] || (up ? (K.cu || K.up) : (K.cd || K.dn)), yo = this.y(d.o[i]), yc = this.y(d.c[i]); x.fillStyle = x.strokeStyle = c; x.lineWidth = 1; if (this.type === 'bars') { x.fillRect(X, this.y(d.h[i]), 1, this.y(d.l[i]) - this.y(d.h[i]) || 1); x.fillRect(X - bw / 2, yo, bw / 2, 1); x.fillRect(X, yc, bw / 2, 1); continue; } x.fillStyle = paint[i] || (up ? K.wu : K.wd) || c; x.fillRect(X, this.y(d.h[i]), 1, Math.max(1, this.y(d.l[i]) - this.y(d.h[i]))); x.fillStyle = c; if (this.w > 2 && !window.Footprint?.replaceBody(this,i,b)) { const t = Math.min(yo, yc), hh = Math.max(1, Math.abs(yc - yo)); if (this.type === 'hollow' && up) { x.fillStyle = K.bg; x.fillRect(X - (bw >> 1), t, bw, hh); x.strokeRect(X - (bw >> 1) + .5, t + .5, Math.max(1, bw - 1), Math.max(1, hh - 1)); } else { x.fillRect(X - (bw >> 1), t, bw, hh); const edge = paint[i] || (up ? K.bu : K.bd); if (edge && this.w > 4) { x.strokeStyle = edge; x.strokeRect(X - (bw >> 1) + .5, t + .5, Math.max(1, bw - 1), Math.max(1, hh - 1)); } } } }
-    for (const s of this.scripts) if (s.res && !s.hide && s.res.meta.overlay) { this.plots(s, a, b, p => this.y(p)); for (const h of s.res.hlines) this.hl(h.price, h.color, h.title); } this.footprintMarks(a, b); this.playbookMarks(a, b); this.marks(a, b); this.trades(a, b); this.drawCmp(cmp); this.objects(a, b, true); this.shapes(true); if(!this.playbook)drawPaperBoxes(this); this.botMarks(a,b); this.scannerZoneMarks(a,b); this.callMarks(a,b); this.teach(a, b);
-    for (const p of this.pos) this.hl(p.price, p.color, p.text, true); x.restore();
+    else for (let i = a; i <= b; i++) { const up=d.c[i]>=d.o[i],X=Math.round(this.xOf(i)*(this.pixelRatio||1))/(this.pixelRatio||1),c=paint[i]||(up?(K.cu||K.up):(K.cd||K.dn)),yo=this.y(d.o[i]),yc=this.y(d.c[i]);paintCandleGlyph(x,{X,yo,yc,yh:this.y(d.h[i]),yl:this.y(d.l[i]),bw,c,wick:paint[i]||(up?K.wu:K.wd)||c,edge:this.w>4?(paint[i]||(up?K.bu:K.bd)):null,type:this.type,up,body:this.type==='bars'||this.w>2&&!window.Footprint?.replaceBody(this,i,b),half:bw>>1}); }
+    for (const s of this.scripts) if (s.res && !s.hide && s.res.meta.overlay) { this.plots(s, a, b, p => this.y(p)); for (const h of s.res.hlines) this.hl(h.price, h.color, h.title); } this.footprintMarks(a, b); this.playbookMarks(a, b); this.marks(a, b); this.trades(a, b); this.drawCmp(cmp); this.objects(a, b, true); this.shapes(true); if(!this.playbook&&typeof drawPaperBoxes==='function')drawPaperBoxes(this); this.botMarks(a,b); this.scannerZoneMarks(a,b); this.callMarks(a,b); this.teach(a, b);
+    this.externalLayers?.('top',a,b); for (const p of this.pos) this.hl(p.price, p.color, p.text, true); x.restore();
     subs.forEach((s, k) => this.sub(s, a, b, mh + k * sh, sh)); x.fillStyle = back; x.fillRect(pw, 0, 62, ph); x.strokeStyle = K.line; x.beginPath(); x.moveTo(pw + .5, 0); x.lineTo(pw + .5, ph); x.moveTo(0, ph + .5); x.lineTo(W, ph + .5); x.stroke(); x.textAlign = 'left'; x.fillStyle = K.mute; for (let p = Math.ceil(lo / st) * st; p < hi; p += st) x.fillText(O.percent ? this.pct(p, a) : O.indexed ? (p / d.c[Math.max(0, a)] * 100).toFixed(2) : p.toFixed(Math.max(0, Math.min(this.dg, Math.ceil(-Math.log10(st)) + (st % 1 ? 1 : 0)))), pw + 7, this.y(p));
     subs.forEach((s, k) => { x.fillStyle = K.mute; const q = s._s; if (q) { x.fillText(sig(q[1]), pw + 7, mh + k * sh + 16); x.fillText(sig(q[0]), pw + 7, mh + k * sh + sh - 9); } });
     const L = this.n - 1, lp = this.d.c[L], up = lp >= this.d.o[L], lc = up ? K.up : K.dn;
@@ -468,3 +480,6 @@ class Chart {
   lim() { if (!this.d?.t?.length) return; this.off = Math.min(this.pw / this.w * .8, Math.max(-Math.max(0,this.n-12), this.off)); this.paint(); }
 }
 const nice = v => { const p = 10 ** Math.floor(Math.log10(v)), m = v / p; return (m < 1.5 ? 1 : m < 3.5 ? 2.5 : m < 7.5 ? 5 : 10) * p; }, sig = v => Math.abs(v) >= 1000 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2);
+
+// The full HazView and embedded price charts instantiate the same renderer.
+if(typeof globalThis!=='undefined')globalThis.HazwayChartCore={Chart,K,O,paintCandleGlyph};
