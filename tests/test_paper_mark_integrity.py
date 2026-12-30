@@ -67,6 +67,62 @@ class PaperMarkIntegrity(unittest.TestCase):
         self.assertEqual(self.row()["last_bar"],T+900)
         self.assertEqual(self.tick(2500,T+2)[0]["status"],"STOP")
         self.assertAlmostEqual(self.row()["r"],.4)
+    def test_completed_bar_watermark_does_not_refresh_old_quote_valuation(self):
+        from scanner.paper_display import projection
+        self.tick(2495,T+100)
+        old=self.row()
+        self.assertEqual(old["valuation_at"],T+100)
+        self.m.bars={15:[(T,2499,2500,2496,2499)]}
+        self.tick(2495,T+100,T+900)
+        new=self.row()
+        self.assertEqual(new["mark_at"],T+900)
+        self.assertEqual(new["valuation_at"],T+100)
+        self.assertEqual(new["live_r"],old["live_r"])
+        self.assertEqual(projection(new,self.m,T+900,True)["mark_status"],"stale")
+        B.init(self.db)
+        self.assertEqual(self.row()["valuation_at"],T+100)
+        self.tick(2495,T+901)
+        self.assertEqual(self.row()["valuation_at"],T+901)
+        self.assertEqual(projection(self.row(),self.m,T+901,True)["mark_status"],"recorded")
+
+    def test_partial_weighted_mark_keeps_actual_quote_time(self):
+        from scanner.paper_display import projection
+        self.activate()
+        self.tick(2488,T+1)
+        old=self.row()
+        self.assertEqual(old["valuation_at"],T+1)
+        self.assertEqual(old["partial_tiers"],1)
+        self.m.bars={15:[(T+900,2488,2489,2487,2488)]}
+        self.tick(2488,T+1,T+1800)
+        new=self.row()
+        self.assertEqual(new["mark_at"],T+1800)
+        self.assertEqual(new["valuation_at"],old["valuation_at"])
+        self.assertAlmostEqual(new["live_r"],old["live_r"])
+        self.assertEqual(projection(new,self.m,T+1800,True)["mark_status"],"stale")
+        self.assertEqual(self.tick(2500,T+1801)[0]["status"],"STOP")
+        self.assertAlmostEqual(self.row()["r"],.4)
+
+    def test_manual_target_quote_does_not_relabel_old_mark(self):
+        from scanner.paper_display import projection
+        self.tick(2495,T+1)
+        self.m.quote=quote(2490,T+20)
+        B.manual_paper(self.db,self.markets,T+20,1,"target",2470)
+        row=self.row()
+        self.assertEqual(row["mark_at"],T+20)
+        self.assertEqual(row["valuation_at"],T+1)
+        self.assertAlmostEqual(row["live_r"],.5)
+        self.assertEqual(projection(row,self.m,T+500,True)["mark_status"],"stale")
+
+    def test_legacy_watermark_is_not_valuation_time(self):
+        from scanner.paper_display import projection
+        with self.db() as con:
+            con.execute("UPDATE scanner_paper SET mark_at=?,live_r=.25 WHERE id=1",(T+10,))
+        B.init(self.db)
+        self.assertIsNone(self.row()["valuation_at"])
+        p=projection(self.row(),self.m,T+15,True)
+        self.assertEqual(p["mark_status"],"unknown_time")
+        self.assertIsNone(p["mark_at"])
+
     def test_manual_close_rejects_older_quote(self):
         self.tick(2495,T+10)
         self.m.quote=quote(2500,T+9)

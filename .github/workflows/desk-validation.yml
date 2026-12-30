@@ -79,6 +79,7 @@ jobs:
       - run: python -m pip install playwright
       - run: python -m playwright install --with-deps chromium
       - run: python tests/hazview_mobile_browser.py
+      - run: python tests/hazview_section_links.py
       - run: python tests/hazview_coach_browser.py
       - run: python tests/hazview_coach_replay_browser.py
       - run: python tests/hazview_lot_browser.py

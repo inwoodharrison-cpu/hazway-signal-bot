@@ -1207,13 +1207,22 @@ const TV = (() => {
   // A bounded registry of real workspace handlers. Names and paraphrases
   // resolve directly without a model round trip. No arbitrary selectors,
   // trading execution, account mutations, or synthetic "done" responses.
+  let replayOpening=null;
+  async function openReplay(){
+    view('chart');
+    if(replayOpening)await replayOpening;
+    if(Rep.on)return;
+    if(!replayOpening)replayOpening=Rep.start().finally(()=>{replayOpening=null});
+    return replayOpening;
+  }
   function workspaceAction(q){
     const target=q.replace(/^(?:(?:open|show|view|go to|switch to|take me to|bring up|pull up) (?:the |my )?)/,'');
     const views=[
       [/^(?:chart|main chart|candlestick chart)$/,()=>{view('chart');openTray(false)}],
-      [/^(?:jarvis|jarvis chat|chat|conversation)$/,()=>view('chat')],
+      [/^(?:jarvis|jarvis chat|chat|conversation)$/,()=>quantChat(true)],
       [/^(?:tests|tester|backtests|test panel|strategy tester)$/,()=>{openTray(true);tab('results')}],
       [/^(?:order ?flow|bubbles|bookmap|absorption|heat ?map)$/,()=>{openTray(true);tab('flow')}],
+      [/^(?:market replay|bar replay|replay)$/,openReplay],
       [/^(?:footprint|footprint chart|show footprint|order flow footprint|footprints?(?: on)?)$/,()=>Footprint.set(true)],
       [/^(?:footprint off|hide footprint|stop footprint|turn off footprint|footprints? off)$/,()=>Footprint.set(false)],
       [/^(?:scalp|scalp mode|scalping|scalp assistant|scalping mode|start scalping)$/,()=>Playbook.set('scalp')],
@@ -1315,7 +1324,7 @@ const TV = (() => {
     if (/^(dark|black) (theme|mode|chart)$/.test(q)) return go(() => theme('dark'));
     if (/^(show |turn on )?volume profile$/.test(q)) return go(() => setVp('visible'));
     if (/^(show |find )?(chart )?patterns$/.test(q)) return go(() => { P.patterns = true; saveP(); cells.forEach(c => c.chart.paint()); });
-    if (/^(start )?(bar )?replay$/.test(q)) return go(() => { if (!Rep.on) Rep.start(); });
+    if (/^(start )?(bar |market )?replay$/.test(q)) return go(openReplay);
     if (/^(stop|end) replay$/.test(q)) return go(() => { if (Rep.on) Rep.stop(); });
     if (/^(show |hide |toggle )?(the )?watch ?list$/.test(q)) return go(() => toggleWatch(q.startsWith('show ')?true:q.startsWith('hide ')?false:undefined));
     return false;
@@ -1327,7 +1336,7 @@ const TV = (() => {
   setTimeout(() => document.querySelector('#boot')?.remove(), 25000);
   /* links from the bot site, such as /quant#screener, open that panel straight away */
   function openFromLink() {
-    const go = { markets, coach:()=>Coach.open(), lots:()=>Coach.open('lots'), journal:()=>Coach.open('journal'), practice:()=>Coach.open('practice'), screener, alerts: alertsDlg, bot: botDlg, markers: markersDlg, layouts, indicators, compare: () => More.compare(), settings: () => Pro.settings() }[location.hash.slice(1)];
+    const go = { markets, coach:()=>Coach.open(), lots:()=>Coach.open('lots'), journal:()=>Coach.open('journal'), practice:()=>Coach.open('practice'), screener, alerts: alertsDlg, bot: botDlg, markers: markersDlg, layouts, indicators, compare: () => More.compare(), settings: () => Pro.settings(), orderflow:()=>{openTray(true);tab('flow')}, replay:()=>openReplay().catch(e=>toast(e.message)), jarvis:()=>quantChat(true) }[location.hash.slice(1)];
     if (!go) return; history.replaceState(null, '', location.pathname + location.search); go();
     if (go === screener) $('#sm')?.click();
   }

@@ -58,7 +58,7 @@ TOOLS = [
     _t("orderflow_status", "Read bounded retained separate-venue order-flow coverage and frozen prospective research status, explicitly not live browser connection or a trade trigger.", {},[]),
     _t("gold_drivers", "Read the scanner's collected gold macro drivers, dollar, yields, fund/crowd positioning, calendar and headlines. Check timestamps.", {},[]),
     _t("desk_status", "Read scanner feed health, market session, agent status, paper positions or risk rules; never change a setting.", {"area":{"type":"string","enum":["feed","agents","agent_evidence","scan_funnel","risk","positions"]},"role":_s("Optional registered role key for agent_evidence, e.g. listener or risk")},["area"]),
-    _t("project_knowledge", "Look up deployed project modules and their purpose, chart and scanner routes, no raw files or secrets.", {"query":_s("Relevant feature or component e.g. gold entry rules, voice, scanner, chart")},["query"])]
+    _t("project_knowledge", "Look up deployed project modules and actual platform section destinations, no raw files or secrets.", {"query":_s("Relevant feature or component e.g. gold entry rules, voice, scanner, chart")},["query"])]
 
 
 

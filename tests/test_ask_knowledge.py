@@ -13,6 +13,19 @@ class Knowledge(unittest.TestCase):
         self.assertTrue(all("path" not in x or ".env" not in x["path"] for x in d["modules"]))
         self.assertEqual(d["real_order_permission"],"none")
 
+    def test_platform_index_lists_real_section_destinations(self):
+        d=K.project("all sections")
+        self.assertEqual(len(d["sections"]),12)
+        ids={r["id"]:r["path"] for r in d["sections"]}
+        self.assertEqual(ids["auto"],"/scanner#auto")
+        self.assertEqual(ids["signal"],"/gold")
+        self.assertEqual(ids["orderflow"],"/quant#orderflow")
+        self.assertEqual(ids["replay"],"/quant#replay")
+        self.assertEqual(ids["jarvis"],"/quant#jarvis")
+        self.assertTrue(all(r["path"].startswith("/") and not r["path"].startswith("//") and "/api/" not in r["path"] for r in d["sections"]))
+        self.assertNotIn("real money", str(d["sections"]))
+        self.assertEqual(d["real_order_permission"],"none")
+
     def test_exact_bar_no_forming_candle(self):
         bars=[[i*60,2700+i,2701+i,2699+i,2700.5+i,1] for i in range(101)]
         m=SimpleNamespace(bars={1:bars},quote={})
