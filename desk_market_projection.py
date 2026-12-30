@@ -10,15 +10,41 @@ PRIVATE_QUOTE={"price":None,"status":"PRIVATE FEED","source":"OANDA","streaming"
 
 
 def _atlas_note(row,agent=None):
-    """Atlas logs can duplicate its raw close and exact key levels.
+    """Project known price-bearing worker notes, not published signal records.
 
-    Limit redaction to the periodic price snapshot format (not published
-    signal decisions or ordinary operational messages).
+    Worker status and chat can repeat licensed quotes or unapproved candidate
+    geometry. Redact the specific generated formats at the shared public
+    boundary; keep operational classifications, counts and published decisions.
     """
     if not isinstance(row,dict):return row
     who=agent or row.get("agent")
     note=row.get("note")
-    if who=="listener" and isinstance(note,str) and re.match(r"^got\s+(BUY|SELL)\s+XAUUSD\s+@",note,re.IGNORECASE):
+    if not isinstance(note,str):return row
+    # Periodic scanner/management heartbeat formats include an exact OANDA
+    # close or live quote. Preserve session/armed lineup and position count,
+    # not the private price. Generic fallback handles a truncated note.
+    if who=="listener" and re.match(r"^gold\s+[-+]?\d",note,re.IGNORECASE):
+        m=re.match(r"^gold\s+[-+]?\d[^·]*·\s*((?:ASIA|LONDON|OVERLAP|NEW YORK) session · calling: .+)$",note,re.IGNORECASE)
+        return {**row,"note":(m.group(1)+" · " if m else "")+"Private chart price · sign in"}
+    if who=="manager" and re.match(r"^managing\s+\d+\s+open call\(s\)\s*·\s*gold\s+[-+]?\d",note,re.IGNORECASE):
+        m=re.match(r"^(managing\s+\d+\s+open call\(s\))",note,re.IGNORECASE)
+        return {**row,"note":m.group(1)+" · Private chart price · sign in"}
+    if who=="listener" and re.match(r"^strong-call review:\s*(BUY|SELL)\s*@",note,re.IGNORECASE):
+        return {**row,"note":"Strong-call candidate review · detailed evidence private · sign in"}
+    # Council evidence starts with side @ entry followed by a colon; its
+    # free-text reason can repeat other unpublished prices. This is a review,
+    # not a confirmed signal or published ledger record.
+    review=re.match(r"^\s*(BUY|SELL)\s*@\s*[-+]?\d[\d.,]*\s*(:|·)",note,re.IGNORECASE)
+    if review and (row.get("kind")=="council_evidence" or row.get("recipient")=="head" or review.group(2)==":"):
+        return {**row,"note":review.group(1).upper()+" candidate review · detailed evidence private · sign in"}
+    if who=="head":
+        # Preserve the safe decision summary if in the exact council
+        # aggregate format; arbitrary veto reasons may contain geometry.
+        m=re.match(r"^\s*(BUY|SELL)\s*@\s*[-+]?\d[\d.,]*\s*·\s*((?:TAKE|WAIT|SKIP) · \d+% support · \d+ for, \d+ against(?: · \d+(?:\.\d+)?% risk)?)$",note,re.IGNORECASE)
+        if m:return {**row,"note":m.group(1).upper()+" council review · "+m.group(2)+" · candidate price private"}
+        if re.match(r"^\s*(BUY|SELL)\s*@\s*[-+]?\d[\d.,]*\s*·\s*(?:NO TRADE\b|TAKE\b|WAIT\b|SKIP\b|[a-z_]+ veto:)",note,re.IGNORECASE) or re.match(r"^NO TRADE · final gate held · (BUY|SELL)\s*@",note,re.IGNORECASE):
+            return {**row,"note":"Council candidate held or vetoed · detailed evidence private · sign in"}
+    if who=="listener" and re.match(r"^got\s+(BUY|SELL)\s+XAUUSD\s+@",note,re.IGNORECASE):
         return {**row,"note":"Authenticated TradingView alert received · candidate price private"}
     if who in ("liquidity","smc") and isinstance(note,str) and row.get("status")!="failed":
         return {**row,"note":"Technical price details private · sign in"}

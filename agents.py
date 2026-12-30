@@ -260,17 +260,27 @@ def hedge(S, sig, st):
 # ── LEDGER: outcomes -> calibrate QUANT ─────────────────────
 R_OF = {"TP2": 2.5, "BE": 1.0, "BE0": 0.0, "SL": -1.0}     # half at TP1 (2R), stop to entry, rest at TP2 (3R)
 
+def score_policy_label(S, st):
+    """Describe the configured council reference without implying direct gating."""
+    from strategy_direct import enabled
+    level=st["min_score"]
+    if enabled(getattr(S,"SIGNAL_MODE",None)):
+        return f"council benchmark {level}/10 (advisory only)"
+    return f"score floor {level}/10"
+
+def market_score_note(S, st, buy_score, sell_score):
+    return f"diagnostic market score: BUY {buy_score}/10 · SELL {sell_score}/10 · {score_policy_label(S,st)}"
+
 def ledger_calibrate(S, st):
     with S.db() as con:
         rows = con.execute("SELECT score, status FROM signals WHERE status IN ('TP2','BE','BE0','SL') AND score IS NOT NULL").fetchall()
     if len(rows) < 20:
-        return f"{len(rows)} closed calls · score floor {st['min_score']}/10 · collecting research evidence"
+        return f"{len(rows)} closed calls · {score_policy_label(S,st)} · collecting research evidence"
     df = pd.DataFrame(rows, columns=["score", "status"]); df["R"] = df.status.map(R_OF)
     # Live closed trades are a selected sample, not an independent threshold test.
     # Never loosen publication rules from a handful of previously approved trades.
-    best = st["min_score"]
     win = (df.R > 0).mean()
-    return f"{len(df)} closed · {win:.0%} win · avg {df.R.mean():+.2f}R · QUANT minimum {best}/10"
+    return f"{len(df)} closed · {win:.0%} win · avg {df.R.mean():+.2f}R · {score_policy_label(S,st)}"
 
 def base_strategy(setup):
     return (setup or "").replace("SNIPER · ", "").replace("STRATEGY DIRECT · ", "").split(" · ")[0]
@@ -1883,7 +1893,7 @@ async def run(S):
             for name, component in (("macro","Macro"),("etf","ETF flows"),("news","News")):
                 if component in buy_parts or component in sell_parts:
                     S.record_transfer(name, "analyst", f"{component} used in diagnostic market score; not a signal approval", "score_input")
-            S.mark("analyst", "ok", f"market read: a BUY now would score {sb}/10, a SELL {ss}/10 (minimum {st['min_score']})", feed=False)
+            S.mark("analyst", "ok", market_score_note(S,st,sb,ss), feed=False)
             if SD.enabled(S.SIGNAL_MODE):
                 # Council remains active as research. It cannot modify the publication verdict.
                 approved=[]
