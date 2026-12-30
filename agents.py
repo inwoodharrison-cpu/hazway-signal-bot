@@ -1970,9 +1970,17 @@ async def run(S):
                     print("HAZWAY_MTF_CONTEXT_ERROR",type(exc).__name__,flush=True)
             try:
                 from training_center import record_scan
-                # Keep only bounded count/identity diagnostics in the new funnel;
-                # raw historical detector totals are not unique opportunities.
-                audit["detector_counts"]=[{"strategy":name, **{k:counts[k] for k in ("eligible","duplicate","future","session_excluded","expiry_180_candidates","expiry_300_candidates") if k in counts},
+                # Report only counts/identities, never prices. Raw and expired
+                # outputs can be historical and repeated; they are not missed trades.
+                from scanner import detector_coverage as dc
+                audit["detector_counts_version"]=dc.COUNT_VERSION
+                if now_ses=="LONDON" and dc.LONDON in active:
+                    try:
+                        coverage=dc.london_input(c,scan_now)
+                        if coverage is not None:audit["london_midpoint_input"]=coverage
+                    except Exception as exc:
+                        print("LONDON_INPUT_COVERAGE_ERROR",type(exc).__name__,flush=True)
+                audit["detector_counts"]=[{"strategy":name, **{k:counts[k] for k in ("raw","expired","eligible","duplicate","future","session_excluded","expiry_180_candidates","expiry_300_candidates") if k in counts},
                     "excluded":counts.get("excluded"),
                     "recent_expired":[{k:r[k] for k in ("side","tf","confirmed_at","age_s")} for r in counts.get("recent_expired",[])[:10]]}
                     for name,counts in detection_diagnostics.items()]
