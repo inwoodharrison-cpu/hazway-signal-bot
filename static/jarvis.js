@@ -77,6 +77,11 @@
     if (heard.only) return Object.assign(out, { do: "greet", say: "Welcome, Haz. Listening." });
     if (!q) return Object.assign(out, { do: "unknown", say: "I didn't catch that." });
     if (LIVE_BLOCK.test(q)) return Object.assign(out, { do: "block", say: "Real-money trading stays locked." });
+    const workspaceMatch=q.match(/^(?:(?:please|can you|could you|would you) )?(?:open(?: up)?|show(?: me)?|go to|take me to|switch to|pull up|bring up) (?:the )?(?:hazway )?(trade room|gold trade room|workspace|all apps|core|command cent(?:re|er)|strategy os|os|hazview|order flow|market replay|trading coach|lot calculator|training centre|trading groups)(?: please)?$/);
+    if(workspaceMatch){
+      const map={"trade room":"trade-room","gold trade room":"trade-room","workspace":"workspace","all apps":"workspace","core":"workspace-command","command centre":"workspace-command","command center":"workspace-command","strategy os":"workspace-os","os":"workspace-os","hazview":"workspace-chart","order flow":"workspace-orderflow","market replay":"workspace-replay","trading coach":"workspace-coach","lot calculator":"workspace-lots","training centre":"workspace-training","trading groups":"workspace-groups"};
+      return Object.assign(out,{do:"nav",go:map[workspaceMatch[1]],say:""});
+    }
     const chartOpen = /\b(?:show|open|display|pull up|switch to|chart)\b/.test(q) && !/\b(?:trade|order|position|buy|sell)\b/.test(q);
     const navOpen = /\b(?:open|show|go to|take me to)\b.{0,18}\b(?:trades|news|auto|markets|settings|strategy|strategies|lab|bots|brain|ideas|results|live)\b/.test(q);
     if (ORDER_BLOCK.test(q) && !chartOpen && !navOpen && !/\b(?:show|chart|what|whats|how)\b/.test(q)) return Object.assign(out, { do: "block", say: "I can't place trades by voice." });

@@ -939,6 +939,11 @@ let px=null,swiped=false;const mainE=$('main');mainE.addEventListener('pointerdo
 cv.addEventListener('click',e=>{if(!geo||swiped)return;const r=cv.getBoundingClientRect(),s=r.width/SW*cam.z,x=(e.clientX-r.left-r.width/2)/s+cam.x,y=(e.clientY-r.top-r.height/2)/s+cam.y;if(!SL[slide]?.g){const b=[[970,113,284,322,D.longs[0]],[970,447,284,89,D.longs[1]],[970,571,284,235,D.shorts[0]],[970,818,284,89,D.shorts[1]],...geo.cards.map(k=>[k.x,k.y,k.w,k.h,k.c])].find(b=>b[4]&&x>=b[0]&&x<=b[0]+b[2]&&y>=b[1]&&y<=b[1]+b[3]);if(b)return detail(b[4].s)}if(slide){stop=(stop+1)%4;stopAt=performance.now();say()}else replay()});
 addEventListener('keydown',e=>{if(RP&&tab==='live'&&e.key===' '&&!/INPUT|BUTTON/.test(document.activeElement?.tagName||'')){e.preventDefault();$('rpPlay').click()}if(tab!=='live'||$('dlg').open||/INPUT|TEXTAREA/.test(document.activeElement?.tagName||''))return;if(boardOn()||overviewOn())return;if(e.key==='ArrowRight')go(slide+1);if(e.key==='ArrowLeft')go(slide-1)});
 $('dlg').addEventListener('click',e=>{if(e.target===$('dlg'))$('dlg').close()});$('q').oninput=rowsV;let rz;addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>geo&&size(),90)});addEventListener('hashchange',()=>show(location.hash.slice(1),false));
+window.addEventListener('message',e=>{
+ if(e.origin!==location.origin||e.source!==$('workspaceFrame')?.contentWindow||e.data?.type!=='hazway-workspace-nav')return;
+ const t=e.data.target;
+ if(typeof t==='string'&&(TABS.some(x=>x[0]===t)||t==='settings'||HazwayWorkspace.routeID(t)!==null))show(t);
+});
 document.fonts?.ready.then(()=>{still.key=''});document.addEventListener('DOMContentLoaded',()=>{if(!D?.ready)return;viewV();headAuto();if(BD&&boardOn()){BD.data(D);BD.show(tab==='live')}});if(window.HazwayLive)LIVE=HazwayLive.mount(document.getElementById('liveDesk'),{snap:!!SNAP,replay:()=>!!RP,openChart:s=>CH.openTrade?CH.openTrade(s):CH.open(s)});show(location.hash.slice(1)||'live',false);load();if(SNAP?.autoplay&&SNAP.replays?.[SNAP.autoplay])rpStart(SNAP.replays[SNAP.autoplay]);if(!SNAP){setInterval(()=>{if(!document.hidden)load()},10000);setInterval(()=>{if(!document.hidden&&tab==='results'&&RS.src!=='backtest')getH(RS.src,true)},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()})}requestAnimationFrame(frame);
 </script>
 </body>

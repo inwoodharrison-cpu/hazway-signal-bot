@@ -73,4 +73,83 @@ class Parse(unittest.TestCase):
         self.assertEqual(G.order_kind("BUY LIMIT 4000"), "limit")
         self.assertEqual(G.order_kind("SELL GOLD 4000 stop loss 4010"), "market")
 
+class CaptureTimeReplay(unittest.TestCase):
+    def test_no_win_before_observation(self):
+        s={**sig(), "first_seen":T0+120}
+        c=bars((4000,4011,3999),(4000,4011,3999),(4000,4001,3989))
+        self.assertEqual(run(s,c)[0],"SL")
+    def test_capture_range_not_chased(self):
+        s={**sig(),"first_seen":T0,"text":"BUY GOLD NOW 4000–4002 SL 3990 TP1 4010"}
+        self.assertEqual(G.advertised_range(s["text"]),(4000,4002))
+        # Price already beyond the range; target hit before a later eligible opening does not count.
+        c=bars((4006,4011,4005),(4000,4001,3999),(4003,4011,4002))
+        result=run(s,c);self.assertEqual(result[0],"TP1")
+        self.assertGreater(result[1],.8)
+        self.assertEqual(run(s,bars(*[(4006,4012,4005)]*61)),("never filled",None))
+    def test_invalid_advertised_range_is_not_ranked(self):
+        s={**sig(),"first_seen":T0,"text":"BUY GOLD 3990-4002 SL 3990 TP1 4010"}
+        self.assertEqual(run(s,bars((4000,4011,3999))),("invalid advertised range",None))
+    def test_strict_single_missing_minute_invalid(self):
+        s={**sig(), "first_seen":T0}
+        c=bars((4000,4001,3999))
+        c.append(dict(time=T0+180, open=4000,high=4012,low=3999))
+        self.assertEqual(run(s,c),("no data",None))
+    def test_ambiguous_limit_target_not_credited(self):
+        s={**sig("limit"),"first_seen":T0}
+        self.assertEqual(run(s,bars((4005,4011,3999))),("ambiguous fill",None))
+    def test_invalid_price_not_scored(self):
+        self.assertEqual(run({**sig(),"first_seen":T0},bars((4000,float("nan"),3990))),("no data",None))
+
+class BoardV2(unittest.TestCase):
+    def setUp(self):
+        self.con=sqlite3.connect(":memory:")
+        G.ingest(self.con,"chan",[dict(id=1,time=T0-60,text=Capture.CALL)],T0)
+        self.now=T0+120
+        G.ingest(self.con,"chan",[dict(id=2,time=T0+60,text=Capture.CALL)],self.now)
+    def test_legacy_retained_but_not_in_new_ranking(self):
+        self.con.execute("UPDATE gb_posts SET status='TP1',r=2 WHERE msg_id=2")
+        b=G.board(self.con,now=self.now)[0]
+        self.assertEqual((b["calls"],b["legacy_closed"],b["closed"],b["legacy_net_r"]),(1,1,0,2))
+        self.assertEqual(b["trades"][0]["status"],"awaiting replay")
+    def test_strict_results_and_poll_data(self):
+        self.con.execute("INSERT INTO gb_evaluation VALUES(?,?,?,?,?)",("chan",2,"SL",-1,self.now))
+        b=G.board(self.con,now=self.now)[0]
+        self.assertEqual((b["wins"],b["losses"],b["net_r"],b["coverage"],b["feed_status"]),(0,1,-1,100,"fresh"))
+        G.poll_status(self.con,"chan",self.now+5,False)
+        b=G.board(self.con,now=self.now+5)[0]
+        self.assertEqual((b["last_success"],b["feed_status"]),(self.now,"unavailable"))
+        self.assertEqual(G.board(self.con,days=1,now=self.now+86401)[0]["calls"],0)
+    def test_recap_not_a_signal(self):
+        G.ingest(self.con,"chan",[dict(id=3,time=T0+180,text=Capture.CALL+" TP1 hit")],T0+240)
+        self.assertEqual(G.board(self.con,now=T0+240)[0]["calls"],1)
+    def test_missing_not_usable(self):
+        self.con.execute("INSERT INTO gb_evaluation VALUES(?,?,?,?,?)",("chan",2,"no data",None,self.now))
+        b=G.board(self.con,now=self.now)[0]
+        self.assertEqual((b["coverage"],b["closed"],b["outcomes"]),(0,0,{"no data":1}))
+
+class ApiV2(unittest.TestCase):
+    def test_api_and_page_contract(self):
+        import tempfile
+        from types import SimpleNamespace
+        from contextlib import closing
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        with tempfile.TemporaryDirectory() as d:
+            path=str(Path(d)/"test.db")
+            with closing(sqlite3.connect(path)) as con:
+                G.ingest(con,"chan",[dict(id=1,time=T0-60,text=Capture.CALL)],T0)
+                G.ingest(con,"chan",[dict(id=2,time=T0+60,text=Capture.CALL)],T0+120)
+                con.commit()
+            app=FastAPI()
+            G.install(SimpleNamespace(app=app,db=lambda:sqlite3.connect(path)))
+            client=TestClient(app)
+            response=client.get("/api/groups")
+            self.assertEqual(response.status_code,200)
+            data=response.json()
+            self.assertEqual(data["method"],"capture-time-v2")
+            self.assertEqual(data["groups"][0]["calls"],1)
+            self.assertEqual(client.get("/api/groups?days=2").status_code,400)
+            self.assertIn("Group intelligence.",client.get("/groups").text)
+            self.assertEqual(client.get("/api/groups?days=7").json()["days"],7)
+
 if __name__ == "__main__": unittest.main()
