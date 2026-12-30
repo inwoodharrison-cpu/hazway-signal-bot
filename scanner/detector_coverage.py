@@ -165,13 +165,14 @@ def overlap_input(fives,stamp,trace):
     hs=trace.get("higher_times")
     if not isinstance(hs,list) or len(hs)>len(times) or not all(type(t) is int and t in seen for t in hs) or len(set(hs))!=len(hs):return None
     raw=trace.get("zone_events")
-    if not isinstance(raw,list) or len(raw)>len(hs):return None
-    zones=Counter({k:0 for k in ZONE_EVENTS})
+    if not isinstance(raw,list) or len(raw)>max(0,len(hs)-17):return None
+    zones=Counter({k:0 for k in ZONE_EVENTS});known_seen=set();built_times=Counter()
     old=new=0
     for z in raw:
         if not isinstance(z,(tuple,list)) or len(z)!=3:return None
         known,t,kind=z
-        if type(known) is not int or known not in hs or not isinstance(kind,str) or kind not in ZONE_EVENTS:return None
+        if type(known) is not int or known not in hs or known in known_seen or not isinstance(kind,str) or kind not in ZONE_EVENTS:return None
+        known_seen.add(known)
         if (t is None)!=(kind=="waiting"):return None
         if t is not None and (type(t) is not int or t not in seen or t<=known):return None
         # Only zones known before their event; previous-session consumed
@@ -180,12 +181,13 @@ def overlap_input(fives,stamp,trace):
         if known+M5<=start:old+=1
         else:new+=1
         zones[kind]+=1
+        if kind=="rejection_built":built_times[t]+=1
     def result_times(k):
         x=trace.get(k)
         if not isinstance(x,list) or len(x)>len(raw) or not all(type(t) is int and t in seen for t in x):return None
         return Counter(t for t in x if start<=t<due)
     spaced=result_times("spaced_times");cap=result_times("risk_cap_times")
-    if spaced is None or cap is None or any(n>spaced[t] for t,n in cap.items()):return None
+    if spaced is None or cap is None or any(n>spaced[t] for t,n in cap.items()) or any(n>built_times[t] for t,n in spaced.items()):return None
     sp=sum(spaced.values());cp=sum(cap.values())
     if not 0<=cp<=sp<=zones["rejection_built"]:return None
     expected=(due-start)//M5
@@ -213,8 +215,8 @@ def valid_overlap_input(row,stamp):
     r={"version":OVERLAP_VERSION,**{k:row[k] for k in OVERLAP_COUNTS},"last_closed_m5_at":last}
     if (r["session_due_m5"]!=(due-start)//M5 or not 0<=r["session_contiguous_m5"]<=r["session_present_m5"]<=r["session_due_m5"]
         or r["session_present_m5"]>r["history_m5"] or r["history_m5"]==0
-        or not 0<=r["aligned_detector_h1"]<=r["detector_h1"]<=r["history_m5"]
-        or not 0<=r["zone_pool"]<=r["zones_observed"]<=r["detector_h1"]
+        or not 0<=r["aligned_detector_h1"]<=r["detector_h1"]<=r["history_m5"]//12
+        or not 0<=r["zone_pool"]<=r["zones_observed"]<=max(0,r["detector_h1"]-17)
         or r["zone_pool"]!=r["zones_live_at_session_start"]+r["zones_new_in_session"] or r["zone_pool"]!=sum(r[k] for k in ZONE_EVENTS)
         or not 0<=r["risk_cap_rejections"]<=r["spaced_rejections"]<=r["rejection_built"]):return None
     if r["session_present_m5"]==r["session_due_m5"] and r["session_due_m5"] and last!=due:return None

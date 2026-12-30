@@ -14,8 +14,8 @@ START=int(dt.datetime.combine(dt.date(2026,12,30),dt.time(12),D.UK).timestamp())
 STAMP=START+2*3600+21
 
 def candles(start=START,end=START+2*3600):
-    return [dict(time=t,open=2000.,high=2001.,low=1999.,close=2000.)
-        for t in range(start-24*3600,end,300)]
+    return [dict(time=t,open=p,high=p+1,low=p-1,close=p)
+        for t in range(start-24*3600,end,300) for p in [2020. if t<start else 2000.]]
 
 def zone(known,top,bot,a=2):
     return dict(type="D",known=known,top=top,bot=bot,a=a)
@@ -24,13 +24,13 @@ def sample():
     old=START-300
     return [
         zone(old,1900.,1890.),                       # waiting
-        zone(old,2015.,2001.),                       # broken
-        zone(old,2001.,1990.),                       # touch but no rejection
-        zone(old,1999.5,1995.),                      # valid rejection
-        zone(old,1999.5,1999.,.1),                    # too small for make()
-        zone(old,1999.5,1994.),                      # valid but spaced out
+        zone(old-3600,2015.,2001.),                       # broken
+        zone(old-2*3600,2001.,1990.),                       # touch but no rejection
+        zone(old-3*3600,1999.5,1995.),                      # valid rejection
+        zone(old-4*3600,1999.5,1999.,.1),                    # too small for make()
+        zone(old-5*3600,1999.5,1994.),                      # valid but spaced out
         zone(START+3600-300,1900.,1890.),             # newly known, waiting
-        zone(START-7200-300,2001.,1990.),             # consumed before overlap
+        zone(old-6*3600,2021.,2018.),             # consumed before overlap
     ]
 
 def actual_trace(c=None):
@@ -46,7 +46,8 @@ def actual_trace(c=None):
 def receipt(coverage=None,armed=D.OVERLAP):
     r={"detected":[],"rejected":[],"session":"OVERLAP","armed":[armed],
        "funnel":{"version":"scan-funnel-v1","mode":"strategy_direct","armed":1,"detected":0,"timing_held":0,
-                 "timing_eligible":0,"conflict_held":0,"attempted":0,"published":0,"pending":0,"held_or_error":0}}
+                 "timing_eligible":0,"conflict_held":0,"attempted":0,"published":0,"pending":0,"held_or_error":0},
+       "detector_counts_version":D.COUNT_VERSION,"detector_counts":[{"strategy":armed,"raw":1,"duplicate":0,"expired":1,"future":0,"session_excluded":0,"eligible":0}]}
     if coverage is not None:r["overlap_sd_input"]=coverage
     return r
 
@@ -107,6 +108,8 @@ class Overlap(unittest.TestCase):
         good=D.overlap_input(candles(),STAMP,trace)
         self.assertEqual(D.valid_overlap_input(dict(good,secret=99999.876),STAMP),good)
         self.assertIsNone(D.valid_overlap_input(dict(good,zone_pool=999),STAMP))
+        self.assertIsNone(D.overlap_input(candles(),STAMP,dict(trace,spaced_times=[START+300])))
+        self.assertIsNone(D.overlap_input(candles(),STAMP,dict(trace,zone_events=trace["zone_events"]+[trace["zone_events"][0]])))
         self.assertIsNone(D.valid_overlap_input(dict(good,risk_cap_rejections=999),STAMP))
         self.assertIsNone(D.valid_overlap_input(dict(good,zone_state="invented"),STAMP))
         with tempfile.TemporaryDirectory() as tmp:

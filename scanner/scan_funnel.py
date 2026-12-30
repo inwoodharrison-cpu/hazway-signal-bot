@@ -129,6 +129,8 @@ def summary(path,now=None):
                     if names is None:overlap_unattributed+=1
                     elif DC.OVERLAP in names:
                         coverage=DC.valid_overlap_input(r.get("overlap_sd_input"),at)
+                        specific=DC.active_counts(r,{DC.OVERLAP})
+                        if coverage is not None and (specific is None or coverage["risk_cap_rejections"]>specific["raw"]):coverage=None
                         state=coverage["state"] if coverage is not None else "unavailable"
                         zone_state=coverage["zone_state"] if coverage is not None else "unavailable"
                         overlap_states[state]+=1;overlap_zone_states[zone_state]+=1
