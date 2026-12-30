@@ -68,5 +68,9 @@ console.log('PASS pressure/stall heuristic requires sufficient observed baseline
  const native={t:945,bids:[[2699,100]],asks:[[2700,50]]};
  const pts=H.plot(ch,0,1,[native]);
  assert.equal(pts.length,2);assert.equal(pts[0].p,2699);assert.equal(pts[0].x,12.5);assert.equal(pts[0].q,100);
+ const lastBar={...ch,idx:t=>t>=1050?2:t>=1020?1:0};
+ const later={t:1070,bids:[[2699,100]],asks:[[2700,50]]};
+ const p2=H.plot(lastBar,0,1,[later]);assert.equal(p2.length,2);assert.equal(p2[0].x,20-5+50/60*10);
+ assert.equal(H.plot({...ch,tf:43200},0,1,[native]).length,0);
  console.log('PASS native quote heatmap validates source and plots exact timestamp/price without interpolation');
 }

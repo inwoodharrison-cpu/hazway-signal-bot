@@ -3336,12 +3336,11 @@ def chart_quoted_liquidity(request: Request):
         return JSONResponse({"error":"Private broker chart access required"},status_code=403,headers=headers)
     import math
     after=None
-    if request.query_params.get("epoch")==BROKER.liquidity_epoch:
-        try:
-            v=float(request.query_params.get("after",""))
-            if math.isfinite(v) and v>0: after=v
-        except (ValueError,TypeError,OverflowError): pass
-    return JSONResponse(BROKER.liquidity_snapshot(after=after),headers=headers)
+    try:
+        v=float(request.query_params.get("after",""))
+        if math.isfinite(v) and v>0: after=v
+    except (ValueError,TypeError,OverflowError): pass
+    return JSONResponse(BROKER.liquidity_snapshot(after=after,expected_epoch=request.query_params.get("epoch")),headers=headers)
 
 
 @app.get("/api/desk/feed")

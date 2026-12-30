@@ -360,9 +360,10 @@ const QuoteHeatmap=(()=>{
   }
   function plot(ch,a,b,rows=samples){
     const points=[],tf=ch.tf*60,d=ch.d;
-    if(!Number.isFinite(tf)||tf<60||!d?.t||!ch.sc)return points;
+    if(![1,5,15,60,240,1440].includes(ch.tf)||!d?.t||!ch.sc||ch.n<1)return points;
     for(const r of rows){
-      const i=ch.idx(r.t);
+      const last=ch.n-1,start=d.t[last];
+      const i=r.t>=start&&r.t<start+tf?last:ch.idx(r.t);
       if(i<a||i>b||i<0||i>=ch.n)continue;
       const t=d.t[i];if(!Number.isFinite(t)||r.t<t||r.t>=t+tf)continue;
       const cx=ch.xOf(i)-ch.w/2+(r.t-t)/tf*ch.w;

@@ -24,7 +24,7 @@ class QuotedLiquidity(unittest.TestCase):
         self.assertTrue(self.b.ingest(event(t+1),t+2))
         self.assertEqual(self.b.liquidity_status(t+2)["sample_count"],1)
         self.assertTrue(self.b.ingest(event(t+9),t+9))
-        s=self.b.liquidity_snapshot(t+9,after=t)
+        s=self.b.liquidity_snapshot(t+9,after=t,expected_epoch=self.b.liquidity_epoch)
         self.assertEqual(s["samples"][0]["bids"],[[2700.,100.],[2699.95,200.]])
         self.assertEqual(s["samples"][0]["asks"],[[2700.1,70.]])
         self.assertTrue(self.b.ingest(event(t+10,None),t+10)) # price not invalidated
@@ -41,6 +41,7 @@ class QuotedLiquidity(unittest.TestCase):
     def test_malformed_sides_never_fabricate_depth(self):
         for q in (True,None,float("nan"),float("inf"),-2):
             self.assertIsNone(quote_liquidity_buckets(event(self.now,q)))
+        e=event(self.now);e["bids"][1]["price"]=True;self.assertIsNone(quote_liquidity_buckets(e))
         e=event(self.now);e["bids"].reverse();self.assertIsNone(quote_liquidity_buckets(e))
         e=event(self.now);e["asks"][0]["price"]="2600";self.assertIsNone(quote_liquidity_buckets(e))
         e=event(self.now);e["asks"]=[];self.assertIsNone(quote_liquidity_buckets(e))
@@ -60,6 +61,8 @@ class QuotedLiquidity(unittest.TestCase):
             self.assertEqual(r.json()["samples"][0]["bids"][0],[2700.,100.])
             r=client.get("/api/chart-quoted-liquidity",params={"epoch":self.b.liquidity_epoch,"after":t},cookies={"hazway_broker_session":owner})
             self.assertEqual(r.json()["samples"],[])
+            r=client.get("/api/chart-quoted-liquidity",params={"epoch":"old-epoch","after":t+99},cookies={"hazway_broker_session":owner})
+            self.assertEqual(len(r.json()["samples"]),1)
             # The public status helper has exact count-only keys, no prices or private IDs.
             self.assertEqual(set(self.b.liquidity_status()),{"version","state","sample_count","sample_interval_s","history_window_s"})
             self.assertNotIn("quoted_liquidity",self.b.snapshot())

@@ -38,7 +38,7 @@ def quote_liquidity_buckets(event):
             if not isinstance(row,dict):
                 return None
             try:
-                if isinstance(row.get("liquidity"),bool):
+                if isinstance(row.get("price"),bool) or isinstance(row.get("liquidity"),bool):
                     return None
                 p=float(row["price"]); q=float(row["liquidity"])
                 if not all(map(math.isfinite,(p,q))) or not 0<p<=1e9 or not 0<=q<=1e12:
@@ -169,10 +169,12 @@ class BrokerFeed:
                     "sample_count":count,"sample_interval_s":LIQUIDITY_SAMPLE_S,
                     "history_window_s":LIQUIDITY_HISTORY_S}
 
-    def liquidity_snapshot(self,now=None,after=None):
+    def liquidity_snapshot(self,now=None,after=None,expected_epoch=None):
         with self.liquidity_lock:
             now=time.time() if now is None else now
             status=self.liquidity_status(now)
+            if expected_epoch!=self.liquidity_epoch:
+                after=None
             rows=[r for r in list(self.quoted_liquidity) if -3<=now-r["t"]<=LIQUIDITY_HISTORY_S and
                   (after is None or r["t"]>after)]
             return {**status,"source":"OANDA XAU_USD account-specific quoted liquidity",
