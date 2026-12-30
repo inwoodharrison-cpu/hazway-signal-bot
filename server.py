@@ -164,6 +164,29 @@ def training_centre_api(request: Request):
     import training_center as TC
     return _desk_read_response(request, TC.stored(sys.modules[__name__]))
 
+@app.get("/api/desk/paper-plan/{book}/{record_id}")
+def paper_plan_export_api(request: Request, book: str, record_id: str):
+    """Owner entitlement before selection or DB access. Strictly a dry-run export."""
+    headers={"Cache-Control":"private, no-store","Vary":"Cookie","X-Content-Type-Options":"nosniff"}
+    if not broker_authorized(request) or not broker_display_enabled():
+        return JSONResponse({"detail":"Owner plan access required"},status_code=403,headers=headers)
+    try:
+        from scanner.plan_export import record_id as parse_id, preview
+        from contextlib import closing
+        identity=parse_id(record_id)
+        if book not in ("signal","auto") or identity is None:
+            return JSONResponse({"detail":"Invalid record selection"},status_code=400,headers=headers)
+        with closing(db()) as con:
+            con.execute("PRAGMA query_only=ON")
+            con.execute("BEGIN")
+            code,payload=preview(con,book,identity,now=_time.time(),
+                be80_enabled=os.getenv("HAZWAY_BE80","0")=="1",paper_mode=SIGNAL_MODE=="paper")
+    except Exception:
+        return JSONResponse({"state":"unknown","plan":None,"activation":False,"reason":"read_only_export_unavailable"},status_code=409,headers=headers)
+    if code==200:
+        headers["Content-Disposition"]=f'attachment; filename="hazway-{book}-paper-plan-{identity}.json"'
+    return JSONResponse(payload,status_code=code,headers=headers)
+
 @app.get("/api/desk/readiness")
 def readiness_api(request: Request):
     import training_center as TC
