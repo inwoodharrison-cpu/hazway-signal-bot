@@ -57,6 +57,8 @@ class Room(unittest.TestCase):
             self.assertEqual(r.status_code,401)
             self.assertNotIn("price",r.text)
         self.assertIn("XAUUSD · Gold / USD",TestClient(S.app).get("/trade-room").text)
+        self.assertEqual(TestClient(S.app).get("/trade-room").headers["x-frame-options"],"SAMEORIGIN")
+        self.assertIn("frame-ancestors 'self'",TestClient(S.app).get("/trade-room").headers["content-security-policy"])
     def test_owner_route(self):
         S=service(True);R.install(S)
         with patch("trade_room.time.time",return_value=NOW):

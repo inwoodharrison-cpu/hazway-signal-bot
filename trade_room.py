@@ -228,7 +228,7 @@ def install(S):
     import hazway_brand
     @S.app.get("/trade-room",response_class=HTMLResponse)
     def room():
-        return HTMLResponse(Path(__file__).with_name("trade_room.html").read_text().replace("</head>",hazway_brand.tags("desk",False)+"</head>",1),headers={"Cache-Control":"no-store"})
+        return HTMLResponse(Path(__file__).with_name("trade_room.html").read_text().replace("</head>",hazway_brand.tags("desk",False)+"</head>",1),headers={"Cache-Control":"no-store","X-Frame-Options":"SAMEORIGIN","Content-Security-Policy":"frame-ancestors 'self'","X-Content-Type-Options":"nosniff"})
     @S.app.get("/api/desk/trade-room")
     def data(request:Request):
         hdr={"Cache-Control":"private, no-store","Vary":"Cookie","X-Content-Type-Options":"nosniff"}
