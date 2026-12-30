@@ -83,7 +83,7 @@ try:
             assert "— / 6" in page.locator("#manual-score").inner_text()
             check_width()
             page.get_by_role("button",name="Lots",exact=True).click()
-            assert page.get_by_role("link",name="Open lot-size calculator ↗").get_attribute("href")=="/quant#lots"
+            assert page.get_by_role("link",name="Open lot-size calculator ↗").get_attribute("href")=="/scanner#workspace-lots"
             page.locator("#change-plan").click()
             for k,v in {"equity":"1000","risk":"1","distance":"10","fx":".8","spread":".3"}.items():page.locator("#lot-"+k).fill(v)
             assert page.locator("#lot-size").inner_text()=="— lots"
@@ -124,16 +124,29 @@ try:
             assert page.get_by_role("tab",name="Live",exact=True).get_attribute("aria-selected")=="true"
             page.get_by_role("tab",name="Trade Room").click()
             assert frame.locator("#analysis-chart").is_visible()
+            frame.get_by_role("link",name="XAUUSD ↗").click()
+            page.wait_for_function("location.hash==='#workspace-chart'")
+            page.wait_for_selector("#workspaceOwner",state="visible")
+            page.get_by_role("tab",name="Trade Room").click()
+            assert frame.locator("#analysis-chart").is_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),width
             print(f"Scanner workspace {width}px: same-origin embedded analysis; native tabs preserved; room state survives tab switches")
             page.close()
-        for width in (390,1366):
+        for width in (320,390,1366):
             page=browser.new_page(viewport={"width":width,"height":844})
             page.goto(f"http://127.0.0.1:{http.server_port}/scanner#workspace")
             page.wait_for_selector(".ws-card")
             for label in ("Hazway H · Brain","Strategy OS","Core · Command Centre","Gold Trade Room","HazView charts","Hazway City"):
                 assert page.get_by_role("link",name=label,exact=False).is_visible(),label
-            assert page.locator(".ws-card").count()==26
+            assert page.locator(".ws-card").count()==27
+            page.get_by_role("searchbox",name="Find a Hazway program").fill("order flow")
+            assert page.locator(".ws-card").count()==1
+            assert page.get_by_role("link",name="Order flow",exact=False).is_visible()
+            page.get_by_role("searchbox",name="Find a Hazway program").fill("zznoresults")
+            assert page.locator(".ws-card").count()==0
+            assert page.get_by_text("No matching program. Try a different search.").is_visible()
+            page.get_by_role("searchbox",name="Find a Hazway program").fill("")
+            assert page.locator(".ws-card").count()==27
             # Owner-only chart stays locked when the scanner session is not private.
             page.get_by_role("link",name="HazView charts",exact=False).click()
             page.wait_for_selector("#workspaceOwner",state="visible")
@@ -149,6 +162,12 @@ try:
             page.wait_for_function("location.hash==='#workspace-os'")
             frame.locator("#fixtureProgram").wait_for()
             assert frame.locator("#fixtureProgram").inner_text()=="/os"
+            page.go_back();page.wait_for_function("location.hash==='#workspace-command'")
+            frame.locator("#fixtureProgram").wait_for()
+            assert frame.locator("#fixtureProgram").inner_text()=="/command"
+            page.go_forward();page.wait_for_function("location.hash==='#workspace-os'")
+            frame.locator("#fixtureProgram").wait_for()
+            assert frame.locator("#fixtureProgram").inner_text()=="/os"
             page.get_by_role("tab",name="Live",exact=True).click()
             assert page.locator("#workspace").is_hidden()
             page.locator("#cCharts").click()
@@ -162,12 +181,12 @@ try:
             frame=page.frame_locator("#workspaceFrame")
             frame.locator("#fixtureProgram").wait_for()
             assert frame.locator("#fixtureProgram").inner_text()=="/quant"
-            assert page.locator("#workspaceFrame").get_attribute("src")=="/quant?workspace=scanner#coach"
+            assert page.locator("#workspaceFrame").evaluate("el=>el.contentWindow.location.pathname+el.contentWindow.location.search+el.contentWindow.location.hash")=="/quant?workspace=scanner#coach"
             frame.locator("html.hazway-shell").wait_for()
             frame.locator("html").evaluate("el=>window.parent.postMessage({type:'hazway-workspace-nav',target:'trade-room'},location.origin)")
             page.wait_for_function("location.hash==='#trade-room'")
             assert page.locator("#tradeRoomFrame").is_visible()
-            print(f"Unified workspace {width}px: native tab preservation, all 26 modules, app switching, owner gate, shared chart route passed")
+            print(f"Unified workspace {width}px: native tab preservation, all 27 modules, app switching, owner gate, shared chart route passed")
             page.close()
         browser.close()
 finally:

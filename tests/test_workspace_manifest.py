@@ -11,7 +11,7 @@ class Workspace(unittest.TestCase):
     def test_curated_real_routes(self):
         rows=W.catalogue()["modules"]
         self.assertEqual(len(rows),len({r["id"] for r in rows}))
-        self.assertTrue({"live","brain","auto","room","chart","command","os","city","coach","lots","orderflow","replay","settings","jarvis","groups"} <= {r["id"] for r in rows})
+        self.assertTrue({"live","brain","auto","room","chart","screener","command","os","city","coach","lots","orderflow","replay","settings","jarvis","groups"} <= {r["id"] for r in rows})
         self.assertTrue(all(r["href"].startswith("/") and not r["href"].startswith("//") and "/api/" not in r["href"] for r in rows))
         self.assertTrue(all(r["owner"] for r in rows if r["href"].startswith("/quant")))
         self.assertTrue(all(r["href"].startswith("/scanner#") for r in rows if r["native"]))

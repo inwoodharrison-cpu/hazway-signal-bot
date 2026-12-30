@@ -19,6 +19,12 @@ assert.equal(o.status({...d,auto_live:true,rules:{live:true}},1020).mode,'Real-m
 const html=o.render({...d,shorts:[{s:'XAUUSD',side:'SELL',score:87,verdict:{pass:false,why:'<script>bad</script>'}}],gold:{core:[{name:'Gold reaction',wait:'Waiting for a confirmed close',open:[],n:0}]}},1020,false);
 assert(html.includes('Held') && html.includes('Rank 87') && html.includes('not a win rate') && html.includes('Waiting for a confirmed close'));
 assert(!html.includes('<script>') && html.includes('&lt;script&gt;'));
-assert(html.includes('href="/quant"') && !html.includes('data-bot=') && !html.includes('data-alert='));
+assert(html.includes('href="/scanner#workspace-chart"') && !html.includes('data-bot=') && !html.includes('data-alert='));
 console.log('Scanner overview: status, evidence, execution permissions, encoding, read-only actions passed');
 require('./workspace_core.js');
+const coverage={state:'unarmed',session:'NEW YORK',sampled_at:1000,armed:0,detected:0};
+assert.match(o.signalCoverage({...d,signal_coverage:coverage},1020,false),/no armed strategies; Gold Auto is separate/);
+assert.match(o.signalCoverage({...d,signal_coverage:{...coverage,state:'armed',armed:2}},1020,false),/2 armed · 0 detected/);
+assert.match(o.signalCoverage({...d,signal_coverage:coverage},1200,false),/not currently measured/);
+assert.match(o.signalCoverage({...d,signal_coverage:coverage},1020,true),/not currently measured/);
+assert.match(o.render({...d,signal_coverage:coverage},1020,false),/no armed strategies/);

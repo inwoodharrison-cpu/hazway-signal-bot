@@ -1010,6 +1010,8 @@ class Scanner:
         base = {"ready": bool(s), "private": private, "role": role, "can": {"approve": private, "styles": private, "control": private, "invite": private},
                 "error": self.last_error if watch else bool(self.last_error), "every": EVERY, "paused": self.paused, "auto": self.auto, "auto_live": os.getenv("SCANNER_AUTO_LIVE", "0") == "1", "gates": B.GATES}
         base["gold_mode"] = self.gold_mode
+        from .signal_coverage import current as signal_coverage
+        base["signal_coverage"] = signal_coverage(self.S,now)
         if self.gold_mode and s: s = gold_state(s)
         base["sources"] = {"mode": self.src.mode, **self.src.status}
         base["styles"] = desk.styles(self.S.db)

@@ -1971,6 +1971,7 @@ async def run(S):
             # Attach observed scan-level stages; never count a pending receipt
             # as a publication nor substitute counterfactual outcomes.
             SCAN_TIMING["last"]["funnel"]=dict(audit["funnel"])
+            SCAN_TIMING["last"]["signal_session"]=now_ses
             # Publication has priority over trade-update messages and advisory context.
             await S.check_trades(c)
             if SD.enabled(S.SIGNAL_MODE):

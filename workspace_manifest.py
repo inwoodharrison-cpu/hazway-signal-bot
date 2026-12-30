@@ -20,6 +20,7 @@ _ENTRIES=(
  ("groups","Trading groups","Research","/groups","Authorized public call comparison",None,False),
  ("external","External signal research","Research","/research/external","Independent historical signal replay",None,False),
  ("chart","HazView charts","Chart & coaching","/quant","Live chart, drawings and indicators",None,True),
+ ("screener","HazView screener","Chart & coaching","/quant#screener","Existing market screening and technical rankings",None,True),
  ("orderflow","Order flow","Chart & coaching","/quant#orderflow","Existing footprint and quoted liquidity tools",None,True),
  ("replay","Market replay","Chart & coaching","/quant#replay","Historical simulation; no live positions",None,True),
  ("coach","Trading Coach","Chart & coaching","/quant#coach","Journal, practice and decision feedback",None,True),
