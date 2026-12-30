@@ -3,11 +3,17 @@
 No terminal dependency, network, account balance, risk-based sizing or orders.
 Inputs are explicitly hypothetical totals and supplied broker grid strings.
 """
+from decimal import Decimal, InvalidOperation
+import re
+
 VERSION = "mt5-demo-volume-preflight-v1"
 PLAN_VERSION = "gold-paper-plan-v1"
 SCALE = 100_000_000
 MAX_WHOLE = 1_000_000
 MAX_LEGS = 8
+SIGNAL_VERSION = "post-publication-minute-mid-v2"
+AUTO_QUARTER = "gold-25x4-be-v1"
+AUTO_LEGACY = "gold-40-40-20-be-v1"
 
 
 def units(value):
@@ -93,12 +99,26 @@ def allocate(total, minimum, maximum, step, kinds, fractions):
     return _result("volume_only_representable", out)
 
 
-def preflight_plan(plan, total, minimum, maximum, step):
-    """Adapter for the frozen explicit paper plan (never a wire command).
+def _price_text(value):
+    """Validate described price geometry without altering the original string."""
+    if not isinstance(value,str) or len(value)>26 or not re.fullmatch(r"[0-9]+(?:\.[0-9]{1,12})?",value):
+        return None
+    try:
+        price=Decimal(value)
+        return price if 0<price<=Decimal("1000000000000") else None
+    except InvalidOperation:
+        return None
 
-    Copy target strings without evaluating their prices or geometry. A described
-    plan's BE/trail/lock/deadline remain in the original plan, not certified here.
-    A partially settled plan cannot use this fresh-total allocation.
+
+def preflight_plan(plan, total, minimum, maximum, step):
+    """Narrow adapter for an explicitly described fresh source plan.
+
+    Enforce current source-version/profile, exact declared target fractions and
+    no filled legs; copy target strings without changing entries or risk.
+    This is arithmetic only, not authenticating the supplied record, not a
+    wire plan, and not certifying BE/trail/lock/deadline or actual execution.
+    Unsupported actual runners stay rejected; allocate() can check synthetic
+    runner arithmetic separately but never certifies its exit management.
     """
     if not isinstance(plan, dict) or plan.get("version") != PLAN_VERSION:
         return _result("plan_unknown")
@@ -106,29 +126,50 @@ def preflight_plan(plan, total, minimum, maximum, step):
             or plan.get("side") not in ("BUY", "SELL")
             or plan.get("activation") is not False or plan.get("wire_version") != "not_implemented"
             or type(plan.get("partial_tiers_already_filled")) is not int
-            or plan["partial_tiers_already_filled"] != 0):
+            or plan["partial_tiers_already_filled"] != 0
+            or plan.get("uncapped_runner") is not False):
         return _result("plan_unknown")
     legs = plan.get("legs")
-    if not isinstance(legs, list) or not 1 <= len(legs) <= MAX_LEGS:
+    if not isinstance(legs, list) or not 1 <= len(legs) <= 4:
         return _result("invalid_legs")
     kinds, fractions, targets = [], [], []
+    prices = []
     for leg in legs:
-        if not isinstance(leg, dict) or "target" not in leg:
+        if not isinstance(leg, dict) or leg.get("kind")!="target" or leg.get("filled") is not False:
             return _result("invalid_legs")
-        kind, fraction, target = leg.get("kind"), leg.get("fraction"), leg["target"]
-        if kind == "target":
-            # Target remains opaque; validate decimal text and positivity only.
-            parsed = units(target)
-            if parsed is None or parsed <= 0:
-                return _result("invalid_legs")
-        elif kind == "runner":
-            if target is not None:
-                return _result("invalid_legs")
+        price = _price_text(leg.get("target"))
+        if price is None:
+            return _result("invalid_legs")
+        kinds.append("target");fractions.append(leg.get("fraction"))
+        targets.append(leg["target"]);prices.append(price)
+    version=plan.get("source_version");policy=plan.get("source_policy")
+    if plan["source_book"]=="signal" and version==SIGNAL_VERSION:
+        if len(legs)==1 and policy in ("single","eod","stored_target_model"):
+            expected=[SCALE]
+        elif len(legs)==2 and policy in ("part","stored_target_model"):
+            expected=[SCALE//2]*2
         else:
-            return _result("invalid_legs")
-        kinds.append(kind);fractions.append(fraction);targets.append(target)
-    if plan.get("uncapped_runner") is not ("runner" in kinds):
-        return _result("plan_unknown")
+            return _result("invalid_source_profile")
+    elif plan["source_book"]=="auto" and version==policy==AUTO_QUARTER:
+        expected=[SCALE//4]*4
+    elif plan["source_book"]=="auto" and version==policy==AUTO_LEGACY:
+        expected=[SCALE*2//5,SCALE*2//5,SCALE//5]
+    else:
+        return _result("invalid_source_profile")
+    if [units(x) for x in fractions]!=expected:
+        return _result("invalid_source_profile")
+    e=_price_text(plan.get("entry"));stop=_price_text(plan.get("initial_stop"))
+    sign=1 if plan["side"]=="BUY" else -1
+    if e is None or stop is None or sign*(e-stop)<=0:
+        return _result("invalid_target_geometry")
+    # Compare prices directly, avoiding a precision loss from subtracting
+    # large Decimal operands under their default context.
+    if sign==1:
+        ordered=e<prices[0] and all(a<b for a,b in zip(prices,prices[1:]))
+    else:
+        ordered=e>prices[0] and all(a>b for a,b in zip(prices,prices[1:]))
+    if not ordered:
+        return _result("invalid_target_geometry")
     result = allocate(total, minimum, maximum, step, kinds, fractions)
     if result["legs"] is not None:
         for item, target in zip(result["legs"], targets):

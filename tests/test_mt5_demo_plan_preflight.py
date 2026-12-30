@@ -77,14 +77,18 @@ class Grid(unittest.TestCase):
         self.assertEqual(sum(x["steps"] for x in result["legs"]),100000000000000)
 
 
+
 def explicit_plan():
-    return {"version":P.PLAN_VERSION,"source_book":"auto","source_policy":"gold-40-run-trail-v1",
-            "state":"described","side":"BUY","entry":"2000.00","initial_stop":"1990.00",
-            "legs":[{"kind":"target","fraction":"0.40","target":"2010.00","r":"1"},
-                    {"kind":"runner","fraction":"0.60","target":None}],
-            "be":{"mode":"unknown"},"trail":{"mode":"distance","distance":"10.00"},
-            "profit_lock":None,"deadline":{"mode":"unknown"},"uncapped_runner":True,
-            "partial_tiers_already_filled":0,"activation":False,"wire_version":"not_implemented"}
+    return {"version":P.PLAN_VERSION,"source_book":"auto","source_policy":P.AUTO_LEGACY,
+            "source_version":P.AUTO_LEGACY,"state":"described","side":"BUY",
+            "entry":"2000.00","initial_stop":"1990.00",
+            "legs":[{"kind":"target","fraction":"0.4","target":"2010.00","filled":False},
+                    {"kind":"target","fraction":"0.4","target":"2020.00","filled":False},
+                    {"kind":"target","fraction":"0.2","target":"2030.00","filled":False}],
+            "be":{"mode":"after_target","after_leg":1,"to":"entry"},"trail":{"mode":"none"},
+            "profit_lock":{"mode":"none"},"deadline":{"mode":"utc_deadline","at":"1798614000"},
+            "uncapped_runner":False,"partial_tiers_already_filled":0,
+            "activation":False,"wire_version":"not_implemented"}
 
 
 class ExplicitPlan(unittest.TestCase):
@@ -97,7 +101,8 @@ class ExplicitPlan(unittest.TestCase):
         self.assertEqual(result["state"],"volume_only_representable")
         self.assertEqual(plan,prior)
         self.assertEqual([(x["kind"],x["fraction"],x["target"]) for x in result["legs"]],
-                         [("target","0.40","2010.00"),("runner","0.60",None)])
+                         [("target","0.4","2010.00"),("target","0.4","2020.00"),("target","0.2","2030.00")])
+        self.assertEqual([x["steps"] for x in result["legs"]],[4,4,2])
         self.assertNotIn("be",result)
         self.assertFalse(result["activation"])
 
@@ -105,16 +110,49 @@ class ExplicitPlan(unittest.TestCase):
         p=explicit_plan()
         for change in ({"state":"unknown"},{"state":"unsupported"},{"activation":True},{"wire_version":"v1"},
                        {"partial_tiers_already_filled":1},{"partial_tiers_already_filled":None},
-                       {"uncapped_runner":False},{"side":"unknown"},{"version":"other"}):
+                       {"uncapped_runner":True},{"side":"unknown"},{"version":"other"}):
             result=self.run_plan(dict(p,**change))
             self.assertEqual(result["state"],"plan_unknown")
             self.assertIsNone(result["legs"])
-        for bad in ([{"kind":"target","fraction":"1","target":None}],
-                    [{"kind":"runner","fraction":"1","target":"2020.00"}],
-                    [{"kind":"target","fraction":"1"}]):
+        for bad in ([{"kind":"target","fraction":"1","target":None,"filled":False}],
+                    [{"kind":"runner","fraction":"1","target":"2020.00","filled":False}],
+                    [{"kind":"target","fraction":"1"}],
+                    [dict(p["legs"][0],filled=True)]+p["legs"][1:],
+                    [dict(p["legs"][0],filled=None)]+p["legs"][1:]):
             result=self.run_plan(dict(p,legs=bad))
             self.assertEqual(result["state"],"invalid_legs")
             self.assertIsNone(result["legs"])
+        runner=dict(p,source_version="gold-40-run-trail-v1",source_policy="gold-40-run-trail-v1",
+                    state="unsupported",uncapped_runner=True,
+                    legs=[{"kind":"target","fraction":"0.4","target":"2010","filled":False},
+                          {"kind":"runner","fraction":"0.6","target":None,"filled":False}])
+        self.assertEqual(self.run_plan(runner)["state"],"plan_unknown")
+        # Even a falsely described runner cannot pass this source adapter.
+        runner["state"]="described";runner["uncapped_runner"]=False
+        self.assertEqual(self.run_plan(runner)["state"],"invalid_legs")
+
+    def test_source_profile_fraction_and_target_geometry_require_exact_shape(self):
+        p=explicit_plan()
+        for change in ({"source_version":None},{"source_version":"future"},
+                       {"source_policy":P.AUTO_QUARTER},
+                       {"legs":[dict(leg,fraction=f) for leg,f in zip(p["legs"],("0.5","0.4","0.1"))]}):
+            got=self.run_plan(dict(p,**change))
+            self.assertEqual(got["state"],"invalid_source_profile")
+            self.assertIsNone(got["legs"])
+        bad=copy.deepcopy(p);bad["legs"][0]["target"]="1990"
+        self.assertEqual(self.run_plan(bad)["state"],"invalid_target_geometry")
+        bad=copy.deepcopy(p);bad["legs"][1]["target"]="2010"
+        self.assertEqual(self.run_plan(bad)["state"],"invalid_target_geometry")
+        signal=dict(p,source_book="signal",source_version=P.SIGNAL_VERSION,source_policy="part",
+            legs=[{"kind":"target","fraction":"0.5","target":"2020","filled":False},
+                  {"kind":"target","fraction":"0.5","target":"2050","filled":False}])
+        self.assertEqual([x["steps"] for x in self.run_plan(signal)["legs"]],[5,5])
+        signal["source_version"]="post-publication-minute-v1"
+        self.assertEqual(self.run_plan(signal)["state"],"invalid_source_profile")
+        quarter=dict(p,source_version=P.AUTO_QUARTER,source_policy=P.AUTO_QUARTER,
+                         legs=[{"kind":"target","fraction":"0.25","target":str(2010+10*i),"filled":False} for i in range(4)])
+        self.assertEqual(P.preflight_plan(quarter,"0.04","0.01","100","0.01")["state"],"volume_only_representable")
+        self.assertEqual(P.preflight_plan(quarter,"0.05","0.01","100","0.01")["state"],"fraction_not_representable")
 
 
 class MQLSourceContracts(unittest.TestCase):
