@@ -112,46 +112,62 @@ def _validate(row, as_of):
     return out,total,n,a,b
 
 
-def _calculate(con,start,end,as_of):
-    out=_result(start,end,as_of)
+class EvidenceError(ValueError):
+    def __init__(self,reason,minute=None):
+        super().__init__(reason)
+        self.reason,self.minute=reason,minute
+
+
+def _verified_minutes(con,start,end,as_of):
+    """Shared receipt/continuity reader; caller must use a 50-digit Decimal context."""
     if not _window(start,end,as_of):
-        return _unknown(out,"invalid_or_incomplete_window")
-    # Never fetch an overlimit individual ladder even if storage is corrupt.
+        raise EvidenceError("invalid_or_incomplete_window")
     rows=con.execute("""SELECT minute,source,version,observed_at,source_start,source_end,
             reference_requested_at,total,delta,aggregate_count,first_id,last_id,digest,status,
             CASE WHEN length(CAST(ladder AS BLOB))<=? THEN ladder END AS ladder
             FROM orderflow_minute_evidence WHERE minute>=? AND minute<? ORDER BY minute LIMIT ?""",
             (E.MAX_BYTES,start,end,E.MAX_MINUTES+1))
-    prices={}; total=Decimal(0); n_trades=0; bytes_=0; prior_id=None; initial_id=None; seen_digests=set()
+    bytes_=0; prior_id=None; seen_digests=set(); expected=start
+    for row in rows:
+        if row["minute"]!=expected:
+            raise EvidenceError("missing_or_misaligned_minute",expected)
+        try:
+            levels,vol,n,first,last=_validate(row,as_of)
+        except (ValueError,TypeError,KeyError,InvalidOperation,OverflowError) as exc:
+            reason=str(exc) if isinstance(exc,ValueError) and len(str(exc))<=64 else "invalid_receipt"
+            raise EvidenceError(reason,expected) from None
+        if (prior_id is not None and first!=prior_id+1) or row["digest"] in seen_digests:
+            raise EvidenceError("cross_minute_id_or_digest_conflict",expected)
+        prior_id=last; seen_digests.add(row["digest"])
+        bytes_+=len(row["ladder"].encode())
+        if bytes_>E.MAX_LADDER_BYTES:
+            raise EvidenceError("window_storage_bound",expected)
+        yield row,levels,vol,n,first,last
+        expected+=E.MINUTE
+    if expected!=end:
+        raise EvidenceError("missing_or_misaligned_minute",expected)
+
+
+def _calculate(con,start,end,as_of):
+    out=_result(start,end,as_of)
+    prices={}; total=Decimal(0); n_trades=0; prior_id=None; initial_id=None
     fingerprint=hashlib.sha256(json.dumps([VERSION,start,end,E.SOURCE,E.VERSION],separators=(",",":")).encode())
-    expected=start
     with localcontext() as ctx:
         ctx.prec=50
-        for row in rows:
-            if row["minute"]!=expected:
-                return _unknown(out,"missing_or_misaligned_minute",expected)
-            try:
-                levels,vol,n,first,last=_validate(row,as_of)
-            except (ValueError,TypeError,KeyError,InvalidOperation,OverflowError) as exc:
-                reason=str(exc) if isinstance(exc,ValueError) and len(str(exc))<=64 else "invalid_receipt"
-                return _unknown(out,reason,expected)
-            if (prior_id is not None and first!=prior_id+1) or row["digest"] in seen_digests:
-                return _unknown(out,"cross_minute_id_or_digest_conflict",expected)
-            if initial_id is None: initial_id=first
-            prior_id=last; seen_digests.add(row["digest"])
-            bytes_+=len(row["ladder"].encode())
-            if bytes_>E.MAX_LADDER_BYTES:
-                return _unknown(out,"window_storage_bound",expected)
-            for p,v in levels.items():
-                prices[p]=prices.get(p,Decimal(0))+v
-                if len(prices)>MAX_LEVELS:
-                    return _unknown(out,"window_price_levels_bound",expected)
-            total+=vol; n_trades+=n
-            fingerprint.update(json.dumps(dict(row),sort_keys=True,separators=(",",":")).encode())
-            fingerprint.update(b"\n")
-            expected+=E.MINUTE; out["validated_prefix_minutes"]+=1
-        if expected!=end:
-            return _unknown(out,"missing_or_misaligned_minute",expected)
+        try:
+            for row,levels,vol,n,first,last in _verified_minutes(con,start,end,as_of):
+                if initial_id is None: initial_id=first
+                prior_id=last
+                for p,v in levels.items():
+                    prices[p]=prices.get(p,Decimal(0))+v
+                    if len(prices)>MAX_LEVELS:
+                        return _unknown(out,"window_price_levels_bound",row["minute"])
+                total+=vol; n_trades+=n
+                fingerprint.update(json.dumps(dict(row),sort_keys=True,separators=(",",":")).encode())
+                fingerprint.update(b"\n")
+                out["validated_prefix_minutes"]+=1
+        except EvidenceError as exc:
+            return _unknown(out,exc.reason,exc.minute)
         ordered=sorted(prices)
         i=max(range(len(ordered)),key=lambda k:(prices[ordered[k]],-ordered[k]))
         lo=hi=i; area=prices[ordered[i]]
