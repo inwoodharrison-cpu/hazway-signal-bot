@@ -126,6 +126,7 @@ SWEEP_LOOK, F_LOOK, OB_LOOK, DISP = 3, 12, 20, 1.0
 # Dappa's own trade management (indicator defaults): TP1 nearest level >= 0.5R, TP2 next level >= 0.5R beyond,
 # 30% / 20% / 50% runner, stop to entry -0.1R after TP1, then behind each new swing (-0.1 ATR); cost $0.30 + $0.10.
 TP1_R, TP2_GAP, P1, P2, BE_BUF, TRAIL_ATR, COST_PX, RN_STEP, MAX_HOLD = 0.5, 0.5, 0.30, 0.20, 0.1, 0.1, 0.40, 25.0, 500
+OWN_EXIT_VERSION="dappa-own-exit-contiguous-v2"
 LON_MIN_PCT, LON_MAX_PCT = 0.30, 1.60
 ALL_SETUPS = "ABCDEF"
 SETUP_NAMES = {"A": "12h break + retest", "B": "Donchian break + retest", "C": "London breakout of the Asian range",
@@ -149,16 +150,30 @@ def _targets(d, e, risk, lv):
     return t1, t2
 
 
-def _manage(d, e, sl, t1, t2, i, O, H, L, C, atr, PH, PL):
-    """Dappa's trade engine from the candle after entry. Returns (net R after costs, exit bar index)."""
+def _manage(d, e, sl, t1, t2, i, O, H, L, C, atr, PH, PL, T, secs, complete=None):
+    """Own-exit research only. Return (net R or None, exit/cursor index, status).
+    Only a complete contiguous path can realise an outcome; a data end is
+    not the model's MAX_HOLD exit. Entry is the preceding confirmed close.
+    """
     risk = (e - sl) * d; cur = sl; hit1 = hit2 = False; real = 0.0
     n = len(C); end = min(n - 1, i + MAX_HOLD)
+    def valid(j):
+        return (np.isfinite(T[j]) and T[j]%secs==secs-300 and (complete is None or complete[j])
+                and np.isfinite([O[j],H[j],L[j],C[j]]).all()
+                and 0<L[j]<=min(O[j],C[j])<=max(O[j],C[j])<=H[j])
+    if (d not in (-1,1) or not np.isfinite([e,sl,t1,t2]).all() or not 0<risk
+            or not 0<d*(t1-e)<d*(t2-e) or not valid(i)):
+        return None,end,"invalid"
     for j in range(i + 1, end + 1):
+        if T[j]-T[j-1]!=secs or not valid(j):
+            return None,end,"data_gap"
         stop_hit = L[j] <= cur if d == 1 else H[j] >= cur
         rem = 1.0 - (P1 if hit1 else 0.0) - (P2 if hit2 else 0.0)
         if stop_hit:
-            real += rem * (cur - e) * d / risk
-            return real - COST_PX / risk, j
+            # A gap through the stop has an adverse observed opening price.
+            px=min(O[j],cur) if d==1 else max(O[j],cur)
+            real += rem * (px - e) * d / risk
+            return real - COST_PX / risk, j, "stop"
         if not hit1 and (H[j] >= t1 if d == 1 else L[j] <= t1):
             hit1 = True; real += P1 * (t1 - e) * d / risk
             be = e - d * BE_BUF * risk
@@ -169,10 +184,12 @@ def _manage(d, e, sl, t1, t2, i, O, H, L, C, atr, PH, PL):
             if d == 1 and not np.isnan(PL[j]) and PL[j] - TRAIL_ATR * atr[j] > cur and PL[j] < C[j]: cur = PL[j] - TRAIL_ATR * atr[j]
             if d == -1 and not np.isnan(PH[j]) and PH[j] + TRAIL_ATR * atr[j] < cur and PH[j] > C[j]: cur = PH[j] + TRAIL_ATR * atr[j]
         elif hit1 and hit2 and 1.0 - P1 - P2 <= 1e-4:
-            return real - COST_PX / risk, j
+            return real - COST_PX / risk, j, "target"
+    if end-i<MAX_HOLD:
+        return None,end,"data_end"
     rem = 1.0 - (P1 if hit1 else 0.0) - (P2 if hit2 else 0.0)
     real += rem * (C[end] - e) * d / risk
-    return real - COST_PX / risk, end
+    return real - COST_PX / risk, end, "time"
 
 
 def dappa_prime(c, tf=15, setups="A", london=None, adx_gate=None, min_score=MIN_SCORE, use_a=None, use_d=None, exits="bot"):
@@ -189,6 +206,7 @@ def dappa_prime(c, tf=15, setups="A", london=None, adx_gate=None, min_score=MIN_
     d = SG.frame(c)
     O, H, L, C = (d[k].values.astype(float) for k in ("open", "high", "low", "close"))
     T = d["time"].values
+    complete = np.array([r.get("complete",True) is not False for r in c])
     vol = d["vol"].values.astype(float) if "vol" in d.columns else np.ones(n)
     vol = np.where(np.isnan(vol) | (vol <= 0), 1.0, vol)
     atr = _atr_rma(H, L, C, 14); atr_avg = pd.Series(atr).rolling(100).mean().values
@@ -348,8 +366,13 @@ def dappa_prime(c, tf=15, setups="A", london=None, adx_gate=None, min_score=MIN_
                 rdn = np.floor(e / RN_STEP) * RN_STEP; rdn = rdn - RN_STEP if rdn >= e else rdn
                 lv = [vwap[i], (wHi[i] + wLo[i]) / 2, wHi[i], wLo[i], vwap[i] + sd12[i], vwap[i] - sd12[i], vwap[i] + 2 * sd12[i], vwap[i] - 2 * sd12[i], pdh[i], pdl[i], rup, rdn]
                 risk = (e - sl) * side; t1, t2 = _targets(side, e, risk, lv)
-                net, xb = _manage(side, e, sl, t1, t2, i, O, H, L, C, atr, PH, PL)
-                m["tp1"], m["tp2"], m["own_R"], m["exit_plan"] = round(float(t1), 2), round(float(t2), 2), round(float(net), 3), "dappa"
+                net, xb, status = _manage(side, e, sl, t1, t2, i, O, H, L, C, atr, PH, PL, T, secs, complete)
+                m.update(tp1=round(float(t1),2),tp2=round(float(t2),2),own_R=round(float(net),3) if net is not None else None,
+                         exit_plan="dappa",own_exit_version=OWN_EXIT_VERSION,own_exit_status=status,
+                         own_exit_bar=int(T[xb]) if net is not None else None,
+                         own_exit_at=int(T[xb])+300 if net is not None else None)
+                # Unknown trade path reserves its slot for the maximum
+                # modelled hold; no additional trades are awarded by gaps.
                 busy_until = xb
             sig.append(m); last = i
     return sig

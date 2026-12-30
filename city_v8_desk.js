@@ -52,9 +52,9 @@ body.hz-immersive #hz-desk-chip{display:none}
   storm.style.opacity=left<=30&&left>-15?String(Math.min(.85,.3+(30-Math.max(0,left))/45)):'0';
   mood.className=fresh()&&desk?desk.risk.state:'';
   let text='Hazway Auto';
-  if(fresh()&&desk){const k=desk.risk;text+=' · '+signed(k.today_r)+'R today';if(k.state==='locked')text+=k.pause_until?' · paused':' · limit hit';else if(k.state==='warning')text+=' · near limit';
+  if(fresh()&&desk){const k=desk.risk;text+=' · '+signed(k.today_r)+'R today';if(k.state==='locked')text+=' · '+(k.risk_flags?.[0]||(k.pause_until?'paused':'limit hit'));else if(k.state==='warning')text+=' · near limit';
    if(rel&&left>-15&&left<24*60)text+=' · '+(left<=0?rel.title+' live':rel.title+' in '+(left>=60?Math.floor(left/60)+'h ':'')+Math.floor(left%60)+'m')}
-  chip.textContent=text}
+  chip.textContent=text;chip.title=fresh()&&desk?.risk?.risk_flags?.length?desk.risk.risk_flags.join(' · '):''}
  function render(){box.replaceChildren();const nav=el(box,'nav');for(const t of ['Why','Replay','Strategies']){const b=el(nav,'button',t,t===tab?'on':'');b.onclick=()=>{tab=t;render();if(t==='Replay')loadBars()}}const x=el(nav,'button','Close');x.onclick=()=>box.hidden=true;
   if(!desk){el(box,'p','Desk data unavailable right now.','m');return}
   if(tab==='Why'){if(!desk.decisions.length)el(box,'p','Hazway Auto has not found a trade worth following yet.','m');

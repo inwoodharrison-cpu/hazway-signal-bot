@@ -58,6 +58,43 @@ class Main(Base):
         self.paper(r=1.2); self.paper(sym="EURUSD", setup="PULLBACK", origin="scanner", status="STOP", r=-1.0); L = F.league(self.S); self.assertEqual([(b["name"], b["R"], b["rank"], b["joint"]) for b in L], [("Stretch fade 2.5", 1.2, 1, False), ("Pullback", -1.0, 2, False)])
         r = F.review(self.S, AT(T0 + 9000)); self.assertEqual(r["rows"][0]["state"], "wait"); self.assertEqual([x["name"] for x in r["losses"]], ["EURUSD Pullback"])
 
+    def test_paper_readout_reflects_pause_and_persisted_latches(self):
+        import go_live
+        self.S.SCANNER.paused=True
+        risk=F.risk(self.S,[],AT(T0))
+        self.assertEqual(risk["state"],"locked")
+        self.assertIn("Scanner paused",risk["risk_flags"])
+        self.S.SCANNER.paused=False
+        go_live.save(self.db,{"killed":True,"weekly_until":T0+3600})
+        risk=F.risk(self.S,[],AT(T0))
+        self.assertIn("Kill switch on",risk["risk_flags"])
+        self.assertIn("Weekly stop latched",risk["risk_flags"])
+        self.assertEqual(risk["pause_until"],F.iso(T0+3600))
+        self.assertFalse(risk["bridge_connected"])
+        self.assertTrue(go_live.load(self.db)["killed"])
+        self.assertTrue(risk["weekly_latched"])
+
+    def test_weekly_latch_expires_without_mutating_persisted_history(self):
+        import go_live
+        go_live.save(self.db,{"weekly_until":T0-1})
+        risk=F.risk(self.S,[],AT(T0))
+        self.assertFalse(risk["weekly_latched"])
+        self.assertIsNone(risk["pause_until"])
+        self.assertEqual(risk["state"],"calm")
+        self.assertEqual(go_live.load(self.db)["weekly_until"],T0-1)
+
+    def test_bridge_weekly_stop_is_independent_of_daily_stop(self):
+        self.S.SCANNER.live_bridge=lambda now: {**self.bridge(equity=995.0),"week_stop_latched":True}
+        risk=F.risk(self.S,[],AT(T0))
+        self.assertEqual(risk["state"],"locked")
+        self.assertIn("Bridge weekly stop",risk["risk_flags"])
+        self.assertNotIn("Bridge daily stop",risk["risk_flags"])
+
+    def test_future_closed_rows_are_not_current_risk(self):
+        result=F.risk(self.S,[{"closed_at":T0+60,"auto_r":-10}],AT(T0))
+        self.assertEqual(result["today_r"],0)
+        self.assertEqual(result["state"],"calm")
+
     def test_locked_only_when_auto_really_stopped(self):
         self.S.SCANNER.live_bridge = lambda now: self.bridge(equity=979.0); self.assertEqual(F.risk(self.S, [], AT(T0))["state"], "locked")
         self.S.SCANNER.live_bridge = lambda now: self.bridge(equity=995.0); self.assertEqual(F.risk(self.S, [], AT(T0))["state"], "calm")

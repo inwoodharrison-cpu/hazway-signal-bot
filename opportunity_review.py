@@ -1,12 +1,12 @@
 """Persistent research feedback loop for the existing Hazway radar and scan audit.
 No production signal decisions are made here.
 """
-import json, time
-from collections import defaultdict
+import json, time, math
+from collections import Counter, defaultdict
 from strong_policy import confirmed_at
-from desk_forward import paper_result, metrics
+from desk_forward import paper_result, metrics, BAR_INTEGRITY_VERSION
 
-VERSION="opportunity-review-v1"
+VERSION="opportunity-review-v2"
 
 def schema(con):
     con.execute("""CREATE TABLE IF NOT EXISTS opportunity_tracks(
@@ -65,32 +65,75 @@ def advance(con,minutes,now):
     schema(con)
     # Paper entry starts strictly after the actual initial rejection. Never credit earlier moves.
     for cid,at,raw in con.execute("SELECT id,first_seen,evidence FROM opportunity_rejections WHERE result IS NULL AND first_seen>=?",(now-3*86400,)):
-        sig=json.loads(raw); r=paper_result(sig,sig,minutes,at,now)
+        sig=json.loads(raw)
+        # A candidate rejected before its confirmation closed is not an
+        # observable executable opportunity. Never grant it an earlier fill.
+        try:
+            confirmed=confirmed_at(sig)<=at
+        except (KeyError,ValueError,TypeError,OverflowError):
+            confirmed=False
+        r=paper_result(sig,sig,minutes,at,now) if confirmed else {"status":"unconfirmed_at_observation"}
         if r is not None:
+            r["integrity_version"]=BAR_INTEGRITY_VERSION
             con.execute("UPDATE opportunity_rejections SET result=? WHERE id=? AND result IS NULL",(json.dumps(r),cid))
-    con.execute("UPDATE opportunity_rejections SET result=? WHERE result IS NULL AND first_seen<?",(json.dumps({"status":"not evaluated before retention window"}),now-3*86400))
+    con.execute("UPDATE opportunity_rejections SET result=? WHERE result IS NULL AND first_seen<?",(json.dumps({"status":"not evaluated before retention window","integrity_version":BAR_INTEGRITY_VERSION}),now-3*86400))
+
+def rejection_disposition(con,cid,has_cases,has_direct):
+    """One mutually exclusive denominator; publication outranks council review."""
+    if has_direct and con.execute("SELECT 1 FROM strategy_direct_cases WHERE case_id=? AND signal_id IS NOT NULL",(cid,)).fetchone():
+        return "later_published"
+    if has_cases and con.execute("SELECT 1 FROM desk_cases WHERE case_id=?",(cid,)).fetchone():
+        return "later_reviewed"
+    return "rejected_only"
+
+def rejection_grade(raw):
+    """Return current-model evidence only; preserve but never re-label legacy R."""
+    if raw is None:return {"status":"pending"}
+    try:
+        r=json.loads(raw)
+    except (ValueError,TypeError):return {"status":"invalid_result"}
+    if not isinstance(r,dict):return {"status":"invalid_result"}
+    if r.get("integrity_version")!=BAR_INTEGRITY_VERSION:return {"status":"legacy_unverified"}
+    if "R" in r and (not isinstance(r["R"],(int,float)) or isinstance(r["R"],bool) or not math.isfinite(r["R"]) or r.get("status") not in ("SL","BE","TP2")):
+        return {"status":"invalid_result","integrity_version":BAR_INTEGRITY_VERSION}
+    if not isinstance(r.get("status"),str):return {"status":"invalid_result","integrity_version":BAR_INTEGRITY_VERSION}
+    return r
+
+def rejection_metrics(results):
+    return {**metrics(results),"candidates":len(results),
+            "positive_modelled_R":sum(r.get("R",0)>0 for r in results),
+            "negative_modelled_R":sum(r.get("R",0)<0 for r in results),
+            "flat_modelled_R":sum("R" in r and r["R"]==0 for r in results),
+            "pending":sum(r["status"]=="pending" for r in results),
+            "legacy_unverified":sum(r["status"]=="legacy_unverified" for r in results),
+            "unresolved_or_unfilled":sum("R" not in r and r["status"] not in ("pending","legacy_unverified") for r in results)}
 
 def report(con,now=None):
     now=time.time() if now is None else now
     schema(con)
     has_cases=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_cases'").fetchone()
-    groups=defaultdict(list); examples=[]; recovered=0; assessed=0
+    has_direct=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='strategy_direct_cases'").fetchone()
+    groups=defaultdict(list); examples=[]; counts=Counter(); rejected=[]
     for cid,at,last,raw,first_reason,last_reason,n,outcome in con.execute("SELECT * FROM opportunity_rejections ORDER BY first_seen"):
-        sig=json.loads(raw); result=json.loads(outcome) if outcome else {"status":"pending"}
+        sig=json.loads(raw); result=rejection_grade(outcome)
+        disposition=rejection_disposition(con,cid,has_cases,has_direct)
+        counts[disposition]+=1
+        if disposition=="rejected_only":
+            groups[first_reason].append(result); rejected.append(result)
         later=con.execute("SELECT selection FROM desk_cases WHERE case_id=?",(cid,)).fetchone() if has_cases else None
-        if later: recovered+=1
-        else: groups[first_reason].append(result)
-        assessed+=1
         examples.append({"id":cid,"first_seen":at,"last_seen":last,"strategy":sig.get("strat"),"side":sig.get("side"),"tf":sig.get("tf"),
-                         "reason":first_reason,"last_reason":last_reason,"observations":n,"later_council":later[0] if later else None,"result":result})
+                         "reason":first_reason,"last_reason":last_reason,"observations":n,"later_council":later[0] if later else None,
+                         "disposition":disposition,"result":result})
     tracks=[]
     for row in con.execute("SELECT family,tf,side,first_seen,last_seen,state,last_evidence,first_confirmed FROM opportunity_tracks ORDER BY last_seen DESC LIMIT 80"):
         family,tf,side,first,last,state,raw,confirmed=row
         if state in ("watch","research confirmed") and now-last>max(180,2*tf*60): state="stale observation"
         tracks.append({"family":family,"tf":tf,"side":side,"first_seen":first,"last_seen":last,"state":state,
                        "first_confirmed":confirmed,"lead_s":round(confirmed-first,1) if confirmed is not None else None,"evidence":json.loads(raw)})
-    return {"version":VERSION,"scope":"Recorded research tracks and pre-council rejected candidates. Positive paper outcomes are possible missed opportunities, not proof of executable fills. Later council reviews excluded from rejected-only metrics.",
-            "assessed":assessed,"later_reviewed":recovered,"groups":{k:metrics(v) for k,v in groups.items()},"recent":examples[-80:],"tracks":tracks}
+    return {"version":VERSION,"scope":"Recorded pre-council rejections only. Positive current-model paper outcomes are possible missed opportunities, not proof of executable fills. Later Strategy Direct publications and council reviews excluded; legacy outcomes retained but not counted as verified returns.",
+            "integrity_version":BAR_INTEGRITY_VERSION,"assessed":sum(counts.values()),"later_reviewed":counts["later_reviewed"],
+            "later_published":counts["later_published"],"rejected_only":counts["rejected_only"],
+            "coverage":rejection_metrics(rejected),"groups":{k:rejection_metrics(v) for k,v in groups.items()},"recent":examples[-80:],"tracks":tracks}
 
 def self_test():
     import sqlite3

@@ -29,3 +29,15 @@ assert.deepEqual(C.entryOffset({side:'SELL',entry:100,stop:105,actualEntry:99}),
 assert.equal(C.entryOffset({side:'BUY',entry:100,stop:101,actualEntry:101}),null);
 assert.equal(C.LESSONS.length,8);
 console.log('Coach: side-aware risk, spread, chronology, missing data, conservative fills, gap risk, journal metrics and quiz passed');
+// A stale fully loaded canvas must not override the actual replay cutoff.
+assert.equal(C.decisionRows(data,80,1,60*36).at(-1).t,35*60);
+assert.equal(C.decisionRows(data,80,1,60*36-1).at(-1).t,34*60);
+assert.equal(C.decisionRows(data,80,1,0).length,0);
+const replayDraft={sym:'XAUUSD',tf:1,source:'replay',decisionBarAt:35*60};
+const replayContext={sym:'XAUUSD',tf:1,replay:true,last:{t:35*60}};
+assert(C.samePlanContext(replayDraft,replayContext));
+assert(!C.samePlanContext(replayDraft,{...replayContext,last:{t:36*60}}));
+assert(!C.samePlanContext(replayDraft,{...replayContext,replay:false}));
+assert(!C.samePlanContext(replayDraft,{...replayContext,sym:'EURUSD'}));
+assert(!C.samePlanContext(replayDraft,null));
+assert(!C.samePlanContext({...replayDraft,source:'manual'},replayContext));

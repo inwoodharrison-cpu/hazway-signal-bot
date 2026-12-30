@@ -37,19 +37,27 @@ class DappaTests(unittest.TestCase):
 
     def test_own_exits(self):
         c = candles(40000, seed=2, trend=False)
-        sigs = dappa.dappa_prime(c, tf=15, setups="ABCDEF", min_score=6, london=False, adx_gate=False, exits="own")
+        sigs = dappa.dappa_prime(SG.resample(c,15), tf=15, setups="ABCDEF", min_score=6, london=False, adx_gate=False, exits="own")
         self.assertTrue(sigs)
         for s in sigs:
             b = s["side"] == "BUY"
             self.assertEqual(s["exit_plan"], "dappa")
             self.assertTrue(s["sl"] < s["entry"] < s["tp1"] < s["tp2"] if b else s["tp2"] < s["tp1"] < s["entry"] < s["sl"])
-            self.assertGreater(s["own_R"], -1.6)                      # a stop costs about -1R plus costs
+            self.assertEqual(s["own_exit_version"],dappa.OWN_EXIT_VERSION)
+            if s["own_R"] is not None:
+                self.assertGreater(s["own_R"], -1.6)                  # bounded fixture, stop + costs
+                self.assertGreater(s["own_exit_at"],s["time"])
+            else:
+                self.assertIn(s["own_exit_status"],("data_gap","data_end","invalid"))
+                self.assertIsNone(s["own_exit_at"])
         # one position at a time: a new signal never starts before the last one has finished (checked by spacing)
         times = [s["time"] for s in sigs]; self.assertEqual(times, sorted(times))
         # pure random walk gives no free lunch: average R is not strongly positive
-        self.assertLess(sum(s["own_R"] for s in sigs) / len(sigs), 0.3)
+        resolved=[s for s in sigs if s["own_R"] is not None]
+        self.assertTrue(resolved)
+        self.assertLess(sum(s["own_R"] for s in resolved) / len(resolved), 0.3)
         import agents
-        self.assertEqual(len(agents.sim(c, sigs)), len(sigs))
+        self.assertEqual(len(agents.sim(c, sigs)), len(resolved))
 
     def test_read_and_assess(self):
         c = candles()

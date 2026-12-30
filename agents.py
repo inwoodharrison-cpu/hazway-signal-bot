@@ -311,7 +311,25 @@ def sim(c, sigs, be50=False):
     idx = {x["time"]: i for i, x in enumerate(c)}; Rs = []
     for s in sigs:
         if s["time"] not in idx: continue
-        if "own_R" in s: Rs.append((s["own_R"], s["time"])); continue      # strategy carries its own trade management (Dappzway)
+        if "own_R" in s or s.get("exit_plan")=="dappa":
+            # No generic-exit fallback or legacy R credit for an own-exit
+            # candidate. Return timestamp remains the ENTRY cohort key.
+            from dappa import OWN_EXIT_VERSION
+            r=s.get("own_R"); close_bar=s.get("own_exit_bar")
+            if (s.get("own_exit_version")==OWN_EXIT_VERSION and s.get("own_exit_status") in ("stop","target","time")
+                    and isinstance(r,(float,int)) and not isinstance(r,bool) and math.isfinite(r)
+                    and isinstance(close_bar,int) and close_bar in idx and close_bar>s["time"]
+                    and s.get("own_exit_at")==close_bar+300 and idx[close_bar]>idx[s["time"]]):
+                path=c[idx[s["time"]]:idx[close_bar]+1]
+                def closed_bar(x):
+                    try:
+                        o,h,l,v=(float(x[k]) for k in ("open","high","low","close"))
+                        return x.get("complete") is not False and all(math.isfinite(z) for z in (o,h,l,v)) and 0<l<=min(o,v)<=max(o,v)<=h
+                    except (ValueError,TypeError,KeyError,OverflowError):
+                        return False
+                if all(closed_bar(x) for x in path) and all(y["time"]-x["time"]==300 for x,y in zip(path,path[1:])):
+                    Rs.append((r,s["time"]))
+            continue
         i0 = idx[s["time"]]; buy = s["side"] == "BUY"; e, sl = s["entry"], s["sl"]; risk = abs(e - sl)
         # A legacy Fib limit touching its stop in the fill candle is
         # economically the same conservative full loss, at the true fill bar.
@@ -345,6 +363,14 @@ def _stats(rs, cut):
             "first40_avg_R": round(avg(tune), 3) if tune else None, "last20_avg_R": round(avg(chk), 3) if chk else None,
             "qualified": q}
 
+def _own_exit_coverage(sigs,results):
+    from dappa import OWN_EXIT_VERSION
+    from collections import Counter
+    own=[s for s in sigs if s.get("exit_plan")=="dappa" or "own_R" in s]
+    states=Counter(s.get("own_exit_status","legacy_unverified") if s.get("own_exit_version")==OWN_EXIT_VERSION else "legacy_unverified" for s in own)
+    return {"version":OWN_EXIT_VERSION,"observed":len(own),"resolved":len(results),"unresolved":len(own)-len(results),
+            "statuses":dict(states),"scope":"Own-exit market-entry research, resolved contiguous paths only; entry cohort, not a continuous portfolio."}
+
 def test_variant(name, c, cut, c1=None, cut1=None):
     """Backtest one strategy with a market entry and with Fibonacci pull-back entries (0.236 to 0.786).
     A Fib entry is only adopted if it beats the market entry (more total R, still qualifies, 8+ trades)."""
@@ -352,9 +378,12 @@ def test_variant(name, c, cut, c1=None, cut1=None):
     runs = {}
     one = SG.tf_of(name) == 1
     base, k = (c1, cut1) if one else (c, cut)
+    own_coverage=None
     for mode in SG.ENTRIES:
-        rs = sim(base, SG.signals(name, c, mode, c1)) if base else []
+        signals = SG.signals(name,c,mode,c1) if base else []
+        rs = sim(base,signals) if base else []
         runs[mode] = (rs, _stats(rs, k))
+        if mode=="market" and name in SG.DAPPA_LINEUP:own_coverage=_own_exit_coverage(signals,rs)
     best = "market"
     for mode in [m for m in SG.ENTRIES if m != "market"]:
         st_ = runs[mode][1]
@@ -371,7 +400,7 @@ def test_variant(name, c, cut, c1=None, cut1=None):
         be50 = None
     import smc as SM
     mc = SM.monte_carlo([r for r, _ in rs]) or {}
-    return {"strategy": name, **out, "rs": [round(r, 2) for r, _ in rs][-300:], "mc_dd95_R": mc.get("dd95_R"), "mc_streak95": mc.get("streak95"), "entry": best, "entry_label": SG.ENTRY_LABEL[best],
+    return {"strategy": name, **out, **({"own_exit_coverage":own_coverage} if own_coverage is not None else {}), "rs": [round(r, 2) for r, _ in rs][-300:], "mc_dd95_R": mc.get("dd95_R"), "mc_streak95": mc.get("streak95"), "entry": best, "entry_label": SG.ENTRY_LABEL[best],
             "market_R": runs["market"][1]["total_R"],
             "fib_R": {SG.ENTRY_LABEL[m].replace(" entry", ""): runs[m][1]["total_R"] for m in SG.ENTRIES if m != "market"},
             "tested": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "sessions": _by_session(rs), "be50": be50}
@@ -525,14 +554,16 @@ def validate_year(progress=None, only=None, as_of=None):
                 ses={}
                 for r,t in rt:
                     name_s=SG.session_of(t); x=ses.setdefault(name_s,[0,0.0]); x[0]+=1; x[1]+=r
+                own_coverage=_own_exit_coverage(eligible,rt) if name in SG.DAPPA_LINEUP else None
                 res[lab][name]={"status":"ok","trades":len(rt),"R":float(sum(r for r,_ in rt)),"sessions":ses,"tail_excluded":len(sigs)-len(eligible)}
+                if own_coverage is not None:res[lab][name]["own_exit_coverage"]=own_coverage
             except Exception as exc:
                 res[lab][name]={"status":"error","trades":None,"R":None,"sessions":{},"tail_excluded":None,"error":type(exc).__name__}
     vault={}
     for name in names:
         quarters=[res[y][name] for y in res]
         valid=[v for v in quarters if v["status"]=="ok"]
-        complete=len(valid)==4
+        complete=len(valid)==4 and all(not (v.get("own_exit_coverage") or {}).get("unresolved") for v in valid)
         yrs={y:{**{k:v for k,v in res[y][name].items() if k!="sessions"},"R":round(res[y][name]["R"],1) if res[y][name]["R"] is not None else None} for y in res}
         tot=sum(v["R"] for v in valid); n=sum(v["trades"] for v in valid)
         act=[v for v in valid if v["trades"]>=5]; up=sum(v["R"]>0 for v in act)
