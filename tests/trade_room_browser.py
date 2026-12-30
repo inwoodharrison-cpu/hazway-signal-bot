@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright,expect
 from workspace_manifest import catalogue
 ROOT=Path(__file__).resolve().parents[1]
 NOW=int(time.time())
@@ -264,7 +264,7 @@ try:
             page.goto(base+"/scanner#workspace-os")
             f=page.frame_locator("#workspaceFrame")
             f.locator("html.hazway-shell[data-program=os]").wait_for()
-            assert f.locator("body").evaluate("el=>getComputedStyle(el).backgroundColor")=="rgb(9, 9, 10)"
+            expect(f.locator("body")).to_have_css("background-color","rgb(9, 9, 10)",timeout=4000)
             f.locator("#nav button[data-i='4']").click()
             assert f.locator("#s4").is_visible()
             page.locator("#workspaceSelect").select_option("training")
@@ -272,7 +272,7 @@ try:
             f.locator("#status").wait_for()
             f.get_by_role("button",name="Performance",exact=True).click()
             assert f.get_by_role("button",name="Performance",exact=True).evaluate("el=>getComputedStyle(el).backgroundColor")=="rgb(242, 196, 98)"
-            assert f.get_by_text("Recorded candidate performance",exact=True).is_visible()
+            f.get_by_text("Recorded candidate performance",exact=True).wait_for(state="visible")
             page.locator("#workspaceSelect").select_option("os")
             f.locator("#s4").wait_for(state="visible")
             assert f.locator("#nav button[data-i='4']").evaluate("el=>el.classList.contains('on')")
