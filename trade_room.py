@@ -176,6 +176,33 @@ def previous_levels(snap,now):
         out.extend([{"name":"Previous UTC week observed high","price":max(r["high"] for r in week),"time":start},{"name":"Previous UTC week observed low","price":min(r["low"] for r in week),"time":start}])
     return out
 
+def scanner_context(S,now):
+    """Read only current scanner evidence. Do not poll providers, query private credentials,
+    recalculate a trade decision, or alter any scanner flags."""
+    sc=getattr(S,"SCANNER",None)
+    if sc is None:return {"status":"unavailable","candidates":[]}
+    state=getattr(sc,"state",None)
+    if not isinstance(state,dict):return {"status":"unavailable","candidates":[]}
+    stamp=state.get("now")
+    if not finite(stamp) or not 0<=now-stamp<=200:return {"status":"stale" if finite(stamp) else "unavailable","scan_at":stamp if finite(stamp) else None,"candidates":[]}
+    out=[]
+    seen=set()
+    for key in ("cards","rest"):
+        rows=state.get(key) or []
+        if not isinstance(rows,list):continue
+        for row in rows:
+            if not isinstance(row,dict) or row.get("sym")!="XAUUSD" or row.get("side") not in ("BUY","SELL"):continue
+            v=row.get("verdict") or {};p=row.get("plan") or {}
+            if not isinstance(v,dict) or not isinstance(p,dict):continue
+            setup=str(p.get("tag") or "")[:80];origin=str(row.get("origin") or "")[:60];side=row["side"]
+            identity=(side,setup,origin)
+            if identity in seen:continue
+            seen.add(identity);out.append({"side":side,"setup":setup,"origin":origin,"pass":v.get("pass") if type(v.get("pass")) is bool else None,"reason":str(v.get("why") or "")[:240]})
+            if len(out)>=12:break
+        if len(out)>=12:break
+    news=getattr(getattr(sc,"news",None),"ok",None)
+    return {"status":"fresh","scan_at":stamp,"auto":bool(getattr(sc,"auto",False)),"paused":bool(getattr(sc,"paused",False)),"gold_mode":bool(getattr(sc,"gold_mode",False)),"news_ok":news if type(news) is bool else None,"candidates":out}
+
 def build(S,now):
     snap,quote=native_snapshot(S.BROKER,now)
     tech=[];charts={}
@@ -203,7 +230,7 @@ def build(S,now):
     directions=[t["trend"] for t in tech if t["tf"] in (15,60,240) and t["state"]=="observed"]
     verdict=("bullish structure" if len(directions)==3 and all(x=="UP" for x in directions) else "bearish structure" if len(directions)==3 and all(x=="DOWN" for x in directions) else "mixed or ranging" if len(directions)==3 else "insufficient confirmed context")
     return {"version":VERSION,"as_of":now,"mode":"paper research only","quote":quote,"sessions":sessions(now),
-            "market_open":bool(S.agents.market_status()[0]),"analysis":TI.observe(snap,now),"poi":poi,"fib":levels,"previous_levels":previous_levels(snap,now),"verdict":verdict,
+            "market_open":bool(S.agents.market_status()[0]),"scanner_context":scanner_context(S,now),"analysis":TI.observe(snap,now),"poi":poi,"fib":levels,"previous_levels":previous_levels(snap,now),"verdict":verdict,
             "technicals":tech,"charts":charts,"fundamentals":macro(S.agents.INTEL or {},now),"news":calendar(S.agents.NEWS or {},now)}
 
 def fed_fetch():

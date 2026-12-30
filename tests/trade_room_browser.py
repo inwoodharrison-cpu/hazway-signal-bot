@@ -9,7 +9,7 @@ ROOT=Path(__file__).resolve().parents[1]
 NOW=int(time.time())
 # This is a deterministic browser fixture, never served by production.
 FIXTURE={"version":"trade-room-v1","as_of":NOW,"mode":"paper research only","quote":{"state":"streaming","price":3500.0,"at":NOW-1,"source":"test feed"},
-    "sessions":[],"market_open":True,"analysis":{"amd":{"phase":"accumulation"},"liquidity":[],"targets":{"observed_above":[],"observed_below":[],"projected":[]}},
+    "sessions":[],"market_open":True,"scanner_context":{"status":"fresh","scan_at":NOW,"auto":True,"paused":False,"gold_mode":True,"news_ok":True,"candidates":[{"side":"BUY","setup":"zone retest","origin":"scanner","pass":False,"reason":"Waiting for confirmation"}]},"analysis":{"amd":{"phase":"accumulation"},"liquidity":[],"targets":{"observed_above":[],"observed_below":[],"projected":[]}},
     "poi":{"next":"Observe","zones":[{"kind":"M5 supply/demand","side":"demand","top":3501,"bottom":3499,"at_zone":True,"color":"orange"}]},
     "technicals":[],"fib":[],"previous_levels":[],"verdict":"mixed","charts":{str(t):[{"time":NOW-t*60*i,"open":3500,"high":3501,"low":3499,"close":3500} for i in range(40,0,-1)] for t in (1,5,15,30,60,120,240,1440)},
     "fundamentals":{"available":0,"possible":6,"score":None,"bias":"insufficient data","factors":[{"label":n,"value":None,"score":None,"source":"test fixture"} for n in ("Dollar index","Silver","US nominal 10Y","10Y real yield","Effective Fed funds rate","GLD holdings")]},
@@ -52,6 +52,8 @@ try:
             def check_width():
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),width
             check_width()
+            assert page.locator("#scanner-evidence").get_by_text("Waiting for confirmation",exact=True).is_visible()
+            assert page.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(9, 9, 10)"
             page.locator("#workspace-toggle").click()
             assert page.locator("#workspace-tools").is_visible()
             for dest in ["live","auto","results","lab","bots","markets","settings"]:
