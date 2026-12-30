@@ -57,7 +57,7 @@ Spot prices can differ slightly between data feeds, so a signal may sit a bar or
 
 ## 3. Add the indicator
 1. In TradingView, open the Pine Editor, paste `hazway_sdp_bot.pine` and click **Add to chart** on XAUUSD M5.
-2. Open the indicator settings and set **Webhook secret** to the same text as `WEBHOOK_SECRET` in `.env`.
+2. Open the indicator settings and set **Webhook secret** to the same private value as `WEBHOOK_SECRET` in `.env`. Use a unique random value; the webhook is disabled when the secret is unset, blank, or the example `change-me`.
 
 ## 4. Create the alert
 1. Alerts → **Create alert** → Condition: *Hazway SDP Bot* → **Any alert() function call**.
@@ -74,7 +74,7 @@ The top bar shows **TRADINGVIEW LINKED** once a real alert from TradingView arri
 Replace `REPLACE_WITH_CURRENT_UNIX_SECONDS` with the current Unix timestamp before testing. A test may be held by normal risk or data gates.
 
 ```bash
-curl -X POST https://your-server/webhook -d '{"secret":"change-me","symbol":"XAUUSD","tf":"5","side":"BUY","entry":2650.4,"sl":2645.1,"tp1":2661.0,"tp2":2666.3,"risk_pips":53,"time":REPLACE_WITH_CURRENT_UNIX_SECONDS}'
+curl -X POST https://your-server/webhook -d '{"secret":"REPLACE_WITH_YOUR_PRIVATE_WEBHOOK_SECRET","symbol":"XAUUSD","tf":"5","side":"BUY","entry":2650.4,"sl":2645.1,"tp1":2661.0,"tp2":2666.3,"risk_pips":53,"time":REPLACE_WITH_CURRENT_UNIX_SECONDS}'
 ```
 
 ## Notes

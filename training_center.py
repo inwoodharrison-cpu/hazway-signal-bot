@@ -223,9 +223,62 @@ async def _research_section(fn,*args):
     except Exception as e:
         return None,type(e).__name__+": "+str(e)[:100]
 
+TRAINING_GAP_MAX_REQUESTS=8
+TRAINING_GAP_MAX_MINUTES=60
+
+def _minute_ranges(stamps):
+    """Sorted contiguous half-open UTC minute intervals."""
+    groups=[]
+    for t in sorted(stamps):
+        if groups and groups[-1][1]==t: groups[-1][1]=t+60
+        else: groups.append([t,t+60])
+    return groups
+
+def recover_training_gaps(raw,start,end,fetch=None):
+    """Training-only exact BID backfill; never overwrite or synthesize a bar."""
+    from strong_policy import closed_minutes
+    from feeds import training_bid_gap
+    fetch=fetch or training_bid_gap
+    # Identify conflicting valid cache rows before canonicalisation drops
+    # them; a later response cannot silently choose between them.
+    seen={}; conflicted=set()
+    for b in raw or []:
+        for row in closed_minutes([b],end):
+            t=row["time"]
+            if t in seen and seen[t]!=row: conflicted.add(t)
+            seen[t]=row
+    data={t:x for t,x in seen.items() if t not in conflicted}
+    expected=set(range(start,end,60))
+    initial=expected-data.keys()
+    recovered=set(); requests=[]; budget=TRAINING_GAP_MAX_MINUTES
+    if end<=int(time.time()):
+        for lo,hi in _minute_ranges(initial-conflicted):
+            count=(hi-lo)//60
+            if len(requests)>=TRAINING_GAP_MAX_REQUESTS or count>budget: continue
+            budget-=count
+            info={"start":lo,"end":hi,"recovered_minutes":0}
+            requests.append(info)
+            try:
+                fetched=fetch(lo,hi)
+                if not isinstance(fetched,list) or len(fetched)>61:
+                    raise ValueError("invalid historical gap rows")
+                # Only explicitly complete, valid bars inside the requested
+                # gap. Canonicalisation drops conflicting provider duplicates.
+                for row in closed_minutes([x for x in fetched if isinstance(x,dict) and x.get("complete") is True],end):
+                    t=row["time"]
+                    if lo<=t<hi and t in initial and t not in conflicted and t not in data:
+                        data[t]=row; recovered.add(t); info["recovered_minutes"]+=1
+                info["state"]="returned" if info["recovered_minutes"] else "no eligible completed bars"
+            except Exception as exc:
+                info["state"]="unavailable"
+                info["error"]=type(exc).__name__
+    evidence={"source":"OANDA XAU/USD M1 BID exact uncached retry","initial_missing_minutes":len(initial),
+        "initial_missing_ranges":_minute_ranges(initial),"cached_conflict_ranges":_minute_ranges(initial&conflicted),
+        "requests":requests,"recovered_minutes":len(recovered),"remaining_missing_ranges":_minute_ranges(expected-data.keys())}
+    return [data[t] for t in sorted(data)],evidence
+
 async def run_day(S,day):
     from sweep_displacement import report
-    from strong_policy import closed_minutes
     start,end=bounds(day)
     if time.time()<end: return
     with S.db() as con:
@@ -244,7 +297,7 @@ async def run_day(S,day):
         try:
             set_phase(day,"loading candles")
             data=await S._history(dt.datetime.fromtimestamp(start-5*86400,dt.timezone.utc),dt.datetime.fromtimestamp(end,dt.timezone.utc),1)
-            data=closed_minutes(data,end)
+            data,gap_recovery=await asyncio.to_thread(recover_training_gaps,data,start,end)
             actual={x["time"] for x in data if start<=x["time"]<end}
             expected=set(range(start,end,60))
             missing=len(expected-actual)
@@ -272,7 +325,7 @@ async def run_day(S,day):
             record.update({"state":"complete" if not missing and result and intelligence and technical and technical.get("state")=="technical replay complete" else "partial",
                 "technical_replay":technical,"technical_error":technical_error,
                 "intelligence_benchmark":intelligence,"intelligence_error":intelligence_error,
-                "source":"OANDA XAU/USD historical candles","coverage":{"expected_minutes":len(expected),"received_minutes":len(actual),"missing_minutes":missing},
+                "source":"OANDA XAU/USD historical candles","coverage":{"expected_minutes":len(expected),"received_minutes":len(actual),"missing_minutes":missing,"gap_recovery":gap_recovery},
                 "research":result,"research_error":research_error,
                 "limitations":["Chronological technical council plus sweep/radar research; unavailable historical live inputs and operational roles are not reconstructed.","Fixed illustrative execution cost; no broker fills.","Historical news, macro and point-in-time strategy selection not reconstructed.","Unresolved positions and missing data excluded from resolved outcomes."],
                 "debrief":["Compare early rejection vs displacement only on independent samples.","Investigate rejected candidates with actual fill evidence.","Do not promote strategy changes based on a single session."]})

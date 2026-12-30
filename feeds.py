@@ -129,6 +129,29 @@ def _bars(minutes, start, end):
     return [{k: c[k] for k in ("time", "open", "high", "low", "close")}
             for c in OD.candles("XAU_USD", minutes, start, end, price="B") if c["complete"]]
 
+def training_bid_gap(start, end):
+    """Small exact uncached OANDA BID request for closed training minutes only."""
+    import oanda_data as OD
+    if not isinstance(start,int) or not isinstance(end,int) or start%60 or end%60 or not 0<end-start<=3600 or end>int(time.time()):
+        raise ValueError("invalid historical gap window")
+    result=OD._get("/instruments/XAU_USD/candles",{
+        "price":"B","granularity":"M1","from":start,"to":end,"includeFirst":"true"})
+    if not isinstance(result,dict) or result.get("instrument")!="XAU_USD" or result.get("granularity")!="M1":
+        raise ValueError("unexpected historical gap response")
+    rows=result.get("candles")
+    if not isinstance(rows,list) or len(rows)>61:
+        raise ValueError("invalid historical gap rows")
+    out=[]
+    for x in rows:
+        try:
+            if x.get("complete") is not True: continue
+            b=x["bid"]
+            out.append({"time":x["time"],"open":b["o"],"high":b["h"],"low":b["l"],"close":b["c"],"complete":True})
+        except (AttributeError,KeyError,TypeError):
+            continue
+    return out
+
+
 # ── history by month (cached on the server's disk) ─
 def spot_month(year, month, minutes=5, cache_dir=None):
     """One calendar month of real XAU/USD spot bars. Past months are cached forever; the current month for an hour."""
