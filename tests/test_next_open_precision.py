@@ -1,5 +1,6 @@
 """Prospective next feasible open timing research; never an entry gate."""
 import json,sqlite3,types,unittest
+from unittest.mock import patch
 import precision_engine as P
 import strategy_direct as SD
 from desk_forward import BAR_INTEGRITY_VERSION
@@ -52,4 +53,87 @@ class NextOpen(unittest.TestCase):
         self.assertEqual(json.loads(outcomes[0]["result"])["entry_timing_version"],P.ENTRY_TIMING_VERSION)
         r=P.report(c)["paired"]["next_m1_open"]
         self.assertEqual(r["matched"],1)
+class EpochCohorts(unittest.TestCase):
+    def setUp(self):
+        from scanner import config_epoch as C
+        self.C=C
+        self.c=sqlite3.connect(":memory:",check_same_thread=False)
+        self.c.row_factory=sqlite3.Row;self.addCleanup(self.c.close)
+        SD.schema(self.c);P.schema(self.c)
+        self.now=FIRST+120
+        self.a={"version":C.VERSION,"id":"a"*64}
+        self.b={"version":C.VERSION,"id":"b"*64}
+
+    def add(self,name,epoch=None,**extras):
+        sig={**SIG,"strat":name}
+        key=SD.case_key(sig)
+        p={"version":P.VERSION,"decision_at":DECISION,"execution":{"state":"passed"},"regime":{"state":"test"},"plans":{"original":dict(PLAN),"retracement_25":dict(PLAN)}}
+        d={"state":"rejected","signal":sig,"mandatory":{"precision":p},**extras}
+        if epoch is not None:d["first_receipt_epoch"]=epoch
+        self.c.execute("INSERT INTO strategy_direct_cases VALUES(?,?,?,?)",(key,BASE,json.dumps(d),None))
+        return key,d,p
+
+    def put(self,case,variant,r,stamp=True):
+        from scanner.precision_epoch import stamp_result
+        key,d,p=case
+        if stamp:stamp_result(r,key,d,p,variant,None,self.now)
+        self.c.execute("INSERT INTO precision_outcomes VALUES(?,?,?)",(key,variant,json.dumps(r)))
+
+    def groups(self):
+        from scanner.precision_epoch import summary
+        return {(g["state"],g["epoch"]):g for g in summary(self.c,self.now)["groups"]}
+
+    def test_actual_advance_model_stamp_and_public_endpoint(self):
+        import server
+        from fastapi.testclient import TestClient
+        case=self.add("A",self.a)
+        self.add("B",self.b)
+        self.add("old") # current-model outcome alone cannot prove an epoch
+        rows=[bar(FIRST,2000,2001,1990,1999),bar(FIRST+60)]
+        P.advance(self.c,rows,self.now)
+        g=self.groups()
+        self.assertEqual(g[("known",self.a["id"])]["pairs"]["retracement_25"]["matched_resolved"],1)
+        self.assertEqual(g[("known",self.b["id"])]["pairs"]["retracement_25"]["matched_resolved"],1)
+        self.assertEqual(g[("unknown",None)]["pairs"]["retracement_25"]["unknown"],1)
+        with patch.object(server,"db",return_value=self.c),patch("time.time",return_value=self.now):
+            reply=TestClient(server.app).get("/api/desk/precision")
+        self.assertEqual(reply.status_code,200)
+        self.assertIn("receipt_epoch_coverage",reply.json())
+        self.assertNotIn("receipt_epoch_provenance",reply.text)
+        self.assertNotIn("receipt_epoch_observed_at",reply.text)
+        self.assertNotIn('"entry":2000',reply.text)
+        self.assertNotIn('"sl":1992',reply.text)
+
+    def test_mixed_unknown_pending_unfilled_and_stale_plan(self):
+        resolved={"status":"SL","R":-1.0,"integrity_version":BAR_INTEGRITY_VERSION}
+        unfilled={"status":"unfilled","integrity_version":BAR_INTEGRITY_VERSION}
+        a=self.add("pair",self.a)
+        self.put(a,"original",dict(resolved));self.put(a,"retracement_25",dict(unfilled))
+        b=self.add("pending",self.a)
+        self.put(b,"original",dict(resolved))
+        c=self.add("legacy",self.a)
+        self.put(c,"original",dict(resolved),stamp=False);self.put(c,"retracement_25",dict(resolved))
+        mixed=self.add("mixed",self.a,receipt_epoch_changed=True)
+        self.put(mixed,"original",dict(resolved));self.put(mixed,"retracement_25",dict(resolved))
+        unverified=self.add("unverified",self.a,receipt_epoch_unverified=True)
+        self.put(unverified,"original",dict(resolved));self.put(unverified,"retracement_25",dict(resolved))
+        changed=self.add("changed",self.b)
+        self.put(changed,"original",dict(resolved));self.put(changed,"retracement_25",dict(resolved))
+        changed[2]["plans"]["retracement_25"]["entry"]=1999.0
+        self.c.execute("UPDATE strategy_direct_cases SET evidence=? WHERE case_id=?",(json.dumps(changed[1]),changed[0]))
+        g=self.groups()
+        self.assertEqual(dict(g[("known",self.a["id"])]["pairs"]["retracement_25"]),
+                         {"matched_resolved":0,"matched_unfilled":1,"pending":1,"unknown":1})
+        self.assertEqual(g[("known",self.b["id"])]["pairs"]["retracement_25"]["unknown"],1)
+        self.assertEqual(g[("mixed",None)]["pairs"]["retracement_25"]["unknown"],1)
+        self.assertEqual(g[("unknown",None)]["pairs"]["retracement_25"]["unknown"],1)
+
+    def test_missing_receipt_does_not_recertify(self):
+        from scanner.config_epoch import first_receipt
+        d={"first_receipt_epoch":self.a}
+        first_receipt(d,True,{},decision_receipt=True)
+        self.assertTrue(d["receipt_epoch_unverified"])
+        first_receipt(d,True,{"_scan_config_epoch":self.a},decision_receipt=True)
+        self.assertTrue(d["receipt_epoch_unverified"])
+
 if __name__=="__main__":unittest.main()

@@ -181,6 +181,8 @@ def advance(con,minutes,now):
             if result is not None:
                 result["integrity_version"]=BAR_INTEGRITY_VERSION
                 if "R" in result: result["cost_R"]=round(COST_PRICE/abs(plan["entry"]-plan["sl"]),6)
+                from scanner.precision_epoch import stamp_result
+                stamp_result(result,key,d,p,k,signal_id,now)
                 con.execute("INSERT OR IGNORE INTO precision_outcomes VALUES(?,?,?)",(key,k,json.dumps(result)))
         timing=p.get("entry_timing") or {}
         # Only a newly frozen, actually published standard candidate enters
@@ -199,12 +201,17 @@ def advance(con,minutes,now):
                 result=next_open_result(d["signal"],p["plans"]["original"],minutes,p["decision_at"],interval,now)
                 if result is not None:
                     result.update(integrity_version=BAR_INTEGRITY_VERSION,entry_timing_version=ENTRY_TIMING_VERSION)
+                    from scanner.precision_epoch import stamp_result
+                    stamp_result(result,key,d,p,k,signal_id,now)
                     con.execute("INSERT OR IGNORE INTO precision_outcomes VALUES(?,?,?)",(key,k,json.dumps(result)))
 
 def report(con):
     from desk_forward import comparison_metrics,BAR_INTEGRITY_VERSION,classified_result
+    from scanner.precision_epoch import summary as epoch_summary
+    from time import time
     schema(con); pairs=defaultdict(dict); contexts={}; counts=defaultdict(int); recent=[]
-    if not con.execute("SELECT 1 FROM sqlite_master WHERE name='strategy_direct_cases'").fetchone(): return {"version":VERSION,"candidates":0}
+    epoch_coverage=epoch_summary(con,time())
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE name='strategy_direct_cases'").fetchone(): return {"version":VERSION,"candidates":0,"receipt_epoch_coverage":epoch_coverage}
     outcomes=defaultdict(dict)
     for key,k,r in con.execute("SELECT case_id,variant,result FROM precision_outcomes"): outcomes[key][k]=json.loads(r)
     has_ledger=bool(con.execute("SELECT 1 FROM sqlite_master WHERE name='signals'").fetchone())
@@ -239,7 +246,7 @@ def report(con):
             state=contexts[key]["regime"]["state"]
             regimes[state].append(v["original"])
             strat_regimes[str(r["strategy"])+" | "+state].append(v["original"])
-    return {"version":VERSION,"candidates":len(pairs),"minute_integrity":{"version":BAR_INTEGRITY_VERSION,
+    return {"version":VERSION,"candidates":len(pairs),"receipt_epoch_coverage":epoch_coverage,"minute_integrity":{"version":BAR_INTEGRITY_VERSION,
         "legacy_outcomes":sum(r.get("integrity_version")!=BAR_INTEGRITY_VERSION for v in pairs.values() for r in v.values()),
         "scope":"Paired and regime comparisons use only the corrected candle-integrity cohort; legacy outcomes remain in recent."},"execution_counts":dict(counts),"paired":comparisons,"regimes":{k:comparison_metrics(v) for k,v in regimes.items()},"strategy_regimes":{k:comparison_metrics(v) for k,v in strat_regimes.items()},"recent":recent[-30:],
             "holdout":{"development_days":len(development),"later_days":len(holdout),"rule":"First ten observed UTC days development; strictly later days held out; descriptive, overlapping paper candidates only"},"scope":"Frozen forward paper variants, including feasible next-open timing on newly observed published candidates only. Stop-first closed native minute model, fixed cost and stress test; no broker fills or automatic promotion"}
