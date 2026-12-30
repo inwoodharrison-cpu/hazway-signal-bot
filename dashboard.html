@@ -919,7 +919,7 @@ document.addEventListener("click",e=>{const b=e.target.closest(".tfs button");if
 let hzChart=null,hzCandles,hzLines=[],hzSigLines=[],chartTimer=null,cmode="hz";
 let hzReady=null;
 async function openChart(){if(cmode!=="hz")return;if(!hzChart)await makeChart();if(!hzChart)return;loadChart();clearInterval(chartTimer);chartTimer=setInterval(loadChart,20000);}
-function makeChart(){return hzReady||(hzReady=import('/quant/preview-chart.js').then(({createChart})=>{hzChart=createChart(document.getElementById("hz"),{symbol:"XAUUSD",timeframe:chartTF,digits:2});hzCandles=hzChart.addCandlestickSeries();}).catch(()=>{cinfo.textContent="HazView unavailable";hzReady=null;}));}
+function makeChart(){return hzReady||(hzReady=import('/quant/preview-chart.js').then(({createChart})=>{hzChart=createChart(document.getElementById("hz"),{symbol:"XAUUSD",timeframe:chartTF,digits:2,touchAction:"pan-y"});hzCandles=hzChart.addCandlestickSeries();}).catch(()=>{cinfo.textContent="HazView unavailable";hzReady=null;}));}
 function cmsgShow(t){cmsg.style.display=t?"block":"none";cmsg.innerHTML=t||""}
 async function loadChart(){
   try{

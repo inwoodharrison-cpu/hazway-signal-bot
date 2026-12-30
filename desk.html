@@ -907,7 +907,7 @@ async function macroScreen(){const box=document.getElementById("mkBox");if(!box)
     return `<div class="m"><div class="mh"><span style="color:#4d8dff">${esc(m.name)}</span><span class="${fg==="BULLISH"?"up":fg==="BEARISH"?"dn":"dim"}">${fg} FOR GOLD</span></div><div class="mc" id="mk_${m.key}"></div>
       <div class="mf">${i.last??""} · 4h ${i.chg_4h_pct>0?"+":""}${i.chg_4h_pct??"—"}% · corr ${i.corr_gold??"—"} ${i.inverse_now?'<span class="up">inverse ✓</span>':'<span class="dim">(not inverse now)</span>'}<br>${esc(i.level_state||"")}${i.level?" · "+esc(i.level):""}</div></div>`}).join("");
   d.markets.forEach(m=>{const el=document.getElementById("mk_"+m.key);if(!el)return;
-    const c=renderer.createChart(el,{symbol:m.key,timeframe:(m.candles?.[1]?.time-m.candles?.[0]?.time)/60||60,digits:3});
+    const c=renderer.createChart(el,{symbol:m.key,touchAction:'pan-y',timeframe:(m.candles?.[1]?.time-m.candles?.[0]?.time)/60||60,digits:3});
     const se=c.addCandlestickSeries();
     se.setData(m.candles);m.levels.forEach(l=>se.createPriceLine({price:l.price,color:l.side==="R"?"rgba(255,77,109,.7)":"rgba(34,227,155,.7)",lineWidth:1,lineStyle:2,title:l.name}));
     c.timeScale().fitContent();mkCharts.push(c)})}

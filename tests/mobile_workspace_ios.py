@@ -48,6 +48,7 @@ def main():
                 page.get_by_role("tab",name="Trade Room").tap()
                 room=page.frame_locator("#tradeRoomFrame")
                 room.locator("#chart[data-chart-engine=hazview] canvas").first.wait_for(state="visible",timeout=12000)
+                expect(room.locator("#chart canvas").first).to_have_css("touch-action","pan-y")
                 room.get_by_role("button",name="15m",exact=True).tap()
                 expect(room.locator("#chart-status")).to_contain_text("15m")
                 page.wait_for_function("document.querySelector('#tradeRoomFrame').getBoundingClientRect().bottom<=document.querySelector('#tabs').getBoundingClientRect().top+3")
