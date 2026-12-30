@@ -18,6 +18,8 @@ def _atlas_note(row,agent=None):
     if not isinstance(row,dict):return row
     who=agent or row.get("agent")
     note=row.get("note")
+    if who=="listener" and isinstance(note,str) and re.match(r"^got\s+(BUY|SELL)\s+XAUUSD\s+@",note,re.IGNORECASE):
+        return {**row,"note":"Authenticated TradingView alert received · candidate price private"}
     if who in ("liquidity","smc") and isinstance(note,str) and row.get("status")!="failed":
         return {**row,"note":"Technical price details private · sign in"}
     if who!="atlas":return row
@@ -76,6 +78,48 @@ def _public_readiness(out):
     return result
 
 
+def public_sdp(snapshots):
+    fields=("version","symbol","feed","tf","bar_time","bar_close","fresh","age_s","armed","touched",
+            "bias","signal","trade_side","active","long_score","short_score")
+    return {k:{**_only(v,fields),"prices_private":True} for k,v in snapshots.items() if isinstance(v,dict)}
+
+
+def public_skipped(out):
+    """Candidate-level prices and arbitrary written reasons are private.
+
+    The existing public taken/skipped counts and outcome R summaries remain
+    unchanged. Published signal geometry is still available on its own ledger.
+    """
+    result=_only(out,("taken","skipped","since","note","version","legacy","coverage"))
+    result["rows"]=[{**_only(row,("time","market","strategy","tf","side","taken","status","r","from","integrity_version","observed_at","publication_state")),
+                      "reason":None if row.get("taken") else "Detailed evidence private · sign in"}
+                     for row in _items(out.get("rows"))]
+    if isinstance(out.get("stopped"),dict):
+        st=out["stopped"]
+        result["stopped"]={**_only(st,("n",)),"why":[{"why":f"Private reason group {i+1}","n":g.get("n")}
+                          for i,g in enumerate(_items(st.get("why")))]}
+    return {**result,"prices_private":True}
+
+
+def _public_research_receipts(rows):
+    # Authenticated inbound free text (including title, market, settings,
+    # source and claimed verdict) can contain private identifiers/geometry.
+    # Keep the receipt's descriptive numerical research metrics, not payload.
+    import math
+    result=[]
+    for r in _items(rows):
+        d=_only(r,("date_tested","validation_state"))
+        if not isinstance(d.get("date_tested"),str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",d["date_tested"]):
+            d["date_tested"]=None
+        d["validation_state"]="legacy_unverified" if d.get("validation_state")=="legacy_unverified" else "unverified"
+        for k in ("sharpe_is","sharpe_oos","return_oos","maxdd_oos","trades"):
+            v=r.get(k)
+            d[k]=v if type(v) in (int,float) and math.isfinite(v) else None
+        result.append({**d,"strategy":"Submitted research · sign in","market":"Private",
+                       "verdict":"Unverified — research only","details_private":True})
+    return result
+
+
 def public_snapshot(out):
     """Hide exact licensed feed and unpublished research snapshot prices."""
     result=_public_readiness(out)
@@ -95,10 +139,7 @@ def public_snapshot(out):
     if isinstance(out.get("desk_roles"),dict):
         result["desk_roles"]=_public_role_container(out["desk_roles"])
     if isinstance(out.get("sdp_v4"),dict):
-        fields=("version","symbol","feed","tf","bar_time","bar_close","fresh","age_s","armed","touched",
-                "bias","signal","trade_side","active","long_score","short_score")
-        result["sdp_v4"]={k:{**_only(v,fields),"prices_private":True} for k,v in out["sdp_v4"].items()
-                          if isinstance(v,dict)}
+        result["sdp_v4"]=public_sdp(out["sdp_v4"])
     if isinstance(out.get("radar"),dict):
         raw=out["radar"]
         result["radar"]={**_only(raw,("state","at","version","trends","scope")),
@@ -122,6 +163,7 @@ def public_snapshot(out):
         if isinstance(out.get(key),list):
             result[key]=[_atlas_note(row) for row in out[key]]
     if isinstance(result.get("intel"),dict):result["intel"]=_public_technical_intel(result["intel"])
+    if isinstance(result.get("research"),list):result["research"]=_public_research_receipts(result["research"])
     if isinstance(result.get("strategy_direct"),dict):result["strategy_direct"]=_public_direct(result["strategy_direct"])
     if isinstance(result.get("signals"),list):
         # Published signal geometry remains public by existing design, but
@@ -254,6 +296,14 @@ def public_desk_report(out,kind):
 
 def _public_technical_intel(out):
     result=dict(out)
+    if isinstance(out.get("tradingview_candidate"),dict):
+        candidate=out["tradingview_candidate"]
+        # Webhook geometry is validated but tf itself is arbitrary input.
+        tf=candidate.get("tf")
+        result["tradingview_candidate"]={**_only(candidate,("symbol","side","confirmed_at")),
+                                        "tf":tf if type(tf) in (str,int) and re.fullmatch(r"[0-9]{1,4}",str(tf)) else None,
+                                        "prices_private":True}
+    if isinstance(out.get("sdp_v4"),dict):result["sdp_v4"]=public_sdp(out["sdp_v4"])
     if isinstance(out.get("structure"),dict):
         v=out["structure"]
         result["structure"]={**_only(v,("bias","aligned")),"tfs":{k:_only(t,("trend","event")) for k,t in (v.get("tfs") or {}).items()},"prices_private":True}

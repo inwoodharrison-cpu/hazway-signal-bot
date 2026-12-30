@@ -170,7 +170,7 @@ def desk(S, news, private=False, now=None, health=None):
     g["goals"]["weekly"] = [x for x in g["goals"]["weekly"] if x["id"] != "wlimit"]                      # Hazway Auto has no weekly limit
     lab = [r for r in settled if r["origin"] == "lab" and dt.datetime.fromtimestamp(r["closed_at"], UK).strftime("%Y%m") == now.astimezone(UK).strftime("%Y%m")]
     past = [t[7] for t in H.seed()["trades"]]; g["ghost"] = {"n": len(lab), "actual": round(sum(r["auto_r"] for r in lab), 2), "expected": round(len(lab) * sum(past) / len(past), 2) if past else 0}
-    why = [{"time": x["time"], "strategy": x["strategy"], "side": x["side"], "entry": x["market"], "symbol": x["market"], "verdict": "TAKE" if x["taken"] else "SKIP", "score": None, "votes": [], "reasons": [] if x["taken"] else [x["reason"]]} for x in split(S)["rows"][:40]]
+    why = [{"time": x["time"], "strategy": x["strategy"], "side": x["side"], "entry": x["market"], "symbol": x["market"], "verdict": "TAKE" if x["taken"] else "SKIP", "score": None, "votes": [], "reasons": [] if x["taken"] else [x["reason"] if private else "Detailed evidence private · sign in"]} for x in split(S)["rows"][:40]]
     today = now.astimezone(UK).date()
     gold = [{**{k: r[k] for k in ("id", "symbol", "side", "status", "entry", "sl", "tp1", "tp2", "opened", "trail_stop", "exit_plan", "live_r", "open_realized_r", "mark_at", "mark_age_s", "mark_status", "mark_source", "quote_at", "quote_source", "quote_basis", "quote_status")}, "closed": r["closed_at"]}
             for r in rows if r["symbol"] == "XAUUSD" and (r["status"] == "OPEN" or dt.datetime.fromtimestamp(r["opened"], UK).date() == today or (r["closed_at"] is not None and dt.datetime.fromtimestamp(r["closed_at"], UK).date() == today))]

@@ -80,6 +80,7 @@ def project(query):
             "modules": [{"file": p, "role": a} for p, a in ranked[:8]],
             "pages": list(dict.fromkeys([route.split("#",1)[0] for _,_,route,_ in PLATFORM_SECTIONS])),
             "sections": [{"id": key,"title": title,"path": route,"scope": scope} for key,title,route,scope in PLATFORM_SECTIONS],
+            "additional_views":[{"title":"Taken and skipped","path":"/skipped?book=gold","scope":"Separate current and legacy Gold candidate research; Auto execution is a different tab"}],
             "real_order_permission": "none"}
 
 def strategy(v, name):
