@@ -1,0 +1,151 @@
+"""Standalone DEMO lot-grid preflight, never an order or sizing recommendation."""
+import copy
+import re
+import unittest
+from pathlib import Path
+from mt5 import plan_preflight as P
+
+ROOT=Path(__file__).resolve().parents[1]
+MQL=ROOT/"mt5"/"Hazway_Demo_Plan_Preflight_v1.mq5"
+EA=ROOT/"mt5"/"Hazway_Bridge_EA.mq5"
+QUARTERS=["0.25"]*4
+
+
+class Grid(unittest.TestCase):
+    def split(self,total,fractions,kinds=None,minimum="0.01",maximum="100",step="0.01"):
+        if kinds is None:kinds=["target"]*len(fractions)
+        return P.allocate(total,minimum,maximum,step,kinds,fractions)
+
+    def reject(self,result,reason):
+        self.assertEqual(result["state"],reason)
+        self.assertIsNone(result["legs"])
+        self.assertFalse(result["activation"])
+        self.assertEqual(result["wire_version"],"not_implemented")
+
+    def test_quarters_hypothetical_not_a_recommendation(self):
+        self.reject(self.split("0.01",QUARTERS),"fraction_not_representable")
+        self.reject(self.split("0.05",QUARTERS),"fraction_not_representable")
+        good=self.split("0.04",QUARTERS)
+        self.assertEqual(good["state"],"volume_only_representable")
+        self.assertFalse(good["activation"])
+        self.assertEqual(good["wire_version"],"not_implemented")
+        self.assertEqual([x["steps"] for x in good["legs"]],[1,1,1,1])
+        self.assertEqual([x["volume"] for x in good["legs"]],["0.01000000"]*4)
+        # Even exact shares can be below the actual minimum.
+        self.reject(self.split("0.04",QUARTERS,minimum="0.02"),"leg_outside_grid")
+
+    def test_unequal_targets_and_uncapped_runner(self):
+        three=self.split("0.10",["0.40","0.40","0.20"])
+        self.assertEqual([x["steps"] for x in three["legs"]],[4,4,2])
+        self.assertEqual([x["fraction"] for x in three["legs"]],["0.40","0.40","0.20"])
+        runner=self.split("0.10",["0.4","0.6"],["target","runner"])
+        self.assertEqual([x["kind"] for x in runner["legs"]],["target","runner"])
+        self.assertEqual([x["volume"] for x in runner["legs"]],["0.04000000","0.06000000"])
+        self.reject(self.split("0.1",["0.4","0.6"],["runner","target"]),"invalid_legs")
+        self.reject(self.split("0.1",["0.4","0.6"],["runner","runner"]),"invalid_legs")
+
+    def test_reject_bad_decimal_specs_and_grid(self):
+        for invalid in (None,True,0.01,"","NaN","inf","+0.01","-0.01","0.01 ",".01",
+                        "1e-2","0.000000001","1000000.00000001","0","1.","０.０１"):
+            with self.subTest(value=invalid):
+                self.reject(self.split("0.04",QUARTERS,step=invalid),"invalid_specs_or_total")
+        for minimum,maximum,step in [("0.015","100","0.01"),("0.01","100.005","0.01"),
+                                      ("1","0.1","0.01")]:
+            self.reject(self.split("0.04",QUARTERS,minimum=minimum,maximum=maximum,step=step),"invalid_spec_grid")
+        for total,minimum,maximum,step in [("0.01","0.02","100","0.01"),
+                                             ("0.11","0.01","0.1","0.01"),
+                                             ("0.045","0.01","100","0.01")]:
+            self.reject(self.split(total,QUARTERS,minimum=minimum,maximum=maximum,step=step),"outside_total_grid")
+
+    def test_bad_fraction_set_never_returns_partial_allocation(self):
+        for fractions,kinds,reason in [
+            (["0.25","0.25"],["target","target"],"fraction_sum_not_one"),
+            (["0.7","0.4"],["target","target"],"fraction_sum_not_one"),
+            (["1","0"],["target","target"],"invalid_legs"),
+            (["0.5",0.5],["target","target"],"invalid_legs"),
+            (["0.5","0.5"],["target"],"invalid_legs"),
+            (["1"],["unknown"],"invalid_legs"),
+            (["0.5","0.5"],["runner","target"],"invalid_legs"),
+            (["0.1"]*10,["target"]*10,"invalid_legs")]:
+            self.reject(self.split("0.10",fractions,kinds),reason)
+
+    def test_reduced_integer_arithmetic_large_exact_grid(self):
+        result=self.split("1000000",["0.33333333","0.33333333","0.33333334"],
+                          minimum="0.00000001",maximum="1000000",step="0.00000001")
+        self.assertEqual(result["state"],"volume_only_representable")
+        self.assertEqual([x["steps"] for x in result["legs"]],[33333333000000,33333333000000,33333334000000])
+        self.assertEqual(sum(x["steps"] for x in result["legs"]),100000000000000)
+
+
+def explicit_plan():
+    return {"version":P.PLAN_VERSION,"source_book":"auto","source_policy":"gold-40-run-trail-v1",
+            "state":"described","side":"BUY","entry":"2000.00","initial_stop":"1990.00",
+            "legs":[{"kind":"target","fraction":"0.40","target":"2010.00","r":"1"},
+                    {"kind":"runner","fraction":"0.60","target":None}],
+            "be":{"mode":"unknown"},"trail":{"mode":"distance","distance":"10.00"},
+            "profit_lock":None,"deadline":{"mode":"unknown"},"uncapped_runner":True,
+            "partial_tiers_already_filled":0,"activation":False,"wire_version":"not_implemented"}
+
+
+class ExplicitPlan(unittest.TestCase):
+    def run_plan(self,plan):
+        return P.preflight_plan(plan,"0.10","0.01","100","0.01")
+
+    def test_preserve_targets_and_flags_and_leave_frozen_plan_unchanged(self):
+        plan=explicit_plan(); prior=copy.deepcopy(plan)
+        result=self.run_plan(plan)
+        self.assertEqual(result["state"],"volume_only_representable")
+        self.assertEqual(plan,prior)
+        self.assertEqual([(x["kind"],x["fraction"],x["target"]) for x in result["legs"]],
+                         [("target","0.40","2010.00"),("runner","0.60",None)])
+        self.assertNotIn("be",result)
+        self.assertFalse(result["activation"])
+
+    def test_unknown_unsupported_or_already_partial_never_allocated(self):
+        p=explicit_plan()
+        for change in ({"state":"unknown"},{"state":"unsupported"},{"activation":True},{"wire_version":"v1"},
+                       {"partial_tiers_already_filled":1},{"partial_tiers_already_filled":None},
+                       {"uncapped_runner":False},{"side":"unknown"},{"version":"other"}):
+            result=self.run_plan(dict(p,**change))
+            self.assertEqual(result["state"],"plan_unknown")
+            self.assertIsNone(result["legs"])
+        for bad in ([{"kind":"target","fraction":"1","target":None}],
+                    [{"kind":"runner","fraction":"1","target":"2020.00"}],
+                    [{"kind":"target","fraction":"1"}]):
+            result=self.run_plan(dict(p,legs=bad))
+            self.assertEqual(result["state"],"invalid_legs")
+            self.assertIsNone(result["legs"])
+
+
+class MQLSourceContracts(unittest.TestCase):
+    def test_standalone_demo_guard_no_execution_or_bridge_wiring(self):
+        src=MQL.read_text()
+        start=src.split("void OnStart()",1)[1]
+        self.assertIn("AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO",start)
+        self.assertLess(start.index("ACCOUNT_TRADE_MODE_DEMO"),start.index("Allocate("))
+        self.assertNotRegex(src,r"(?im)^\s*#include\b")
+        self.assertNotRegex(src,r"(?i)\b(?:OrderSend(?:Async)?|PositionClose|PositionModify|OrderModify|OrderDelete|WebRequest|FileOpen|FileWrite|SymbolInfoDouble|OrderCalcProfit|OrderCalcMargin)\s*\(")
+        self.assertNotRegex(src,r"\bCTrade\b|\btrade\.|\binput\s+double\b")
+        ea=EA.read_text()
+        self.assertRegex(ea,r'#property version\s+"1.28"')
+        self.assertNotIn("Hazway_Demo_Plan_Preflight",ea)
+        self.assertNotIn(P.VERSION,ea)
+        self.assertRegex(ea,r"InpAllowRealAccount\s*=\s*false")
+
+    def test_exact_integer_algorithm_and_reject_no_fallback(self):
+        src=MQL.read_text()
+        self.assertIn("#define HZPF_SCALE 100000000",src)
+        self.assertIn("#define HZPF_MAX_WHOLE 1000000",src)
+        self.assertIn("if(sum!=HZPF_SCALE)",src)
+        self.assertIn("long common=Gcd(f[i],HZPF_SCALE)",src)
+        self.assertIn("if(steps%den!=0)",src)
+        self.assertIn("ns[i]=(steps/den)*num",src)
+        self.assertIn("if(allocated!=steps)",src)
+        self.assertIn('if(result!="volume_only_representable") return;',src)
+        self.assertNotRegex(src,r"\b(?:NormalizeDouble|MathRound|MathFloor|StringToDouble)\s*\(")
+        self.assertIn("ArrayResize(volumes,0);ArrayResize(leg_steps,0)",src)
+        self.assertIn('if(!SplitInput(InpLegKinds,kinds) || !SplitInput(InpLegFractions,fractions))',src)
+
+
+if __name__=="__main__":
+    unittest.main()
