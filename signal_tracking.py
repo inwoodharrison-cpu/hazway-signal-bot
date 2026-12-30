@@ -1,5 +1,7 @@
 """Conservative, versioned paper-call price tracking; not broker fills."""
 import datetime as dt
+import math
+import time
 from strong_policy import closed_minutes
 VERSION="post-publication-minute-v1"
 # Owner rule: once a call is 80 pips (8.00 on XAUUSD) in profit, its stop moves to entry.
@@ -83,11 +85,76 @@ def evaluate(signal, minutes, now, settled=frozenset()):
         return {"state":"modelled_transition","status":new,"bar":ts}
     return {"state":"monitoring","last_closed_minute":last,"be80_bar":armed}
 
-def summary(con):
-    rows=[dict(r) for r in con.execute("SELECT id,status,tracking_version,tracking_state FROM signals ORDER BY id DESC LIMIT 200")]
+TERMINAL=("SL","BE","BE0","TP2","EOD")
+RESULT_VERSION="signal-stored-plan-result-audit-v1"
+MODEL_COST=.25
+
+def model_result(row,now):
+    """Read-only level-outcome model, not a new settlement or live-fill model.
+
+    Use stored geometry, not today's strategy configuration. Preserve legacy
+    rows but do not infer a new outcome from their status. The existing
+    tracker models target/stop touches; half-off is the documented distinct
+    two-target model, and equal targets are a single full exit.
+    """
+    if row.get("tracking_version")!=VERSION:return None,"legacy"
+    if row.get("tracking_state")!="modelled_transition":return None,"unverified_transition"
+    try:
+        t=dt.datetime.fromisoformat(row["received"])
+        if t.tzinfo is None:t=t.replace(tzinfo=dt.timezone.utc)
+        received=t.timestamp()
+        bar=row["upd_bar"]; state=row["status"]; side=row["side"]
+        if type(bar) is not int or bar%60 or bar+60>now:return None,"invalid_settlement_clock"
+        raw=_json.loads(row["raw"] or "{}")
+        p=raw.get("paper_v2") or {}
+        if not isinstance(p,dict):return None,"invalid_exit_plan"
+        # The pre-existing pending-fill path records same-minute stop at the
+        # modeled limit fill minute; do not treat other same-minute outcomes
+        # as post-publication evidence.
+        if bar<(int(received)//60+1)*60:
+            if not (state=="SL" and p.get("pending") is True and bar==int(received)//60*60):
+                return None,"invalid_settlement_clock"
+        if side not in ("BUY","SELL"):return None,"invalid_geometry"
+        e,sl,t1,t2,risk_pips=(row[k] for k in ("entry","sl","tp1","tp2","risk_pips"))
+        if not all(type(v) in (int,float) and math.isfinite(v) and v>0 for v in (e,sl,t1,t2,risk_pips)):
+            return None,"invalid_geometry"
+        sign=1 if side=="BUY" else -1
+        risk=sign*(e-sl); a=sign*(t1-e); b=sign*(t2-e)
+        if not 0<risk or not 0<a<=b or abs(risk*10-risk_pips)>.11:return None,"invalid_geometry"
+        mode=p.get("exit")
+        if mode not in (None,"part","single","eod"):return None,"invalid_exit_plan"
+        single=(a==b)
+        if (mode in ("single","eod") and not single) or (mode=="part" and single):return None,"invalid_exit_plan"
+        if state=="SL":gross=-1.
+        elif state=="BE0":gross=0.
+        elif state=="TP2":gross=b/risk if single else (a+b)/(2*risk)
+        elif state=="BE" and not single:gross=a/(2*risk)
+        elif state=="EOD" and mode=="eod":
+            gross=row.get("r_out")
+            if type(gross) not in (int,float) or not math.isfinite(gross):return None,"missing_eod_model_r"
+        else:return None,"invalid_exit_state"
+        return round(gross-MODEL_COST/risk,6),None
+    except (KeyError,TypeError,ValueError,OverflowError,AttributeError):
+        return None,"invalid_stored_evidence"
+
+def summary(con,now=None):
+    stamp=time.time() if now is None else now
+    rows=[dict(r) for r in con.execute("SELECT id,status,received,side,entry,sl,tp1,tp2,risk_pips,raw,upd_bar,r_out,tracking_version,tracking_state FROM signals ORDER BY id DESC LIMIT 200")]
     verified=[r for r in rows if r["tracking_version"]==VERSION]
-    resolved=[r for r in verified if r["status"] in ("SL","BE","BE0","TP2","EOD")]
+    resolved=[r for r in verified if r["status"] in TERMINAL]
+    legacy=sum(r["status"] in TERMINAL and r["tracking_version"]!=VERSION for r in rows)
+    values=[]; exclusions={}
+    for row in resolved:
+        value,reason=model_result(row,stamp)
+        if reason:exclusions[reason]=exclusions.get(reason,0)+1
+        else:values.append(value)
+    audit={"version":RESULT_VERSION,"scope":"Recent 200 recorded Gold Signal Bot calls only. Current tracking-version stored levels and fixed illustrative 0.25 price-unit cost; not actual fills, account GBP, portfolio or independent profitability. Older outcomes excluded, not rewritten.",
+           "recent_rows":len(rows),"current_closed":len(resolved),"legacy_closed":legacy,"classifiable":len(values),
+           "unclassified":len(resolved)-len(values),"exclusions":exclusions,
+           "modeled_net_R":round(sum(values),4) if values else None,
+           "modeled_win_rate":round(sum(v>0 for v in values)/len(values),4) if values else None}
     return {"version":VERSION,"scope":"Paper price-level outcomes only; assumed entry, stop-first OHLC ordering; not broker execution. Older results are not re-certified.",
-            "recent_verified_closed":len(resolved),"recent_legacy_closed":sum(r["status"] in ("SL","BE","BE0","TP2") and r["tracking_version"]!=VERSION for r in rows),
+            "recent_verified_closed":len(resolved),"recent_legacy_closed":legacy,
             "recent_verified_tp2":sum(r["status"]=="TP2" for r in resolved),
-            "open_review":[r for r in rows if r["status"] in ("OPEN","TP1")]}
+            "modeled_result_audit":audit,
+            "open_review":[{k:r[k] for k in ("id","status","tracking_version","tracking_state")} for r in rows if r["status"] in ("OPEN","TP1")]}

@@ -1,4 +1,5 @@
 import json
+import asyncio
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -33,9 +34,28 @@ class Knowledge(unittest.TestCase):
         self.assertEqual(got["variants"][0]["closed"],3)
         self.assertIn("not account P&L",got["note"])
 
+    def test_orderflow_local_read_without_model_or_side_effects(self):
+        for q in ("What's the order flow status?","Is the footprint working?","Is server order-flow data live?"):
+            self.assertTrue(K.local_orderflow_question(q),q)
+        for q in ("What does order flow mean?","Draw a footprint","Show order flow and clear chart","Is order flow bullish?","Tell me if order flow is working then place a trade"):
+            self.assertFalse(K.local_orderflow_question(q),q)
+        from scanner import orderflow_status as OF
+        snapshot={"venue_evidence":{"state":"partial_recent_window","recent":{"receipt_checked_minutes":3,"expected_completed_minutes":60}},
+                  "prospective":{"counts":{"frozen":1,"uninspected_cases":2}}}
+        sc=SimpleNamespace(S=SimpleNamespace(DB_PATH="synthetic"))
+        with patch.object(OF,"cached_summary",return_value=snapshot) as read,patch.object(ask,"ready",return_value=False):
+            r=asyncio.run(ask.Asker(sc).ask("Is the footprint working?",[],now=123))
+            self.assertTrue(r["ok"]);self.assertEqual(r["model"],"local-read-only")
+            self.assertIn("3 of 60",r["text"]);self.assertIn("not OANDA or COMEX",r["text"])
+            self.assertIn("not verified",r["text"]);read.assert_called_once_with("synthetic",123000)
+        unavailable=K.local_orderflow_answer(SimpleNamespace(S=SimpleNamespace()))
+        self.assertIn("unavailable",unavailable)
+        self.assertNotIn("0 of 60",unavailable)
+        self.assertIn("not verified",unavailable)
+
     def test_tools_wired_and_json_is_valid(self):
         names={t["function"]["name"] for t in ask.TOOLS}
-        self.assertTrue({"chart_technical","gold_research","strategy_evidence","gold_drivers","desk_status","project_knowledge"}<=names)
+        self.assertTrue({"chart_technical","gold_research","strategy_evidence","gold_drivers","desk_status","project_knowledge","orderflow_status"}<=names)
         got=json.loads(ask.Asker(None).look({"function":{"name":"project_knowledge","arguments":json.dumps({"query":"gold research"})}},{}))
         self.assertTrue(got["modules"])
         self.assertEqual(got["real_order_permission"],"none")

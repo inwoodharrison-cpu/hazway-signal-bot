@@ -196,7 +196,7 @@ def _public_direct(out):
         r["signal"]=_only(row.get("signal"),("strat","side","tf","time","risk_pips"))
         m=row.get("mandatory")
         if isinstance(m,dict):
-            r["mandatory"]=_only(m,("version","strategy","tf","verified","required","satisfied"))
+            r["mandatory"]=_only(m,("version","strategy","tf","verified","required","satisfied","policy_path"))
             if "timeframe_review" in m:r["mandatory"]["timeframe_review"]=_public_mtf(m["timeframe_review"])
             if "structure_gate" in m:r["mandatory"]["structure_gate"]=_public_gate(m["structure_gate"])
         result["recent"].append(r)
@@ -204,7 +204,7 @@ def _public_direct(out):
     if "quality" in out:result["quality"]=_public_quality(out["quality"])
     if isinstance(out.get("comparison"),dict):
         c=out["comparison"]
-        safe=_only(c,("version","scope","minute_integrity","sampled_quote_replay","strategy_selection","verified_risk_clear","direct_published","pending","direct","council_selected","profitable_council_rejects","losing_council_rejects","historical"))
+        safe=_only(c,("version","scope","minute_integrity","sampled_quote_replay","strategy_selection","publication_policy_paths","verified_risk_clear","direct_published","pending","direct","council_selected","profitable_council_rejects","losing_council_rejects","historical"))
         if isinstance(c.get("structure_gate"),dict):
             safe["structure_gate"]=_only(c["structure_gate"],("scope","counts","cohorts"))
         if isinstance(c.get("rejection_benchmark"),dict):

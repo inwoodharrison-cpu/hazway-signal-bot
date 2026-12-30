@@ -20,6 +20,13 @@ MODULES = {
     "quant/jarvis.js": "Chart command interpretation, market structure drawings and analysis.",
     "quant/tv.js": "Chart controls, indicators, feed reconciliation, scanner overlays and positions.",
     "quant/marks.js": "Closed-candle market structure, zones, liquidity and Fibonacci.",
+    "quant/footprint.js": "Browser separate-venue aggregate-trade footprint and completed-minute coverage; not broker flow.",
+    "quant/orderflow.js": "Browser separate-venue order-flow heatmap and observed trade bubbles.",
+    "scanner/orderflow_evidence.py": "Bounded minute source receipt admission; inactive collection by default.",
+    "scanner/orderflow_profile.py": "Read-only admitted venue profile and migration evidence.",
+    "scanner/elder_freeze.py": "Bounded prospective research declarations and observations; independent basis unknown.",
+    "scanner/orderflow_status.py": "Read-only aggregate evidence coverage; no provider call, no collector activation.",
+    "signal_tracking.py": "Gold Signal Bot modeled stored-plan settlement audit, legacy excluded.",
     "quant/quick.js": "Chart-based hypothetical setup boxes; not live trade execution.",
     "scanner/service.py": "Scanner state, owner API, schedule, gold strategies and paper management.",
     "scanner/ask.py": "Grounded conversation and read-only tools using the configured AI.",
@@ -65,6 +72,9 @@ def strategy(v, name):
 def gold_research(sc, a, v):
     scope = a.get("topic") or "overview"
     db = sc.S.db
+    if scope == "signal_outcomes":
+        from signal_tracking import summary
+        with db() as con:return summary(con)["modeled_result_audit"]
     if scope == "score":
         return {"source":"shadow research", **gold_score_research.view(db, (v.get("rules") or {}).get("proof_trades",30))}
     if scope == "partials":
@@ -112,8 +122,42 @@ def technical(sc, a, now=None):
             "key_levels":chart.levels(m.bars.get(1440) or [],now),
             "quote_is_live":chart.quote_live(q,now),"quote_timestamp":q.get("ts")}
 
+def orderflow_status(sc,now=None):
+    """Same aggregate read-only status as the application endpoint."""
+    from .orderflow_status import cached_summary
+    path=getattr(getattr(sc,"S",None),"DB_PATH",None)
+    if not path:
+        return {"database_state":"unavailable","venue_evidence":{"state":"unavailable"},"prospective":{"state":"unavailable"},
+                "live_source_validation":"not_assessed","cross_venue_basis":"unknown"}
+    return cached_summary(path,int((time.time() if now is None else now)*1000))
+
+def local_orderflow_question(question):
+    """Only unambiguous standalone status questions; do not intercept drawing,
+    broader market analysis, multi-action requests or conceptual questions."""
+    q=" ".join(str(question or "").lower().strip().split()).rstrip("?!.")
+    # Ordered, anchored grammar avoids intercepting 'show/draw footprint'
+    # and 'what does order flow mean'. Broader language uses normal tools.
+    return bool(re.fullmatch(r"(?:what(?:'s| is) (?:the )?(?:server )?(?:order[ -]?flow|footprint) (?:status|coverage)|"
+                             r"is (?:the )?(?:server )?(?:order[ -]?flow|footprint)(?: data)? (?:working|live|available|connected|collecting)|"
+                             r"(?:how much|how many minutes of) (?:server )?(?:order[ -]?flow|footprint) (?:data (?:have we|has it) (?:collected|recorded)|data is available))",q))
+
+def local_orderflow_answer(sc,now=None):
+    r=orderflow_status(sc,now)
+    v=r.get("venue_evidence") or {}; recent=v.get("recent") or {}
+    ledger=r.get("prospective") or {}; counts=ledger.get("counts")
+    if recent:
+        coverage=f"{recent['receipt_checked_minutes']} of {recent['expected_completed_minutes']} recent completed minutes have checked venue receipts."
+    elif v.get("state") in ("not_initialized","empty"):
+        coverage="The server has no initialized retained venue evidence."
+    else:coverage="Retained server order-flow coverage is unavailable."
+    if isinstance(counts,dict):
+        coverage+=f" {counts.get('frozen',0)} prospective records are frozen; {counts.get('uninspected_cases',0)} were not inspected."
+    else:coverage+=" Prospective server records are not available."
+    return coverage+" This is separate-venue research, not OANDA or COMEX. Live browser connection and cross-venue basis are not verified by this check."
+
 def lookup(sc,name,a,v):
     if name=="project_knowledge":return project(a.get("query"))
+    if name=="orderflow_status":return orderflow_status(sc)
     if name=="strategy_evidence":return strategy(v,a.get("strategy"))
     if name=="gold_research":return gold_research(sc,a,v)
     if name=="chart_technical":return technical(sc,a)

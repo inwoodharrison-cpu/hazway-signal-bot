@@ -721,9 +721,11 @@ cov.addEventListener("click",e=>{if(e.target===cov)cov.classList.remove("on")});
 cBtn.onclick=()=>{const c=(S.councils||[])[0];if(c)showCouncil(c);else{ctab.innerHTML=`<button class="x" onclick="cov.classList.remove('on')">✕</button><h3>🏛 THE COUNCIL</h3><div class="sub" style="margin-top:10px;line-height:1.6">No council meeting since the bot last restarted. The council meets the moment the Scanner finds a setup: every agent votes and the Head Trader decides TAKE, WAIT or SKIP. Press ▶ SIMULATE to see one.</div>`;cov.classList.add("on")}};
 
 const gbp=v=>(v<0?"-":"")+"£"+Math.abs(v).toLocaleString("en-GB",{maximumFractionDigits:0});
-function renderPnl(s){const r=s.record||{},pa=s.paper||{balance:10000,pnl:0,pct:0,today:0,week:0,max_dd_pct:0,trades:[]};
+function renderPnl(s){const r=s.record||{},pa=s.paper;
+  if(!pa){pBig.textContent="—";pSub.textContent="Historical modeled account unavailable";return}
+  const audit=r.modeled_result_audit;
   pBig.textContent="£"+pa.balance.toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2});pBig.style.color=pa.pnl<0?"var(--r)":"var(--g)";
-  pSub.innerHTML=`${pa.pnl>=0?"+":""}${gbp(pa.pnl)} (${pa.pct>=0?"+":""}${pa.pct}%) since £10,000 · ${r.closed||0} closed calls`;
+  pSub.innerHTML=`${pa.pnl>=0?"+":""}${gbp(pa.pnl)} (${pa.pct>=0?"+":""}${pa.pct}%) legacy modeled account · ${r.closed||0} status-based closes`;if(audit){const v=audit.modeled_net_R;pSub.textContent+=` · Current stored-plan audit: ${audit.classifiable}/${audit.current_closed} classifiable, ${Number.isFinite(v)?v.toFixed(2)+"R":"R unavailable"}, ${audit.legacy_closed} legacy excluded`;}
   const col=v=>`<span class="${v>0?"up":v<0?"dn":""}">${v>0?"+":""}${gbp(v)}</span>`;pToday.innerHTML=col(pa.today);pWeek.innerHTML=col(pa.week);
   pDD.textContent=pa.max_dd_pct+"%";pR.textContent=(r.total_R>0?"+":"")+(r.total_R||0)+"R";
   pCalls.textContent=r.calls||0;pWin.textContent=r.closed?(r.win_rate*100).toFixed(0)+"%":"—";pOpen.textContent=r.open||0;pBest.textContent=(r.by_strategy||[])[0]?(r.by_strategy[0].strategy.slice(0,12)):"—";
@@ -1000,7 +1002,8 @@ if(CITY_PAGE){
  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&expanded&&!document.fullscreenElement)applyFull(false)});
 }
 
-function simApply(s){if(!SIM)return s;const sc=simScript(SIM.p),step=Math.min(sc.length,Math.floor((Date.now()-SIM.t0)/2000)+1);
+function simApply(s){if(!SIM)return s;const sc=simScript(SIM.p),elapsedStep=Math.floor((Date.now()-SIM.t0)/2000)+1,step=Math.min(sc.length,elapsedStep);
+  if(elapsedStep>=sc.length+3){SIM=null;simB.textContent="▶ SIMULATE";simBan.style.display="none";return s}
   s=JSON.parse(JSON.stringify(s));s.market={open:true,note:""};const base=Date.now()-step*2000;s.events=[];
   for(const k of Object.keys(s.agents))if(A[k]){s.agents[k].status="idle";s.agents[k].note=s.agents[k].note.replace(/market closed.*$/,"waiting for its turn")}
   sc.slice(0,step).forEach(([k,st,n],i)=>{const t=new Date(base+i*2000).toISOString();Object.assign(s.agents[k]||(s.agents[k]={name:k}),{status:i===step-1&&st==="ok"&&step<sc.length?"running":st,note:n,last:t});
@@ -1012,7 +1015,6 @@ function simApply(s){if(!SIM)return s;const sc=simScript(SIM.p),step=Math.min(sc
   s.chat=s.events.slice();
   if(step>=19&&step<25)s.waiting=[{side:"BUY",entry:e,strat:"Donchian breakout 15m"}];
   simStep.textContent=step>=sc.length?"FINISHED · PRESS STOP SIM":`STEP ${step}/${sc.length}`;
-  if(step>=sc.length+3){SIM=null;simB.textContent="▶ SIMULATE";simBan.style.display="none"}
   return s}
 document.getElementById('mtfResearchBtn').onclick=()=>window.HazwayMTF?.research(document.getElementById('mtfResearch'));
 function renderDirect(s){
@@ -1021,7 +1023,7 @@ function renderDirect(s){
  document.getElementById("directMode").textContent=d?.enabled?"PAPER · STRATEGY RULES + INDEPENDENT RISK":"COUNCIL POLICY / DISABLED";
  if(!d?.recent?.length){body.textContent="No recorded Strategy Direct candidates yet. No signal is fabricated.";return}
  body.innerHTML=d.recent.map(c=>{const x=c.signal||{},p=c.mandatory||{},req=p.required||[],got=p.satisfied||[],opt=c.optional||{},risk=p.risk_checks||{};
- return `<details style="padding:8px 0;border-bottom:1px solid #314051"><summary style="cursor:pointer;color:#e8ecf6">${esc(x.strat)} · ${esc(x.tf)}m · ${esc(x.side)} · ${esc(c.state)} · ${got.length}/${req.length||"—"} mandatory</summary><div style="padding:6px 0;line-height:1.7"><div>Entry ${esc(x.entry)} · SL ${esc(x.sl)} · TP1 ${esc(x.tp1)} · TP2 ${esc(x.tp2)}</div><div>Mandatory: ${esc(req.map(v=>(got.includes(v)?"PASS: ":"NOT VERIFIED: ")+v).join(" · ")||"Not evaluated")}</div><div>Optional / research: ${esc(Object.entries(opt).map(([k,v])=>k+" "+v).join(" · ")||"Pending / none")}</div><div>Multi-timeframe: ${esc(window.HazwayMTF?.candidate(p)||"Not recorded")}</div><div>Independent safety: ${esc(Object.entries(risk).map(([k,v])=>k+": "+v).join(" · ")||"Not cleared")}</div><div>Reason: ${esc(c.reason||"—")} · Council (advisory): ${esc(c.council||"not assessed")} · QUANT ${esc(c.score??"—")}/10</div><div>Publication: ${esc(c.signal_id?"#"+c.signal_id:"not published")} · Outcome: ${esc(c.trade_outcome||"—")} · Telegram: ${esc(c.telegram_group_id||c.telegram_private_id?"acknowledged":c.delivery?.map(v=>v.channel+": "+v.state).join(" · ")||"not acknowledged")}</div></div></details>`}).join("");
+ return `<details style="padding:8px 0;border-bottom:1px solid #314051"><summary style="cursor:pointer;color:#e8ecf6">${esc(x.strat)} · ${esc(x.tf)}m · ${esc(x.side)} · ${esc(c.state)} · ${got.length}/${req.length||"—"} mandatory</summary><div style="padding:6px 0;line-height:1.7"><div>${d.prices_private?"Exact candidate levels private · sign in":"Entry "+esc(x.entry)+" · SL "+esc(x.sl)+" · TP1 "+esc(x.tp1)+" · TP2 "+esc(x.tp2)}</div><div>Policy path: ${esc(p.policy_path||"Legacy / not classified")}</div><div>Mandatory: ${esc(req.map(v=>(got.includes(v)?"PASS: ":"NOT VERIFIED: ")+v).join(" · ")||"Not evaluated")}</div><div>Optional / research: ${esc(Object.entries(opt).map(([k,v])=>k+" "+v).join(" · ")||"Pending / none")}</div><div>Multi-timeframe: ${esc(window.HazwayMTF?.candidate(p)||"Not recorded")}</div><div>Independent safety: ${esc(Object.entries(risk).map(([k,v])=>k+": "+v).join(" · ")||(d.prices_private?"Detailed safety evidence private":"Not recorded"))}</div><div>Reason: ${esc(c.reason||(d.prices_private?"Details private":"—"))} · Council (advisory): ${esc(c.council||"not assessed")} · QUANT ${esc(c.score??"—")}/10</div><div>Publication: ${esc(c.signal_id?"#"+c.signal_id:"not published")} · Outcome: ${esc(c.trade_outcome||"—")} · Telegram: ${esc(c.telegram_group_id||c.telegram_private_id?"acknowledged":c.delivery?.map(v=>v.channel+": "+v.state).join(" · ")||"not acknowledged")}</div></div></details>`}).join("");
 }
 async function poll(){try{const s=simApply(await (await fetch("/api/state?book=gold")).json());if(s.bias&&window.HZ)HZ.setBias(s.bias);const now=performance.now();
   for(const [k,a] of Object.entries(s.agents)){if(prevNote[k]!==undefined&&prevNote[k]!==a.note)flare[k]=now+6000;prevNote[k]=a.note}
@@ -1030,7 +1032,7 @@ async function poll(){try{const s=simApply(await (await fetch("/api/state?book=g
   const bias=[nw.bias,(it.macro||{}).bias,(it.etf||{}).bias,(it.structure||{}).bias].reduce((x,y)=>x+(y==="BULLISH"?1:y==="BEARISH"?-1:0),0);
   sBias.innerHTML=`<span class="${bias>0?"up":bias<0?"dn":""}">${bias>0?"+":""}${bias}</span>`;sGate.textContent=(s.agents.risk||{}).status==="failed"?"BLOCKED":(s.agents.risk||{}).status==="idle"?"STANDBY":"CLEAR";
   sRed.textContent=nw.next_high?`${nw.next_high.title} · ${nw.mins_to_next}m`:"none soon";const arm=(lb.by_session||{})[lb.session]||[];sArm.textContent=arm.length+" strategies";
-  hR.textContent=s.paper?gbp(s.paper.balance):"£10,000";hCalls.textContent=r.calls||0;
+  hR.textContent=s.paper?gbp(s.paper.balance):"—";hCalls.textContent=r.calls||0;
   const om=((s.agents.optimizer||{}).note||"").match(/tested ([\d,]+)/);hTested.textContent=om?om[1]:(lb.rows||[]).length;
   const q=((s.agents.analyst||{}).note||"").match(/BUY now would score (\d+)\/10, a SELL (\d+)/);cScore.textContent=q?`${q[1]} / ${q[2]}`:"— / —";
   const lc=(s.signals||[])[0];if(!RP)ticket.innerHTML=lc?`<div class="${lc.side==="BUY"?"up":"dn"}">${lc.side}</div><div>${lc.entry}</div><div>SL ${lc.sl}</div><div>TP ${lc.tp1}</div><div class="gd">${esc(lc.status||"OPEN")}</div>`:`<div class="dim">NO OPEN TICKET</div><div class="dim">${arm.length} STRATEGIES ARMED</div>`;
