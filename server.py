@@ -37,6 +37,7 @@ CHART_SYMBOL    = os.getenv("CHART_SYMBOL", "XAU/USD")
 CHART_REFRESH   = int(os.getenv("CHART_REFRESH", "300"))   # seconds; 120 keeps the free plan under its daily limit
 
 app = FastAPI(title="Hazway SDP Bot")
+ORDERFLOW_PROBE = {"source":"Binance USD-M XAUUSDT (separate venue, research only)","status":"disabled","collector_enabled":False,"execution_enabled":False}
 TICK_PROBE = {"status":"not started","ticks":0,"distinct_prices":0,"max_delay_ms":None}
 async def tick_probe():
     """One short, read-only provider entitlement test. No trade decisions or raw quote redistribution."""
@@ -213,22 +214,24 @@ def city_event_snapshot():
     return city_trade_events.snapshot()
 
 @app.get("/api/desk/transfers")
-def desk_transfers():
+def desk_transfers(request: Request):
     # Same chat/events as the dashboard, without loading the heavier full state.
-    return {"server_time": now(), "transfers": list(DESK_TRANSFERS),
-            "chat": list(CHAT)[:80], "events": list(EVENTS), "city_trade_events":city_event_snapshot(),
-            "retention": "last 240 explicit transfers; same desk chat and event windows as /api/state"}
+    out = {"server_time": now(), "transfers": list(DESK_TRANSFERS),
+           "chat": list(CHAT)[:80], "events": list(EVENTS), "city_trade_events":city_event_snapshot(),
+           "retention": "last 240 explicit transfers; same desk chat and event windows as /api/state"}
+    return _desk_read_response(request, out)
 
 @app.get("/api/desk/terminal")
-def desk_terminal():
+def desk_terminal(request: Request):
     # Light workstation snapshot: only existing worker evidence, no new market requests.
     keys=("structure","liquidity","smc","atlas","macro","etf","tide","crowd","regime","dappa","strong_review","execution_review","timeframe_review","structure_gate")
-    return JSONResponse({"server_time":now(),"build":BUILD,"agents":{k:dict(v) for k,v in AGENTS.items()},
+    out = {"server_time":now(),"build":BUILD,"agents":{k:dict(v) for k,v in AGENTS.items()},
         "intel":{k:agents.INTEL[k] for k in keys if k in agents.INTEL},
         "agent_log":{k:list(v)[:4] for k,v in AGENT_LOG.items()},
         "scanner_status":dict(agents.SCAN_TIMING["last"]) if agents.SCAN_TIMING.get("last") else None,
         "councils":list(agents.COUNCILS)[:1],"leaderboard":_leaderboard(),
-        "market":dict(zip(("open","note"),agents.market_status()))},headers={"Cache-Control":"no-store"})
+        "market":dict(zip(("open","note"),agents.market_status()))}
+    return _desk_read_response(request, out)
 
 def mark(agent, status, note, feed=True, chat=False, recipient=None):
     AGENTS[agent].update(status=status, note=note[:160], last=now())
@@ -1676,6 +1679,14 @@ async def _start():
     app.state.news_briefing_task=asyncio.create_task(NB.loop(sys.modules[__name__]))
     import go_live
     app.state.watch_task=asyncio.create_task(go_live.watch_loop(sys.modules[__name__]))
+    # Opt-in, one bounded public-data diagnostic; never a persistent collector.
+    if os.getenv("HAZWAY_ORDERFLOW_PROBE_RUN") and SIGNAL_MODE == "paper":
+        try:
+            from scanner.orderflow_probe import run_once as orderflow_probe_once
+            app.state.orderflow_probe_task=asyncio.create_task(orderflow_probe_once(db,os.getenv("HAZWAY_ORDERFLOW_PROBE_RUN"),ORDERFLOW_PROBE))
+        except Exception:
+            ORDERFLOW_PROBE["status"]="optional_probe_not_started"
+
 
 def client_ip(req: Request) -> str:
     fwd = req.headers.get("x-forwarded-for", "")
@@ -2130,10 +2141,19 @@ def chart_markers_api(request: Request, sym: str = "XAUUSD", since: float = 0):
 def state_api(request: Request, book: str = "auto"):
     """Everything the desks show. Trades and results are Hazway Auto's; ?book=gold is the gold signal bot's own ledger, for its own pages."""
     out = state()
-    if book == "gold": return out
-    import mainframe
-    got = mainframe.state(sys.modules[__name__], broker_authorized(request)); log = got.pop("auto_log")
-    return {**out, **got, "strategy_direct": {**out["strategy_direct"], "recent": []}, "events": log + out["events"], "trade_source": "Hazway Auto"}
+    if book != "gold":
+        import mainframe
+        got = mainframe.state(sys.modules[__name__], broker_display_enabled() and broker_authorized(request)); log = got.pop("auto_log")
+        out = {**out, **got, "strategy_direct": {**out["strategy_direct"], "recent": []}, "events": log + out["events"], "trade_source": "Hazway Auto"}
+    return _desk_read_response(request, out)
+
+def _desk_read_response(request, out):
+    # Same entitlement as /api/live-quote and /api/desk/scanner-chart.
+    from desk_market_projection import public_snapshot
+    from fastapi.encoders import jsonable_encoder
+    private = broker_display_enabled() and broker_authorized(request)
+    return JSONResponse(jsonable_encoder(out if private else public_snapshot(out)),
+                        headers={"Cache-Control":"private, no-store","Vary":"Cookie"})
 
 def state():
     sigs = recent(30)
@@ -2762,14 +2782,34 @@ def walkforward_variants():
         p = _wf_path() if v == "baseline" else _wf_variant_path(v)
         try: r = json.load(open(p))
         except Exception: continue
-        out[v] = {"label": W.VARIANTS[v]["label"], "desc": W.VARIANTS[v]["desc"], "total": r["total"], "built": (r.get("meta") or {}).get("built")}
+        out[v] = {"label": W.VARIANTS[v]["label"], "desc": W.VARIANTS[v]["desc"], "total": _public_walkforward(r)["total"], "built": (r.get("meta") or {}).get("built")}
     return {**WF, "variants": out}
 
+def _public_walkforward(res):
+    """Allowlisted research aggregates: no broker-level price or raw trade rows."""
+    if not isinstance(res, dict):
+        return None
+    def subset(row, fields):
+        return {k: row[k] for k in fields if isinstance(row,dict) and k in row
+                and isinstance(row[k], (str, int, float, bool, type(None)))}
+    totals=("weeks","weeks_requested","weeks_complete","calls","closed","wins","win_rate","R","weeks_up",
+            "paper_gbp","max_dd_pct","days_requested","days_completed","days_partial","training_failures",
+            "replay_evaluation_failures","unresolved_calls","evidence_version","independent_validation",
+            "portfolio_simulated","scheduled_replays_complete","scope")
+    weeks=("week","ok","complete","calls","closed","wins","R","days_completed","days_failed","days_partial")
+    return {"total":subset(res.get("total"),totals),
+            "weeks":[subset(w,weeks) for w in (res.get("weeks") or []) if isinstance(w,dict)],
+            "hindsight":subset(res.get("hindsight"),("R","calls")),
+            "meta":subset(res.get("meta"),("built","weeks","from","to","data","rule","variant")),
+            "trades":[]}
 @app.get("/api/walkforward")
-def walkforward_get():
-    try: res = json.load(open(_wf_path()))
+def walkforward_get(request: Request):
+    try:
+        with open(_wf_path()) as fp: res = json.load(fp)
     except Exception: res = None
-    return {**WF, "result": res}
+    authorized=broker_display_enabled() and broker_authorized(request)
+    return JSONResponse({**WF, "result": res if authorized else _public_walkforward(res),
+                         "details_access": bool(authorized)},headers={"Cache-Control":"no-store","Vary":"Cookie"})
 
 @app.get("/api/pulse")
 def pulse():
@@ -3187,7 +3227,7 @@ def health():
     gl = go_live.public_status(sys.modules[__name__])
     db = db_health()
     return JSONResponse({"ok": True, "build": BUILD, "signal_mode": SIGNAL_MODE,"strategy_direct":SD.enabled(SIGNAL_MODE),
-                         "go_live": gl, "feed": gl.get("feed"), "faults": gl.get("faults"),
+                         "go_live": gl, "feed": gl.get("feed"), "faults": gl.get("faults"), "orderflow_source_probe": dict(ORDERFLOW_PROBE),
                          "db_path": db["path"], "db_persistent": db["persistent"], "kill_token_set": db["kill_token_set"]})
 
 @app.get("/api/desk/feed")

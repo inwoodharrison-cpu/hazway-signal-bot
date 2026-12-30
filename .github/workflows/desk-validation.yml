@@ -15,11 +15,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m py_compile agents.py spot_stream.py broker_feed.py telegram_recovery.py spot_evidence.py desk_accountability.py broker_access.py agent_market_data.py market_feed.py oanda_data.py paper_checks.py hazway_push.py hazway_notifications.py hazway_brand.py city_scanner_chart.py server.py asia_paper.py training_center.py paper_lineup.py city_trade_events.py threshold_study.py go_live.py
-      - run: pip install 'pywebpush>=2.0,<3' python-dotenv fastapi 'python-multipart>=0.0.9' httpx numpy pandas numba 'edge-tts>=6.1,<8'
+      - run: pip install 'pywebpush>=2.0,<3' python-dotenv fastapi 'python-multipart>=0.0.9' httpx 'websockets>=12' numpy pandas numba 'edge-tts>=6.1,<8'
       - run: python -m unittest test_spot_stream test_broker_feed test_telegram_recovery test_spot_evidence test_broker_access test_agent_market_data test_market_feed test_hazway_push test_city_scanner_chart test_asia_paper test_paper_lineup test_city_trade_events test_threshold_study test_market_reopen
       - run: python -m unittest tests.test_go_live tests.test_paper_to_live tests.test_proven_scan_integrity
       - run: python -m unittest tests.test_quant_app
-      - run: python -m unittest tests.test_scanner tests.test_brain_still tests.test_desk tests.test_board_flow tests.test_jarvis tests.test_voice_understanding tests.test_ask_knowledge tests.test_voice_quality tests.test_model_probe tests.test_gbp_display tests.test_desk_forward_integrity tests.test_gold_entry_replay_integrity tests.test_walkforward_coverage tests.test_strategy_causal_audit tests.test_gold_breakout_baselines
+      - run: python -m unittest tests.test_scanner tests.test_brain_still tests.test_desk tests.test_board_flow tests.test_jarvis tests.test_voice_understanding tests.test_ask_knowledge tests.test_voice_quality tests.test_model_probe tests.test_gbp_display tests.test_desk_forward_integrity tests.test_gold_entry_replay_integrity tests.test_walkforward_coverage tests.test_strategy_causal_audit tests.test_gold_breakout_baselines tests.test_walkforward_access tests.test_jarvis_privacy tests.test_orderflow_probe tests.test_orderflow_evidence tests.test_desk_market_projection
       - name: Check City module syntax
         run: |
           python - <<'PY'
@@ -64,6 +64,7 @@ jobs:
       - run: node tests/hazview_chart_dictionary.js
       - run: node tests/hazview_feed_accuracy.js
       - run: node tests/hazview_footprint.js
+      - run: node tests/command_live_provenance.js
       - run: node tests/hazview_price_efficiency.js
       - run: node tests/scanner_overview.js
       - run: node tests/hazview_coach_core.js

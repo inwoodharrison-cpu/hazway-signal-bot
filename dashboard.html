@@ -843,7 +843,7 @@ function render(){
   macroRows.innerHTML=mc&&mc.markets?mc.markets.map(m=>`<tr><td style="font-weight:700">${esc(m.name)}</td><td>${m.last}</td><td class="${m.chg_4h_pct>0?"ok":m.chg_4h_pct<0?"failed":""}">${m.chg_4h_pct>0?"+":""}${m.chg_4h_pct}%</td>
     <td>${m.corr_gold==null?"—":m.corr_gold}${m.inverse_now?' <b class="ok">inverse ✓</b>':' <span style="color:var(--dim)">(not now)</span>'}</td>
     <td style="color:${m.level_state==="AT RESISTANCE"?"var(--r)":m.level_state==="AT SUPPORT"?"var(--g)":"var(--dim)"}">${esc(m.level_state)}${m.level?" · "+esc(m.level):""}</td><td>${lean(m.for_gold==="BULLISH"?1:m.for_gold==="BEARISH"?-1:0)}</td></tr>`).join(""):`<tr><td colspan="6" class="empty">Waiting for INVERSE WATCH…</td></tr>`;
-  atlasHead.innerHTML=(at?`<div class="cs"><b>Gold ${at.price}</b> · 4h trend <b class="${at.trend_4h==="UP"?"ok":"failed"}">${at.trend_4h}</b> · daily trend <b class="${at.trend_daily==="UP"?"ok":"failed"}">${at.trend_daily}</b><br>
+  atlasHead.innerHTML=(at?`<div class="cs"><b>Gold ${at.price??"— (sign in)"}</b> · 4h trend <b class="${at.trend_4h==="UP"?"ok":"failed"}">${at.trend_4h}</b> · daily trend <b class="${at.trend_daily==="UP"?"ok":"failed"}">${at.trend_daily}</b><br>
     Support: <b class="ok">${at.support?esc(at.support.name)+" "+at.support.price:"—"}</b> · Resistance: <b class="failed">${at.resistance?esc(at.resistance.name)+" "+at.resistance.price:"—"}</b><br>
     <span style="color:var(--dim)">${(at.levels||[]).map(l=>esc(l.name)+" "+l.price).join(" · ")}</span></div>`:"")+
     (it.etf?`<div class="cs" style="margin-top:8px"><b style="color:${bcol(it.etf.bias)}">FLOW (ETFs): ${esc(it.etf.bias)}</b> · ${esc(it.etf.why)}</div>`:"")+

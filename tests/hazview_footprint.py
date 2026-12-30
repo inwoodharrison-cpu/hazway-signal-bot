@@ -3,10 +3,10 @@ import json, sys, re
 from playwright.sync_api import sync_playwright
 from hazview_mobile_browser import load
 INIT = """
-class FakeWS{constructor(u){this.url=u;this.readyState=0;window.__ws=this;let id=1000000,n=0;setTimeout(()=>{this.readyState=1;this.onopen&&this.onopen();
+class FakeWS{constructor(u){if(u!=='wss://fstream.binance.com/market/stream?streams=xauusdt@aggTrade')throw new Error('Unexpected aggregate route '+u);this.url=u;this.readyState=0;window.__ws=this;let id=1000000,n=0;setTimeout(()=>{this.readyState=1;this.onopen&&this.onopen();
  this.iv=setInterval(()=>{n++;const ch=window.cell&&cell()&&cell().chart,base=(ch&&ch.d&&ch.d.c[ch.d.c.length-1])||2700;
   const p=base+12+Math.sin(n/5)*2.2, sell=(n*7)%5<2, q=(n%17===0?40:Math.random()*4+.2);
-  this.onmessage&&this.onmessage({data:JSON.stringify({stream:'xauusdt@trade',data:{e:'trade',t:id++,p:p.toFixed(2),q:q.toFixed(3),T:Date.now(),m:sell}})});},15)},20)}
+  this.onmessage&&this.onmessage({data:JSON.stringify({stream:'xauusdt@aggTrade',data:{e:'aggTrade',s:'XAUUSDT',st:1,a:id++,p:p.toFixed(2),q:q.toFixed(3),T:Date.now(),m:sell}})});},15)},20)}
  close(){clearInterval(this.iv);this.readyState=3;this.onclose&&this.onclose()}}
 window.WebSocket=FakeWS;
 """
