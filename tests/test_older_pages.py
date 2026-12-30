@@ -12,7 +12,7 @@ class OlderPages(unittest.TestCase):
 
     def test_gold_is_shut_on_holidays(self):
         ok = lambda *a: agents.market_status(U(*a))
-        self.assertFalse(ok(2026, 12, 25, 19)[0]); self.assertIn("reopens Sun 23:00", ok(2026, 12, 25, 19)[1])                # Christmas is a Friday, so it stays shut to Sunday
+        self.assertFalse(ok(2026, 12, 25, 19)[0]); self.assertIn("reopens Sun 23:05", ok(2026, 12, 25, 19)[1])                # Christmas is a Friday, so it stays shut to Sunday
         self.assertTrue(ok(2026, 12, 24, 15)[0]); self.assertFalse(ok(2027, 1, 1, 15)[0]); self.assertFalse(ok(2027, 3, 26, 15)[0]); self.assertTrue(ok(2027, 3, 25, 15)[0])
         self.assertTrue(ok(2025, 12, 26, 0)[0]); self.assertFalse(ok(2025, 12, 24, 23, 30)[0])                                     # 2025: shut from the evening before, open again that night
         self.assertTrue(ok(2026, 12, 28, 15)[0]); self.assertFalse(ok(2026, 12, 26, 15)[0]); self.assertFalse(ok(2026, 12, 28, 22, 30)[0])

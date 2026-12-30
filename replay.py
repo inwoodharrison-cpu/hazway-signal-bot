@@ -1,5 +1,5 @@
 """
-REPLAY: re-runs the whole crew candle by candle over a past day, as if it were live.
+REPLAY: exploratory current-configuration five-minute what-if, not recorded live decisions.
 
 For every 5-minute candle of the chosen day, using ONLY candles up to that moment:
   · Scanner: signals from the strategies armed for that session (Backtester's current picks, with their entry type)
@@ -10,12 +10,36 @@ For every 5-minute candle of the chosen day, using ONLY candles up to that momen
 Returns a script the dashboard plays back on the chart.
 """
 import datetime as dt
+import math
 from zoneinfo import ZoneInfo
 import strategies as SG
 import smc as SM
 
 UK = ZoneInfo("Europe/London")
 R_OF = {"TP2": 2.5, "BE": 1.0, "SL": -1.0}
+
+WHAT_IF_NOTE = ("Current-configuration what-if, not independently validated historical performance. "
+                "Today's strategy selection, leaderboard, Vault advisory and agent weights may contain hindsight. "
+                "Five-minute closed BID candles and coarse simulated fills; no historical news, macro, executable quotes or positioning. "
+                "See Training Centre for recorded-configuration chronological one-minute replay.")
+
+def closed_bars(rows, period, cutoff, start=None):
+    """Canonical completed OHLC from the source window; conflicting bars remain gaps."""
+    seen, conflicts = {}, set()
+    for x in rows or []:
+        try:
+            if not isinstance(x,dict) or ("complete" in x and x["complete"] is not True) or isinstance(x["time"],bool): continue
+            raw=float(x["time"])
+            if not math.isfinite(raw) or raw%period or raw+period>cutoff or (start is not None and raw<start): continue
+            t=int(raw)
+            o,h,l,c=(float(x[k]) for k in ("open","high","low","close"))
+            if not all(math.isfinite(v) and v>0 for v in (o,h,l,c)) or not l<=min(o,c)<=max(o,c)<=h: continue
+            row=dict(time=t,open=o,high=h,low=l,close=c)
+            if t in seen and seen[t]!=row: conflicts.add(t)
+            seen[t]=row
+        except (KeyError,TypeError,ValueError,OverflowError):
+            continue
+    return [seen[t] for t in sorted(seen) if t not in conflicts]
 
 def available_days(c):
     days = sorted({dt.datetime.fromtimestamp(x["time"], UK).date().isoformat() for x in c})
@@ -117,7 +141,13 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
         buy = s["side"] == "BUY"; stop = s["sl"]; half = False; result = None; tp1_t = None; close_t = None
         filled=False
         # Closed-bar display replay has coarser fills than the 1m Training Centre.
+        expected=t
         for x in c[i+1:i1+1]:
+            if x["time"]!=expected:
+                # An unseen bar may have filled, stopped or invalidated the
+                # trade; a later target cannot resolve that missing path.
+                result="DATA_GAP"; break
+            expected+=300
             if not filled:
                 if x["time"]>t: result="UNFILLED"; close_t=x["time"]+300; break
                 if not x["low"]<=s["entry"]<=x["high"]: continue

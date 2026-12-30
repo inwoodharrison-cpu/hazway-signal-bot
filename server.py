@@ -2,7 +2,7 @@
 HAZWAY SDP BOT — webhook server
 TradingView alert  ->  /webhook  ->  Quant analyst   ->  Telegram  ->  dashboard
 """
-import os, json, sqlite3, asyncio, datetime as dt, math
+import os, json, sqlite3, asyncio, datetime as dt, math, hashlib, copy
 from collections import deque
 from pathlib import Path
 
@@ -2505,40 +2505,92 @@ async def replay_days(request: Request):
     today = dt.datetime.now(ZoneInfo("Europe/London")).date()
     days = [(today - dt.timedelta(days=i)) for i in range(1, HISTORY_DAYS)]
     days = [d.isoformat() for d in days if d.weekday() < 5]
-    try: recent = RP.available_days(await _replay_candles())
+    try: recent = [d for d in RP.available_days(await _replay_candles()) if d<today.isoformat()]
     except Exception: recent = []
-    return {"days": sorted(set(days) | set(recent))[::-1], "oldest": days[-1] if days else None, "source": "OANDA XAU/USD spot"}
+    return {"days": sorted(set(days) | set(recent))[::-1], "oldest": days[-1] if days else None,
+            "source": "OANDA XAU/USD BID", "mode":"current_configuration_what_if","independent_validation":False}
+
+REPLAY_CACHE_TTL=1800
+REPLAY_RESULT_LIMIT=12
 
 async def _replay_candles():
-    if REPLAY_CACHE.get("c") and _time.time() - REPLAY_CACHE["at"] < 1800:
+    import replay as RP
+    stamp=_time.time()
+    if REPLAY_CACHE.get("c") and 0<=stamp-REPLAY_CACHE["at"]<REPLAY_CACHE_TTL:
         return REPLAY_CACHE["c"]
-    c = agents.to_candles(await asyncio.to_thread(agents._yf, "60d", "5m"))
-    REPLAY_CACHE.update(at=_time.time(), c=c)
+    end=dt.datetime.fromtimestamp(stamp,dt.timezone.utc)
+    # Use the same completed BID source as the older-day path; never splice
+    # MID data from a different loader or lose the provider completion flag.
+    c=RP.closed_bars(await _history(end-dt.timedelta(days=60),end),300,stamp)
+    REPLAY_CACHE.update(at=stamp,c=c)
     return c
+
+async def _replay_daily_bias(day_start):
+    import replay as RP
+    import feeds
+    stamp=_time.time()
+    if not REPLAY_CACHE.get("daily") or not 0<=stamp-REPLAY_CACHE.get("daily_at",0)<REPLAY_CACHE_TTL:
+        end=dt.datetime.fromtimestamp(stamp,dt.timezone.utc)
+        rows=await asyncio.to_thread(feeds._bars,1440,end-dt.timedelta(days=1096),end)
+        REPLAY_CACHE.update(daily_at=stamp,daily=RP.closed_bars(rows,86400,stamp))
+    dd=RP.closed_bars(REPLAY_CACHE["daily"],86400,day_start)
+    if len(dd)<200: return None
+    return dd[-1]["close"]>sum(x["close"] for x in dd[-200:])/200
+
+def _replay_digest(value):
+    try:
+        return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+    except (TypeError,ValueError):
+        return None  # noncanonical inputs must never share a cached result
 
 async def _replay_one(day, zones=True):
     import replay as RP
-    key = "r:" + day
-    if REPLAY_CACHE.get(key) or (not zones and REPLAY_CACHE.get(key + ":nz")): return REPLAY_CACHE.get(key) or REPLAY_CACHE[key + ":nz"]
-    if not zones: key += ":nz"
-    d0 = dt.datetime.fromisoformat(day).replace(tzinfo=dt.timezone.utc)
-    c = await _replay_candles()
-    if not RP.available_days(c) or day not in RP.available_days(c):
-        # older day: 30 days of real spot history before it (indicators need the run-up) plus the day itself
-        c = await _history(d0 - dt.timedelta(days=30), d0 + dt.timedelta(days=2))
-    st = agents.get_settings(sys.modules[__name__])
-    daily_above = None
-    try:
-        dd = await asyncio.to_thread(agents._yf, "3y", "1d")
-        dd = dd[dd.index.date.astype(str) < day] if hasattr(dd.index.date, "astype") else dd
-        daily_above = bool(dd.Close.iloc[-1] > dd.Close.rolling(200).mean().iloc[-1])
-    except Exception:
-        pass
-    rows = {r["strategy"]: r for r in ((st.get("leaderboard") or {}).get("rows") or [])}
-    res = await asyncio.to_thread(RP.run, c, day, st.get("by_session") or {}, st.get("entry_mode") or {},
-                                  agents.quant_score, st.get("min_score", 3), MAX_SL_PIPS, daily_above,
-                                  rows, agents.vault_ok, st.get("agent_accuracy") or {}, zones)
-    if res.get("ok"): REPLAY_CACHE[key] = res
+    from zoneinfo import ZoneInfo
+    uk=ZoneInfo("Europe/London")
+    d=dt.date.fromisoformat(day)
+    d0=dt.datetime.combine(d,dt.time(),uk)
+    d1=dt.datetime.combine(d+dt.timedelta(days=1),dt.time(),uk)
+    current=_time.time()
+    provenance={"mode":"current_configuration_what_if","independent_validation":False,"price_basis":"OANDA XAU/USD BID","zones":bool(zones)}
+    if d1.timestamp()>current:
+        return {"ok":False,"error":"Replay requires a completed historical day","note":RP.WHAT_IF_NOTE,"provenance":provenance}
+    warm=d0-dt.timedelta(days=30)
+    c=await _replay_candles()
+    if day not in RP.available_days(c):
+        c=await _history(warm,d1)
+    c=RP.closed_bars(c,300,min(current,d1.timestamp()),warm.timestamp())
+    st=agents.get_settings(sys.modules[__name__])
+    daily_above=None
+    try: daily_above=await _replay_daily_bias(d0.timestamp())
+    except Exception: pass
+    # Freeze every current advisory input consumed by this run. Do not pass
+    # a live Vault function into the simulation while it rebuilds.
+    st=copy.deepcopy(st)
+    by_session=st.get("by_session") or {}
+    entry_mode=st.get("entry_mode") or {}
+    rows={r["strategy"]:r for r in ((st.get("leaderboard") or {}).get("rows") or [])}
+    accuracy=st.get("agent_accuracy") or {}
+    min_score=st.get("min_score",3)
+    max_sl=MAX_SL_PIPS
+    vault={n:bool(agents.vault_ok(n)) for lst in by_session.values() for n in lst}
+    config={"by_session":by_session,"entry_mode":entry_mode,"min_score":min_score,"max_sl":max_sl,
+            "daily_above":daily_above,"leaderboard":rows,"accuracy":accuracy,"vault_advisory":vault}
+    cfg_key=_replay_digest(config); data_key=_replay_digest(c)
+    key=(day,bool(zones),cfg_key,data_key) if cfg_key and data_key else None
+    provenance.update(configuration_fingerprint=cfg_key,candle_fingerprint=data_key,
+        last_closed_at=c[-1]["time"]+300 if c else None)
+    cache=REPLAY_CACHE.setdefault("results",{})
+    cached=cache.get(key) if key else None
+    if cached and 0<=current-cached[0]<REPLAY_CACHE_TTL:
+        cache.pop(key); cache[key]=cached  # bounded LRU
+        return copy.deepcopy(cached[1])
+    res=await asyncio.to_thread(RP.run,c,day,by_session,entry_mode,agents.quant_score,min_score,max_sl,daily_above,
+                                rows,lambda n:vault.get(n,False),accuracy,bool(zones))
+    res.update(note=RP.WHAT_IF_NOTE,provenance=provenance)
+    if res.get("ok") and key:
+        cache.pop(key,None)
+        cache[key]=(_time.time(),copy.deepcopy(res))
+        while len(cache)>REPLAY_RESULT_LIMIT: cache.pop(next(iter(cache)))
     return res
 
 @app.get("/api/replay")
@@ -2555,8 +2607,12 @@ async def replay_range(request: Request, start: str, end: str):
     try: a, b = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
     except ValueError: raise HTTPException(400, "dates must be YYYY-MM-DD")
     if b < a: a, b = b, a
-    days = [a + dt.timedelta(days=i) for i in range((b - a).days + 1)]
-    days = [d.isoformat() for d in days if d.weekday() < 5][:31]
+    # Bound the loop before constructing a list, even for an accidental multi-year range.
+    days=[]; d=a
+    while d<=b and len(days)<31:
+        if d.weekday()<5: days.append(d.isoformat())
+        if d==b: break
+        d+=dt.timedelta(days=1)
     out, trades = [], []
     for d in days:
         try: r = await _replay_one(d, zones=False)
@@ -2572,7 +2628,8 @@ async def replay_range(request: Request, start: str, end: str):
     return {"days": out, "total": {"days": len(ok), "calls": sum(x.get("calls") or 0 for x in ok), "closed": closed, "wins": wins,
             "win_rate": round(wins / closed, 3) if closed else None, "R": R, "paper_gbp": round(bal, 2)},
             "trades": sorted(trades, key=lambda t: t["time"]),
-            "note": "Uses today's armed strategies, so older days can look better than they would have live. News and macro count as neutral."}
+            "note": "Current-configuration what-if, not independent historical validation. Each day uses today's strategy selection, weights and advisory evidence; news and macro count as neutral. Paper GBP is illustrative.",
+            "provenance":{"mode":"current_configuration_what_if","independent_validation":False,"price_basis":"OANDA XAU/USD BID","zones":False}}
 
 @app.get("/api/history")
 async def history(request: Request, tf: int = 5, before: int = 0, days: int = 10):

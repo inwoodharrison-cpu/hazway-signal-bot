@@ -11,7 +11,8 @@ SYM = "XAUUSD"
 
 def opening(now):
     local = dt.datetime.fromtimestamp(now, NY)
-    day = local.replace(hour=18, minute=5, second=0, microsecond=0)
+    from agent_market_data import OANDA_GOLD_OPEN
+    day=local.replace(hour=OANDA_GOLD_OPEN.hour,minute=OANDA_GOLD_OPEN.minute,second=0,microsecond=0)
     if local < day:
         day -= dt.timedelta(days=1)
     if day.weekday() in (4, 5) or local >= day.replace(hour=16, minute=59) + dt.timedelta(days=1):

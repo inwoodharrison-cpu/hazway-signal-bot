@@ -199,13 +199,14 @@ EXIT_POLICIES={
     "fixed_3R":((3,1),),
     "partials_40_40_20":((1,.4),(2,.4),(3,.2)),
     "scanner_25x4":((1,.25),(2,.25),(3,.25),(4,.25)),
+    "scanner_25x4_trail100":((1,.25),(2,.25),(3,.25),(4,.25)),
     "partials_40_30_20_runner10":((1,.4),(2,.3),(3,.2)),
 }
 def paired_exit_trade(a,g,i,e,risk,policy):
     s=1 if g["side"]=="BUY" else -1
     stop=e-s*risk; until=min(a[i,0]+HOLD,B.friday_flatten_at(a[i,0]))
     left=1.; bank=0.; tier=0; parts=EXIT_POLICIES[policy]
-    partial=len(parts)>1; runner=policy.endswith("runner10"); best=e
+    partial=len(parts)>1; runner=policy.endswith("runner10"); trail100=policy=="scanner_25x4_trail100"; best=e
     def result(px):
         return bank+left*s*(px-s*SLIPPAGE-e)/risk
     for j in range(i,len(a)):
@@ -224,14 +225,16 @@ def paired_exit_trade(a,g,i,e,risk,policy):
                 # If entry and TP1 were both seen after the previous stop
                 # survived, assume the adverse post-partial ordering.
                 if s*(worst-stop)<=0:return result(stop)
-        if runner and tier==len(parts):
+        if trail100 or runner and tier==len(parts):
             if s*(high-best)>0:best=high
-            new_stop=best-s*risk
+            # Update only after checking this completed bar: no same-bar
+            # assumption that the favourable extreme preceded the adverse one.
+            new_stop=best-s*(10. if trail100 else risk)
             if s*(new_stop-stop)>0:stop=new_stop
     return None
 
 def paired_exit_evaluate(a,b):
-    """Compare five exit models on identical, fully classifiable candidate entries.
+    """Compare exit models on identical, fully classifiable candidate entries.
     Overlapping candidates are not an independent portfolio; no ranking or promotion.
     """
     _,choices=collect_choices(a,b)
@@ -242,19 +245,36 @@ def paired_exit_evaluate(a,b):
                    "net_R":round(sum(r[p] for _,r in rows),4),
                    "win_pct":round(100*float(np.mean([r[p]>0 for _,r in rows])),2) if rows else None} for p in EXIT_POLICIES}
     for variant,opts in choices.items():
-        for model in STOP_MODELS+("zone_atr_spread",) if variant.startswith("sdp_") else STOP_MODELS:
+        for model in STOP_MODELS+("fixed_150",)+(("zone_atr_spread",) if variant.startswith("sdp_") else ()):
             cohort=[];eligible=0;unknown=0
             for (i,e,required),g in opts:
                 risk=candidate_risk(g,e,required,model)
-                if risk<required or risk>10:continue
+                if risk<required or risk>(15 if model=="fixed_150" else 10):continue
                 eligible+=1
                 results={p:paired_exit_trade(a,g,i,e,risk,p) for p in EXIT_POLICIES}
                 if any(x is None for x in results.values()):unknown+=1;continue
                 cohort.append((float(a[i,0]),results))
             out[variant+"|"+model]={"eligible":eligible,"paired":len(cohort),"unclassified":unknown,
                 "all":stats(cohort),"last_quarter":stats([(t,r) for t,r in cohort if t>=split])}
-    return {"cohorts":out,"policies":EXIT_POLICIES,
-        "note":"Same independently sampled entries, correlated/overlapping; mid-only assumed spread & slippage; last quarter already seen in earlier research; no promotion evidence or portfolio P&L."}
+    # For stop-width comparisons the per-policy cohort must also match
+    # across widths; separate cohort totals cannot be compared directly.
+    stop_width={}
+    widths=("structural","fixed_100","fixed_150")
+    compare_policies=("partials_40_40_20","scanner_25x4_trail100")
+    for variant,opts in choices.items():
+        matched=[];eligible=0
+        for (i,e,required),g in opts:
+            risks={m:candidate_risk(g,e,required,m) for m in widths}
+            if not 0<required<=risks["structural"]<=10:continue
+            eligible+=1
+            result={m+"|"+p:paired_exit_trade(a,g,i,e,risks[m],p) for m in widths for p in compare_policies}
+            if all(v is not None for v in result.values()):matched.append(result)
+        stop_width[variant]={"eligible":eligible,"paired":len(matched),"unclassified":eligible-len(matched),
+            "results":{m+"|"+p:{"n":len(matched),"net_R":round(sum(r[m+"|"+p] for r in matched),4),
+                "mean_R":round(float(np.mean([r[m+"|"+p] for r in matched])),4) if matched else None}
+                for m in widths for p in compare_policies}}
+    return {"cohorts":out,"stop_width_matched":stop_width,"policies":EXIT_POLICIES,
+        "note":"Same independently sampled entries, correlated/overlapping; mid-only assumed spread & slippage; 100-pip trail uses prior-bar extreme, not actual ticks; fixed_150 widens the same <=100-pip entry cohort (not a test of newly allowed structural stops); last quarter already seen in earlier research; no promotion evidence or portfolio P&L."}
 
 
 if __name__=="__main__":
