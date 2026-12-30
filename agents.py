@@ -379,10 +379,15 @@ def test_variant(name, c, cut, c1=None, cut1=None):
     one = SG.tf_of(name) == 1
     base, k = (c1, cut1) if one else (c, cut)
     own_coverage=None
+    # Shadow-only exit audit; never read by the legacy mode choice or score.
+    from generic_exit_shadow import safe_tape, safe_report
+    tape = safe_tape(base or [], 60 if one else 300, time.time())
+    shadows = {}
     for mode in SG.ENTRIES:
         signals = SG.signals(name,c,mode,c1) if base else []
         rs = sim(base,signals) if base else []
         runs[mode] = (rs, _stats(rs, k))
+        if name not in SG.DAPPA_LINEUP: shadows[mode] = safe_report(tape,signals)
         if mode=="market" and name in SG.DAPPA_LINEUP:own_coverage=_own_exit_coverage(signals,rs)
     best = "market"
     for mode in [m for m in SG.ENTRIES if m != "market"]:
@@ -400,7 +405,8 @@ def test_variant(name, c, cut, c1=None, cut1=None):
         be50 = None
     import smc as SM
     mc = SM.monte_carlo([r for r, _ in rs]) or {}
-    return {"strategy": name, **out, **({"own_exit_coverage":own_coverage} if own_coverage is not None else {}), "rs": [round(r, 2) for r, _ in rs][-300:], "mc_dd95_R": mc.get("dd95_R"), "mc_streak95": mc.get("streak95"), "entry": best, "entry_label": SG.ENTRY_LABEL[best],
+    return {"strategy": name, **out, **({"own_exit_coverage":own_coverage} if own_coverage is not None else {}),
+            **({"exit_chronology_shadow":shadows} if shadows else {}), "rs": [round(r, 2) for r, _ in rs][-300:], "mc_dd95_R": mc.get("dd95_R"), "mc_streak95": mc.get("streak95"), "entry": best, "entry_label": SG.ENTRY_LABEL[best],
             "market_R": runs["market"][1]["total_R"],
             "fib_R": {SG.ENTRY_LABEL[m].replace(" entry", ""): runs[m][1]["total_R"] for m in SG.ENTRIES if m != "market"},
             "tested": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "sessions": _by_session(rs), "be50": be50}
@@ -536,8 +542,10 @@ def validate_year(progress=None, only=None, as_of=None):
     names=[n for n in SG.LINEUP if only is None or n in only]
     res={}
     coverage={}
+    from generic_exit_shadow import safe_tape, safe_report
     for lab,a,b,cc,covered in windows:
         res[lab]={}; coverage[lab]=covered
+        tape=safe_tape(cc,300,as_of.timestamp())
         # The existing simulator can hold up to 288 subsequent 5m bars.
         # Do not turn a truncated quarter-end path into a realised result.
         allowed={x["time"] for x in cc[:-288] if a<=x["time"]<b}
@@ -557,6 +565,10 @@ def validate_year(progress=None, only=None, as_of=None):
                 own_coverage=_own_exit_coverage(eligible,rt) if name in SG.DAPPA_LINEUP else None
                 res[lab][name]={"status":"ok","trades":len(rt),"R":float(sum(r for r,_ in rt)),"sessions":ses,"tail_excluded":len(sigs)-len(eligible)}
                 if own_coverage is not None:res[lab][name]["own_exit_coverage"]=own_coverage
+                else:
+                    # Exactly the legacy eligible cohort; existing tail_excluded
+                    # remains distinct. No shadow statistic enters pass/veto.
+                    res[lab][name]["exit_chronology_shadow"]=safe_report(tape,eligible)
             except Exception as exc:
                 res[lab][name]={"status":"error","trades":None,"R":None,"sessions":{},"tail_excluded":None,"error":type(exc).__name__}
     vault={}
