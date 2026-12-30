@@ -21,7 +21,8 @@ MODULES = {
     "quant/tv.js": "Chart controls, indicators, feed reconciliation, scanner overlays and positions.",
     "quant/marks.js": "Closed-candle market structure, zones, liquidity and Fibonacci.",
     "quant/footprint.js": "Browser separate-venue aggregate-trade footprint and completed-minute coverage; not broker flow.",
-    "quant/orderflow.js": "Browser separate-venue order-flow heatmap and observed trade bubbles.",
+    "quant/orderflow.js": "Separate-venue book depth and observed trades; native OANDA quote-liquidity heatmap, distinct data.",
+    "broker_feed.py": "Existing OANDA stream and aggregate quoted-liquidity sample availability; not executed exchange volume.",
     "scanner/orderflow_evidence.py": "Bounded minute source receipt admission; inactive collection by default.",
     "scanner/orderflow_profile.py": "Read-only admitted venue profile and migration evidence.",
     "scanner/elder_freeze.py": "Bounded prospective research declarations and observations; independent basis unknown.",
@@ -62,7 +63,7 @@ PLATFORM_SECTIONS = (
     ("signal", "Gold Signal Bot", "/gold", "published Signal Bot paper calls"),
     ("lab", "Strategy Lab", "/scanner#lab", "strategy evidence and paper trials"),
     ("research", "Research and training", "/training", "current and legacy evidence cohorts"),
-    ("orderflow", "Order Flow", "/quant#orderflow", "separate venue research; actual coverage varies"),
+    ("orderflow", "Order Flow", "/quant#orderflow", "native broker quote-liquidity and separate-venue research; actual coverage varies"),
     ("replay", "Market Replay", "/quant#replay", "local simulated replay, not live trades"),
     ("risk", "Risk and sizing", "/scanner#settings", "owner safety controls; read before changes"),
     ("coach", "Trading Coach", "/quant#coach", "education and simulated practice"),
@@ -152,30 +153,69 @@ def technical(sc, a, now=None):
             "key_levels":chart.levels(m.bars.get(1440) or [],now),
             "quote_is_live":chart.quote_live(q,now),"quote_timestamp":q.get("ts")}
 
+def native_heatmap_status(sc, stamp):
+    """Only aggregate availability from the existing broker stream, never buckets."""
+    broker=getattr(getattr(sc,"S",None),"BROKER",None)
+    unknown={"version":"oanda-quoted-liquidity-v1","state":"unavailable"}
+    if broker is None:
+        return unknown
+    try:
+        result=broker.liquidity_status(stamp)
+        if not isinstance(result,dict) or result.get("version")!="oanda-quoted-liquidity-v1":
+            return unknown
+        state=result.get("state")
+        count=result.get("sample_count")
+        interval=result.get("sample_interval_s")
+        window=result.get("history_window_s")
+        if state not in ("observed","unavailable") or not all(type(v) is int for v in (count,interval,window)):
+            return unknown
+        if not (0<interval<=window<=86400 and 0<=count<=window//interval+1):
+            return unknown
+        return {"version":unknown["version"],"state":state,"sample_count":count,
+                "sample_interval_s":interval,"history_window_s":window}
+    except Exception:
+        return unknown
+
 def orderflow_status(sc,now=None):
     """Same aggregate read-only status as the application endpoint."""
     from .orderflow_status import cached_summary
     path=getattr(getattr(sc,"S",None),"DB_PATH",None)
-    if not path:
-        return {"database_state":"unavailable","venue_evidence":{"state":"unavailable"},"prospective":{"state":"unavailable"},
-                "live_source_validation":"not_assessed","cross_venue_basis":"unknown"}
-    from .quote_activity import cached_summary as quote_activity
     stamp=time.time() if now is None else now
-    data=cached_summary(path,int(stamp*1000))
-    data["oanda_quote_activity_proxy"]=quote_activity(str(path)+".oanda-quote-audit.sqlite3",stamp)
+    if path:
+        from .quote_activity import cached_summary as quote_activity
+        data=dict(cached_summary(path,int(stamp*1000)))
+        data["oanda_quote_activity_proxy"]=quote_activity(str(path)+".oanda-quote-audit.sqlite3",stamp)
+    else:
+        data={"database_state":"unavailable","venue_evidence":{"state":"unavailable"},"prospective":{"state":"unavailable"},
+              "live_source_validation":"not_assessed","cross_venue_basis":"unknown"}
+    data["oanda_quoted_liquidity"]=native_heatmap_status(sc,stamp)
     return data
 
-def local_orderflow_question(question):
-    """Only unambiguous standalone status questions; do not intercept drawing,
-    broader market analysis, multi-action requests or conceptual questions."""
+def local_heatmap_question(question):
     q=" ".join(str(question or "").lower().strip().split()).rstrip("?!.")
-    # Ordered, anchored grammar avoids intercepting 'show/draw footprint'
-    # and 'what does order flow mean'. Broader language uses normal tools.
+    heatmap=r"(?:oanda )?(?:quote(?:d)?[- ]liquidity |liquidity )?heat[ -]?map"
+    return bool(re.fullmatch(r"(?:is (?:the )?"+heatmap+r"(?: data)? (?:working|live|available|connected|collecting)|what(?:'s| is) (?:the )?"+heatmap+r" (?:status|coverage)|how (?:much|many samples of) (?:the )?"+heatmap+r" data (?:is available|have we (?:collected|recorded)))",q))
+
+def local_orderflow_question(question):
+    """Only unambiguous standalone status questions; no drawing, multi-action or market analysis."""
+    if local_heatmap_question(question):
+        return True
+    q=" ".join(str(question or "").lower().strip().split()).rstrip("?!.")
     return bool(re.fullmatch(r"(?:what(?:'s| is) (?:the )?(?:server )?(?:order[ -]?flow|footprint) (?:status|coverage)|"
                              r"is (?:the )?(?:server )?(?:order[ -]?flow|footprint)(?: data)? (?:working|live|available|connected|collecting)|"
                              r"(?:how much|how many minutes of) (?:server )?(?:order[ -]?flow|footprint) (?:data (?:have we|has it) (?:collected|recorded)|data is available))",q))
 
-def local_orderflow_answer(sc,now=None):
+def heatmap_status_text(heatmap):
+    samples=heatmap.get("sample_count")
+    if heatmap.get("state")=="observed" and type(samples) is int and samples>0:
+        text=f"OANDA quoted-liquidity heatmap: {samples} retained samples, sampled at {heatmap['sample_interval_s']}s intervals over up to {heatmap['history_window_s']/60:g} minutes."
+    elif type(samples) is int:
+        text=f"OANDA quoted-liquidity heatmap is currently unavailable; {samples} retained samples are not a live reading."
+    else:
+        text="OANDA quoted-liquidity heatmap availability is unknown."
+    return text+" Broker-quoted liquidity is not exchange resting orders or executed volume."
+
+def local_orderflow_answer(sc,now=None,question=None):
     r=orderflow_status(sc,now)
     v=r.get("venue_evidence") or {}; recent=v.get("recent") or {}
     ledger=r.get("prospective") or {}; counts=ledger.get("counts")
@@ -191,7 +231,10 @@ def local_orderflow_answer(sc,now=None):
     metrics=quote.get("quote_activity") or {}
     if quote.get("state")=="observed_contiguous_samples" and metrics:
         coverage+=f" OANDA quote proxy: {metrics['up_midpoint']} up and {metrics['down_midpoint']} down midpoint observations, not executed volume."
-    return coverage+" Executed venue research is not OANDA or COMEX flow. Live browser connection and cross-venue basis are not verified by this check."
+    heatmap=heatmap_status_text(r.get("oanda_quoted_liquidity") or {})
+    if local_heatmap_question(question):
+        return heatmap+" "+coverage+" Separate executed venue research is not OANDA or COMEX flow; browser rendering and cross-venue basis are not verified by this check."
+    return coverage+" "+heatmap+" Executed venue research is not OANDA or COMEX flow. Live browser connection and cross-venue basis are not verified by this check."
 
 def scan_funnel_status(sc,now=None):
     from .scan_funnel import cached_summary
@@ -201,7 +244,7 @@ def scan_funnel_status(sc,now=None):
 def local_funnel_question(question):
     q=" ".join(str(question or "").lower().strip().split()).rstrip("?!.")
     return bool(re.fullmatch(r"why (?:isn't|is not|hasn't|has not) (?:the )?(?:gold )?signal bot (?:trading|making trades|calling trades|finding trades|made a trade|called a trade)",q)
-                or re.fullmatch(r"(?:(?:show(?: me)?|what is|what's) )?(?:the )?london (?:midpoint )?input coverage",q))
+                or re.fullmatch(r"(?:(?:show(?: me)?|what is|what's) )?(?:the )?(?:london (?:midpoint )?|overlap (?:s/d |sd |supply and demand |zone )?)input coverage",q))
 
 def local_funnel_answer(sc,now=None):
     v=scan_funnel_status(sc,now);c=v.get("counts");f=v.get("versioned_stage_counts")
@@ -258,6 +301,29 @@ def local_funnel_answer(sc,now=None):
         if first:text+=f" First possible confirmation {first} UK, not a trade."
         text+=" Timestamp coverage only; a due candle may still be arriving and alignment does not prove a setup."
     else:text+=" London midpoint input coverage is unavailable for the latest applicable or older records."
+    overlap=v.get("overlap_sd_input_coverage")
+    ol=overlap.get("latest") if isinstance(overlap,dict) and overlap.get("version")=="overlap-sd-zone-input-v1" else None
+    ov=ol.get("coverage") if isinstance(ol,dict) else None
+    input_labels={"waiting_first_overlap_close":"waiting for the first overlap M5 close",
+                  "overlap_input_incomplete":"due M5 inputs incomplete",
+                  "detector_hour_alignment_uncertain":"detector H1 alignment uncertain",
+                  "insufficient_zone_history":"insufficient zone history",
+                  "aligned_inputs_available":"due inputs aligned"}
+    zone_labels={"no_unconsumed_observed_zones":"no unconsumed zones in the observed slice",
+                 "rejections_survived_detector_cap":"rejections survived the detector filters",
+                 "rejections_filtered_by_spacing_or_cap":"rejections filtered by spacing or the detector cap",
+                 "rejection_geometry_not_accepted":"rejection geometry was not accepted",
+                 "first_encounters_without_rejection":"first encounters without rejection",
+                 "waiting_first_touch":"waiting for first touch"}
+    num=lambda info,keys:isinstance(info,dict) and all(type(info.get(k)) is int and info[k]>=0 for k in keys)
+    if isinstance(ov,dict) and isinstance(ov.get("state"),str) and ov["state"] in input_labels and num(ov,("session_due_m5","session_contiguous_m5","detector_h1","aligned_detector_h1")):
+        ts=uk_clock(ol.get("at"))
+        text+=" Latest recorded overlap S/D zone-rejection inputs"+(f" at {ts} UK" if ts else "")+f": {input_labels[ov['state']]}; {ov['session_contiguous_m5']}/{ov['session_due_m5']} due M5 contiguous and {ov['aligned_detector_h1']}/{ov['detector_h1']} detector H1 buckets aligned."
+        if isinstance(ov.get("zone_state"),str) and ov["zone_state"] in zone_labels and num(ov,("zone_pool","waiting","broken","touch_no_rejection","rejection_build_held","rejection_built","spaced_rejections","risk_cap_rejections")):
+            text+=f" Zone trace: {zone_labels[ov['zone_state']]}; {ov['zone_pool']} zones inspected, {ov['waiting']} waiting, {ov['broken']} broken, {ov['touch_no_rejection']} first touches without rejection, {ov['rejection_build_held']} rejection geometry held, {ov['rejection_built']} built, {ov['spaced_rejections']} after spacing and {ov['risk_cap_rejections']} after the detector cap."
+            text+=" This is the finite observed detector slice, not a count of unique missed opportunities or validated trades."
+        else:text+=" Zone encounter evidence is unavailable."
+    else:text+=" Overlap S/D input and reaction coverage is unavailable for the latest applicable or older records."
     return text+" Missing cycles or unobserved trades cannot prove there was no opportunity. Hazway Auto is separate."
 
 def lookup(sc,name,a,v):
