@@ -91,7 +91,7 @@ def stamp(S, settings, SG, armed, *, build=None):
         return None
 
 
-def first_receipt(data, existing, sig):
+def first_receipt(data, existing, sig, *, decision_receipt=False):
     """Stamp only a new case's first stored receipt, not earlier unstamped cases.
 
     Repeated candidates may later cross an epoch; flag that separately without
@@ -107,3 +107,5 @@ def first_receipt(data, existing, sig):
     prior = data.get("first_receipt_epoch")
     if valid_stamp(prior) and current is not None and current != prior["id"]:
         data["receipt_epoch_changed"] = True
+    if valid_stamp(prior) and current is None and decision_receipt:
+        data["receipt_epoch_unverified"] = True

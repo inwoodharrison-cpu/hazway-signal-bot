@@ -106,8 +106,8 @@ def record(S, sig, state, reason=None, signal_id=None, **extra):
             # Config provenance is report-only; keep old unstamped cases unknown and
             # never permit a subsequent advisory receipt to rewrite the first stamp.
             from scanner.config_epoch import first_receipt
-            data.update({k:v for k,v in extra.items() if k not in ("first_receipt_epoch","receipt_epoch_changed")})
-            first_receipt(data, row is not None, sig)
+            data.update({k:v for k,v in extra.items() if k not in ("first_receipt_epoch","receipt_epoch_changed","receipt_epoch_unverified")})
+            first_receipt(data, row is not None, sig, decision_receipt=state is not None)
             con.execute("INSERT OR REPLACE INTO strategy_direct_cases VALUES(?,?,?,?)",
                         (key,confirmed_at(sig),json.dumps(data,default=str),signal_id if signal_id is not None else row[1] if row else None))
     except Exception as e:
