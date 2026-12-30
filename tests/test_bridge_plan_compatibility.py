@@ -60,15 +60,17 @@ class Compatibility(unittest.TestCase):
         from fastapi.testclient import TestClient
         con=sqlite3.connect(":memory:",check_same_thread=False)
         self.addCleanup(con.close)
-        con.execute("CREATE TABLE signals(id INTEGER PRIMARY KEY,symbol TEXT,status TEXT,side TEXT,entry REAL,sl REAL,tp1 REAL,tp2 REAL,raw TEXT,be80_bar REAL)")
+        import datetime as dt
+        from signal_tracking import VERSION as MID_VERSION
+        now=time.time()
+        con.execute("CREATE TABLE signals(id INTEGER PRIMARY KEY,symbol TEXT,status TEXT,side TEXT,entry REAL,sl REAL,tp1 REAL,tp2 REAL,raw TEXT,be80_bar REAL,received TEXT,tracking_version TEXT)")
         a=signal();b=signal("eod",tp1=2040.)
         for i,r in enumerate((a,b)):
             fields=("status","side","entry","sl","tp1","tp2","raw","be80_bar")
-            con.execute("INSERT INTO signals VALUES(?,?,?,?,?,?,?,?,?,?)",(i+1,"XAUUSD",*(r[k] for k in fields)))
-        con.execute("CREATE TABLE scanner_paper(id INTEGER PRIMARY KEY,status TEXT,origin TEXT,sym TEXT,side TEXT,entry REAL,stop REAL,target REAL,rr REAL,trail REAL,lock REAL,manual_target REAL,partial_at REAL,partial_profile TEXT)")
-        r=auto(B.GOLD_PARTIAL_PROFILE)
-        con.execute("INSERT INTO scanner_paper VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(1,*r.values()))
-        now=time.time()
+            con.execute("INSERT INTO signals VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(i+1,"XAUUSD",*(r[k] for k in fields),dt.datetime.fromtimestamp(now-120,dt.timezone.utc).isoformat(),MID_VERSION))
+        con.execute("CREATE TABLE scanner_paper(id INTEGER PRIMARY KEY,status TEXT,origin TEXT,sym TEXT,side TEXT,entry REAL,stop REAL,target REAL,rr REAL,trail REAL,lock REAL,manual_target REAL,partial_at REAL,partial_profile TEXT,source TEXT,partial_be REAL,partial_tiers REAL,opened REAL,close_by REAL,best REAL,mark_at REAL)")
+        r=auto(B.GOLD_PARTIAL_PROFILE,partial_at=now-60)
+        con.execute("INSERT INTO scanner_paper VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(1,*r.values(),"oanda",1.,0.,now-120,now+3600,None,now-1))
         agents=types.SimpleNamespace(get_settings=lambda s:{"min_score":8},SCAN_TIMING={"last":{"at":now}},NEWS={},INTEL={},market_status=lambda:(True,""))
         roster={"roles":{"notifier":{"worker_state":"running","evidence":{"state":"connection verified"}}}}
         sc=types.SimpleNamespace(live_bridge=lambda now:{"login_hash":"PRIVATE_ACCOUNT_X","currency":"PRIVATE_CURRENCY","balance":98765.4321,"symbols":{"XAUUSD":{"bid":98765.4321}}})
@@ -90,7 +92,12 @@ class Compatibility(unittest.TestCase):
         self.assertEqual(c["terminal_receipt"],"fresh_report")
         self.assertEqual(c["signal_open_plans"]["shapes"],{"conditional_half_half_volume_unknown":1,"unsupported_signal_eod_not_serialized":1})
         self.assertEqual(c["auto_gold_open_plans"]["shapes"],{"unsupported_four_quarter_targets":1})
-        for secret in ("PRIVATE_ACCOUNT_X","PRIVATE_CURRENCY","98765.4321",'"entry":2000','"target":2040'):
+        contract=c["private_plan_contract"]
+        self.assertFalse(contract["activation"])
+        self.assertEqual(contract["wire_version"],"not_implemented")
+        self.assertEqual(contract["signal_open"]["shapes"],{"described:source_geometry_and_exit_model_described":2})
+        self.assertEqual(contract["auto_gold_open"]["shapes"],{"described:persisted_partial_profile_described":1})
+        for secret in ("PRIVATE_ACCOUNT_X","PRIVATE_CURRENCY","98765.4321",'"entry":2000','"target":2040','"initial_stop"','"legs"','"r_ratio"'):
             self.assertNotIn(secret,reply.text)
         self.assertEqual(con.execute("SELECT COUNT(*) FROM signals").fetchone()[0],2)
         self.assertEqual(con.execute("SELECT COUNT(*) FROM scanner_paper").fetchone()[0],1)
