@@ -25,7 +25,7 @@ export function createChart(host,options={}){
  const lines=new Set(),priceLines=new Set(),primitives=new Set(),subs=new Set();
  let markers=[],tf=checkedTf(options.timeframe),wantView=null,fitNext=true,rangeSignature='',removed=false;
  const chart=new Chart(el,{hover:i=>options.hover?.(i,chart.d)});
- chart.cv.style.display='block';chart.sym=options.symbol||'XAUUSD';chart.dg=Number.isInteger(options.digits)?options.digits:2;
+ chart.cv.style.display='block';if(options.touchAction==='pan-y')chart.cv.style.touchAction='pan-y';chart.sym=options.symbol||'XAUUSD';chart.dg=Number.isInteger(options.digits)?options.digits:2;
  let currentRows=[];
  const getRange=()=>chart.d?.t?.length&&chart.W?{from:chart.indexAt(0)-.5,to:chart.indexAt(chart.pw)+.5}:null;
  function applyView(v){if(!v||!finite(v.from)||!finite(v.to)||v.to<=v.from||!chart.d?.t?.length||!chart.W)return false;

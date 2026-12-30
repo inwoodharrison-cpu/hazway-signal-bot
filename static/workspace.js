@@ -107,16 +107,17 @@ function mount(section,options){
  function stop(){frame.hidden=true;ownerNotice.hidden=true;if(loaded){loaded='';navigateFrame('about:blank');}}
  function measure(){
   if(!visible||frame.hidden)return;
-  const bottom=innerWidth<=900?(document.querySelector('nav.tabs')?.getBoundingClientRect().height||60):12;
-  const top=Math.max(document.querySelector('header')?.getBoundingClientRect().height||0,frame.getBoundingClientRect().top);
-  frame.style.height=Math.max(360,Math.floor((window.visualViewport?.height||innerHeight)-top-bottom-8))+'px';
+  const mobile=matchMedia('(max-width:900px),(pointer:coarse) and (orientation:landscape) and (max-height:480px)').matches,bottom=mobile?(document.querySelector('nav.tabs')?.getBoundingClientRect().height||60):12;
+  const viewport=window.visualViewport,top=Math.max(0,frame.getBoundingClientRect().top-(viewport?.offsetTop||0));
+  frame.style.height=Math.max(mobile?160:360,Math.floor((viewport?.height||innerHeight)-top-bottom-6))+'px';
+  full.target=matchMedia('(max-width:900px),(pointer:coarse) and (orientation:landscape) and (max-height:480px)').matches?'_self':'_blank';
  }
  function update(){
   if(!visible)return;
   const m=catalogue.find(x=>x.id===selected);select.value=m?.id||'';
   if(!m){stop();searchBar.hidden=false;title.textContent='Workspace';hint.textContent=catalogue.length?'All your existing Hazway tools in one place.':'Loading the existing programs…';full.hidden=true;menu.hidden=false;return;}
   if(m.native){options.native(m.href.split('#')[1],m.look);return;}
-  searchBar.hidden=true;title.textContent=m.title;hint.textContent=m.description;full.href=m.href;full.hidden=false;menu.hidden=true;
+  searchBar.hidden=true;title.textContent=m.title;hint.textContent=m.description;full.href=m.href;full.target=matchMedia('(max-width:900px),(pointer:coarse) and (orientation:landscape) and (max-height:480px)').matches?'_self':'_blank';full.hidden=false;menu.hidden=true;
   if(m.owner&&!options.owner()){
    stop();ownerNotice.hidden=false;return;
   }

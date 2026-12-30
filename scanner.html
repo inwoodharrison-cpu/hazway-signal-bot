@@ -260,11 +260,59 @@ header{flex-wrap:wrap}
 @media(max-width:900px){#quickPrograms{grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding-top:5px}#quickPrograms a{min-height:44px;font-size:11px;padding:4px 2px}}
 @media(max-width:760px){#quickPrograms{grid-area:3/1/4/6}#quickPrograms a{font-size:10.5px}}
 @media(max-width:345px){#quickPrograms a{font-size:10px}}
+
+/* Real mobile shell: six primary tabs, a normal-flow launcher on Home,
+   no permanent second program bar covering chart/analysis screens. */
+nav.tabs .mobile-only,#quickPrograms .mobile-native{display:none}
+@media(max-width:900px),(pointer:coarse) and (orientation:landscape) and (max-height:480px){
+ body{padding-bottom:calc(68px + env(safe-area-inset-bottom))}
+ nav.tabs{position:fixed;z-index:30;left:0;right:0;bottom:0;margin:0;background:#0d0d0f;border-top:1px solid var(--line);display:flex;align-items:stretch;justify-content:space-between;gap:0;padding:3px max(3px,env(safe-area-inset-right)) calc(3px + env(safe-area-inset-bottom)) max(3px,env(safe-area-inset-left))}
+ nav.tabs button{flex:1 1 0;min-width:44px;min-height:48px;font-size:11px!important;padding:4px 1px;justify-content:center;gap:3px}
+ nav.tabs .full{display:none}nav.tabs .short{display:inline}
+ nav.tabs button svg{display:block}
+ nav.tabs button.mobile-extra{display:none}
+ nav.tabs button.mobile-only{display:flex}
+ nav.tabs button[data-tab=live]{order:1}nav.tabs button[data-tab=trade-room]{order:2}nav.tabs button[data-tab=workspace-chart]{order:3}nav.tabs button[data-tab=auto]{order:4}nav.tabs button[data-tab=results]{order:5}nav.tabs button[data-tab=workspace]{order:6}
+ #quickPrograms .mobile-native{display:grid}
+ #quickPrograms{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;padding-top:7px}
+ #quickPrograms a{min-height:44px;font-size:11.5px}
+ html:not([data-section=live]) #quickPrograms{display:none}
+ html[data-section=live] header{position:relative;top:auto}
+ header #cCharts{display:none!important}
+ header #bGold{grid-area:1/3;min-height:40px;justify-self:end;font-size:11px;padding:6px}
+ header #hKill{grid-area:2/1/2/6;justify-self:end;min-height:32px}
+ header #quickPrograms{grid-area:3/1/4/6}
+ .wrap:has(#workspace:not([hidden]) #workspaceFrame:not([hidden])), .wrap:has(#trade-room:not([hidden])){padding-left:max(6px,env(safe-area-inset-left));padding-right:max(6px,env(safe-area-inset-right))}
+ #workspace.page,#trade-room.page{padding-top:5px}
+ html[data-program-route^="workspace-"] .ws-toolbar{gap:6px;padding:0 0 5px;flex-wrap:nowrap;align-items:center}
+ html[data-program-route^="workspace-"] #workspaceHint{display:none}
+ html[data-program-route^="workspace-"] #workspaceAll{display:none}
+ html[data-program-route^="workspace-"] .ws-toolbar h1{font-size:15px}
+ html[data-program-route^="workspace-"] .ws-controls{flex-wrap:nowrap;gap:4px}
+ html[data-program-route^="workspace-"] #workspaceSelect{max-width:125px;min-height:40px}
+ html[data-program-route^="workspace-"] #workspaceFull{min-height:40px;padding:5px 7px;font-size:11px}
+ .room-banner{padding-bottom:5px;gap:5px}.room-banner small{display:none}.room-banner b{font-size:15px}.room-banner .btn{min-height:40px}
+ #tradeRoomFrame,#workspaceFrame{border-radius:6px}
+ html[data-section=workspace] #askB,html[data-section=trade-room] #askB{display:none}
+}
+@media(max-width:345px){#quickPrograms a{font-size:10px}nav.tabs button{font-size:10px!important}}
+
+
+/* On a short phone in landscape, give the active program nearly the whole
+   screen. The fixed primary tabs still provide a way back and to all tools. */
+@media (orientation:landscape) and (max-height:480px) and (max-width:1050px){
+ html[data-program-route^="workspace-"] header,html[data-section=trade-room] header{height:0;min-height:0;padding:0;border:0;position:static;background:transparent;overflow:visible;box-shadow:none}
+ html[data-program-route^="workspace-"] header .brand,html[data-program-route^="workspace-"] header .chips,html[data-section=trade-room] header .brand,html[data-section=trade-room] header .chips{display:none!important}
+ html[data-program-route^="workspace-"] #workspaceSelect{display:none}
+ html[data-program-route^="workspace-"] .ws-toolbar,#trade-room .room-banner{padding:0 0 3px}
+ html[data-program-route^="workspace-"] #workspaceFull,#trade-room .room-banner .btn{min-height:30px}
+ #workspace.page,#trade-room.page{padding-top:3px}
+}
 </style></head>
 <body>
 <header><a class="brand" href="#live" aria-label="Hazway auto trader"><svg viewBox="0 0 36 30" aria-hidden="true"><path fill="currentColor" d="M8 2h8l-3 10h8L24 2h8l-8 26h-8l3-10h-8L8 28H0z"/></svg><span>Hazway Auto</span></a>
 <nav class="tabs" id="tabs" role="tablist" aria-label="Sections"></nav>
-<div class="chips"><span class="chip" id="cAuto">Loading</span><span class="chip opt2" id="cMt5" hidden></span><span class="chip opt" id="cSes" hidden></span><span class="chip opt" id="cNews" hidden></span><button class="ks" id="hKill" type="button" aria-pressed="false" data-kill hidden>Kill switch</button><a class="bal" id="hBal" href="#auto" hidden><b></b><small></small></a><button class="chip gmode" id="bGold" type="button" aria-pressed="false" title="Watch and trade gold only">Gold mode</button><a class="chip" id="cCharts" href="#workspace" data-tab="workspace" aria-label="Workspace tools"><span class="ws-desktop">All tools</span><span class="ws-mobile">All tools</span></a><a class="chip opt" id="cTradeRoom" data-tab="trade-room" href="#trade-room">Trade room</a><a class="chip opt" id="cScreen" data-tab="workspace-screener" href="/scanner#workspace-screener">Screener</a><a class="chip" id="bSign" href="/broker-access?next=scanner" hidden>Sign in</a><button id="hTalk" class="hTalk" type="button" aria-label="Arm Jarvis" data-s="standby"><i aria-hidden="true"></i><span>Jarvis</span></button><button class="gear" id="hSet" type="button" aria-label="Settings" data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button></div><nav id="quickPrograms" aria-label="Quick program navigation"><a href="#workspace-chart" data-tab="workspace-chart">HazView</a><a href="#workspace-gold" data-tab="workspace-gold">Gold Bot</a><a href="#workspace-command" data-tab="workspace-command">Core</a><a href="#workspace-brain" data-tab="workspace-brain">Brain</a><a href="#workspace-os" data-tab="workspace-os">Strategy OS</a><a href="#workspace-city" data-tab="workspace-city">City</a><a href="#workspace-orderflow" data-tab="workspace-orderflow">Order Flow</a><a href="#workspace-replay" data-tab="workspace-replay">Replay</a><a href="#workspace-coach" data-tab="workspace-coach">Coach</a><a href="#workspace-training" data-tab="workspace-training">Training</a></nav></header>
+<div class="chips"><span class="chip" id="cAuto">Loading</span><span class="chip opt2" id="cMt5" hidden></span><span class="chip opt" id="cSes" hidden></span><span class="chip opt" id="cNews" hidden></span><button class="ks" id="hKill" type="button" aria-pressed="false" data-kill hidden>Kill switch</button><a class="bal" id="hBal" href="#auto" hidden><b></b><small></small></a><button class="chip gmode" id="bGold" type="button" aria-pressed="false" title="Watch and trade gold only">Gold mode</button><a class="chip" id="cCharts" href="#workspace" data-tab="workspace" aria-label="Workspace tools"><span class="ws-desktop">All tools</span><span class="ws-mobile">All tools</span></a><a class="chip opt" id="cTradeRoom" data-tab="trade-room" href="#trade-room">Trade room</a><a class="chip opt" id="cScreen" data-tab="workspace-screener" href="/scanner#workspace-screener">Screener</a><a class="chip" id="bSign" href="/broker-access?next=scanner" hidden>Sign in</a><button id="hTalk" class="hTalk" type="button" aria-label="Arm Jarvis" data-s="standby"><i aria-hidden="true"></i><span>Jarvis</span></button><button class="gear" id="hSet" type="button" aria-label="Settings" data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button></div><nav id="quickPrograms" aria-label="Quick program navigation"><a href="#workspace-chart" data-tab="workspace-chart">HazView</a><a href="#workspace-gold" data-tab="workspace-gold">Gold Bot</a><a href="#workspace-command" data-tab="workspace-command">Core</a><a href="#workspace-brain" data-tab="workspace-brain">Brain</a><a href="#workspace-os" data-tab="workspace-os">Strategy OS</a><a href="#workspace-city" data-tab="workspace-city">City</a><a href="#workspace-orderflow" data-tab="workspace-orderflow">Order Flow</a><a href="#workspace-replay" data-tab="workspace-replay">Replay</a><a href="#workspace-coach" data-tab="workspace-coach">Coach</a><a href="#workspace-training" data-tab="workspace-training">Training</a><a class="mobile-native" href="#lab" data-tab="lab">Lab</a><a class="mobile-native" href="#bots" data-tab="bots">Bots</a><a class="mobile-native" href="#markets" data-tab="markets">Markets</a></nav></header>
 <div class="ksOn" id="ksOn" role="alert" hidden></div>
 <div class="wrap">
 <div id="wait" class="box" style="margin-top:26px"><h2>Starting up</h2><p class="empty" id="waitT">Loading the latest scan.</p></div>
@@ -496,7 +544,7 @@ function headV(){const S=SL[slide],h=$('head');h.className='head'+(S?' step':'')
 
 /* ═══ pages ═══ */
 const TABS=[['live','Live','scan'],['auto','Auto trader','bolt'],['results','Results','cal'],['lab','Strategy lab','flask'],['bots','Bots','bot'],['markets','Markets','sort'],['trade-room','Trade Room','target']];
-$('tabs').innerHTML=TABS.map(([i,n,k])=>`<button role="tab" data-tab="${i}" aria-selected="false" aria-controls="${i}" aria-label="${n}">${svg(k)}<span class="full">${n}</span><span class="short">${({auto:'Auto',lab:'Lab','trade-room':'Room'})[i]||n}</span></button>`).join('');
+$('tabs').innerHTML=TABS.map(([i,n,k])=>`<button role="tab" class="${['lab','bots','markets'].includes(i)?'mobile-extra':''}" data-tab="${i}" aria-selected="false" aria-controls="${i}" aria-label="${n}">${svg(k)}<span class="full">${n}</span><span class="short">${({auto:'Auto',lab:'Lab','trade-room':'Room'})[i]||n}</span></button>`).join('')+`<button role="tab" class="mobile-only" data-tab="workspace-chart" aria-controls="workspace" aria-selected="false" aria-label="HazView chart">${svg('sort')}<span>Chart</span></button><button role="tab" class="mobile-only" data-tab="workspace" aria-controls="workspace" aria-selected="false" aria-label="All tools">${svg('flask')}<span>Tools</span></button>`;
 $('steps').innerHTML='<button class="ar" data-go="-1" aria-label="Previous step">←</button>'+Array.from({length:7},(_,i)=>`<button data-slide="${i}" aria-label="${i?'Step '+i:'Live overview'}"></button>`).join('')+'<button class="ar" data-go="1" aria-label="Next step">→</button>';
 let roomLoaded=false,roomVisible=false;
 function roomNotify(){const f=$('tradeRoomFrame');if(!roomLoaded||!f?.contentWindow)return;f.contentWindow.postMessage({type:'hazway-room-visibility',visible:roomVisible},location.origin);}
@@ -507,11 +555,11 @@ function roomSync(){
  if(enabled&&!roomLoaded){roomLoaded=true;f.src='/trade-room?embed=scanner';}
  roomNotify();if(enabled)roomMeasure();
 }
-function roomMeasure(){if(tab!=='trade-room')return;const f=$('tradeRoomFrame');if(f.hidden)return;const bottom=innerWidth<=900?($('tabs').getBoundingClientRect().height||58):12;const top=Math.max(document.querySelector('header').getBoundingClientRect().height,f.getBoundingClientRect().top);f.style.height=Math.max(350,Math.floor((window.visualViewport?.height||innerHeight)-top-bottom-8))+'px';}
+function roomMeasure(){if(tab!=='trade-room')return;const f=$('tradeRoomFrame');if(f.hidden)return;const mobile=matchMedia('(max-width:900px),(pointer:coarse) and (orientation:landscape) and (max-height:480px)').matches,bottom=mobile?($('tabs').getBoundingClientRect().height||58):12;const viewport=window.visualViewport,top=Math.max(0,f.getBoundingClientRect().top-(viewport?.offsetTop||0));f.style.height=Math.max(mobile?160:350,Math.floor((viewport?.height||innerHeight)-top-bottom-6))+'px';}
 $('tradeRoomFrame').addEventListener('load',roomNotify);
 addEventListener('resize',roomMeasure);window.visualViewport?.addEventListener('resize',roomMeasure);document.addEventListener('visibilitychange',roomSync);
 const WORK=HazwayWorkspace.mount($('workspace'),{owner:()=>!!D?.private,replay:()=>!!RP||!!SNAP,navigate:id=>show(id?'workspace-'+id:'workspace'),native:(id,mode)=>{show(id);if(id==='live'&&mode){setLook(mode);if(D?.ready){viewV();if(!overviewOn()){railV();phoneV();go(0)}}}}});
-function syncProgramNav(){const route=tab==='live'&&look==='new'?'workspace-brain':document.documentElement.dataset.programRoute;for(const a of $('quickPrograms').querySelectorAll('a')){a.removeAttribute('aria-selected');if(a.dataset.tab===route)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}}
+function syncProgramNav(){const mobileChart=$('tabs').querySelector('[data-tab=workspace-chart]'),mobileTools=$('tabs').querySelector('[data-tab=workspace]'),r=document.documentElement.dataset.programRoute||'';const chart=['workspace-chart','workspace-orderflow','workspace-replay','workspace-coach','workspace-lots','workspace-screener','workspace-jarvis'].includes(r);mobileChart?.setAttribute('aria-selected',chart);mobileTools?.setAttribute('aria-selected',(tab==='workspace'&&!chart)||['lab','bots','markets','settings'].includes(tab));const route=tab==='live'&&look==='new'?'workspace-brain':document.documentElement.dataset.programRoute;for(const a of $('quickPrograms').querySelectorAll('a')){a.removeAttribute('aria-selected');if(a.dataset.tab===route)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}}
 function show(t,push=true){const workID=HazwayWorkspace.routeID(t);const isWork=workID!==null;const requested=t;if(isWork)t='workspace';else if(t!=='settings'&&!TABS.some(x=>x[0]===t))t='live';$('settings').hidden=t!=='settings';tab=t;document.documentElement.dataset.section=t;document.documentElement.dataset.programRoute=isWork?requested:t;TABS.forEach(([i])=>$(i).hidden=i!==t);document.querySelectorAll('[data-tab]').forEach(b=>{if(!b.closest('#quickPrograms'))b.setAttribute('aria-selected',b.dataset.tab===t)});syncProgramNav();if(push){scrollTo(0,0);try{const hash='#'+(isWork?requested:t);if(location.hash!==hash)history.pushState(null,'',hash)}catch{}}if(D?.ready){viewV();if(!RP&&overviewOn())views()}if(D?.ready&&t==='live'&&!overviewOn())size();if(LIVE)LIVE.paint();if(t==='results')openResults();else if(RP&&t!=='live')views();roomSync();if(isWork)WORK.show(workID);else WORK.hide()}
 const autoBox=()=>{const m=D.mt5,on=D.auto&&!D.paused,sub=D.paused?'Everything is paused.':!D.auto?'Ideas wait for your yes.':m&&!m.live?'On, but MT5 has dropped out.':m?(m.demo?'Trading your demo account by itself.':D.rules.live&&D.auto_live?'Trading your real account by itself.':'On. Your real account is locked, so it only trades on paper.'):D.private?'On. It starts trading once MT5 is connected.':'Trades by itself, inside the risk limits.';
  return `<div class="box auto" style="--c:${on?UP:'#5d6b75'}"><div class="sw"><div><strong>Auto is ${D.paused?'paused':D.auto?'<span class="up">on</span>':'off'}</strong><span class="mute">${sub}</span></div>${D.private?`<button class="btn" data-tab="settings">Change</button>`:''}</div></div>`};
