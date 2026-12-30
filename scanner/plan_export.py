@@ -33,12 +33,15 @@ def _paper_signal_receipt(con,row,identity):
     from strategy_direct import case_key,VERSION as DIRECT_VERSION
     try:
         raw=_decode(row["raw"])
-        if not raw or not isinstance(raw.get("strategy_direct"),dict) or raw["strategy_direct"].get("verified") is not True:
+        if not raw or not isinstance(raw.get("strategy_direct"),dict) or raw["strategy_direct"].get("verified") is not True or raw["strategy_direct"].get("version")!=DIRECT_VERSION:
             return False
+        if raw.get("symbol")!="XAUUSD" or any(raw.get(k)!=row[k] for k in ("side","entry","sl","tp1","tp2")):
+            return False
+        from strong_policy import confirmed_at
         key=case_key(raw)
-        receipt=_row(con,"""SELECT signal_id, CASE WHEN length(CAST(evidence AS BLOB))<=? THEN evidence END AS evidence
+        receipt=_row(con,"""SELECT signal_id,confirmed_at, CASE WHEN length(CAST(evidence AS BLOB))<=? THEN evidence END AS evidence
                            FROM strategy_direct_cases WHERE case_id=?""",(MAX_RAW,key))
-        if not receipt or type(receipt["signal_id"]) is not int or receipt["signal_id"]!=identity:return False
+        if not receipt or type(receipt["signal_id"]) is not int or receipt["signal_id"]!=identity or receipt["confirmed_at"]!=confirmed_at(raw):return False
         d=_decode(receipt["evidence"])
         if not d or d.get("version")!=DIRECT_VERSION or d.get("state")!="published":return False
         proof,sig=d.get("mandatory"),d.get("signal")

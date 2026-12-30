@@ -31,7 +31,7 @@ class Export(unittest.TestCase):
             c.execute("CREATE TABLE strategy_direct_cases(case_id TEXT PRIMARY KEY,confirmed_at INTEGER,evidence TEXT,signal_id INTEGER)")
             c.execute("CREATE TABLE scanner_paper(id INTEGER PRIMARY KEY,sym TEXT,origin TEXT,source TEXT,status TEXT,side TEXT,entry REAL,stop REAL,target REAL,opened REAL,close_by REAL,trail REAL,lock REAL,partial_at REAL,partial_profile TEXT,partial_be REAL,partial_tiers REAL,manual_target REAL,best REAL,mark_at REAL)")
             for i,version in ((1,MID_VERSION),(2,None),(3,MID_VERSION)):
-                sig={"strat":"Gold","side":"BUY","tf":"5","time":int(self.now)//300*300-300*i,"entry":2000.,"sl":1992.,"tp1":2016.,"tp2":2040.,
+                sig={"symbol":"XAUUSD","strat":"Gold","side":"BUY","tf":"5","time":int(self.now)//300*300-300*i,"entry":2000.,"sl":1992.,"tp1":2016.,"tp2":2040.,
                      "strategy_direct":{"version":DIRECT_VERSION,"verified":True},"private_secret":"DO_NOT_EXPORT"}
                 c.execute("INSERT INTO signals VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(i,"XAUUSD","OPEN","BUY",2000.,1992.,2016.,2040.,dt.datetime.fromtimestamp(self.now-120,dt.timezone.utc).isoformat(),version,None,json.dumps(sig)))
                 if i!=3:
@@ -80,12 +80,22 @@ class Export(unittest.TestCase):
         with self.db() as c:
             self.assertEqual(c.execute("SELECT status FROM signals WHERE id=1").fetchone()[0],"OPEN")
             self.assertEqual(c.execute("SELECT partial_tiers FROM scanner_paper WHERE id=1").fetchone()[0],0)
+            self.assertEqual(c.execute("PRAGMA query_only").fetchone()[0],0)
+            c.execute("BEGIN")
+            c.execute("UPDATE scanner_paper SET partial_tiers=1 WHERE id=1")
+            c.rollback()
+            self.assertEqual(c.execute("SELECT partial_tiers FROM scanner_paper WHERE id=1").fetchone()[0],0)
 
     def test_unknown_legacy_runner_and_entitlement_no_payload(self):
         for path in ("/api/desk/paper-plan/signal/2","/api/desk/paper-plan/signal/3","/api/desk/paper-plan/auto/2","/api/desk/paper-plan/auto/999"):
             r=self.get(path,True);self.assertIn(r.status_code,(404,409));self.check_cache(r)
             self.assertIsNone(r.json()["plan"]);self.assertNotIn('"entry"',r.text)
             self.assertNotIn("content-disposition",r.headers)
+        with self.db() as c:
+            raw=json.loads(c.execute("SELECT raw FROM signals WHERE id=1").fetchone()[0]);raw["sl"]=1991
+            c.execute("UPDATE signals SET raw=? WHERE id=1",(json.dumps(raw),))
+        mismatch=self.get("/api/desk/paper-plan/signal/1",True)
+        self.assertEqual(mismatch.status_code,409);self.assertIsNone(mismatch.json()["plan"])
         self.assertEqual(self.get("/api/desk/paper-plan/auto/0001",True).status_code,400)
         with patch.dict(os.environ,{"OANDA_CHART_DISPLAY":"0"}):
             self.assertEqual(self.get("/api/desk/paper-plan/auto/1",True).status_code,403)

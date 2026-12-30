@@ -66,6 +66,23 @@ class Publication(unittest.IsolatedAsyncioTestCase):
         s=candidate() if s is None else s
         return await self.env["process"](s,json.dumps(s),quant=quant,_direct_token=token)
     def count(self): return self.con.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
+    async def test_actual_normalized_direct_publication_export_receipt(self):
+        from scanner.plan_export import preview
+        from signal_tracking import VERSION
+        sig=candidate();sig["strategy_direct"]["version"]=SD.VERSION
+        self.assertTrue(await self.call(sig))
+        self.con.execute("ALTER TABLE signals ADD COLUMN tracking_version TEXT")
+        self.con.execute("ALTER TABLE signals ADD COLUMN be80_bar REAL")
+        # Synthetic current tracking receipt, not a simulated broker fill.
+        self.con.execute("UPDATE signals SET tracking_version=?",(VERSION,))
+        status,p=preview(self.con,"signal",1,now=STAMP+60,be80_enabled=False,paper_mode=True)
+        self.assertEqual(status,200)
+        row=self.con.execute("SELECT entry,sl,tp1,tp2 FROM signals").fetchone()
+        self.assertEqual(float(p["entry"]),row["entry"])
+        self.assertEqual(float(p["initial_stop"]),row["sl"])
+        self.assertEqual([float(x["target"]) for x in p["legs"]],[row["tp1"],row["tp2"]])
+        self.assertFalse(p["activation"])
+
     async def test_low_quant(self):
         self.assertTrue(await self.call(quant=(3,{}))); self.assertEqual(self.count(),1)
         row=self.con.execute('SELECT risk_pips,sl,tp1,tp2 FROM signals').fetchone()
