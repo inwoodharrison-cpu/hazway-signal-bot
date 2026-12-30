@@ -1,12 +1,24 @@
 """Read-only trading summary for the 3D city: risk mood, next release, council decisions, agent records."""
 import datetime as dt
 import json
+import math
 import os
 from zoneinfo import ZoneInfo
 
 UK = ZoneInfo("Europe/London")
 CLOSED = ("TP2", "BE", "BE0", "SL", "EOD")
 import paper_lineup as PL
+
+
+def _settled(r):
+    # Auto carries the actual recorded settlement, including manual/time
+    # exits. An unresolved terminal row must not become a zero-R outcome.
+    # Keep the separate legacy Signal ledger's original status contract.
+    if r.get("auto_name"):
+        at, result = r.get("closed_at"), r.get("auto_r")
+        return (r.get("status") != "OPEN" and type(at) in (int,float) and math.isfinite(at)
+                and type(result) in (int,float) and math.isfinite(result))
+    return r.get("status") in CLOSED
 
 
 def _r(r):
@@ -173,7 +185,7 @@ def ghost(rows, now):
     m = now.astimezone(UK); key = (m.year, m.month)
     actual = expected = 0.0; n = 0
     for r in rows:
-        if r["status"] not in CLOSED:
+        if not _settled(r):
             continue
         at = _closed_at(r); name = _short(r.get("setup"))
         if not at or not name or (at.astimezone(UK).year, at.astimezone(UK).month) != key:
@@ -187,7 +199,7 @@ def stood_down(rows, limit):
     """True if some day hit the loss limit and no new trade was opened after it did."""
     days = {}
     for r in rows:
-        if r["status"] in CLOSED:
+        if _settled(r):
             at = _closed_at(r)
             if at: days.setdefault(at.astimezone(UK).date(), []).append((at, _r(r)))
     for d, items in days.items():
@@ -211,7 +223,7 @@ def goals(rows, now, limit, wlimit):
     uk = now.astimezone(UK); today = uk.date(); wk = today - dt.timedelta(days=today.weekday())
     items = []
     for r in rows:
-        if r["status"] in CLOSED:
+        if _settled(r):
             at = _closed_at(r)
             if at: items.append((at.astimezone(UK).date(), at, _r(r)))
     items.sort(key=lambda x: x[1])
@@ -259,7 +271,7 @@ def goals(rows, now, limit, wlimit):
 
 def game(rows, now=None):
     """Career totals plus the latest calls, for the city's game layer."""
-    closed = [r for r in rows if r["status"] in CLOSED]
+    closed = [r for r in rows if _settled(r)]
     live = [r for r in rows if r["status"] in ("OPEN", "TP1")]
     recent = {r["id"]: r for r in live[:10] + closed[:10]}
     form = [r["status"] if r["status"] != "EOD" else ("TP2" if _r(r) > 0 else "SL" if _r(r) < 0 else "BE0") for r in closed[:12]]
@@ -290,7 +302,7 @@ def game(rows, now=None):
             "r": round(sum(_r(r) for r in closed), 2),
             "trades": [{"id": r["id"], "side": r["side"], "status": r["status"], "entry": r["entry"], "sl": r["sl"],
                         "tp1": r["tp1"], "tp2": r["tp2"], "risk_free": r.get("be80_bar") is not None,
-                        "r": round(_r(r), 2) if r["status"] in CLOSED else None}
+                        "r": round(_r(r), 2) if _settled(r) else None}
                        for _, r in sorted(recent.items(), reverse=True)]})
     return out
 

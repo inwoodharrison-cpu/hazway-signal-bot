@@ -40,6 +40,7 @@ MODULES = {
     "scanner/labrun.py": "Historical strategy testing and forward paper evidence.",
     "scanner/book.py": "Paper ledger, risk gates, partial exits and trade evidence.",
     "scanner/chart.py": "Scanner candles, levels, zones and gold macro/news context.",
+    "agent_evidence.py": "Recorded per-role candidate votes and transfers, separate current and legacy evidence; no causal P&L attribution.",
     "scanner/desk.py": "Agent and risk telemetry, exposure and feed status.",
     "scanner/jarvis_brain.py": "Scanner Jarvis Q&A and existing chart/repository knowledge.",
     "scanner/sources.py": "Market data adapters and freshness checks.",
@@ -129,7 +130,11 @@ def orderflow_status(sc,now=None):
     if not path:
         return {"database_state":"unavailable","venue_evidence":{"state":"unavailable"},"prospective":{"state":"unavailable"},
                 "live_source_validation":"not_assessed","cross_venue_basis":"unknown"}
-    return cached_summary(path,int((time.time() if now is None else now)*1000))
+    from .quote_activity import cached_summary as quote_activity
+    stamp=time.time() if now is None else now
+    data=cached_summary(path,int(stamp*1000))
+    data["oanda_quote_activity_proxy"]=quote_activity(str(path)+".oanda-quote-audit.sqlite3",stamp)
+    return data
 
 def local_orderflow_question(question):
     """Only unambiguous standalone status questions; do not intercept drawing,
@@ -153,7 +158,11 @@ def local_orderflow_answer(sc,now=None):
     if isinstance(counts,dict):
         coverage+=f" {counts.get('frozen',0)} prospective records are frozen; {counts.get('uninspected_cases',0)} were not inspected."
     else:coverage+=" Prospective server records are not available."
-    return coverage+" This is separate-venue research, not OANDA or COMEX. Live browser connection and cross-venue basis are not verified by this check."
+    quote=r.get("oanda_quote_activity_proxy") or {}
+    metrics=quote.get("quote_activity") or {}
+    if quote.get("state")=="observed_contiguous_samples" and metrics:
+        coverage+=f" OANDA quote proxy: {metrics['up_midpoint']} up and {metrics['down_midpoint']} down midpoint observations, not executed volume."
+    return coverage+" Executed venue research is not OANDA or COMEX flow. Live browser connection and cross-venue basis are not verified by this check."
 
 def lookup(sc,name,a,v):
     if name=="project_knowledge":return project(a.get("query"))
@@ -166,6 +175,17 @@ def lookup(sc,name,a,v):
         return {"source":"existing scanner news and macro collection, check timestamps","drivers":d.get("drivers"),"news_at":d.get("news_at"),"headlines":[{k:x.get(k) for k in ("title","at")} for x in (d.get("news") or [])[:5]],"events":(d.get("events") or [])[:5]}
     if name=="desk_status":
         area=a.get("area")
+        if area=="agent_evidence":
+            from agent_evidence import report
+            from contextlib import closing
+            with closing(sc.S.db()) as con:
+                con.execute("PRAGMA query_only=ON")
+                con.execute("PRAGMA busy_timeout=250")
+                result=report(con,list(getattr(sc.S,"DESK_TRANSFERS",())))
+            role=str(a.get("role") or "").lower()[:50]
+            out={k:result[k] for k in ("cases_examined","role_coverage","forward_integrity","transfer_coverage","scope")}
+            if role:out["requested_role"]=result["roles"].get(role)
+            return out
         if area=="agents":return {"agents":v.get("agents"),"roster":(sc.desk_health() or [])[:12]}
         if area=="risk":return {"paper_risk":v.get("risk"),"rules":v.get("rules"),"kill":v.get("kill"),"note":"No changes made"}
         if area=="positions":

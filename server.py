@@ -2115,7 +2115,7 @@ def chart_trades_api(request: Request, sym: str = "XAUUSD"):
             for k in ("entry", "sl", "tp1", "trail_stop"):
                 row[k] = None
     from scanner import book as B, history as H
-    done = B.rows(db, "SELECT closed,r FROM scanner_paper WHERE sym=? AND status!='OPEN' AND r IS NOT NULL AND opened>=?", (sym, H.FRESH))
+    done = B.rows(db, "SELECT closed,r FROM scanner_paper WHERE sym=? AND status!='OPEN' AND r IS NOT NULL AND closed IS NOT NULL AND closed<=? AND (opened>=? OR closed>=?)", (sym, _time.time(), H.FRESH, H.FRESH))
     midnight = dt.datetime.now(B.UK).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     book = {"per": round(B.PAPER_BALANCE * B.rules()["risk_pct"] / 100, 2), "total_r": round(sum(t["r"] for t in done), 3), "today_r": round(sum(t["r"] for t in done if t["closed"] >= midnight), 3),
             "closed": len(done), "wins": sum(t["r"] > 0 for t in done)}
@@ -3261,7 +3261,13 @@ def health(request: Request):
 def desk_orderflow_status():
     """Aggregate retained evidence only; read-only, no raw records or network."""
     from scanner.orderflow_status import cached_summary
-    return JSONResponse(cached_summary(DB_PATH,int(_time.time()*1000)),headers={"Cache-Control":"no-store"})
+    from scanner.quote_activity import cached_summary as quote_activity
+    stamp=_time.time()
+    data=cached_summary(DB_PATH,int(stamp*1000))
+    # Independent free read of the existing private sampled quote archive;
+    # never use the proxy as venue trade volume or as a signal input.
+    data["oanda_quote_activity_proxy"]=quote_activity(DB_PATH+".oanda-quote-audit.sqlite3",stamp)
+    return JSONResponse(data,headers={"Cache-Control":"no-store"})
 
 
 @app.get("/api/desk/feed")

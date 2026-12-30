@@ -141,7 +141,10 @@ class ChartTradesTests(unittest.TestCase):
                 self.assertEqual([t["price"] for t in partial["exit_plan"]["partial"]["targets"]],[2692,2684,2676])
                 self.assertTrue(partial["exit_plan"]["partial"]["targets"][0]["filled"])
                 self.assertEqual(got["trades"][1]["tp1"],2676)
-                self.assertEqual(mainframe.trades(server,True)[-1]["symbol"],"EURUSD")
+                # All active Auto rows, including pre-fresh and aged behind
+                # unrelated closed history, are now retained across surfaces.
+                active=[r["id"] for r in mainframe.trades(server,True) if r["status"]=="OPEN"]
+                self.assertEqual(active,[2,1])
                 with patch.object(server,"broker_authorized",return_value=False):
                     public=TestClient(server.app).get("/api/chart-trades?sym=XAUUSD").json()
                     self.assertTrue(public["positions_private"])

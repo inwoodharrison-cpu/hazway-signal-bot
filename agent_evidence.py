@@ -26,6 +26,7 @@ def _summary(vals):
 def report(con, transfers=(), now=None):
     rows={k:{"department":v[0],"job":v[1],"votes_recorded":0,"agreement_outcomes":[],"opposition_outcomes":[],
         "legacy_agreement_outcomes":[],"legacy_opposition_outcomes":[],"vetoes":0,
+        "veto_outcomes":[],"legacy_veto_outcomes":[],"neutral_votes":0,"conflicting_votes":0,"unresolved_votes":0,
         "transfers":{"sent":0,"received":0,"kinds":Counter(),"last_age_s":None}} for k,v in ROLES.items()}
     total=0; excluded=Counter()
     exists=lambda table: bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone())
@@ -42,7 +43,7 @@ def report(con, transfers=(), now=None):
                 excluded["malformed_case"]+=1; continue
             sig=d.get("signal")
             sig=sig if isinstance(sig,dict) else {}
-            total+=1; seen=set()
+            total+=1; recorded={}
             cohort="current" if result.get("integrity_version")==BAR_INTEGRITY_VERSION else "legacy"
             if not result: excluded["unresolved_or_malformed_outcome"]+=1
             elif not _finite_R(result): excluded["no_finite_resolved_R"]+=1
@@ -51,11 +52,28 @@ def report(con, transfers=(), now=None):
             for v in votes if isinstance(votes,list) else []:
                 if not isinstance(v,dict): continue
                 key=v.get("agent")
-                if not isinstance(key,str) or key not in rows or key in seen: continue
-                seen.add(key); x=rows[key]; x["votes_recorded"]+=1
-                if v.get("veto"): x["vetoes"]+=1; continue
-                if v.get("dir") not in ("BUY","SELL") or sig.get("side") not in ("BUY","SELL") or not _finite_R(result): continue
-                k="agreement_outcomes" if v["dir"]==sig["side"] else "opposition_outcomes"
+                if not isinstance(key,str) or key not in rows: continue
+                # Collapse identical direction/veto evidence but never select a
+                # convenient side from conflicting records for the same role.
+                direction=v.get("dir")
+                direction=direction if isinstance(direction,str) and direction in ("BUY","SELL","NEUTRAL") else None
+                flag=v.get("veto",False)
+                flag=flag if type(flag) is bool else None
+                recorded.setdefault(key,set()).add((direction,flag))
+            for key,choices in recorded.items():
+                x=rows[key]; x["votes_recorded"]+=1
+                if len(choices)!=1 or any(flag is None for _,flag in choices):
+                    x["conflicting_votes"]+=1;continue
+                direction,veto=next(iter(choices))
+                if veto:
+                    x["vetoes"]+=1
+                    if _finite_R(result):x[("legacy_" if cohort=="legacy" else "")+"veto_outcomes"].append(result["R"])
+                    else:x["unresolved_votes"]+=1
+                    continue
+                if direction=="NEUTRAL":x["neutral_votes"]+=1;continue
+                if direction not in ("BUY","SELL") or sig.get("side") not in ("BUY","SELL") or not _finite_R(result):
+                    x["unresolved_votes"]+=1;continue
+                k="agreement_outcomes" if direction==sig["side"] else "opposition_outcomes"
                 if cohort=="legacy": k="legacy_"+k
                 x[k].append(result["R"])
     # Actual bounded in-process transfers; no note/price data or invented agent
@@ -78,14 +96,20 @@ def report(con, transfers=(), now=None):
             age=round(max(0,age),1)
             if t["last_age_s"] is None or age<t["last_age_s"]: t["last_age_s"]=age
     for x in rows.values():
-        for k in ("agreement_outcomes","opposition_outcomes","legacy_agreement_outcomes","legacy_opposition_outcomes"):
+        for k in ("agreement_outcomes","opposition_outcomes","legacy_agreement_outcomes","legacy_opposition_outcomes","veto_outcomes","legacy_veto_outcomes"):
             x[k]=_summary(x[k])
         x["transfers"]["kinds"]=dict(x["transfers"]["kinds"])
         x["assessment"]="Recorded votes only; candidate outcomes are not individual trading P&L" if x["votes_recorded"] else "No recorded directional/veto assessment in this cohort"
-    return {"cases_examined":total,"roles":rows,"forward_integrity":{"version":BAR_INTEGRITY_VERSION,"counts":dict(excluded),
+    role_coverage={"registered_roles":len(rows),"roles_with_recorded_votes":sum(x["votes_recorded"]>0 for x in rows.values()),
+                   "roles_with_current_directional_outcomes":sum(x["agreement_outcomes"]["resolved"]+x["opposition_outcomes"]["resolved"]>0 for x in rows.values()),
+                   "roles_with_current_veto_outcomes":sum(x["veto_outcomes"]["resolved"]>0 for x in rows.values()),
+                   "roles_with_observed_transfers":sum(x["transfers"]["sent"]+x["transfers"]["received"]>0 for x in rows.values()),
+                   "conflicting_vote_cases_by_role":sum(x["conflicting_votes"] for x in rows.values()),
+                   "scope":"Observed candidate-role pairs, not independent roles' P&L, not attribution or proof of incremental benefit."}
+    return {"cases_examined":total,"roles":rows,"role_coverage":role_coverage,"forward_integrity":{"version":BAR_INTEGRITY_VERSION,"counts":dict(excluded),
         "scope":"Current-version finite original paper R in unprefixed assessments; legacy results are separately descriptive."},
         "transfer_coverage":{"recorded_events":transfer_count,"scope":"Up to 240 valid recent transfers from the current process; not persistent history or causal proof."},
-        "scope":"Latest 500 recorded council cases, forward original paper outcomes only. No reverse hypothetical trades, causal scores or agent promotion."}
+        "scope":"Latest 500 recorded council cases, forward original paper outcomes only. Veto R describes the original hypothetical candidate, not a trade taken or prevented by the role. No reverse hypothetical trades, causal scores or agent promotion."}
 
 def install(S):
     from fastapi.responses import JSONResponse

@@ -151,6 +151,12 @@ const OrderFlow = (() => {
       text+=' · '+frozen+' frozen · '+pending+' pending'+(overdue!==null&&overdue<=pending&&overdue?' ('+overdue+' overdue)':'')+' · '+unavailable+' unavailable';
       if(unchecked||corrupt||orphan)text+=' · '+unchecked+' uninspected / '+corrupt+' corrupt'+(orphan?' / '+orphan+' orphan':'');
     }else text+=' · '+(p.state==='not_initialized'?'no prospective ledger':'prospective status unavailable');
+    const proxy=d.oanda_quote_activity_proxy, q=proxy?.quote_activity;
+    const validCount=n=>Number.isSafeInteger(n)&&n>=0;
+    if(proxy?.state==='observed_contiguous_samples'&&q&&validCount(q.up_midpoint)&&validCount(q.down_midpoint)&&validCount(q.unchanged_midpoint))
+      text+=' · OANDA quote proxy: '+q.up_midpoint+' up / '+q.down_midpoint+' down / '+q.unchanged_midpoint+' unchanged (not executed volume)';
+    else if(proxy)text+=' · OANDA quote proxy unavailable or gapped';
+
     return text+' · not browser coverage or source entitlement';
   }
   function stopServer(){if(S.server){S.server.abort();S.server=null;}}

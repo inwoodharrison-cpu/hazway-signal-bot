@@ -49,7 +49,7 @@ def setup(page):
              "venue_evidence":{"recent":{"receipt_checked_minutes":3,"expected_completed_minutes":60,
              "contiguous_verified_suffix_minutes":2,"missing_minutes":56,"conflict_minutes":1}},
              "prospective":{"counts":{"pending":1,"frozen":2,"unavailable":0,"uninspected_cases":0,
-             "corrupt_cases":0,"pending_past_deadline":1}},"raw_price":"DO_NOT_DISPLAY"})
+             "corrupt_cases":0,"pending_past_deadline":1}},"oanda_quote_activity_proxy":{"state":"observed_contiguous_samples","quote_activity":{"up_midpoint":4,"down_midpoint":3,"unchanged_midpoint":2}},"raw_price":"DO_NOT_DISPLAY"})
     errors=load(page,lambda pg:(pg.route("https://fapi.binance.com/**",depth),pg.route("**/api/desk/orderflow-status",server)))
     return counts,errors
 
@@ -74,6 +74,7 @@ def run(browser,mobile):
     page.wait_for_function("document.querySelector('#ofServer')?.textContent.includes('3/60')")
     assert "DO_NOT_DISPLAY" not in page.inner_text("#ofServer")
     assert "not browser coverage" in page.inner_text("#ofServer")
+    assert "OANDA quote proxy: 4 up / 3 down / 2 unchanged (not executed volume)" in page.inner_text("#ofServer")
     page.evaluate(EMIT)
     page.wait_for_function("OrderFlow.state.trades.length===21 && OrderFlow.state.cols.length>=1")
     page.wait_for_function("document.querySelector('#ofStats')?.textContent.includes('21 aggregates')")

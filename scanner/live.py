@@ -152,7 +152,7 @@ def snapshot(sc, private, now=None, role=None):
     paper = B.paper_account(sc.S.db, rules["risk_pct"])
     per = paper.get("per_r") or 0
     day = __import__("datetime").datetime.fromtimestamp(now, __import__("zoneinfo").ZoneInfo("Europe/London")).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    today_r = round(sum(t["r"] for t in B.rows(sc.S.db, "SELECT r FROM scanner_paper WHERE status!='OPEN' AND closed>=?", (day,))), 2)
+    today_r = round(sum(t["r"] for t in B.rows(sc.S.db, "SELECT r FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL AND closed>=?", (day,))), 2)
     score = ((sc.state or {}).get("score") or {})
     trades, held = [], set()
     bridge = sc.live_bridge(now) if hasattr(sc, "live_bridge") else sc.bridge
@@ -192,7 +192,7 @@ def snapshot(sc, private, now=None, role=None):
         if mt5_live and (t["sym"], t["side"]) in held: continue
         side = t["side"]
         px = quote_px(sc, t["sym"], side, now, bridge if mt5_live else None)
-        r = t["live_r"] if t["live_r"] is not None else r_multiple(side, t["entry"], t["stop"], px)
+        r = t["live_r"]  # Recorded paper mark only; no alternative quote-derived R.
         m = sc.src.markets.get(t["sym"])
         dg = sc.digits(t["sym"])
         trades.append({

@@ -1,0 +1,13 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const html=fs.readFileSync('city_v8.html','utf8'),start=html.indexOf(" if(opsPage==='Agents')"),end=html.indexOf(" if(opsPage==='Audio')",start);
+assert(start>=0&&end>start);
+const lines=[],sections=[],roster={total:25,registered_worker_loops:12,roles:{listener:{department:'Trading',job:'Confirmed setup detection',worker_state:'running',heartbeat:'reported'}}};
+const evidence={cases_examined:70,role_coverage:{roles_with_recorded_votes:15,roles_with_current_directional_outcomes:0,roles_with_observed_transfers:12},roles:{listener:{votes_recorded:3,agreement_outcomes:{resolved:0},opposition_outcomes:{resolved:0},legacy_agreement_outcomes:{resolved:3},legacy_opposition_outcomes:{resolved:0},vetoes:0,conflicting_votes:0,transfers:{sent:15,received:2}}}};
+const c={opsPage:'Agents',live:{},window:{},opsData:k=>k==='roles'?roster:k==='evidence'?evidence:null,opsSection:t=>{sections.push(t);return{}},opsLine:(p,k,v)=>lines.push([k,v]),opsNode(){},opsAge:x=>x==null?'Unavailable':String(x)};
+vm.createContext(c);vm.runInContext('(function(){'+html.slice(start,end)+'})()',c);
+assert.deepStrictEqual(lines.find(x=>x[0]==='Registered roles'),['Registered roles',25]);
+assert.deepStrictEqual(lines.find(x=>x[0]==='Shared worker loops'),['Shared worker loops',12]);
+assert.deepStrictEqual(lines.find(x=>x[0]==='Roles with current resolved directional outcomes'),['Roles with current resolved directional outcomes',0]);
+assert.deepStrictEqual(lines.find(x=>x[0]==='Current agreement / opposition'),['Current agreement / opposition','0 / 0']);
+assert.deepStrictEqual(lines.find(x=>x[0]==='Legacy agreement / opposition'),['Legacy agreement / opposition','3 / 0']);
+console.log('Actual City agent view distinguishes registered roles/shared loops, current versus legacy candidate evidence and transfers');

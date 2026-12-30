@@ -53,6 +53,18 @@ class Knowledge(unittest.TestCase):
         self.assertNotIn("0 of 60",unavailable)
         self.assertIn("not verified",unavailable)
 
+    def test_agent_evidence_tool_separate_current_and_legacy(self):
+        import tempfile,sqlite3
+        with tempfile.TemporaryDirectory() as directory:
+            path=directory+"/test.db"
+            with sqlite3.connect(path) as conn:conn.execute("CREATE TABLE unrelated(x)")
+            sc=SimpleNamespace(S=SimpleNamespace(db=lambda:sqlite3.connect(path),DESK_TRANSFERS=[]))
+            g=K.lookup(sc,"desk_status",{"area":"agent_evidence","role":"listener"},{})
+            self.assertEqual(g["role_coverage"]["registered_roles"],25)
+            self.assertEqual(g["role_coverage"]["roles_with_current_directional_outcomes"],0)
+            self.assertEqual(g["requested_role"]["votes_recorded"],0)
+            self.assertIn("not independent",g["role_coverage"]["scope"])
+
     def test_tools_wired_and_json_is_valid(self):
         names={t["function"]["name"] for t in ask.TOOLS}
         self.assertTrue({"chart_technical","gold_research","strategy_evidence","gold_drivers","desk_status","project_knowledge","orderflow_status"}<=names)
