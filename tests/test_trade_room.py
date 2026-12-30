@@ -82,6 +82,31 @@ class Room(unittest.TestCase):
         with patch.object(denied.BROKER,"snapshot",side_effect=AssertionError("must not access prices")):
             self.assertEqual(TestClient(denied.app).get("/api/desk/shared-plan").status_code,401)
 
+    def test_snapshot_revision_shared_and_expired(self):
+        S=service()
+        first=R.shared_snapshot(S,NOW)
+        with patch.object(S.BROKER,"snapshot",side_effect=AssertionError("snapshot should be shared")):
+            self.assertIs(first,R.shared_snapshot(S,NOW+1))
+        self.assertNotEqual(first["shared_plan"]["snapshot_id"],R.shared_snapshot(S,NOW+3)["shared_plan"]["snapshot_id"])
+
+    def test_reaction_is_exact_forward_watch_not_new_trade(self):
+        import sqlite3,tempfile
+        from pathlib import Path
+        from scanner.live_zone_watch import init
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"watch.sqlite"
+            def db():
+                con=sqlite3.connect(path);con.row_factory=sqlite3.Row;return con
+            S=service();S.db=db;init(db)
+            S.SCANNER.zone_watch.zone_snapshot["zones"][0]["key"]="fixture-zone"
+            with db() as con:con.execute("INSERT INTO gold_zone_watch(zone_key,side,color,top,bottom,born,opened,entry,quote_at,status,last_seen,m1_at,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",("fixture-zone","BUY","orange",3500.5,3499.5,NOW-300,NOW-90,3500.,NOW-91,"CONFIRMED",NOW-5,NOW-30,"Closed reclaim confirmed; separate paper research"))
+            p=R.build(S,NOW)["shared_plan"]
+            self.assertEqual(p["reaction"]["state"],"confirmed_research")
+            self.assertEqual(p["reaction"]["confirmed"],{"M1":NOW-30})
+            self.assertIn("no entry inferred",p["coach"])
+            with db() as con:con.execute("UPDATE gold_zone_watch SET top=3502")
+            self.assertEqual(R.build(S,NOW)["shared_plan"]["reaction"]["state"],"unavailable")
+
     def test_h1_research_poi_causal_and_invalidated(self):
         from scanner.shared_trade_plan import h1_poi
         end=NOW//3600*3600

@@ -355,10 +355,10 @@ def trade_room_context(sc,now=None):
     now=time.time() if now is None else now
     try:
         import trade_room as R
-        data=R.build(sc.S,now)
+        data=R.shared_snapshot(sc.S,now)
         a=data["analysis"];q=data["quote"];f=data["fundamentals"];p=data["poi"];plan=data["shared_plan"]
         return {"state":q.get("state"),"as_of":data.get("as_of"),"source":q.get("source"),
-                "quote":q.get("price"),"quote_at":q.get("at"),"structure":data.get("verdict"),
+                "quote":q.get("price"),"quote_at":q.get("at"),"structure":data.get("verdict"),"snapshot_id":plan.get("snapshot_id"),"reaction":plan.get("reaction"),
                 "amd":{"phase":a.get("amd",{}).get("phase"),"direction":a.get("amd",{}).get("direction"),
                        "reason":a.get("amd",{}).get("reason") or a.get("reason")},
                 "poi":{"state":p.get("state"),"next":plan.get("coach"),"selected":plan.get("poi"),"research":plan.get("research_poi"),"zones":p.get("zones",[])[:3]},
