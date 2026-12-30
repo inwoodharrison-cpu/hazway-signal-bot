@@ -3,10 +3,11 @@ import datetime as dt
 import json
 import time
 import asyncio
+import math
 from collections import Counter, defaultdict
 from zoneinfo import ZoneInfo
 from desk_accountability import ROLES, calendar_block
-from desk_forward import VERSION as FORWARD_VERSION, metrics
+from desk_forward import VERSION as FORWARD_VERSION, BAR_INTEGRITY_VERSION, metrics, classified_result
 
 NY=ZoneInfo("America/New_York")
 UK=ZoneInfo("Europe/London")
@@ -87,38 +88,60 @@ def record_scan(S,at,report):
         con.execute("DELETE FROM training_scan_audit WHERE at<?",(time.time()-35*86400,))
 
 def cohort(S,day):
-    start,end=bounds(day); groups=defaultdict(list); votes=defaultdict(list); rejected=Counter(); cases=[]
+    start,end=bounds(day); groups=defaultdict(list); legacy=defaultdict(list); votes=defaultdict(list); rejected=Counter(); cases=[]; integrity=Counter()
     with S.db() as con:
         exists=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_cases'").fetchone()
         forward=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_forward'").fetchone()
         if exists:
             for cid,raw,selection in con.execute("SELECT case_id,evidence,selection FROM desk_cases WHERE confirmed_at>=? AND confirmed_at<?",(start,end)):
-                d=json.loads(raw); result=None
+                try:d=json.loads(raw)
+                except (TypeError,ValueError):d=None
+                if not isinstance(d,dict):integrity["malformed_case"]+=1;continue
+                result=None
                 if forward:
                     row=con.execute("SELECT result FROM desk_forward WHERE case_id=? AND version=? AND variant='original'",(cid,FORWARD_VERSION)).fetchone()
-                    if row: result=json.loads(row[0])
-                r=result or {"status":"pending_or_not_graded"}
-                cases.append({"id":cid,"strategy":d.get("strategy"),"time":d.get("confirmed_at"),"score":d.get("score"),"decision":d.get("decision"),"selection":selection,"signal":d.get("signal"),"result":r})
-                groups["all_reviewed"].append(r); groups["strategy:"+str(d.get("strategy"))].append(r)
-                import strategies as SG
-                groups["session:"+SG.session_of(d["confirmed_at"])].append(r)
+                    if row: result=row[0]
+                cls,r=classified_result(result) if result else ("pending",{"status":"pending_or_not_graded"})
+                integrity[cls]+=1
+                cases.append({"id":cid,"strategy":d.get("strategy"),"time":d.get("confirmed_at"),"score":d.get("score"),"decision":d.get("decision"),"selection":selection,"signal":d.get("signal"),"result":r,"result_integrity":cls})
+                from strategies import session_of
+                keys=["all_reviewed","strategy:"+str(d.get("strategy"))]
+                t=d.get("confirmed_at")
+                if type(t) in (int,float) and math.isfinite(t):keys.append("session:"+session_of(t))
                 if d.get("decision")=="TAKE":
-                    for n in (8,9,10):
-                        if d.get("score",0)>=n: groups["score_"+str(n)].append(r)
-                else: rejected[str(d.get("decision"))]+=1
-                if "R" in r:
-                    for v in d.get("votes",[]):
-                        if v.get("dir") not in ("BUY","SELL") or v.get("veto"): continue
-                        agree=v["dir"]==d["signal"]["side"]
-                        votes[v["agent"]].append((r["R"] if agree else -r["R"],agree))
+                    score=d.get("score")
+                    if type(score) in (int,float) and math.isfinite(score):
+                        for n in (8,9,10):
+                            if score>=n:keys.append("score_"+str(n))
+                else:rejected[str(d.get("decision"))]+=1
+                # Primary report includes current outcomes only, with explicit
+                # unresolved/legacy placeholders in stage counts. Old records
+                # remain separately descriptive, not recertified or rewritten.
+                for k in keys:
+                    groups[k].append(r if cls=="current" else {"status":"legacy_unverified" if cls=="legacy" else r.get("status")})
+                    if cls=="legacy":legacy[k].append(r)
+                if cls=="current" and "R" in r:
+                    buckets=defaultdict(set);sig=d.get("signal") or {}
+                    for v in d.get("votes") or []:
+                        if not isinstance(v,dict) or not isinstance(v.get("agent"),str) or v.get("dir") not in ("BUY","SELL","NEUTRAL"):continue
+                        buckets[v["agent"]].add((v["dir"],bool(v.get("veto"))))
+                    for k,choices in buckets.items():
+                        if len(choices)!=1:continue
+                        direction,veto=next(iter(choices))
+                        if direction not in ("BUY","SELL") or veto or sig.get("side") not in ("BUY","SELL"):continue
+                        votes[k].append((direction==sig["side"],r["R"]))
         audit=[{"at":r[0],**json.loads(r[1])} for r in con.execute("SELECT at,evidence FROM training_scan_audit WHERE at>=? AND at<? ORDER BY at",(start,end))] if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='training_scan_audit'").fetchone() else []
     role_rows={}
+    avg=lambda vals:round(sum(vals)/len(vals),4) if vals else None
     for k,(dept,job,loop,ttl) in ROLES.items():
-        a=votes[k]
-        role_rows[k]={"department":dept,"job":job,"resolved_votes":len(a),"signed_R_per_vote":round(sum(x[0] for x in a)/len(a),4) if a else None,
-                      "assessment":"directional vote diagnostic; not causal performance" if a else "No resolved directional vote evidence"}
-    for k in ("all_reviewed","score_8","score_9","score_10"): groups.setdefault(k,[])
-    return {"cases":cases,"scan_audit":{"scans_recorded":len(audit),"timing_rejections":sum(len(x.get("rejected",[])) for x in audit),"recent":audit[-150:]},"groups":{k:metrics(v) for k,v in groups.items()},"roles":role_rows,"rejections":dict(rejected),"scope":"Actual recorded council cases; excludes undetected or pre-council timing-rejected setups. Candidate outcomes overlap and are not portfolio P&L."}
+        a=votes[k];agreement=[v for yes,v in a if yes];opposition=[v for yes,v in a if not yes]
+        role_rows[k]={"department":dept,"job":job,"resolved_votes":len(a),"signed_R_per_vote":None,
+            "agreement":len(agreement),"opposition":len(opposition),"agreement_candidate_mean_R":avg(agreement),"opposition_candidate_mean_R":avg(opposition),
+            "assessment":"Current original candidate R by decision direction; not a reverse trade or causal performance" if a else "No current resolved directional vote evidence"}
+    for k in ("all_reviewed","score_8","score_9","score_10"):groups.setdefault(k,[]);legacy.setdefault(k,[])
+    return {"integrity_version":BAR_INTEGRITY_VERSION,"integrity_counts":dict(integrity),"cases":cases,"scan_audit":{"scans_recorded":len(audit),"timing_rejections":sum(len(x.get("rejected",[])) for x in audit),"recent":audit[-150:]},
+            "groups":{k:metrics(v) for k,v in groups.items()},"legacy_groups":{k:metrics(v) for k,v in legacy.items()},"roles":role_rows,"rejections":dict(rejected),
+            "scope":"Current minute-integrity candidate outcomes only; legacy groups separately descriptive. Actual council cases exclude undetected and pre-council rejections; overlapping observations are not portfolio P&L."}
 
 def stored(S):
     with S.db() as con:
@@ -131,12 +154,15 @@ def stored(S):
     with S.db() as con:
         forward=forward_report(con)
         head=forward.get("head_challenge")
+        from precision_engine import report as precision_report
+        precision=precision_report(con)
+        timing={k:v for k,v in (precision.get("paired") or {}).items() if k.startswith("next_")}
         from opportunity_review import report as opportunity_report
         opportunity=opportunity_report(con)
     from asia_paper import research_report
     start,end=bounds(current_day())
     paper_research=research_report(S,start,end)
-    return {"session_paper_research":paper_research,"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day()),"intelligence_study":study(S),"head_challenge":head,"opportunity_review":opportunity,"decision_audit":forward.get("decision_audit"),"entry_comparison":forward.get("entry_comparison")}
+    return {"session_paper_research":paper_research,"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day()),"intelligence_study":study(S),"head_challenge":head,"opportunity_review":opportunity,"decision_audit":forward.get("decision_audit"),"entry_comparison":forward.get("entry_comparison"),"precision_entry_timing":{"pairs":timing,"scope":"Newly frozen published standard candidates, prospective next feasible open vs original; fixed modeled cost and same stop/targets; no strategy promotion."}}
 
 # Actual paper-workflow milestones. Never mark a live agent as training independently.
 CITY_PHASE={"day":None,"phase":"idle","at":None}
@@ -197,7 +223,7 @@ def city_view(S):
              *[x["name"]+": "+x["detail"] for x in checks["checks"]]],["head","health"],False,briefing.get("captured_at")),
         room("Simulation Room",["Paper workflow: "+p, "Scheduled 23:30 UK","Latest run: "+str(record.get("state","not recorded")),
              "Minute coverage: "+str((record.get("coverage") or {}).get("received_minutes","unavailable"))+" / "+str((record.get("coverage") or {}).get("expected_minutes","unavailable"))],["listener","liquidity","structure","smc"],p in ("loading candles","testing sweep strategies","chronological technical replay"),phase["at"] if p!="idle" else record.get("created_at")),
-        room("Performance Room",["Saved session "+str(record.get("day","pending")),*["Score "+str(n)+": "+str((cohort_record.get("groups",{}).get("score_"+str(n)) or {}).get("resolved",0))+" resolved" for n in (8,9,10)],
+        room("Performance Room",["Saved session "+str(record.get("day","pending")),"Current integrity cohort" if cohort_record.get("integrity_version")==BAR_INTEGRITY_VERSION else "Legacy saved cohort · not re-certified",*["Score "+str(n)+": "+str((cohort_record.get("groups",{}).get("score_"+str(n)) or {}).get("resolved",0))+" resolved" for n in (8,9,10)],
              "Resolved outcomes only; not portfolio P&L"],["analyst","archive"],False,record.get("created_at")),
         room("Review Room",["Latest recorded scan: "+(dt.datetime.fromtimestamp(last_scan[0],UK).strftime("%H:%M:%S UK") if last_scan else "pending"),
              "Detected: "+str(len(scan.get("detected",[])))+" | timing rejects: "+str(len(scan.get("rejected",[]))),

@@ -123,6 +123,19 @@ def public_snapshot(out):
             result[key]=[_atlas_note(row) for row in out[key]]
     if isinstance(result.get("intel"),dict):result["intel"]=_public_technical_intel(result["intel"])
     if isinstance(result.get("strategy_direct"),dict):result["strategy_direct"]=_public_direct(result["strategy_direct"])
+    if isinstance(result.get("signals"),list):
+        # Published signal geometry remains public by existing design, but
+        # internal raw decision JSON and Telegram receipt IDs are not required
+        # to render a published call or its status.
+        signals=[]
+        for r in _items(result["signals"]):
+            row=dict(r)
+            for key in ("raw","tg_private_id","tg_msg_id"):
+                if key in row:row[key]=None
+            if isinstance(row.get("raw_council"),dict):
+                row["raw_council"]=_only(row["raw_council"],("verdict","support","risk_pct","for","against"))
+            signals.append(row)
+        result["signals"]=signals
     if isinstance(result.get("waiting"),list):
         result["waiting"]=[_only(x,("side","strat","until")) for x in _items(result["waiting"])]
     if isinstance(result.get("current_cohort"),dict):
@@ -267,8 +280,8 @@ def _public_training_scan(row):
 
 def _public_cohort(co):
     if not isinstance(co,dict):return co
-    result=_only(co,("groups","roles","scope"))
-    result["cases"]=[{**_only(r,("time","strategy","score","selection","decision")),
+    result=_only(co,("groups","legacy_groups","roles","scope","integrity_version","integrity_counts"))
+    result["cases"]=[{**_only(r,("time","strategy","score","selection","decision","result_integrity")),
                       "signal":_only(r.get("signal"),("side",)),
                       "result":_public_outcome(r.get("result"))} for r in _items(co.get("cases"))]
     if isinstance(co.get("scan_audit"),dict):

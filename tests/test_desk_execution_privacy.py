@@ -60,7 +60,7 @@ class DeskExecutionPrivacy(unittest.TestCase):
                     self.assertEqual(r.headers["Vary"],"Cookie")
 
     def test_state_and_terminal_public_snapshot_keep_existing_public_signal(self):
-        published={"entry":123.456,"side":"SELL"}
+        published={"entry":123.456,"side":"SELL","raw":str(PX),"tg_private_id":12345,"raw_council":{"verdict":"TAKE","private_level":PX}}
         raw={"intel":INTEL,"strategy_direct":{"enabled":True,"recent":RECENT},"waiting":[dict(LEVELS,side="BUY",strat="Gold")],
             "signals":[published],"agents":{"liquidity":{"status":"ok","note":f"liquidity above {PX}"}},
             "agent_log":{"smc":[{"status":"ok","note":f"zone {PX}"}]}}
@@ -68,7 +68,7 @@ class DeskExecutionPrivacy(unittest.TestCase):
         import json
         s=json.dumps(result)
         self.assertNotIn(str(PX),s)
-        self.assertEqual(result["signals"],[published])
+        self.assertEqual(result["signals"],[{"entry":123.456,"side":"SELL","raw":None,"tg_private_id":None,"raw_council":{"verdict":"TAKE"}}])
         self.assertEqual(result["intel"]["structure"]["tfs"]["H1"]["trend"],"UP")
         self.assertEqual(result["intel"]["liquidity"]["level_count"],1)
         self.assertEqual(result["intel"]["smc"]["zone_count"],1)

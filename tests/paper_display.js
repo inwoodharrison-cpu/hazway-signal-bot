@@ -1,0 +1,10 @@
+const assert=require("node:assert/strict");
+const L=require("../static/live.js");
+const t={kind:"paper",sym:"XAUUSD",side:"SELL",k:"p1",src:"PAPER",entry:3200,sl:3199,r:null,cash:null,c:"GBP",now:null,digits:2};
+const html=L.cardHtml(t,10000);
+assert(html.includes("Mark unavailable"));
+assert(!html.includes('data-mk="now"'));
+assert(!html.includes("+0.00R"));
+assert(L.cardHtml({...t,r:1.375,cash:137.5,mark_at:9500,now:3184},10000).includes("Recorded mark · stale"));
+assert(L.cardHtml({...t,r:1.375,cash:137.5,mark_at:9999,now:3184},10000).includes("+1.38R"));
+console.log("paper display fixture OK");

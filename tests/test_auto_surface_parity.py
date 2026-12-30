@@ -133,6 +133,10 @@ class CrossSurface(Base):
                 row=next(t for t in chart["trades"] if t["id"]==self.gold_id)
                 self.assertNotIn(self.fx_id,{t["id"] for t in chart["trades"]})
                 self.assertEqual(row["status"],"OPEN")
+                self.assertEqual(row["mark_status"],"recorded")
+                self.assertEqual(row["mark_source"],"recorded_auto_paper")
+                self.assertEqual(row["quote_basis"],"ask" if private else None)
+                self.assertEqual(row["quote_status"],"available" if private else "private")
                 city=client.get("/api/city/desk").json()
                 self.assertEqual(city["source"],"Hazway Auto")
                 self.assertEqual(city["game"]["closed"],2);self.assertEqual(city["game"]["r"],.75)
@@ -144,6 +148,8 @@ class CrossSurface(Base):
                 self.assertNotIn(self.unknown_id,by)
                 self.assertIn(self.gold_id,{t["id"] for t in city["trades"]})
                 projected=by[self.gold_id]
+                self.assertEqual(projected["quote_basis"],row["quote_basis"])
+                self.assertEqual(projected["mark_status"],row["mark_status"])
                 if private:
                     self.assertEqual((row["sl"],row["trail_stop"]),(3209.125,3192.125))
                     self.assertEqual(row["exit_plan"],projected["exit_plan"])

@@ -142,7 +142,8 @@ def decisions(con, limit=40):
 
 def _week(r):
     try:
-        return _utc(r["received"]).astimezone(UK).date().isocalendar()[:2]
+        at = _closed_at(r) if r.get("auto_name") else _utc(r["received"])
+        return at.astimezone(UK).date().isocalendar()[:2] if at else None
     except (KeyError, ValueError, TypeError):
         return None
 
@@ -161,7 +162,7 @@ def _short(setup):
 
 def _closed_at(r):
     try:
-        return dt.datetime.fromtimestamp(r["upd_bar"] + 60, dt.timezone.utc) if r.get("upd_bar") else _utc(r["received"])
+        return dt.datetime.fromtimestamp(r["closed_at"], dt.timezone.utc) if r.get("auto_name") and r.get("closed_at") is not None else dt.datetime.fromtimestamp(r["upd_bar"] + 60, dt.timezone.utc) if r.get("upd_bar") else _utc(r["received"])
     except (ValueError, TypeError, OverflowError, OSError, KeyError):
         return None
 
@@ -290,7 +291,7 @@ def game(rows, now=None):
     by = {}
     for r in closed:
         try:
-            m = _utc(r["received"]).astimezone(UK)
+            m = (_closed_at(r) if r.get("auto_name") else _utc(r["received"])).astimezone(UK)
         except (KeyError, ValueError, TypeError):
             continue
         name = r.get("auto_name") or _short(r.get("setup"))

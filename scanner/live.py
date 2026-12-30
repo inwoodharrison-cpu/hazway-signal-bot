@@ -191,7 +191,9 @@ def snapshot(sc, private, now=None, role=None):
     for t in B.rows(sc.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' ORDER BY id DESC LIMIT 40"):
         if mt5_live and (t["sym"], t["side"]) in held: continue
         side = t["side"]
-        px = quote_px(sc, t["sym"], side, now, bridge if mt5_live else None)
+        from .paper_display import projection
+        evidence = projection(t,sc.src.markets.get(t["sym"]),now,private)
+        px = evidence["now"]
         r = t["live_r"]  # Recorded paper mark only; no alternative quote-derived R.
         m = sc.src.markets.get(t["sym"])
         dg = sc.digits(t["sym"])
@@ -201,7 +203,7 @@ def snapshot(sc, private, now=None, role=None):
             "entry": t["entry"], "sl": B.stop_now(t), "tp": None if B.open_ended(t) else B.target_now(t), "tp2": None, "be": None, "now": px,
             "r": None if r is None else round(float(r), 3), "cash": None if r is None else round(float(r) * per, 2),
             "c": "GBP", "lots": None, "risk": rules["risk_pct"], "opened": t["opened"], "digits": dg,
-            "path": path_of(m, px), "bot": "Paper", "origin": t.get("origin"), "exit_plan": B.exit_plan(t),
+            **evidence, "path": path_of(m, px), "bot": "Paper", "origin": t.get("origin"), "exit_plan": B.exit_plan(t),
         })
 
     # Never sum GBP paper cash and native-currency MT5 account cash.

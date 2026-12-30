@@ -239,64 +239,115 @@ def metrics(results):
             "tp1_rate":round(sum(bool(x.get("tp1")) for x in results if "R" in x)/n,4) if n else None,
             "win_rate":round(sum(r>0 for r in rs)/n,4) if n else None}
 
+def classified_result(result):
+    """Reporting-only version and finite-R admissibility. Don't rewrite a row."""
+    try:
+        r=json.loads(result) if isinstance(result,str) else result
+    except (ValueError,TypeError):r=None
+    if not isinstance(r,dict) or not isinstance(r.get("status"),str):
+        return "invalid",{"status":"invalid_or_missing_result"}
+    r=dict(r)
+    if "R" in r:
+        value=r["R"]
+        try:valid=type(value) in (int,float) and math.isfinite(value)
+        except OverflowError:valid=False
+        if not valid or r["status"] not in ("SL","BE","TP2","BE0","EOD"):return "invalid",{"status":"invalid_R"}
+    if "cost_R" in r:
+        try:cost_valid=type(r["cost_R"]) in (int,float) and math.isfinite(r["cost_R"]) and r["cost_R"]>=0
+        except OverflowError:cost_valid=False
+        if not cost_valid:r.pop("cost_R",None)
+    if "tp1" in r and type(r["tp1"]) is not bool:r.pop("tp1",None)
+    return ("current" if r.get("integrity_version")==BAR_INTEGRITY_VERSION else "legacy"),r
+
+def _report_cohort():
+    return {"groups":defaultdict(list),"votes":defaultdict(list),"pairs":defaultdict(dict),
+            "challenged":defaultdict(list),"misses":defaultdict(list),"entry_pairs":defaultdict(dict)}
+
+def _append_report(co,case_id,variant,d,r):
+    if variant=="original":
+        co["groups"]["all_reviewed"].append(r)
+        h=(d.get("signal") or {}).get("head_challenge") or {}
+        if h.get("version")=="head-challenge-v1":
+            if d.get("decision")=="TAKE":
+                co["challenged"]["baseline_approved"].append(r)
+                if h.get("verdict")=="would hold":
+                    co["challenged"]["challenger_would_hold"].append(r)
+                    for reason in h.get("failed",[]):co["misses"][reason].append(r)
+                else:co["challenged"]["challenger_retained"].append(r)
+            else:co["challenged"]["baseline_rejected"].append(r)
+        score=d.get("score")
+        if d.get("decision")=="TAKE" and type(score) in (int,float) and math.isfinite(score):
+            for threshold in (6,7,8,9,10):
+                if score>=threshold:co["groups"]["approved_score_ge_"+str(threshold)].append(r)
+        if "R" in r:
+            sig=d.get("signal") or {}; side=sig.get("side")
+            by_role=defaultdict(set)
+            for v in d.get("votes") or []:
+                if isinstance(v,dict) and isinstance(v.get("agent"),str) and v.get("dir") in ("BUY","SELL","NEUTRAL"):
+                    by_role[v["agent"]].add((v["dir"],bool(v.get("veto"))))
+            for role, choices in by_role.items():
+                if len(choices)!=1:continue
+                direction,veto=next(iter(choices))
+                if veto or direction not in ("BUY","SELL") or side not in ("BUY","SELL"):continue
+                co["votes"][role].append((direction==side,r["R"]))
+    if "R" in r:co["pairs"][case_id][variant]=r
+    if ((d.get("signal") or {}).get("decision_audit") or {}).get("version")=="council-ablation-v1":
+        co["entry_pairs"][case_id][variant]=r
+
+def _finalize_report(co,legacy=False):
+    groups,challenged=co["groups"],co["challenged"]
+    for t in (6,7,8,9,10):groups.setdefault("approved_score_ge_"+str(t),[])
+    groups.setdefault("all_reviewed",[])
+    for k in ("baseline_approved","challenger_would_hold","challenger_retained","baseline_rejected"):challenged.setdefault(k,[])
+    paired=[p for p in co["pairs"].values() if "original" in p and "structural" in p]
+    entry={}
+    for mode in ("retracement_25","retracement_50"):
+        both=[p for p in co["entry_pairs"].values() if all(k in p and ("R" in p[k] or p[k].get("status")=="unfilled") for k in ("original",mode))]
+        entry[mode]={"pairs":len(both),"original":comparison_metrics([p["original"] for p in both]),
+                     "alternative":comparison_metrics([p[mode] for p in both])}
+    mean=lambda xs:round(sum(xs)/len(xs),4) if xs else None
+    votes={}
+    for role,vals in co["votes"].items():
+        agree=[v for yes,v in vals if yes];oppose=[v for yes,v in vals if not yes]
+        votes[role]={"resolved_votes":len(vals),"agreement":len(agree),"opposition":len(oppose),
+                     "agreement_candidate_mean_R":mean(agree),"opposition_candidate_mean_R":mean(oppose),
+                     "signed_outcome_R":None,"scope":"Original candidate R by vote direction, not reverse hypothetical trade or causal role P&L."}
+    label="Legacy basis/integrity unverified; descriptive historical records only." if legacy else "Current minute-integrity cohort only."
+    return {"score_groups":{k:metrics(v) for k,v in groups.items()},
+            "paired_execution":{"pairs":len(paired),"original":metrics([p["original"] for p in paired]),"structural":metrics([p["structural"] for p in paired])},
+            "entry_comparison":entry,"directional_vote_diagnostics":votes,
+            "head_challenge":{"version":"head-challenge-v1","groups":{k:metrics(v) for k,v in challenged.items()},
+                "failed_checks":{k:metrics(v) for k,v in co["misses"].items()},"scope":label+" Candidate outcomes overlap; no production veto added."}}
+
 def report(con):
     schema(con)
-    groups=defaultdict(list); agents=defaultdict(list); pairs=defaultdict(dict); cases=0
-    challenged=defaultdict(list); misses=defaultdict(list)
-    entry_pairs=defaultdict(dict)
+    current,legacy=_report_cohort(),_report_cohort()
+    cases=0;coverage=Counter()
     exists=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_cases'").fetchone()
     if exists:
         for case_id,variant,raw,result in con.execute("""SELECT c.case_id,f.variant,c.evidence,f.result
               FROM desk_forward f JOIN desk_cases c ON c.case_id=f.case_id WHERE f.version=?""",(VERSION,)):
-            d=json.loads(raw); r=json.loads(result)
-            if variant=="original":
-                cases+=1
-                groups["all_reviewed"].append(r)
-                h=(d.get("signal") or {}).get("head_challenge") or {}
-                if h.get("version")=="head-challenge-v1":
-                    baseline=d.get("decision")=="TAKE"
-                    if baseline:
-                        challenged["baseline_approved"].append(r)
-                        if h.get("verdict")=="would hold":
-                            challenged["challenger_would_hold"].append(r)
-                            for reason in h.get("failed",[]): misses[reason].append(r)
-                        else: challenged["challenger_retained"].append(r)
-                    else:
-                        challenged["baseline_rejected"].append(r)
-                if d.get("decision")=="TAKE":
-                    for threshold in (6,7,8,9,10):
-                        if d["score"]>=threshold: groups["approved_score_ge_"+str(threshold)].append(r)
-                if "R" in r:
-                    for vote in d.get("votes",[]):
-                        if vote.get("dir") not in ("BUY","SELL") or vote.get("veto"): continue
-                        agrees=vote["dir"]==d["signal"]["side"]
-                        agents[vote["agent"]].append({"status":r["status"],"R":r["R"] if agrees else -r["R"],"tp1":r.get("tp1"),"agrees":agrees})
-            if "R" in r: pairs[case_id][variant]=r
-            if (d.get("signal",{}).get("decision_audit") or {}).get("version")=="council-ablation-v1":
-                entry_pairs[case_id][variant]=r
-    paired=[p for p in pairs.values() if "original" in p and "structural" in p]
-    comparisons={"pairs":len(paired),"original":metrics([p["original"] for p in paired]),"structural":metrics([p["structural"] for p in paired])}
+            try:d=json.loads(raw)
+            except (TypeError,ValueError):d=None
+            if not isinstance(d,dict):coverage["malformed_case"]+=1;continue
+            if variant=="original":cases+=1
+            cls,r=classified_result(result);coverage[cls]+=1
+            if cls=="invalid":continue
+            _append_report(current if cls=="current" else legacy,case_id,variant,d,r)
     cohort=0
     if exists:
-        cohort=sum(1 for row in con.execute("SELECT evidence FROM desk_cases") if json.loads(row[0]).get("forward_version")==VERSION)
+        for row in con.execute("SELECT evidence FROM desk_cases"):
+            try:
+                d=json.loads(row[0])
+                if isinstance(d,dict) and d.get("forward_version")==VERSION:cohort+=1
+            except (TypeError,ValueError):continue
     rows=[dict(r) for r in con.execute("""SELECT channel,state,confirmation_age_s,quote_age_s,request_ms,recorded_at
         FROM desk_delivery ORDER BY recorded_at DESC LIMIT 200""")]
-    for threshold in (6,7,8,9,10): groups.setdefault("approved_score_ge_"+str(threshold),[])
-    for key in ("baseline_approved","challenger_would_hold","challenger_retained","baseline_rejected"): challenged.setdefault(key,[])
-    entry_comparison={}
-    for mode in ("retracement_25","retracement_50"):
-        both=[p for p in entry_pairs.values() if all(k in p and ("R" in p[k] or p[k].get("status")=="unfilled") for k in ("original",mode))]
-        entry_comparison[mode]={"pairs":len(both),"original":comparison_metrics([p["original"] for p in both]),
-                                "alternative":comparison_metrics([p[mode] for p in both])}
     from decision_audit import report as decision_report
-    integrity=Counter("current" if json.loads(row[0]).get("integrity_version")==BAR_INTEGRITY_VERSION else "legacy"
-                      for row in con.execute("SELECT result FROM desk_forward WHERE version=?",(VERSION,)))
-    return {"version":VERSION,"minute_integrity":{"version":BAR_INTEGRITY_VERSION,"counts":dict(integrity),
-                "scope":"Historical groups retain legacy descriptive observations; old unversioned results are not qualification evidence."},"decision_audit":decision_report(con,VERSION),"entry_comparison":entry_comparison,"head_challenge":{"version":"head-challenge-v1","groups":{k:metrics(v) for k,v in challenged.items()},
-            "failed_checks":{k:metrics(v) for k,v in misses.items()},
-            "scope":"Prospective candidate outcomes. Held profitable candidates are potential missed opportunities; held losing candidates are potential avoided losses. Overlapping check cohorts, not portfolio returns. No production veto added."},"scope":"Forward paper candidates only; no broker fills. Overlapping thresholds and correlated setups, not independent samples.",
+    return {"version":VERSION,"minute_integrity":{"version":BAR_INTEGRITY_VERSION,"counts":dict(coverage),
+             "scope":"Current-version-only primary comparisons. Legacy-only paired groups are descriptive, mixed pairs are not admitted, invalid outcomes excluded. No promotion."},
+            **_finalize_report(current),"legacy_descriptive":_finalize_report(legacy,legacy=True),
+            "decision_audit":decision_report(con,VERSION),"scope":"Forward paper candidates only; no broker fills. Overlapping thresholds and correlated setups, not independent samples.",
             "assumptions":{"entry_window_s":ENTRY_WINDOW,"horizon_s":HORIZON,"fixed_cost_price":COST_PRICE,"same_bar":"stop first; no target credit on entry bar"},
-            "cohort_candidates":cohort,"pending_candidates":max(0,cohort-cases),"closed_or_classified_candidates":cases,"score_groups":{k:metrics(v) for k,v in groups.items()},
-            "paired_execution":comparisons,"directional_vote_diagnostics":{k:{"resolved_votes":len(v),"agreement":sum(x["agrees"] for x in v),
-              "signed_outcome_R":round(sum(x["R"] for x in v)/len(v),4)} for k,v in agents.items()},
+            "cohort_candidates":cohort,"pending_candidates":max(0,cohort-cases),"closed_or_classified_candidates":cases,
             "delivery_recent":rows,"minimum_sample_warning":"Do not promote rules on these descriptive statistics alone; require independent chronological validation and realistic execution costs."}

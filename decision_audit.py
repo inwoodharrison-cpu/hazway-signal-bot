@@ -3,7 +3,7 @@ Only existing real council votes are tested. Mandatory safety checks stay in pla
 """
 from collections import defaultdict
 from strong_policy import strong_review
-from desk_forward import metrics
+from desk_forward import metrics, classified_result
 VERSION="council-ablation-v1"
 PROTECTED={"risk","news"}
 
@@ -27,7 +27,7 @@ def compare(sig,votes,regime,accuracy,thresholds,score,min_score,plan,baseline):
 
 def report(con,forward_version):
     from desk_accountability import ROLES
-    out={k:{"job":job,"observed":0,"changed":0,"would_add":[], "would_remove":[]} for k,(_,job,_,_) in ROLES.items()}
+    out={k:{"job":job,"observed":0,"changed":0,"would_add":[], "would_remove":[],"legacy_would_add":[],"legacy_would_remove":[],"unclassifiable":0} for k,(_,job,_,_) in ROLES.items()}
     exists=con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desk_cases'").fetchone()
     if exists:
         import json
@@ -35,18 +35,23 @@ def report(con,forward_version):
                 ON c.case_id=f.case_id AND f.version=? AND f.variant='original'""",(forward_version,)):
             d=json.loads(raw); a=(d.get("signal") or {}).get("decision_audit") or {}
             if a.get("version")!=VERSION or a.get("state")!="recorded": continue
-            r=json.loads(result) if result else {"status":"pending"}
+            cls,r=classified_result(result) if result else ("pending",{"status":"pending"})
             for role,x in a.get("alternatives",{}).items():
                 if role not in out: continue
                 o=out[role]; o["observed"]+=1
                 if x.get("changed"):
                     o["changed"]+=1
-                    o["would_add" if x["without_vote_approved"] else "would_remove"].append(r)
+                    k="would_add" if x["without_vote_approved"] else "would_remove"
+                    if cls=="current":o[k].append(r)
+                    elif cls=="legacy":o["legacy_"+k].append(r)
+                    else:o["unclassifiable"]+=1
     for k,o in out.items():
         o["would_add"]=metrics(o["would_add"])
         o["would_remove"]=metrics(o["would_remove"])
+        o["legacy_would_add"]=metrics(o["legacy_would_add"])
+        o["legacy_would_remove"]=metrics(o["legacy_would_remove"])
         o["scope"]="Safety vote not removed" if k in PROTECTED else "Point-in-time voting diagnostic" if o["observed"] else "No ablation sample; operational role or no recorded vote"
-    return {"version":VERSION,"roles":out,"scope":"Prospective candidate comparisons; not independent portfolio P&L. No weight changes or automatic promotion."}
+    return {"version":VERSION,"roles":out,"scope":"Prospective candidate comparisons; primary added/removed outcome cohorts use current minute integrity only, legacy descriptive outcomes separately. Not independent portfolio P&L. No weight changes or automatic promotion."}
 
 def self_test():
     import council as CO

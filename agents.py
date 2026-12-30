@@ -406,7 +406,7 @@ def test_variant(name, c, cut, c1=None, cut1=None):
     import smc as SM
     mc = SM.monte_carlo([r for r, _ in rs]) or {}
     return {"strategy": name, **out, **({"own_exit_coverage":own_coverage} if own_coverage is not None else {}),
-            **({"exit_chronology_shadow":shadows} if shadows else {}), "rs": [round(r, 2) for r, _ in rs][-300:], "mc_dd95_R": mc.get("dd95_R"), "mc_streak95": mc.get("streak95"), "entry": best, "entry_label": SG.ENTRY_LABEL[best],
+            **({"exit_chronology_shadow":shadows} if shadows else {}), "rs": [round(r, 2) for r, _ in rs][-300:], "mc_dd95_R": mc.get("dd95_R"), "mc_streak95": mc.get("streak95"), "mc_evidence": {k:mc[k] for k in ("version","scope","sample_n","runs","seed")} if mc else None, "entry": best, "entry_label": SG.ENTRY_LABEL[best],
             "market_R": runs["market"][1]["total_R"],
             "fib_R": {SG.ENTRY_LABEL[m].replace(" entry", ""): runs[m][1]["total_R"] for m in SG.ENTRIES if m != "market"},
             "tested": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "sessions": _by_session(rs), "be50": be50}
@@ -1558,8 +1558,8 @@ def build_why(name, sig, parts, st):
     if parts.get("SMC zone"):
         _, w = SM.smc_score(sig, INTEL.get("smc"))
         if w: (out["for"] if parts["SMC zone"] > 0 else out["against"]).append(w)
-    if row and row.get("mc_dd95_R") is not None:
-        out["mc"] = f"Monte Carlo: worst likely drawdown {row['mc_dd95_R']}R, up to {row['mc_streak95']} losses in a row"
+    if row and (row.get("mc_evidence") or {}).get("version")==SM.MC_VERSION and row.get("mc_dd95_R") is not None:
+        out["mc"] = f"Historical outcome shuffle (not a forecast): 95th percentile of simulated peak drawdown {row['mc_dd95_R']}R, loss streak {row['mc_streak95']}."
     if parts.get("Stop size") == 2: out["for"].append("stop size in the sweet spot (30-70 pips)")
     if at.get("support") and buy: out["level"] = f"support {at['support']['name']} {at['support']['price']}"
     if at.get("resistance") and not buy: out["level"] = f"resistance {at['resistance']['name']} {at['resistance']['price']}"

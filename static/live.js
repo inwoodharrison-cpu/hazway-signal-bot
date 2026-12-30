@@ -68,7 +68,7 @@
 
   function progress(side, entry, stop, target, price, be, tp2) {
     const e = +entry, sl = +stop;
-    if (![e, sl].every(Number.isFinite)) return null;
+    if (entry==null||stop==null||![e, sl].every(Number.isFinite)) return null;
     let tp = target == null || target === "" || +target === 0 ? null : +target;
     let far = tp2 == null || tp2 === "" || +tp2 === 0 ? tp : +tp2;
     const px = price == null || !Number.isFinite(+price) ? e : +price;
@@ -82,7 +82,7 @@
     lo -= pad; hi += pad;
     const span = hi - lo || 1;
     const pct = (v) => clamp((+v - lo) / span * 100, 0, 100);
-    const marks = { sl: pct(sl), entry: pct(e), now: pct(px) };
+    const marks = { sl: pct(sl), entry: pct(e) }; if(price!=null&&Number.isFinite(+price))marks.now=pct(px);
     if (tp != null && Number.isFinite(tp)) marks.tp = pct(tp);
     if (aimed && (tp == null || Math.abs(far - tp) > 1e-12)) marks.tp2 = pct(far);
     if (b != null) marks.be = pct(b);
@@ -134,8 +134,8 @@
       const px = t.px || [];
       trades.push({
         k: "p" + t.s + t.opened, kind: "paper", src: "PAPER", sym: t.s, side: t.side, setup: t.setup, tf: "M15",
-        entry: +px[0], sl: +px[1], tp: +px[2], now: t.now, r: t.r, cash: t.r * per, c: "GBP",
-        lots: null, risk: D.rules && D.rules.risk_pct, opened: t.opened, digits: 5, path: t.path || [], bot: "Paper", exit_plan: t.exit_plan,
+        entry: +px[0], sl: +px[1], tp: +px[2], now: t.now, r: t.r, cash: Number.isFinite(t.r)?t.r*per:null, c: "GBP",
+        lots: null, risk: D.rules && D.rules.risk_pct, opened: t.opened, digits: 5, path: t.path || [], bot: "Paper", mark_status:t.mark_status, mark_at:t.mark_at, exit_plan: t.exit_plan,
       });
     });
     let account;
@@ -157,10 +157,16 @@
       p.mode === "time_or_rule" ? "No fixed TP · stop or rule exit" : "Fixed TP " + fmtPx(t.tp, t.digits);
     return (p.manual ? "Owner override · " : "") + plan + " · Current stop " + fmtPx(t.sl, t.digits) + (p.close_by ? " · Exit deadline " + new Date(p.close_by*1000).toLocaleString("en-GB",{timeZone:"Europe/London", day:"numeric", month:"short",hour:"2-digit",minute:"2-digit"}) + " UK" : "");
   }
+  function markText(t, now=Date.now()/1000) {
+    if(t.kind!=="paper")return "";
+    if(!Number.isFinite(t.r))return "Mark unavailable";
+    if(!Number.isFinite(t.mark_at)||t.mark_at>now)return "Recorded mark · time unknown";
+    return "Recorded mark"+(now-t.mark_at>300?" · stale":"")+" · "+fmtDuration(now-t.mark_at)+" ago";
+  }
   function cardHtml(t, now) {
     const buy = t.side === "BUY";
-    const px = t.now != null ? t.now : t.entry;
-    const r = t.r != null ? t.r : rMultiple(t.side, t.entry, t.sl, px);
+    const px = Number.isFinite(t.now) ? t.now : null;
+    const r = Number.isFinite(t.r) ? t.r : null;
     const md = mood(r);
     const track = progress(t.side, t.entry, t.sl, t.tp, px, t.be, t.tp2) || { marks: {}, fill: [0, 0] };
     const dlt = px != null && t.entry != null ? (buy ? px - t.entry : t.entry - px) : null;
@@ -177,7 +183,7 @@
     const mk = (k, lab, cls) => track.marks[k] == null ? "" : `<i class="ltM ${cls}" data-mk="${k}" style="left:${track.marks[k].toFixed(2)}%">${k === "now" ? "<u></u>" : ""}<b>${lab}</b><em>${fmtPx(k === "now" ? px : k === "sl" ? t.sl : k === "tp" ? t.tp : k === "tp2" ? t.tp2 : k === "be" ? t.be : t.entry, t.digits)}</em>${k === "now" ? "" : "<u></u>"}</i>`;
     return `<article class="ltC mood-${md}" data-k="${esc(t.k)}" data-sym="${esc(t.sym)}" data-mood="${md}">
       <header class="ltH">
-        <span class="ltLive"><i></i>LIVE</span>
+        <span class="ltLive"><i></i>OPEN</span>
         <b class="ltSym">${esc(t.sym)}</b>
         <span class="ltSide ${buy ? "up" : "dn"}">${buy ? "LONG" : "SHORT"}</span>
         <span class="ltSrc">${esc(t.src)}</span>
@@ -187,7 +193,7 @@
       <div class="ltMain">
         <div class="ltPnl">
           <strong class="ltCash ${md === "up" ? "up" : md === "dn" ? "dn" : ""}" data-cash>${signedMoney(t.cash, t.c)}</strong>
-          <span class="ltR" data-r>${fmtR(r)}</span>
+          <small data-mark>${esc(markText(t,now))}</small><span class="ltR" data-r>${fmtR(r)}</span>
           <small data-dlt>${dlt == null ? "" : (dlt >= 0 ? "+" : "") + fmtPx(dlt, t.digits) + (pip == null ? "" : " · " + (pip >= 0 ? "+" : "") + pip.toFixed(1) + " " + unit)}</small>
         </div>
         <svg class="ltSpark" viewBox="0 0 160 36" preserveAspectRatio="none" aria-hidden="true">${spark ? `<line class="ltEnt" x1="0" x2="160" y1="${entryY.toFixed(1)}" y2="${entryY.toFixed(1)}"/><polyline points="${spark}" fill="none"/><circle class="ltDot" cx="158" cy="${(spark.split(" ").pop() || "0,18").split(",")[1]}" r="2.4"/>` : ""}</svg>
@@ -253,13 +259,13 @@
     }
 
     function keysOf() {
-      return (snap.prices_private ? "private|" : "owner|") + (snap.trades || []).map((t) => t.k).join("|") + "|" + (snap.trades||[]).map(t=>t.exit_plan?.mode||"").join("|") + "|" + (expanded ? "1" : "0");
+      return (snap.prices_private ? "private|" : "owner|") + (snap.trades || []).map((t) => t.k).join("|") + "|" + (snap.trades||[]).map(t=>(t.exit_plan?.mode||"")+":"+(Number.isFinite(t.now)?"quote":"noquote")).join("|") + "|" + (expanded ? "1" : "0");
     }
 
     function patchCard(el, t, now) {
       const buy = t.side === "BUY";
-      const px = t.now != null ? t.now : t.entry;
-      const r = t.r != null ? t.r : rMultiple(t.side, t.entry, t.sl, px);
+      const px = Number.isFinite(t.now) ? t.now : null;
+      const r = Number.isFinite(t.r) ? t.r : null;
       const md = mood(r);
       const track = progress(t.side, t.entry, t.sl, t.tp, px, t.be, t.tp2) || { marks: {}, fill: [0, 0] };
       const dlt = px != null && t.entry != null ? (buy ? px - t.entry : t.entry - px) : null;
@@ -270,6 +276,7 @@
       const cash = el.querySelector("[data-cash]"), rr = el.querySelector("[data-r]"), dltEl = el.querySelector("[data-dlt]");
       if (cash) { cash.className = "ltCash " + (md === "up" ? "up" : md === "dn" ? "dn" : ""); cash.textContent = signedMoney(t.cash, t.c); }
       if (rr) rr.textContent = fmtR(r);
+      const mark=el.querySelector("[data-mark]");if(mark)mark.textContent=markText(t,now);
       if (dltEl) dltEl.textContent = dlt == null ? "" : (dlt >= 0 ? "+" : "") + fmtPx(dlt, t.digits) + (pip == null ? "" : " · " + (pip >= 0 ? "+" : "") + pip.toFixed(1) + " " + unit);
       const exit = el.querySelector("[data-exit-plan]"); if(exit) exit.textContent=exitText(t);
       const fill = el.querySelector("[data-fill]");
