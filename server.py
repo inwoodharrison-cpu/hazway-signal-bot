@@ -3324,7 +3324,24 @@ def desk_orderflow_status():
     # Independent free read of the existing private sampled quote archive;
     # never use the proxy as venue trade volume or as a signal input.
     data["oanda_quote_activity_proxy"]=quote_activity(DB_PATH+".oanda-quote-audit.sqlite3",stamp)
+    data["oanda_quoted_liquidity"]=BROKER.liquidity_status(stamp)
     return JSONResponse(data,headers={"Cache-Control":"no-store"})
+
+
+@app.get("/api/chart-quoted-liquidity")
+def chart_quoted_liquidity(request: Request):
+    """Owner-only OANDA account-specific quote buckets already received by the stream."""
+    headers={"Cache-Control":"private, no-store","Vary":"Cookie"}
+    if not (broker_display_enabled() and broker_authorized(request)):
+        return JSONResponse({"error":"Private broker chart access required"},status_code=403,headers=headers)
+    import math
+    after=None
+    if request.query_params.get("epoch")==BROKER.liquidity_epoch:
+        try:
+            v=float(request.query_params.get("after",""))
+            if math.isfinite(v) and v>0: after=v
+        except (ValueError,TypeError,OverflowError): pass
+    return JSONResponse(BROKER.liquidity_snapshot(after=after),headers=headers)
 
 
 @app.get("/api/desk/feed")

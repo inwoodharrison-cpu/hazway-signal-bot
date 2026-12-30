@@ -118,8 +118,52 @@ def run(browser,mobile):
     page.close()
     print("PASS actual "+("mobile" if mobile else "desktop")+" panel: routed streams, rendered observed bubbles/depth, retained status, pause/hidden lifecycle",px)
 
+
+def native_heatmap(browser,mobile):
+    from playwright.sync_api import expect
+    from hazview_mobile_browser import NOW
+    page=browser.new_page(viewport={"width":390 if mobile else 1366,"height":844},
+                          is_mobile=mobile,has_touch=mobile)
+    page.add_init_script(INIT)
+    calls={"native":0}
+    # Real chart fixture's visible latest price is near 2700; samples are direct
+    # provider-shaped price buckets at an actual candle time, not interpolated.
+    t=NOW-30
+    from math import sin
+    price=2700+sin(598/12)*8
+    row={"t":t,"bids":[[price-.1,10000],[price-.3,1000]],"asks":[[price+.1,5000],[price+.3,300]]}
+    def native(route):
+        calls["native"]+=1
+        state="observed" if calls["native"]==1 else "unavailable"
+        route.fulfill(json={"version":"oanda-quoted-liquidity-v1","source":"OANDA XAU_USD account-specific quoted liquidity",
+          "state":state,"sample_count":1,"sample_interval_s":5,"history_window_s":2100,
+          "as_of_s":time.time(),"epoch":"1234567890abcdef","environment":"practice",
+          "samples":[row] if calls["native"]==1 else []})
+    errors=load(page,lambda pg:pg.route("**/api/chart-quoted-liquidity*",native))
+    assert calls["native"]==0
+    page.locator("#indBtn").click()
+    page.locator('[data-i="x-heatmap"]').click()
+    label=page.locator(".quote-heatmap-status")
+    expect(label).to_contain_text("OANDA practice quote liquidity")
+    expect(label).to_contain_text("Not resting exchange orders / executed volume")
+    page.wait_for_function("QuoteHeatmap.debug().cells>0")
+    # Canvas pixels at an observed provider bucket differ with overlay toggled.
+    proof=page.evaluate("""r=>{
+      const c=cell().chart,[a,b]=c.range(),points=QuoteHeatmap._t.plot(c,a,b,[r]);
+      c.draw(); const ratio=c.pixelRatio,x=c.x;
+      const get=p=>Array.from(x.getImageData(Math.round(p.x*ratio),Math.round(p.y*ratio),1,1).data);
+      const on=points.map(get);QuoteHeatmap.set(false);c.draw();const off=points.map(get);
+      return {cells:points.length,changed:on.some((v,i)=>v.join()!==off[i].join())};
+    }""",row)
+    assert proof["cells"]>0 and proof["changed"],proof
+    expect(label).to_have_count(0)
+    assert page.evaluate("__flowSockets.length") == 0 # no additional venue collection
+    n=calls["native"];page.wait_for_timeout(1200);assert calls["native"]==n
+    assert not errors,errors
+    page.close();print("PASS actual chart native quote heatmap "+("mobile" if mobile else "desktop"),proof)
+
 if __name__=="__main__":
     with sync_playwright() as p:
         kw={"executable_path":os.environ["HAZVIEW_CHROMIUM"],"args":["--no-sandbox"]} if os.environ.get("HAZVIEW_CHROMIUM") else {}
         browser=p.chromium.launch(**kw)
-        run(browser,False);run(browser,True);browser.close()
+        run(browser,False);run(browser,True);native_heatmap(browser,False);native_heatmap(browser,True);browser.close()

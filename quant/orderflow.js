@@ -259,7 +259,7 @@ const OrderFlow = (() => {
       <select id="ofBucket" aria-label="Price bucket"><option value="0.25">0.25 USDT rows</option><option value="0.5">0.50 USDT rows</option><option value="1">1 USDT rows</option><option value="2">2 USDT rows</option></select>
       <select id="ofMins" aria-label="Time window"><option value="5">5 min</option><option value="15">15 min</option><option value="30">30 min</option></select>
       <select id="ofBig" aria-label="Bubble size filter"><option value="0">All aggregates</option><option value="1">1 qty and up</option><option value="5">5 qty and up</option><option value="20">20 qty and up</option></select>
-      <button class="sec" id="ofPause">Pause</button> <button class="sec" id="ofFoot">Footprint on chart</button></div>
+      <button class="sec" id="ofPause">Pause</button> <button class="sec" id="ofFoot">Footprint on chart</button> <button class="sec" id="ofHeat">Broker quote heatmap on chart</button></div>
       <p class="note" id="ofStats"></p><p class="note" id="ofAbs"></p><p class="note" id="ofServer"></p></div>
       <canvas id="ofCanvas" style="width:100%;height:calc(100% - 154px);min-height:220px;display:block;border-radius:8px"></canvas>
       <p class="note">Browser-observed aggregate fills (green = taker buy, red = taker sell), sized by native venue quantity, not broker volume. Heatmap shows sampled limited-depth resting book (500 levels per side, every 5s when available). Gaps and unseen trades are not filled. Pressure/stall hints are experimental, not proven absorption or trade signals. Server research is a separate retained evidence store.</p>`;
@@ -269,6 +269,7 @@ const OrderFlow = (() => {
     $('#ofBucket').onchange = e => S.opt.bucket = +e.target.value; $('#ofMins').onchange = e => S.opt.mins = +e.target.value; $('#ofBig').onchange = e => S.opt.big = +e.target.value;
     $('#ofPause').textContent = S.paused ? 'Resume' : 'Pause';
     $('#ofFoot').onclick = () => { window.Footprint?.set(true); document.querySelector('[data-v=chart]')?.click(); document.body.classList.add('notray'); };
+    $('#ofHeat').onclick = () => { window.QuoteHeatmap?.set(true); document.querySelector('[data-v=chart]')?.click(); document.body.classList.add('notray'); };
     $('#ofPause').onclick = e => { S.paused = !S.paused; e.target.textContent = S.paused ? 'Resume' : 'Pause'; if(S.paused)stop();else start(); };
     const tick = () => {
       if(S.panel!==panel)return;
@@ -293,3 +294,139 @@ const OrderFlow = (() => {
   return {mount,start,stop,state:S,draw,detect,_t:{parseTrade,parseBook,parseDepth,accept,coverage,browserStatus,formatServer,refreshFreshness}};
 })();
 if(typeof module!=='undefined')module.exports=OrderFlow;
+
+/* Native OANDA price-bucket heatmap. Quotes are account-specific indicative
+   available liquidity, NOT resting exchange orders, contract volume, or fills.
+   Every cell is based on a sampled accepted provider event; no interpolation. */
+const QuoteHeatmap=(()=>{
+  const KEY='hzQuoteHeatmap', URL='/api/chart-quoted-liquidity', WINDOW=2100, MAX=420, POLL=5000;
+  let enabled=false;try{enabled=localStorage.getItem(KEY)==='1';}catch{}
+  let samples=[],epoch=null,environment=null,req=null,lastPoll=-Infinity,seen=0,sourceNow=0,state='waiting',dbg={cells:0};
+  const cells=()=>typeof allCells==='function'?allCells():[];
+  const active=()=>typeof document!=='undefined'&&!document.hidden&&enabled&&cells().some(c=>c.sym==='XAUUSD'&&c.chart.sym==='XAUUSD'&&c.chart.end==null&&c.chart.el?.isConnected&&c.chart.el.getClientRects().length>0);
+  function parse(d){
+    if(d?.version!=='oanda-quoted-liquidity-v1'||d.source!=='OANDA XAU_USD account-specific quoted liquidity'||
+       !['practice','live',null].includes(d.environment)||typeof d.epoch!=='string'||! /^[a-f0-9]{16}$/.test(d.epoch)||
+       !Number.isFinite(d.as_of_s)||d.as_of_s<=0||!['observed','unavailable'].includes(d.state)||
+       d.sample_interval_s!==5||d.history_window_s!==WINDOW||!Number.isSafeInteger(d.sample_count)||d.sample_count<0||d.sample_count>MAX||
+       !Array.isArray(d.samples)||d.samples.length>MAX||d.samples.length>d.sample_count)return null;
+    function side(rows,desc){
+      if(!Array.isArray(rows)||rows.length<1||rows.length>64)return false;
+      let prev=null,positive=false;
+      for(const r of rows){
+        if(!Array.isArray(r)||r.length!==2||!Number.isFinite(r[0])||r[0]<=0||r[0]>1e9||
+           !Number.isFinite(r[1])||r[1]<0||r[1]>1e12||(prev!==null&&(desc?r[0]>=prev:r[0]<=prev)))return false;
+        prev=r[0];positive||=r[1]>0;
+      }
+      return positive;
+    }
+    let prev=-Infinity;
+    for(const r of d.samples){
+      if(!Number.isFinite(r?.t)||r.t<=prev||r.t>d.as_of_s+3||r.t<d.as_of_s-WINDOW||
+         !side(r.bids,true)||!side(r.asks,false)||r.bids[0][0]>r.asks[0][0])return null;
+      prev=r.t;
+    }
+    return d;
+  }
+  function merge(d,at=Date.now()){
+    if(epoch!==d.epoch||environment!==d.environment){samples=[];epoch=d.epoch;environment=d.environment;}
+    const last=samples.at(-1)?.t??-Infinity;
+    for(const r of d.samples)if(r.t>last)samples.push(r);
+    samples=samples.filter(r=>r.t>=d.as_of_s-WINDOW&&r.t<=d.as_of_s+3).slice(-MAX);
+    state=d.state;seen=at;sourceNow=d.as_of_s;
+  }
+  function statusText(){
+    if(!seen)return state==='restricted'?'Sign in to view account quote liquidity':state==='unavailable'?'Broker quote buckets unavailable':'Waiting for sampled broker quote liquidity';
+    if(Date.now()-seen>15000)return 'Source stale · previously observed samples only';
+    if(state!=='observed')return 'Current broker depth unavailable · observed history only';
+    const last=samples.at(-1);
+    const age=last?Math.max(0,Math.floor(sourceNow-last.t+(Date.now()-seen)/1000)):null;
+    return age===null?'No valid quote samples':age>15?'Latest sample stale · '+age+'s ago':'Latest sample '+age+'s ago · '+samples.length+' observed';
+  }
+  function clearStatus(ch){ch.quoteHeatmapStatus?.remove();ch.quoteHeatmapStatus=null;}
+  function status(ch,line){
+    if(typeof document==='undefined'||!ch.el)return;
+    let el=ch.quoteHeatmapStatus;
+    if(!el?.isConnected){
+      el=document.createElement('div');el.className='quote-heatmap-status';el.setAttribute('aria-label','Quote liquidity heatmap data source');
+      Object.assign(el.style,{position:'absolute',left:'42px',right:'64px',width:'fit-content',maxWidth:'calc(100% - 106px)',
+        zIndex:'4',pointerEvents:'none',padding:'4px 7px',borderRadius:'5px',background:'rgba(8,10,14,.85)',color:'#d6dde6',
+        font:'600 10px/1.35 system-ui,sans-serif',whiteSpace:'pre-line',overflowWrap:'anywhere'});
+      ch.el.append(el);ch.quoteHeatmapStatus=el;
+    }
+    const legend=ch.el.parentElement?.querySelector('.leg')?.offsetHeight||0;
+    el.style.top=Math.max(42,legend+7)+'px';
+    if(el.textContent!==line)el.textContent=line;
+  }
+  function plot(ch,a,b,rows=samples){
+    const points=[],tf=ch.tf*60,d=ch.d;
+    if(!Number.isFinite(tf)||tf<60||!d?.t||!ch.sc)return points;
+    for(const r of rows){
+      const i=ch.idx(r.t);
+      if(i<a||i>b||i<0||i>=ch.n)continue;
+      const t=d.t[i];if(!Number.isFinite(t)||r.t<t||r.t>=t+tf)continue;
+      const cx=ch.xOf(i)-ch.w/2+(r.t-t)/tf*ch.w;
+      if(cx<0||cx>=ch.pw)continue;
+      for(const side of ['bids','asks'])for(const [p,q] of r[side]){
+        if(!(q>0))continue;
+        const y=ch.y(p);if(Number.isFinite(y)&&y>=ch.sc.top&&y<ch.sc.top+ch.sc.h)points.push({x:cx,y,q,p,t:r.t,side});
+      }
+    }
+    return points;
+  }
+  function draw(ch,a,b){
+    dbg={cells:0};if(!enabled){clearStatus(ch);return;}
+    if(ch.sym!=='XAUUSD'||ch.end!=null){status(ch,'Quote liquidity heatmap · XAUUSD live chart only');return;}
+    const points=plot(ch,a,b),ctx=ch.x,top=points.reduce((m,r)=>Math.max(m,r.q),0);
+    const width=Math.max(1,Math.min(4,ch.w/(ch.tf*60))),height=2;
+    if(top>0){
+      ctx.save();ctx.beginPath();ctx.rect(0,ch.sc.top,ch.pw,ch.sc.h);ctx.clip();
+      for(const r of points){
+        const f=Math.min(1,Math.sqrt(r.q/top));
+        ctx.fillStyle=f>.7?'#ffd16e':f>.35?'#42b7f0':'#345d98';
+        ctx.globalAlpha=.24+.55*f;
+        ctx.fillRect(r.x-width/2,r.y-height/2,width,height);
+      }
+      ctx.restore();dbg={cells:points.length,source:'oanda_quoted_liquidity',samples:samples.length};
+    }
+    status(ch,'OANDA '+(environment||'')+' quote liquidity · account-specific\nNot resting exchange orders / executed volume\n'+statusText()+(points.length?' · colour by relative quoted size':' · no samples at visible prices/time'));
+  }
+  function stopRequest(){if(req){req.abort();req=null;}}
+  async function poll(){
+    if(!active()||req||Date.now()-lastPoll<POLL)return;
+    const ctrl=new AbortController();req=ctrl;lastPoll=Date.now();
+    const timer=setTimeout(()=>ctrl.abort(),8000);
+    try{
+      const last=samples.at(-1)?.t;
+      const query=epoch&&last!=null?'?epoch='+encodeURIComponent(epoch)+'&after='+encodeURIComponent(last):'';
+      const r=await fetch(URL+query,{cache:'no-store',signal:ctrl.signal});
+      if(req!==ctrl||!active())return;
+      if(r.status===401||r.status===403){samples=[];epoch=null;environment=null;seen=0;state='restricted';return;}
+      if(!r.ok)throw Error();
+      const raw=await r.text();if(raw.length>2000000)throw Error();
+      const d=parse(JSON.parse(raw));
+      if(req!==ctrl||!active())return;
+      if(!d)throw Error();
+      merge(d);
+    }catch{if(req===ctrl){state='unavailable';}}
+    finally{clearTimeout(timer);if(req===ctrl)req=null;for(const c of cells())c.chart.paint();}
+  }
+  function tick(){
+    if(!active()){stopRequest();return;}
+    poll();for(const c of cells())if(c.chart.sym==='XAUUSD')c.chart.paint();
+  }
+  function set(v){
+    enabled=!!v;try{localStorage.setItem(KEY,enabled?'1':'0');}catch{}
+    if(!enabled){stopRequest();samples=[];epoch=null;environment=null;seen=0;state='waiting';lastPoll=-Infinity;}
+    for(const c of cells()){if(!enabled)clearStatus(c.chart);c.chart.paint();}
+    if(enabled)tick();
+  }
+  if(typeof window!=='undefined'){
+    setInterval(tick,1000);
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)stopRequest();else tick();});
+    window.addEventListener('pagehide',stopRequest);
+  }
+  return {on:()=>enabled,set,toggle:()=>set(!enabled),draw,debug:()=>({...dbg}),_t:{parse,plot}};
+})();
+if(typeof window!=='undefined')window.QuoteHeatmap=QuoteHeatmap;
+if(typeof module!=='undefined')module.exports.QuoteHeatmap=QuoteHeatmap;
