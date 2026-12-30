@@ -140,4 +140,20 @@ ok(T.fq(1234) === '1.2K' && T.fq(86) === '86' && T.fq(0) === '', 'numbers print 
   ok(!T.parseWsTrade({...m,data:{...m.data,q:'NaN'}},'XAUUSDT'),'reject malformed aggregate volume');
   ok(T.beforeLive({a:122,T:t},t,123)&&!T.beforeLive({a:123,T:t},t,123)&&!T.beforeLive({a:124,T:t},t,123),'retain pre-live same-ms aggregate and exclude overlap by ID');
 }
+{
+  const ch={sym:'XAUUSD',tf:5,type:'candles',n:3,d:{t:[1800,2100,2400],v:[100,0,500],complete:[true,true,false],c:[2700,2701,2702]}};
+  ok(JSON.stringify(T.quoteBars(ch,0,2))==='[{"i":0,"v":100}]','OANDA fallback uses positive actual completed candle counts only');
+  ok(!T.quoteBars({...ch,sym:'BTCUSD'},0,2).length&&!T.quoteBars({...ch,tf:240},0,2).length&&!T.quoteBars({...ch,type:'renko'},0,2).length,'no broker quote count attribution to another market or recast/aggregate candles');
+  ok(!T.venueRange({...ch,tf:1/12},1800,1805)&&!T.venueRange(ch,1805,2105)&&T.venueRange(ch,1800,2100),'do not duplicate minute-level executed data on second charts');
+  const q={version:'orderflow-status-aggregate-v1',oanda_quote_activity_proxy:{version:'oanda-received-quote-activity-v1',source:'OANDA XAU_USD stored bid/ask samples',state:'observed_contiguous_samples',window_s:300,start_s:1800,end_exclusive_s:2100,as_of_s:2165,window_age_s:65,quote_activity:{up_midpoint:4,down_midpoint:3,unchanged_midpoint:2,unique_provider_observations:10}}};
+  ok(T.parseProxy(q)?.up===4,'exact contiguous OANDA completed-window count accepted');
+  ok(T.parseProxy({...q,oanda_quote_activity_proxy:{...q.oanda_quote_activity_proxy,state:'gap'}})===null&&T.parseProxy({...q,oanda_quote_activity_proxy:{...q.oanda_quote_activity_proxy,window_age_s:-1}})===null,'gap and future-window status not presented as quote activity');
+  const bad=JSON.parse(JSON.stringify(q));bad.oanda_quote_activity_proxy.quote_activity.unique_provider_observations=5;
+  ok(T.parseProxy(bad)===null,'contradictory quote observation count rejected');
+  const st=T.newStore('XAUUSDT',.01);st.from=1800;F.store.XAUUSDT=st;
+  const e={...ch,footprint:{sym:'XAUUSDT',key:'XAUUSD'},w:60,y:p=>p*20};
+  ok(!F.replaceBody(e,0,2),'no genuine rows never hides ordinary candle body');
+  T.ingest(st,1,1800001,2700,3,true);ok(F.replaceBody(e,0,2),'wide genuine detail replaces body only on its actual bar');
+  ok(!F.replaceBody({...e,w:24},0,2)&&!F.replaceBody({...e,sym:'BTCUSD'},0,2),'zoomed-out or symbol-mismatched chart retains candle body');
+}
 process.exit(fails ? 1 : 0);
