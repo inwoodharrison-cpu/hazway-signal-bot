@@ -15,6 +15,10 @@ function validate(data){
  }
  return out;
 }
+function filterModules(rows,query){
+ const terms=String(query||'').toLowerCase().trim().split(/\s+/).filter(Boolean);
+ return rows.filter(m=>terms.every(t=>[m.title,m.group,m.description,m.id].join(' ').toLowerCase().includes(t)));
+}
 function frameURL(href,origin){
  if(typeof href!=='string'||!localRoute.test(href)||!programPaths.has(href.split('#')[0]))return null;
  const url=new URL(href,origin);if(url.origin!==origin)return null;
@@ -22,7 +26,7 @@ function frameURL(href,origin){
 }
 function routeID(hash){const m=String(hash||'').replace(/^#/,'');return m==='workspace'?'':m.startsWith('workspace-')&&ID.test(m.slice(10))?m.slice(10):null;}
 function mount(section,options){
- const q=id=>section.querySelector('#'+id),frame=q('workspaceFrame'),menu=q('workspaceMenu'),select=q('workspaceSelect'),hint=q('workspaceHint'),title=q('workspaceTitle'),full=q('workspaceFull'),ownerNotice=q('workspaceOwner');
+ const q=id=>section.querySelector('#'+id),frame=q('workspaceFrame'),menu=q('workspaceMenu'),select=q('workspaceSelect'),hint=q('workspaceHint'),title=q('workspaceTitle'),full=q('workspaceFull'),ownerNotice=q('workspaceOwner'),search=q('workspaceSearch'),searchBar=q('workspaceSearchBar'),count=q('workspaceResultCount');
  let catalogue=[],loading=null,selected='',loaded='',visible=false,lastOwner=null;
  const e=(tag,text,cls)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;if(cls)el.className=cls;return el};
  const theme=[
@@ -59,14 +63,17 @@ function mount(section,options){
  frame.addEventListener('load',attachTheme);
  function drawMenu(){
   menu.replaceChildren();select.replaceChildren(e('option','Choose a program'));select.firstChild.value='';
-  for(const group of [...new Set(catalogue.map(m=>m.group))]){
+  const rows=filterModules(catalogue,search.value);count.textContent=rows.length+' of '+catalogue.length+' programs';
+  if(!rows.length)menu.append(e('p','No matching program. Try a different search.','empty'));
+  for(const group of [...new Set(rows.map(m=>m.group))]){
    const heading=e('h3',group),grid=e('div',null,'ws-grid');menu.append(heading,grid);
-   for(const m of catalogue.filter(m=>m.group===group)){
+   for(const m of rows.filter(m=>m.group===group)){
     const a=e('a',null,'ws-card');a.href=m.native?m.href:'/scanner#workspace-'+m.id;
     a.append(e('b',m.title),e('small',m.description));a.addEventListener('click',ev=>{if(ev.button!==0||ev.ctrlKey||ev.metaKey)return;ev.preventDefault();if(m.native)options.native(m.href.split('#')[1],m.look);else options.navigate(m.id);});grid.append(a);
-    const opt=e('option',group+' · '+m.title);opt.value=m.id;select.append(opt);
    }
   }
+  for(const m of catalogue){const opt=e('option',m.group+' · '+m.title);opt.value=m.id;select.append(opt);}
+  select.value=selected;
  }
  function ensure(){
   if(catalogue.length)return Promise.resolve(catalogue);
@@ -77,7 +84,8 @@ function mount(section,options){
   }).catch(()=>{hint.textContent='Workspace catalogue unavailable. Existing scanner tabs remain usable.';return []}).finally(()=>{loading=null});
   return loading;
  }
- function stop(){frame.hidden=true;ownerNotice.hidden=true;if(loaded){loaded='';frame.src='about:blank';}}
+ function navigateFrame(url){try{frame.contentWindow.location.replace(url)}catch{frame.src=url}}
+ function stop(){frame.hidden=true;ownerNotice.hidden=true;if(loaded){loaded='';navigateFrame('about:blank');}}
  function measure(){
   if(!visible||frame.hidden)return;
   const bottom=innerWidth<=900?(document.querySelector('nav.tabs')?.getBoundingClientRect().height||60):12;
@@ -87,9 +95,9 @@ function mount(section,options){
  function update(){
   if(!visible)return;
   const m=catalogue.find(x=>x.id===selected);select.value=m?.id||'';
-  if(!m){stop();title.textContent='Workspace';hint.textContent=catalogue.length?'All your existing Hazway tools in one place.':'Loading the existing programs…';full.hidden=true;menu.hidden=false;return;}
+  if(!m){stop();searchBar.hidden=false;title.textContent='Workspace';hint.textContent=catalogue.length?'All your existing Hazway tools in one place.':'Loading the existing programs…';full.hidden=true;menu.hidden=false;return;}
   if(m.native){options.native(m.href.split('#')[1],m.look);return;}
-  title.textContent=m.title;hint.textContent=m.description;full.href=m.href;full.hidden=false;menu.hidden=true;
+  searchBar.hidden=true;title.textContent=m.title;hint.textContent=m.description;full.href=m.href;full.hidden=false;menu.hidden=true;
   if(m.owner&&!options.owner()){
    stop();ownerNotice.hidden=false;return;
   }
@@ -97,7 +105,7 @@ function mount(section,options){
   if(options.replay()){stop();hint.textContent='This module uses real data; exit replay or open its direct page.';return;}
   const url=frameURL(m.href,location.origin);if(!url){stop();hint.textContent='Program unavailable.';return;}
   frame.hidden=false;
-  if(loaded!==m.id){loaded=m.id;frame.src=url;}
+  if(loaded!==m.id){loaded=m.id;navigateFrame(url);}
   measure();
  }
  function show(id){
@@ -107,9 +115,10 @@ function mount(section,options){
  function hide(){visible=false;section.hidden=true;stop();}
  function refresh(){if(visible&&catalogue.length){const owner=options.owner();if(lastOwner!==owner||options.replay()){lastOwner=owner;update();}}}
  select.addEventListener('change',()=>options.navigate(select.value));
- q('workspaceAll').addEventListener('click',()=>options.navigate(''));
+ q('workspaceAll').addEventListener('click',()=>{search.value='';drawMenu();options.navigate('')});
+ search.addEventListener('input',drawMenu);
  addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure);
  return {show,hide,refresh,measure};
 }
-return {validate,frameURL,routeID,mount};
+return {validate,filterModules,frameURL,routeID,mount};
 });

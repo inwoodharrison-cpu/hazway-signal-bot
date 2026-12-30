@@ -60,6 +60,8 @@ def readiness(S):
       {"name":"Workers","ok":all(x["worker_state"]=="running" for x in roster["roles"].values()),"detail":"Worker task state; not proof of profitable decisions"}
     ]
     result={"at":now,"checks":checks,"ready":all(x["ok"] for x in checks),"scope":"Operational readiness, not a trade recommendation","roles":roster["roles"]}
+    from scanner.signal_coverage import current as signal_coverage
+    result["signal_coverage"]=signal_coverage(S,now)
     if getattr(S,"SIGNAL_MODE",None)=="paper":
         from structure_gate import config as structure_config
         from trade_quality import config as quality_config

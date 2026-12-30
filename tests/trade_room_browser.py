@@ -134,6 +134,14 @@ try:
             for label in ("Hazway H · Brain","Strategy OS","Core · Command Centre","Gold Trade Room","HazView charts","Hazway City"):
                 assert page.get_by_role("link",name=label,exact=False).is_visible(),label
             assert page.locator(".ws-card").count()==26
+            page.get_by_role("searchbox",name="Find a Hazway program").fill("order flow")
+            assert page.locator(".ws-card").count()==1
+            assert page.get_by_role("link",name="Order flow",exact=False).is_visible()
+            page.get_by_role("searchbox",name="Find a Hazway program").fill("zznoresults")
+            assert page.locator(".ws-card").count()==0
+            assert page.get_by_text("No matching program. Try a different search.").is_visible()
+            page.get_by_role("searchbox",name="Find a Hazway program").fill("")
+            assert page.locator(".ws-card").count()==26
             # Owner-only chart stays locked when the scanner session is not private.
             page.get_by_role("link",name="HazView charts",exact=False).click()
             page.wait_for_selector("#workspaceOwner",state="visible")
@@ -149,6 +157,12 @@ try:
             page.wait_for_function("location.hash==='#workspace-os'")
             frame.locator("#fixtureProgram").wait_for()
             assert frame.locator("#fixtureProgram").inner_text()=="/os"
+            page.go_back();page.wait_for_function("location.hash==='#workspace-command'")
+            frame.locator("#fixtureProgram").wait_for()
+            assert frame.locator("#fixtureProgram").inner_text()=="/command"
+            page.go_forward();page.wait_for_function("location.hash==='#workspace-os'")
+            frame.locator("#fixtureProgram").wait_for()
+            assert frame.locator("#fixtureProgram").inner_text()=="/os"
             page.get_by_role("tab",name="Live",exact=True).click()
             assert page.locator("#workspace").is_hidden()
             page.locator("#cCharts").click()
@@ -162,7 +176,7 @@ try:
             frame=page.frame_locator("#workspaceFrame")
             frame.locator("#fixtureProgram").wait_for()
             assert frame.locator("#fixtureProgram").inner_text()=="/quant"
-            assert page.locator("#workspaceFrame").get_attribute("src")=="/quant?workspace=scanner#coach"
+            assert page.locator("#workspaceFrame").evaluate("el=>el.contentWindow.location.pathname+el.contentWindow.location.search+el.contentWindow.location.hash")=="/quant?workspace=scanner#coach"
             frame.locator("html.hazway-shell").wait_for()
             frame.locator("html").evaluate("el=>window.parent.postMessage({type:'hazway-workspace-nav',target:'trade-room'},location.origin)")
             page.wait_for_function("location.hash==='#trade-room'")

@@ -72,6 +72,7 @@ jobs:
       - run: node tests/gold_desk_provenance.js
       - run: node tests/hazview_price_efficiency.js
       - run: node tests/scanner_overview.js
+      - run: node tests/workspace_core.js
       - run: node tests/scanner_paper_unknown.js
       - run: node tests/paper_display.js
       - run: node tests/hazview_coach_core.js
@@ -86,6 +87,8 @@ jobs:
       - run: python tests/hazview_coach_browser.py
       - run: python tests/hazview_coach_replay_browser.py
       - run: python tests/hazview_lot_browser.py
+      - run: python tests/trade_room_browser.py
+      - run: python tests/group_board_browser.py
       - run: python tests/os_paper_browser.py
       - run: python tests/training_privacy_browser.py
       - run: python tests/hazview_visual_layout.py

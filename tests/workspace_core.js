@@ -10,3 +10,8 @@ assert.equal(W.frameURL('/api/secret?x=y','https://hazway.test'),null);
 const m={id:'chart',title:'Chart',group:'Tools',href:'/quant',description:'Existing chart',native:false,owner:true,look:null};
 assert.equal(W.validate({version:'hazway-workspace-v1',modules:[m,m,{...m,id:'bad',href:'//evil.tld'},{...m,id:'bad2',native:true}]}).length,1);
 console.log('Workspace navigation: only canonical same-origin program destinations; native scanner views retained');
+
+assert.equal(W.filterModules([m], 'existing chart').length,1);
+assert.equal(W.filterModules([m], 'CHART tools').length,1);
+assert.equal(W.filterModules([m], 'does not exist').length,0);
+assert.equal(W.filterModules([m], '').length,1);
