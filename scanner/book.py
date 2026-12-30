@@ -130,7 +130,7 @@ def init(db):
         if "lined" not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute("ALTER TABLE scanner_paper ADD COLUMN lined INTEGER")
         if "entry_ref" not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute("ALTER TABLE scanner_paper ADD COLUMN entry_ref TEXT")
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS gold_paper_entry_ref ON scanner_paper(entry_ref) WHERE origin='gold' AND entry_ref IS NOT NULL")
-        for col in ("trail", "best", "lock", "manual_target", "manual_at", "partial_at", "partial_tiers", "partial_realized", "partial_be", "mark_at"):                                    # trailing stop: distance, and the best price seen
+        for col in ("trail", "best", "lock", "manual_target", "manual_at", "partial_at", "partial_tiers", "partial_realized", "partial_be", "mark_at", "valuation_at"):                                    # trailing stop: distance, and the best price seen
             if col not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute(f"ALTER TABLE scanner_paper ADD COLUMN {col} REAL")
         if "partial_profile" not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute("ALTER TABLE scanner_paper ADD COLUMN partial_profile TEXT")
         con.execute("CREATE TABLE IF NOT EXISTS scanner_paper_manual(id INTEGER PRIMARY KEY, trade_id INTEGER, at REAL, action TEXT, target REAL, price REAL, r REAL)")
@@ -382,9 +382,11 @@ def stop_now(t):
 def paper_quote(t, q, now, rest_age=300, future=QUOTE_FUTURE):
     """Two-sided executable paper mark, no earlier than recorded evidence.
 
-    mark_at is separate from last_bar: after a tranche last_bar may skip a
-    mixed-time candle, but an intervening fresh quote can still exit the runner.
-    Older legacy rows have no mark_at; never invent past observed timestamps.
+    mark_at is the chronology watermark separate from last_bar: after a
+    tranche last_bar may skip a mixed-time candle, but an intervening fresh
+    quote can still exit the runner. valuation_at is separate and only
+    advances when a quote actually revalues live_r; never infer a historical
+    valuation time from a completed candle or manual action.
     """
     try:
         bid, ask, at = q["bid"], q["ask"], q["ts"]
@@ -438,6 +440,7 @@ def paper_step(t, bars15, quote, now, *, bar_seconds=900, executable_bars=False)
     live = t["live_r"]
     if paper_quote(t, quote, now):
         t["mark_at"] = quote["ts"]
+        t["valuation_at"] = quote["ts"]
         target = s*math.inf if t.get("partial_at") is not None else target_now(t)
         px = quote["bid"] if s > 0 else quote["ask"]; live = r_at(px)
         if s * (px - stop) <= 0: return "STOP", px, live, last, live
@@ -465,7 +468,7 @@ def track_paper(db, markets, now):
             continue
         st, px, r, last, live = paper_market_step(t,m,m.quote,now)
         with db() as con:
-            if st == "OPEN": con.execute("UPDATE scanner_paper SET last_bar=?,live_r=?,best=?,mark_at=? WHERE id=? AND status='OPEN'", (last, live, t.get("best"), t.get("mark_at"), t["id"]))
+            if st == "OPEN": con.execute("UPDATE scanner_paper SET last_bar=?,live_r=?,best=?,mark_at=?,valuation_at=? WHERE id=? AND status='OPEN'", (last, live, t.get("best"), t.get("mark_at"), t.get("valuation_at"), t["id"]))
             else:
                 con.execute("UPDATE scanner_paper SET status=?,exit=?,r=?,closed=?,last_bar=?,live_r=?,mark_at=? WHERE id=? AND status='OPEN'", (st, px, r, now, last, r, t.get("mark_at"), t["id"]))
                 closed.append({**t, "status": st, "r": r})
@@ -519,7 +522,7 @@ def track_partial(db, trade_id, market, now):
                 con.execute("UPDATE scanner_paper SET partial_tiers=?,partial_realized=?,status='TARGET',exit=?,closed=?,r=?,live_r=?,last_bar=?,mark_at=? WHERE id=? AND status='OPEN'",(count,realized,t["entry"]+s*count*risk,now,realized,realized,last,trial.get("mark_at"),trade_id))
                 return {**t,"status":"TARGET","r":realized}
         weighted=realized+round(1-sum(fr[:count]),8)*live
-        con.execute("UPDATE scanner_paper SET partial_tiers=?,partial_realized=?,last_bar=?,live_r=?,best=?,mark_at=? WHERE id=? AND status='OPEN'",(count,realized,last,weighted,trial.get("best"),trial.get("mark_at"),trade_id))
+        con.execute("UPDATE scanner_paper SET partial_tiers=?,partial_realized=?,last_bar=?,live_r=?,best=?,mark_at=?,valuation_at=? WHERE id=? AND status='OPEN'",(count,realized,last,weighted,trial.get("best"),trial.get("mark_at"),trial.get("valuation_at"),trade_id))
         return None
 
 

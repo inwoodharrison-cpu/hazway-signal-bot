@@ -9,7 +9,7 @@ import mainframe as F
 class ProjectionTests(unittest.TestCase):
     def test_quote_and_mark_independent(self):
         now=10000
-        t=dict(opened=9000,source="oanda",side="SELL",live_r=1.375,mark_at=9500)
+        t=dict(opened=9000,source="oanda",side="SELL",live_r=1.375,mark_at=9900,valuation_at=9500)
         market=SimpleNamespace(source="oanda",quote=dict(bid=3200,ask=3201,ts=9999,tradeable=True,streaming=True,received_at=9999))
         p=projection(t,market,now,True)
         self.assertEqual((p["now"],p["quote_basis"],p["mark_status"]),(3201,"ask","stale"))
@@ -19,7 +19,7 @@ class ProjectionTests(unittest.TestCase):
             self.assertIsNone(projection(t,m,now,True)["now"])
         self.assertIsNone(projection(t,SimpleNamespace(source="other",quote=market.quote),now,True)["now"])
         self.assertIsNone(projection(t,market,now,False)["now"])
-        self.assertEqual(projection({**t,"mark_at":None},market,now,True)["mark_status"],"unknown_time")
+        self.assertEqual(projection({**t,"valuation_at":None},market,now,True)["mark_status"],"unknown_time")
         self.assertEqual(projection({**t,"live_r":None},market,now,True)["mark_status"],"unavailable")
 
     def test_city_auto_cohort_settlement(self):

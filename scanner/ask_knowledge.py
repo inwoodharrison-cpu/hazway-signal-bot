@@ -53,6 +53,24 @@ MODULES = {
     "server.py": "Application routes and integration of Hazway services.",
 }
 
+# Existing working destinations, not a claim that the unified visual shell
+# or every external data source is already complete. No broker credentials,
+# write endpoints, automatic actions or external URLs belong here.
+PLATFORM_SECTIONS = (
+    ("chart", "HazView charts", "/quant", "owner chart, drawings and indicators"),
+    ("auto", "Hazway Auto", "/scanner#auto", "separate modeled paper positions"),
+    ("signal", "Gold Signal Bot", "/gold", "published Signal Bot paper calls"),
+    ("lab", "Strategy Lab", "/scanner#lab", "strategy evidence and paper trials"),
+    ("research", "Research and training", "/training", "current and legacy evidence cohorts"),
+    ("orderflow", "Order Flow", "/quant#orderflow", "separate venue research; actual coverage varies"),
+    ("replay", "Market Replay", "/quant#replay", "local simulated replay, not live trades"),
+    ("risk", "Risk and sizing", "/scanner#settings", "owner safety controls; read before changes"),
+    ("coach", "Trading Coach", "/quant#coach", "education and simulated practice"),
+    ("performance", "Performance", "/scanner#results", "separate historical, paper and broker sources"),
+    ("city", "Hazway City", "/city", "agent operational view, not independent agents"),
+    ("jarvis", "Jarvis assistant", "/quant#jarvis", "opens text assistant; voice is user-started"),
+)
+
 def project(query):
     needle = str(query or "").lower()[:120]
     terms = re.findall(r"[a-z0-9]+", needle)
@@ -60,7 +78,9 @@ def project(query):
     ranked = sorted(found, key=lambda x: -sum(t in (" ".join(x)).lower() for t in terms))
     return {"scope": "Curated deployed repository module index, not raw source or secret/config access.",
             "modules": [{"file": p, "role": a} for p, a in ranked[:8]],
-            "pages": ["/scanner", "/quant", "/city"], "real_order_permission": "none"}
+            "pages": list(dict.fromkeys([route.split("#",1)[0] for _,_,route,_ in PLATFORM_SECTIONS])),
+            "sections": [{"id": key,"title": title,"path": route,"scope": scope} for key,title,route,scope in PLATFORM_SECTIONS],
+            "real_order_permission": "none"}
 
 def strategy(v, name):
     rows = (v.get("lab") or {}).get("strategies") or []

@@ -6,7 +6,10 @@ def numeric(v):
     return type(v) in (float,int) and math.isfinite(v)
 
 def projection(t, market, now, private):
-    mark = t.get("mark_at")
+    # The execution watermark can move on a completed candle or manual
+    # action without any new executable quote or change to recorded R.
+    # Legacy rows never stored value timestamps, so their age is unknown.
+    mark = t.get("valuation_at")
     r = t.get("live_r")
     valid_mark = numeric(mark) and t["opened"] <= mark <= now
     age = round(now-mark,1) if valid_mark else None

@@ -46,8 +46,8 @@ class CrossSurface(Base):
                                3199.125,3209.125,None,1.375,"gold")
         with self.db() as c:
             c.execute("""UPDATE scanner_paper SET partial_at=?,partial_profile=?,partial_tiers=1,partial_realized=.25,
-                      partial_be=1,trail=8,best=3184.125,mark_at=? WHERE id=?""",
-                      (H.FRESH-3000,B.GOLD_PARTIAL_PROFILE,self.now-1,self.gold_id))
+                      partial_be=1,trail=8,best=3184.125,mark_at=?,valuation_at=? WHERE id=?""",
+                      (H.FRESH-3000,B.GOLD_PARTIAL_PROFILE,self.now-1,self.now-1,self.gold_id))
         self.fx_id=self.paper("EURUSD","BUY","Open Auto FX","OPEN",self.now-600,1.1,1.09,None,.2)
         self.manual_id=self.paper("XAUUSD","BUY","Auto Manual","MANUAL",self.now-1200,3000,2990,1.25,None)
         self.time_id=self.paper("XAUUSD","SELL","Auto Time","TIME",self.now-1600,3000,3010,-.5,None)
