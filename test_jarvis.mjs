@@ -28,6 +28,12 @@ assert.equal(J.parse("mark key levels").mode, "both");
 assert.equal(J.parse("clear levels").mode, "clear");
 assert.equal(J.parse("go live").do, "block");
 assert.equal(J.parse("Show Brain").go, "live");
+for (const [phrase, dest] of [["open trade room","trade-room"],["Can you open the gold trade room","trade-room"],["show me the workspace","workspace"],["open Strategy OS","workspace-os"],["take me to the Command Centre","workspace-command"],["open HazView","workspace-chart"],["open trading coach","workspace-coach"]]) {
+  const nav=J.parse(phrase); assert.equal(nav.do,"nav",phrase); assert.equal(nav.go,dest,phrase);
+}
+assert.equal(J.parse("what is the current AMD stage").do,"ask");
+assert.notEqual(J.parse("open the trade room then buy gold").go,"trade-room");
+
 
 const ran = [];
 const host = {

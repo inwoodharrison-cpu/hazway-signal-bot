@@ -331,8 +331,57 @@ def local_funnel_answer(sc,now=None):
     else:text+=" Overlap S/D input and reaction coverage is unavailable for the latest applicable or older records."
     return text+" Missing cycles or unobserved trades cannot prove there was no opportunity. Hazway Auto is separate."
 
+def trade_room_context(sc,now=None):
+    """Same read-only native model as the Trade Room, bounded for Jarvis.
+    No provider calls, no raw candle dump, no execution action or strategy change.
+    """
+    now=time.time() if now is None else now
+    try:
+        import trade_room as R
+        data=R.build(sc.S,now)
+        a=data["analysis"];q=data["quote"];f=data["fundamentals"];p=data["poi"]
+        return {"state":q.get("state"),"as_of":data.get("as_of"),"source":q.get("source"),
+                "quote":q.get("price"),"quote_at":q.get("at"),"structure":data.get("verdict"),
+                "amd":{"phase":a.get("amd",{}).get("phase"),"direction":a.get("amd",{}).get("direction"),
+                       "reason":a.get("amd",{}).get("reason") or a.get("reason")},
+                "poi":{"state":p.get("state"),"next":p.get("next"),"zones":p.get("zones",[])[:3]},
+                "targets":{"observed_above":a.get("targets",{}).get("observed_above",[])[:2],
+                           "observed_below":a.get("targets",{}).get("observed_below",[])[:2],
+                           "projected":a.get("targets",{}).get("projected",[])[:2]},
+                "fundamental":{"bias":f.get("bias"),"available":f.get("available"),"possible":f.get("possible"),"score":f.get("score")},
+                "scanner":data.get("scanner_context",{}),"sessions":data.get("sessions",[])[:3],
+                "scope":"Same current Hazway Trade Room observations. Scanner verdicts are recorded evidence; AMD and structural levels are advisory, not orders. Projected levels are hypothetical. Closed quotes only where specified."}
+    except Exception:
+        return {"state":"unavailable","scope":"Current Trade Room context unavailable. No trade or forecast inferred."}
+
+def local_trade_room_question(question):
+    """Only explicit read-only questions about the current workspace context."""
+    q=re.sub(r"[^a-z0-9 ]+"," ",str(question or "").lower())
+    q=" ".join(q.split())
+    if not re.match(r"^(what|what s|whats|which|where|is|are|how|tell me|show me)\b",q):return False
+    if re.search(r"\b(?:open|draw|remove|clear|set|change|place|execute|enter|close|buy|sell|order|deposit|then|and)\b",q):return False
+    if not re.search(r"\b(?:amd|poi|point of interest|trade room|scanner decision)\b",q):return False
+    return bool(re.search(r"\b(?:current|now|today|live|stage|phase|watching|active|status|bias|setup|decision|at the moment)\b",q))
+
+def local_trade_room_answer(sc,now=None,question=None):
+    d=trade_room_context(sc,now)
+    if d.get("state")!="streaming":
+        return "The live Trade Room feed is unavailable or stale. I can't verify the current AMD stage or zone; wait for fresh native data."
+    amd=d.get("amd") or {};structure=d.get("structure") or "unknown"
+    ans=f"Current structure: {structure}. AMD: {amd.get('phase') or 'indeterminate'}."
+    if amd.get("reason"):ans+=" "+str(amd["reason"])[:160]+"."
+    zones=(d.get("poi") or {}).get("zones") or []
+    if zones:
+        z=zones[0];top=z.get("top");bottom=z.get("bottom")
+        if type(top) in (float,int) and type(bottom) in (float,int):
+            ans+=f" Nearest observed scanner {z.get('side','zone')}: {bottom:.2f}–{top:.2f} USD ({z.get('kind','zone')})."
+    else:ans+=" No fresh canonical scanner zone is recorded."
+    if (d.get("poi") or {}).get("next"):ans+=" "+str(d["poi"]["next"])[:140]
+    return ans+" Research only; not a trade instruction."
+
 def lookup(sc,name,a,v):
     if name=="project_knowledge":return project(a.get("query"))
+    if name=="trade_room_context":return trade_room_context(sc)
     if name=="orderflow_status":return orderflow_status(sc)
     if name=="strategy_evidence":return strategy(v,a.get("strategy"))
     if name=="gold_research":return gold_research(sc,a,v)

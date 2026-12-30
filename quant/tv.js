@@ -1217,6 +1217,12 @@ const TV = (() => {
     if(!replayOpening)replayOpening=Rep.start().finally(()=>{replayOpening=null});
     return replayOpening;
   }
+  function openHazwayWorkspace(hash){
+    // Only fixed navigational destinations, never an order or settings change.
+    if(window.parent!==window&&new URLSearchParams(location.search).get('workspace')==='scanner'){
+      window.parent.postMessage({type:'hazway-workspace-nav',target:hash},location.origin);
+    }else location.assign('/scanner#'+hash);
+  }
   function workspaceAction(q){
     const target=q.replace(/^(?:(?:open|show|view|go to|switch to|take me to|bring up|pull up) (?:the |my )?)/,'');
     const views=[
@@ -1256,7 +1262,12 @@ const TV = (() => {
       [/^(?:testing settings|test settings)$/,()=>$('#setBtn').click()],
       [/^(?:market search|symbol search|markets)$/,()=>symbolSearch()],
       [/^(?:about hazview|about)$/,()=>$('#brand').click()],
-      [/^(?:scanner|hazway auto|trading dashboard)$/,()=>{location.href='/scanner'}],
+      [/^(?:scanner|hazway auto|trading dashboard)$/,()=>openHazwayWorkspace('live')],
+      [/^(?:trade room|gold trade room|hazway trade room)$/,()=>openHazwayWorkspace('trade-room')],
+      [/^(?:workspace|all apps|hazway workspace)$/,()=>openHazwayWorkspace('workspace')],
+      [/^(?:command centre|command center|core)$/,()=>openHazwayWorkspace('workspace-command')],
+      [/^(?:strategy os|hazway os)$/,()=>openHazwayWorkspace('workspace-os')],
+      [/^(?:hazway city|city)$/,()=>openHazwayWorkspace('workspace-city')],
     ];
     // Only explicit navigation phrases or unambiguous exact panel names.
     for(const [re,fn] of views)if(re.test(target)&&!/^show (?:the )?(?:research labels|research markers)$/.test(q))return fn;

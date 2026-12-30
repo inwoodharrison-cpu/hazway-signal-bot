@@ -1,30 +1,39 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hazway · Gold groups, verified</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hazway · Group intelligence</title>
 <style>
-:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#080d17;color:#edf5fc;font:15px/1.5 system-ui,sans-serif}main{max-width:760px;margin:auto;padding:20px 14px}
-h1{font-size:25px;margin:4px 0}small,p{color:#a3b6c8}details{background:#101b2b;border:1px solid #2c4157;border-radius:12px;margin-top:10px}
-summary{padding:13px;cursor:pointer;list-style:none;display:grid;grid-template-columns:34px 1fr auto;gap:8px;align-items:center}summary::-webkit-details-marker{display:none}
-.rank{color:#f0ce8d;font-weight:700}.name{font-weight:650;overflow-wrap:anywhere}.name small{display:block;font-weight:400}.r{font-weight:700;text-align:right}
-.up{color:#8ce4b0}.down{color:#ffa1af}.t{border-top:1px solid #2c4157;padding:10px 13px;font-size:13px}.t a{color:#9cdef5}.flag{color:#f0ce8d}
-.rules{border-left:3px solid #f0ce8d;padding:9px 12px;background:#101b2b;margin-top:14px;font-size:13px}
+:root{color-scheme:dark;--bg:#080d17;--card:#101b2b;--line:#25354a;--text:#edf5fc;--muted:#a3b6c8;--gold:#f0ce8d;--green:#8ce4b0;--red:#ffa1af}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,sans-serif}main{max-width:1140px;margin:auto;padding:24px 16px}header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}h1{font-size:clamp(25px,4vw,37px);margin:4px 0;letter-spacing:-.035em}small,p{color:var(--muted)}a{color:#9cdef5}h2{font-size:16px;margin:0 0 8px}.eyebrow{color:var(--gold);letter-spacing:.11em;font-size:10px;font-weight:700}.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:20px 0}.kpi,.rules,.controls,details{background:var(--card);border:1px solid var(--line);border-radius:12px}.kpi{padding:16px}.kpi b{display:block;font-size:26px;font-variant-numeric:tabular-nums;line-height:1.1;margin:4px 0}.rules{padding:14px;margin-bottom:16px;font-size:13px;color:var(--muted)}.rules strong{color:var(--text)}.controls{display:flex;gap:10px;align-items:center;padding:12px;flex-wrap:wrap;margin-bottom:15px}label{display:flex;gap:8px;align-items:center;color:var(--muted)}input,select,button{font:inherit;color:var(--text);background:#080d17;border:1px solid var(--line);border-radius:7px;padding:9px 11px}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--gold);outline-offset:2px}#search{min-width:110px;flex:1}#status{margin:8px 0 14px;min-height:20px}details{margin:10px 0;overflow:hidden}summary{padding:15px;cursor:pointer;list-style:none;display:grid;grid-template-columns:36px minmax(0,1.6fr) minmax(0,1fr) minmax(72px,.7fr);gap:12px;align-items:center}summary::-webkit-details-marker{display:none}.rank{color:var(--gold);font-weight:700}.name{font-weight:650;overflow-wrap:anywhere}.name small,.performance small{display:block;font-weight:400}.r{font-weight:700;text-align:right;font-variant-numeric:tabular-nums}.up{color:var(--green)}.down{color:var(--red)}.flag{color:var(--gold)}.sub{padding:12px 15px;border-top:1px solid var(--line);color:var(--muted);display:flex;flex-wrap:wrap;gap:10px 20px}.t{border-top:1px solid var(--line);padding:12px 15px;font-size:13px}.t small{display:block;margin-top:4px}.pill{font-size:11px;color:var(--muted)}.muted{color:var(--muted)}@media(max-width:560px){main{padding:16px 12px}.kpis{grid-template-columns:repeat(2,1fr)}.kpi{padding:12px}.kpi b{font-size:24px}summary{grid-template-columns:24px minmax(0,1fr) 74px;gap:7px}.performance{grid-column:2/4;grid-row:2;font-size:12px}.r{grid-column:3;grid-row:1}.controls input{width:100%;flex-basis:100%}.controls select{max-width:148px}.sub{font-size:12px}}
+@font-face{font-family:Geist;src:url(/scanner-file/geist.woff2) format('woff2');font-weight:100 900;font-display:swap}
+:root{--bg:#09090a;--card:#101012;--line:#232326;--text:#f6f5f2;--muted:#bdbcb8;--gold:#f2c462;--green:#27e58d;--red:#ff4d6a}
+body{font:14px/1.45 Geist,system-ui,sans-serif}h1{font-weight:600}.kpi,.rules,.controls,details{border-radius:8px}.flag{color:#f2c462}
 </style></head><body><main>
-<small>HAZWAY / WATCH ONLY</small><h1>Gold groups, verified</h1>
-<div class="rules">Only calls we saw go up live. Every trade has to fill, spread is included, and it's replayed on OANDA 1-minute prices to TP1. Unclear = loss. Still open after 24h = closed at market. Edited and deleted calls still count. Ranked after <span id="min">30</span> closed trades.</div>
-<div id="list"><p>Loading…</p></div>
+<header><div><div class="eyebrow">HAZWAY / RESEARCH ONLY</div><h1>Group intelligence.</h1><p>Public gold calls, independently replayed. No orders are placed.</p></div><a href="/scanner">Back to scanner ↗</a></header>
+<div class="kpis" aria-label="Leaderboard totals"><div class="kpi"><small>Watched groups</small><b id="groups">—</b></div><div class="kpi"><small>Captured calls</small><b id="calls">—</b></div><div class="kpi"><small>Replay-resolved</small><b id="closed">—</b></div><div class="kpi"><small>Eligible to rank</small><b id="ranked">—</b></div></div>
+<div class="rules"><strong>Evidence standard</strong><br>New replay starts after Hazway first saw a post, not its earlier timestamp. For advertised market-entry ranges, only a later executable opening quote inside the range qualifies. No chasing. OANDA closed one-minute BID candles, illustrative $0.25 spread, TP1 only. Stop wins if both stop and target are touched in one minute; uncertain entries and missing candles aren't credited. Unfilled, edited, and deleted calls stay visible. No real broker fills or group win-rate claims are implied. Rank requires at least 30 resolved calls and 90% usable outcome coverage; ranked by average R. Older scores are labelled legacy, not mixed into the new ranking.</div>
+<div class="controls"><input id="search" type="search" aria-label="Find group" placeholder="Find a group"><label>Window <select id="days"><option value="0">All time</option><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label><label>Show <select id="filter"><option value="all">All groups</option><option value="calls">With calls</option><option value="ranked">Rank eligible</option><option value="unavailable">Feed issues</option></select></label><button id="refresh">Refresh</button></div>
+<p id="status" role="status" aria-live="polite">Loading live records…</p><div id="list"></div>
 </main><script>
-const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
-const R=v=>(v>0?'+':'')+v.toFixed(2)+'R';
-fetch('/api/groups').then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{
- document.getElementById('min').textContent=d.min_ranked;const list=document.getElementById('list');list.replaceChildren();
- if(!d.groups.length)list.append(el('p','','No groups yet. They appear after the first check, and trades appear as groups post them.'));
- let n=0;for(const g of d.groups){const box=el('details'),s=el('summary');
-  s.append(el('span','rank',g.ranked?'#'+(++n):'–'));
-  const name=el('span','name','@'+g.channel);
-  name.append(el('small','',g.closed?`${g.closed} closed · ${g.win_rate}% won · PF ${g.profit_factor??'—'} · worst run -${g.max_dd_r}R`+(g.ranked?'':' · too early to rank'):`${g.calls} calls seen · no results yet`));
-  if(g.edited||g.deleted)name.append(el('small','flag',`${g.edited} edited · ${g.deleted} deleted`));
-  s.append(name,el('span','r '+(g.net_r>0?'up':g.net_r<0?'down':''),g.closed?R(g.net_r):''));box.append(s);
-  for(const t of g.trades){const row=el('div','t');
-   row.append(document.createTextNode(`${new Date(t.time*1000).toLocaleString('en-GB',{timeZone:'Europe/London',dateStyle:'short',timeStyle:'short'})} · ${t.side} ${t.entry} · SL ${t.sl} · TP ${t.tp1} · ${t.status}${t.r!=null?' '+R(t.r):''}${t.edited?' · edited':''}${t.deleted?' · deleted':''} · `));
-   const a=el('a','','post');a.href=t.link;a.target='_blank';a.rel='noopener';row.append(a);box.append(row)}
-  list.append(box)}
-}).catch(()=>{document.getElementById('list').textContent='Could not load the leaderboard.'});
+const $=id=>document.getElementById(id),el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+const R=v=>typeof v==='number'&&Number.isFinite(v)?(v>0?'+':'')+v.toFixed(2)+'R':'—';
+const when=t=>t?new Date(t*1000).toLocaleString('en-GB',{timeZone:'Europe/London',dateStyle:'short',timeStyle:'short'}):'Not recorded';
+let latest=null,request=0;
+function render(){
+ if(!latest)return;const d=latest,all=d.groups;
+ $('groups').textContent=all.length;$('calls').textContent=all.reduce((n,g)=>n+g.calls,0);$('closed').textContent=all.reduce((n,g)=>n+g.closed,0);$('ranked').textContent=all.filter(g=>g.ranked).length;
+ const query=$('search').value.trim().toLowerCase().replace(/^@/,''),f=$('filter').value,list=$('list'),opened=new Set([...list.querySelectorAll('details[open]')].map(x=>x.dataset.channel));list.replaceChildren();
+ const ranked=new Map(all.filter(g=>g.ranked).map((g,i)=>[g.channel,i+1]));
+ const filtered=all.filter(g=>g.channel.toLowerCase().includes(query)&&(f==='all'||f==='calls'&&g.calls>0||f==='ranked'&&g.ranked||f==='unavailable'&&g.feed_status!=='fresh'));
+ if(!filtered.length)list.append(el('p','','No groups match this filter. No example data has been inserted.'));
+ for(const g of filtered){const box=el('details'),s=el('summary');box.dataset.channel=g.channel;box.open=opened.has(g.channel);
+ s.append(el('span','rank',g.ranked?'#'+ranked.get(g.channel):'–'));
+ const name=el('span','name','@'+g.channel);name.append(el('small','',g.ranked?'Rank eligible':g.closed+' / 30 resolved · not ranked'));name.append(el('small',g.feed_status==='fresh'?'up':'flag','Feed: '+g.feed_status));
+ const perf=el('span','performance',g.closed?g.wins+'W / '+g.losses+'L / '+g.break_even+'BE':g.calls+' captured calls');
+ perf.append(el('small','',g.closed?g.win_rate+'% won · '+R(g.avg_r)+' avg':'Awaiting usable results'));
+ s.append(name,perf,el('span','r '+(g.net_r>0?'up':g.net_r<0?'down':''),g.closed?R(g.net_r):'—'));box.append(s);
+ const sub=el('div','sub');for(const v of ['PF '+(g.profit_factor??'—'),'Publication-order drawdown '+(g.closed?R(-g.max_dd_r):'—'),'Usable outcomes '+(g.coverage==null?'—':g.coverage+'%'),g.edited+' edited · '+g.deleted+' potentially deleted','Last successful poll: '+when(g.last_success),'Tracking since: '+when(g.since)])sub.append(el('span','',v));box.append(sub);
+ const outcomes=Object.entries(g.outcomes).map(([k,v])=>k+': '+v).join(' · ');if(outcomes)box.append(el('div','sub',outcomes));
+ if(g.legacy_closed)box.append(el('div','sub flag','Legacy replay: '+g.legacy_closed+' resolved · '+R(g.legacy_net_r)+' (before observation-time correction; excluded from ranking)'));
+ for(const t of g.trades){const row=el('div','t');row.append(el('strong','',t.side+' '+t.entry+' · SL '+t.sl+' · TP1 '+t.tp1),el('small','',t.status+(t.r!=null?' '+R(t.r):'')+(t.edited?' · edited':'')+(t.deleted?' · potentially deleted':'')),el('small','','Published '+when(t.time)+' · first seen '+when(t.first_seen)));if(t.legacy_status)row.append(el('small','flag','Legacy: '+t.legacy_status+' '+R(t.legacy_r)));const a=el('a','','Original public post ↗');a.href=t.link;a.target='_blank';a.rel='noopener noreferrer';row.append(a);box.append(row)}
+ list.append(box)}
+}
+async function load(){const id=++request;$('refresh').disabled=true;$('status').textContent='Checking real records…';try{const r=await fetch('/api/groups?days='+$('days').value,{cache:'no-store'});if(!r.ok)throw Error();const data=await r.json();if(id!==request)return;if(data.method!=='capture-time-v2')throw Error();latest=data;render();$('status').textContent='Updated '+when(data.generated_at)+' UK · '+data.price_source;}catch{if(id===request)$('status').textContent='Could not refresh. '+(latest?'Showing previous results, not live.':'No data available.')}finally{if(id===request)$('refresh').disabled=false}}
+$('search').oninput=render;$('filter').onchange=render;$('days').onchange=load;$('refresh').onclick=load;load();setInterval(()=>{if(!document.hidden)load()},60000);
 </script></body></html>

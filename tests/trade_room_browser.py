@@ -163,6 +163,10 @@ try:
             frame.locator("#fixtureProgram").wait_for()
             assert frame.locator("#fixtureProgram").inner_text()=="/quant"
             assert page.locator("#workspaceFrame").get_attribute("src")=="/quant?workspace=scanner#coach"
+            frame.locator("html.hazway-shell").wait_for()
+            frame.locator("html").evaluate("el=>window.parent.postMessage({type:'hazway-workspace-nav',target:'trade-room'},location.origin)")
+            page.wait_for_function("location.hash==='#trade-room'")
+            assert page.locator("#tradeRoomFrame").is_visible()
             print(f"Unified workspace {width}px: native tab preservation, all 26 modules, app switching, owner gate, shared chart route passed")
             page.close()
         browser.close()

@@ -66,6 +66,27 @@ class Knowledge(unittest.TestCase):
         self.assertNotIn("0 of 60",unavailable)
         self.assertIn("not verified",unavailable)
 
+    def test_trade_room_local_answers_and_tool_scope(self):
+        from tests.test_trade_room import service,NOW
+        sc=SimpleNamespace(S=service())
+        q="What's the current AMD stage?"
+        self.assertTrue(K.local_trade_room_question(q))
+        self.assertTrue(K.local_trade_room_question("What POI are we watching now?"))
+        for unsafe in ("Draw the current POI","What is current AMD and buy gold","Open Trade Room","What is an order block?"):
+            self.assertFalse(K.local_trade_room_question(unsafe),unsafe)
+        with patch.object(ask,"ready",return_value=False):
+            result=asyncio.run(ask.Asker(sc).ask(q,[],now=NOW))
+        self.assertEqual(result["model"],"local-read-only")
+        self.assertIn("AMD:",result["text"])
+        self.assertIn("Research only",result["text"])
+        context=K.trade_room_context(sc,NOW)
+        self.assertEqual(context["state"],"streaming")
+        self.assertNotIn("charts",context)
+        self.assertIn("scanner",context)
+        self.assertIn("trade_room_context",{t["function"]["name"] for t in ask.TOOLS})
+        sc.S.BROKER.snapshot=lambda now:{"fresh":False}
+        self.assertIn("unavailable",K.local_trade_room_answer(sc,NOW,q))
+
     def test_native_quote_heatmap_status_and_local_answer_without_model(self):
         for q in ("Is the heatmap working?","Is the OANDA quote liquidity heatmap live?","What's the liquidity heatmap coverage?","How many samples of heatmap data have we collected?"):
             self.assertTrue(K.local_orderflow_question(q),q)
