@@ -88,6 +88,37 @@ class ZoneWatchTests(unittest.TestCase):
             self.assertTrue(any(m["kind"]=="research" and "linkage" in m["reason"] for m in markers))
             self.assertEqual(B.rows(self.db,"SELECT * FROM scanner_paper"),[])
             self.assertEqual(B.rows(self.db,"SELECT * FROM scanner_ideas"),[])
+    def test_projection_never_upgrades_missing_or_wrong_quote(self):
+        with patch.object(W,"active_zones",return_value=[self.z]):
+            self.quote(self.t+2,102);self.w.step(self.m,self.t+2)
+            self.quote(self.t+10,100.5);self.w.step(self.m,self.t+10)
+            self.m.bars[1].append((self.t,101.4,103,99.8,102.5,10))
+            self.quote(self.t+66,102.5)
+            self.assertGreater(self.w.step(self.m,self.t+66),0)
+        observed=B.rows(self.db,"SELECT * FROM gold_entry_research")[0]
+        valid=projection(self.db,as_of=self.t+66)
+        self.assertTrue(any(r["kind"]=="zone_entry" for r in valid))
+        self.assertFalse(any(r["kind"]=="zone_entry" for r in projection(self.db,as_of=self.t+65)))
+        for column,bad in (("quote_at",None),("quote_at",self.t+59),("quote_at",self.t+69),
+                           ("quote_mid",None),("quote_mid",120),("spread",None),("spread",-1),
+                           ("entry",105),("confirmation_price",100),("rule","other")):
+            with self.subTest(column=column,bad=bad):
+                with self.db() as con:
+                    con.execute(f"UPDATE gold_entry_research SET {column}=?",(bad,))
+                projected=projection(self.db,as_of=self.t+66)
+                self.assertFalse(any(m["kind"]=="zone_entry" for m in projected))
+                diagnostic=next(m for m in projected if m["kind"]=="research")
+                self.assertIn("linkage",diagnostic["reason"])
+                self.assertNotIn("plot_at",diagnostic)
+                with self.db() as con:
+                    con.execute(f"UPDATE gold_entry_research SET {column}=?",(observed[column],))
+        self.assertTrue(any(r["kind"]=="zone_entry" for r in projection(self.db,as_of=self.t+66)))
+        with self.db() as con:
+            con.execute("UPDATE gold_zone_watch SET quote_at=?",(self.t-40,))
+        self.assertFalse(any(r["kind"] in ("zone_watch","zone_entry") for r in projection(self.db,as_of=self.t+66)))
+        self.assertTrue(B.rows(self.db,"SELECT * FROM gold_entry_research"))
+        self.assertFalse(B.rows(self.db,"SELECT * FROM scanner_paper"))
+
     def test_sweep_watch_waits_for_opposite_follow_through(self):
         with patch.object(W,"active_zones",return_value=[self.z]):
             self.quote(self.t+2,102);self.w.step(self.m,self.t+2)

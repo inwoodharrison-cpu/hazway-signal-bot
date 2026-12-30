@@ -48,7 +48,7 @@ class Main(Base):
         self.paper(r=1.2); self.paper(sym="UK100", status="STOP", r=-1.0, at=T0 + 60); self.paper(sym="NAS100", status="OPEN", live=.4, at=T0 + 120); now = T0 + 9000
         s, a = F.state(self.S, True, now), B.paper_account(self.db, B.rules()["risk_pct"]); self.assertEqual((s["paper"]["balance"], s["record"]["closed"], s["record"]["open"]), (a["balance"], a["n"], 1))
         d = F.desk(self.S, {}, True, AT(now)); self.assertEqual((d["game"]["closed"], d["game"]["r"], d["risk"]["today_r"]), (2, .2, .2)); self.assertEqual([t["status"] for t in d["game"]["trades"]], ["OPEN", "SL", "TP2"])
-        t = d["game"]["trades"][0]; self.assertEqual((t["symbol"], t["live_r"], t["now"], t["entry"]), ("NAS100", .4, 21010.0, 100.0)); self.assertEqual(d["trades"], []); self.assertNotIn("wlimit", [g["id"] for g in d["game"]["goals"]["weekly"]])
+        t = d["game"]["trades"][0]; self.assertEqual((t["symbol"], t["live_r"], t["now"], t["entry"]), ("NAS100", .4, None, 100.0)); self.assertEqual(d["trades"], []); self.assertNotIn("wlimit", [g["id"] for g in d["game"]["goals"]["weekly"]])
         self.assertIsNone(F.desk(self.S, {}, False, AT(now))["game"]["trades"][0]["entry"]); self.assertEqual(F.state(self.S, False, now)["auto_log"], [])            # a stranger never sees an open trade's levels
         self.assertEqual((d["risk"]["limit_r"], d["risk"]["state"]), (2.0, "calm")); json.dumps([s, d])
 

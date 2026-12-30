@@ -46,6 +46,11 @@ class HistoricalMarkers(unittest.TestCase):
         self.assertEqual(rows[1]['reason'],'Score blocked')
         self.assertEqual(len(projection(self.db,100)),4)
 
+    def test_as_of_excludes_future_observations(self):
+        rows=projection(self.db,as_of=105)
+        self.assertEqual([r["opened"] for r in rows],[100,75,50])
+        self.assertTrue(all(r["opened"]<=105 for r in rows))
+
     def test_owner_only(self):
         import server
         with patch.object(server,'db',self.db),patch.object(server,'broker_authorized',return_value=False):

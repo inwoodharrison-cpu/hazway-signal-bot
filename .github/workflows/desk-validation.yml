@@ -20,7 +20,7 @@ jobs:
       - run: python -m unittest tests.test_go_live tests.test_paper_to_live tests.test_proven_scan_integrity
       - run: python -m unittest tests.test_mainframe tests.test_city_desk tests.test_opportunity_review_integrity tests.test_execution_review tests.test_gold_score_integrity tests.test_gold_entry_research tests.test_dappa_settlement_integrity tests.test_dappa tests.test_annual_vault_integrity tests.test_generic_exit_shadow
       - run: python -m unittest tests.test_quant_app
-      - run: python -m unittest tests.test_scanner tests.test_brain_still tests.test_desk tests.test_board_flow tests.test_jarvis tests.test_voice_understanding tests.test_ask_knowledge tests.test_voice_quality tests.test_model_probe tests.test_gbp_display tests.test_desk_forward_integrity tests.test_gold_entry_replay_integrity tests.test_walkforward_coverage tests.test_strategy_causal_audit tests.test_gold_breakout_baselines tests.test_walkforward_access tests.test_jarvis_privacy tests.test_orderflow_probe tests.test_orderflow_evidence tests.test_orderflow_profile tests.test_elder_context tests.test_elder_transfer tests.test_elder_freeze tests.test_orderflow_status tests.test_quote_activity tests.test_desk_market_projection tests.test_desk_analytics_privacy tests.test_desk_execution_privacy tests.test_paper_mark_integrity tests.test_paper_manual tests.test_signal_result_audit tests.test_agent_evidence_integrity tests.test_roster_source_provenance tests.test_auto_surface_parity tests.test_direct_receipt tests.test_scan_funnel tests.test_training_price_privacy tests.test_mid_gap_integrity tests.test_trade_quality
+      - run: python -m unittest tests.test_scanner tests.test_brain_still tests.test_desk tests.test_board_flow tests.test_jarvis tests.test_voice_understanding tests.test_ask_knowledge tests.test_voice_quality tests.test_model_probe tests.test_gbp_display tests.test_desk_forward_integrity tests.test_gold_entry_replay_integrity tests.test_walkforward_coverage tests.test_strategy_causal_audit tests.test_gold_breakout_baselines tests.test_walkforward_access tests.test_jarvis_privacy tests.test_orderflow_probe tests.test_orderflow_evidence tests.test_orderflow_profile tests.test_elder_context tests.test_elder_transfer tests.test_elder_freeze tests.test_orderflow_status tests.test_quote_activity tests.test_desk_market_projection tests.test_desk_analytics_privacy tests.test_desk_execution_privacy tests.test_paper_mark_integrity tests.test_paper_manual tests.test_signal_result_audit tests.test_agent_evidence_integrity tests.test_roster_source_provenance tests.test_auto_surface_parity tests.test_direct_receipt tests.test_scan_funnel tests.test_training_price_privacy tests.test_mid_gap_integrity tests.test_trade_quality tests.test_forward_cohort_integrity tests.test_next_open_precision tests.test_paper_display tests.test_hazview_markers tests.test_live_zone_watch tests.test_montecarlo_provenance
       - name: Check City module syntax
         run: |
           python - <<'PY'
@@ -72,6 +72,7 @@ jobs:
       - run: node tests/hazview_price_efficiency.js
       - run: node tests/scanner_overview.js
       - run: node tests/scanner_paper_unknown.js
+      - run: node tests/paper_display.js
       - run: node tests/hazview_coach_core.js
       - run: node tests/hazview_lot_calc.js
       - run: node tests/hazview_gbp_display.js

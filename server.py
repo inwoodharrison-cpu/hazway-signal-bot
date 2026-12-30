@@ -479,7 +479,7 @@ def details_msg(sig, ai):
     if w.get("level"): lines.append(f"📍 Nearest {w['level']}")
     for x in (w.get("against") or [])[:2]: lines.append(f"⚠️ {x}")
     if w.get("stats"): lines.append(f"📊 {w['stats'].replace('Backtest, last 60 days:', 'Over the last 60 days this setup did')}")
-    if w.get("mc"): lines.append(f"🎲 {w['mc'].replace('Monte Carlo: worst likely drawdown', 'Worst run to expect:').replace(', up to', ', and up to')}")
+    if w.get("mc"): lines.append(f"🎲 {w['mc']}")
     dist = abs(float(sig["entry"]) - float(sig["sl"]))
     if dist > 0:
         rp = float(sig.get("risk_pct") or 1); fx = FX["v"]; lot = lambda bal: max(0.01, round(bal * rp / 100 * fx / (dist * 100), 2))
@@ -1035,7 +1035,7 @@ async def process(sig: dict, raw: str, quant=None, *, _direct_token=None):
         if direct:
             # Persist stable identity atomically with the trade, including across restart.
             evidence={"version":SD.VERSION,"signal":{k:sig.get(k) for k in ("strat","tf","side","time","entry","sl","tp1","tp2","risk_pips")},
-                      "mandatory":sig["strategy_direct"],"state":"published","reason":None,"council":"pending","updated_at":_time.time()}
+                      "mandatory":sig["strategy_direct"],"state":"published","reason":None,"council":"pending","published_at":_time.time(),"updated_at":_time.time()}
             from strong_policy import confirmed_at
             con.execute("INSERT OR REPLACE INTO strategy_direct_cases VALUES(?,?,?,?)",
                         (SD.case_key(sig),confirmed_at(sig),json.dumps(evidence),sid))
@@ -2126,7 +2126,7 @@ def trade_quality_api(request: Request):
 def chart_trades_api(request: Request, sym: str = "XAUUSD"):
     """Hazway Auto's paper trades for one market, for HazView. Prices of an open trade are for the owner only."""
     import mainframe
-    keys = ("id", "side", "status", "setup", "entry", "sl", "tp1", "opened", "closed_at", "auto_r", "live_r", "trail_stop", "exit_plan")
+    keys = ("id", "side", "status", "setup", "entry", "sl", "tp1", "opened", "closed_at", "auto_r", "live_r", "trail_stop", "exit_plan", "mark_at", "mark_status", "mark_age_s", "mark_source", "quote_status", "quote_at", "quote_source", "quote_basis", "now", "open_realized_r")
     private = broker_authorized(request)
     market_rows = mainframe.chart_trades(sys.modules[__name__], private, symbol=sym)
     rows = [{k: r.get(k) for k in keys} for r in market_rows]

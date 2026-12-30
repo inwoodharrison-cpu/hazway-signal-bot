@@ -74,6 +74,13 @@ def strategy(v, name):
 def gold_research(sc, a, v):
     scope = a.get("topic") or "overview"
     db = sc.S.db
+    if scope == "entry_timing":
+        from precision_engine import report
+        with db() as con:
+            data=report(con)
+        return {"source":"frozen prospective published standard candidates, next feasible open vs original",
+                "pairs":{k:v for k,v in (data.get("paired") or {}).items() if k.startswith("next_")},
+                "scope":data.get("scope"),"note":"Not actual fills or independent performance; zero paired results are unknown, no promotion."}
     if scope == "signal_outcomes":
         from signal_tracking import summary
         with db() as con:return summary(con)["modeled_result_audit"]

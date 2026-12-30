@@ -9,6 +9,7 @@ from execution_plan import aggregate
 VERSION="precision-v1"
 MAX_SPREAD_R=.15
 MAX_CHASE_R=.05
+ENTRY_TIMING_VERSION="next-confirmed-open-shadow-v1"
 
 def regime(minutes,cutoff):
     b=aggregate(closed_minutes(minutes,cutoff),5,cutoff)[-97:]
@@ -106,11 +107,62 @@ def evidence(sig,minutes,gate,quote,macro,now):
     plans.update(entry_variants(sig))
     target=target_variant(sig,gate)
     if target: plans["structure_targets"]=target
-    return {"version":VERSION,"decision_at":now,"execution":execution_check,"regime":ctx,
+    # Freeze prospective timing alternatives before future bars appear. The
+    # decision occurs after the confirmation close; an already-past candle
+    # open is never credited. Standard official geometry remains unchanged.
+    try:tf=int(sig.get("tf"))
+    except (TypeError,ValueError):tf=None
+    timing={"version":ENTRY_TIMING_VERSION,"decision_at":now,"variants":{"next_m1_open":60},
+            "scope":"First fully available minute after actual modeled decision; optional next setup-timeframe boundary. Same frozen stop/targets and illustrative cost. No hindsight or order."}
+    if tf in (5,15,30,60,240):timing["variants"]["next_setup_open"]=tf*60
+    return {"version":VERSION,"decision_at":now,"entry_timing":timing,"execution":execution_check,"regime":ctx,
             "macro":macro_context(macro,now),"strategy_requirements":(sig.get("strategy_direct") or {}).get("required",[]),
             "entry_stage":sig.get("precision_entry",{"state":"immediate"}),"plans":plans,
             "structure_state":gate.get("state"),"trap_evidence":gate.get("opposing_sweeps",[]),
             "scope":"Original official geometry unchanged; paired variants for independent observation only"}
+
+def next_open_result(sig,plan,minutes,decision,interval,now):
+    """Read-only paired alternative, entry at the next feasible native MID open.
+    An observed stop/TP1 before the waiting boundary invalidates the setup.
+    Use the same original research horizon and conservative entry-bar stop.
+    """
+    from desk_forward import HORIZON,COST_PRICE,paper_result
+    if type(interval) is not int or interval not in (60,300,900,1800,3600,14400):return {"status":"invalid_timing"}
+    try:
+        if not math.isfinite(decision) or not math.isfinite(now):return {"status":"invalid_timing"}
+        sign=1 if sig["side"]=="BUY" else -1
+        if sig["side"] not in ("BUY","SELL"):return {"status":"invalid_timing"}
+        old,stop,t1,t2=(float(plan[k]) for k in ("entry","sl","tp1","tp2"))
+        if not all(math.isfinite(x) and x>0 for x in (old,stop,t1,t2)) or not sign*(old-stop)>0 or not 0<sign*(t1-old)<sign*(t2-old):return {"status":"invalid_timing"}
+    except (ValueError,TypeError,KeyError,OverflowError):return {"status":"invalid_timing"}
+    first=(int(decision)//60+1)*60
+    target=(int(decision)//interval+1)*interval
+    expiry=first+HORIZON
+    # Need a completed entry minute before it can be evaluated. The price
+    # is its open, not its eventual close/range midpoint.
+    if now<target+60:return None
+    by={r["time"]:r for r in closed_minutes(minutes,min(now,expiry))}
+    if not by or max(by)+60<target+60:return {"status":"data_gap","timing_stage":"missing_entry_window"} if now>=expiry else None
+    for t in range(first,target,60):
+        b=by.get(t)
+        if not b:return {"status":"data_gap","timing_stage":"waiting"}
+        if (b["low"]<=stop or b["high"]>=t1) if sign==1 else (b["high"]>=stop or b["low"]<=t1):
+            return {"status":"unfilled","timing_stage":"invalidated_before_entry"}
+    entry=by.get(target)
+    if not entry:return {"status":"data_gap","timing_stage":"entry_open"}
+    px=entry["open"];risk=sign*(px-stop)
+    if not risk>0 or sign*(t1-px)<=0:return {"status":"unfilled","timing_stage":"open_outside_plan"}
+    # Compare the same frozen stop under the approved Gold cap rather than
+    # silently widening or shrinking the stop to make a variant eligible.
+    if not 6-1e-8<=risk<=10+1e-8:return {"status":"unfilled","timing_stage":"outside_gold_stop_band"}
+    revised={**plan,"entry":px}
+    outcome=paper_result(sig,revised,list(by.values()),target-1,min(now,expiry))
+    if outcome is None and now>=expiry:
+        return {"status":"horizon_open" if max(by)+60>=expiry else "data_gap","timing_stage":"original_horizon_elapsed"}
+    if outcome is None:return None
+    outcome["timing_stage"]="next_open_model"
+    if "R" in outcome:outcome["cost_R"]=round(COST_PRICE/risk,6)
+    return outcome
 
 def schema(con):
     con.execute("""CREATE TABLE IF NOT EXISTS precision_outcomes(case_id TEXT, variant TEXT, result TEXT NOT NULL, PRIMARY KEY(case_id,variant))""")
@@ -120,7 +172,7 @@ def advance(con,minutes,now):
     schema(con)
     if not con.execute("SELECT 1 FROM sqlite_master WHERE name='strategy_direct_cases'").fetchone(): return
     minutes=closed_minutes(minutes,now)
-    for key,raw in con.execute("SELECT case_id,evidence FROM strategy_direct_cases WHERE confirmed_at>=?",(now-3*86400,)).fetchall():
+    for key,raw,signal_id in con.execute("SELECT case_id,evidence,signal_id FROM strategy_direct_cases WHERE confirmed_at>=?",(now-3*86400,)).fetchall():
         d=json.loads(raw); p=(d.get("mandatory") or {}).get("precision") or {}
         if p.get("version")!=VERSION: continue
         for k,plan in p["plans"].items():
@@ -130,9 +182,27 @@ def advance(con,minutes,now):
                 result["integrity_version"]=BAR_INTEGRITY_VERSION
                 if "R" in result: result["cost_R"]=round(COST_PRICE/abs(plan["entry"]-plan["sl"]),6)
                 con.execute("INSERT OR IGNORE INTO precision_outcomes VALUES(?,?,?)",(key,k,json.dumps(result)))
+        timing=p.get("entry_timing") or {}
+        # Only a newly frozen, actually published standard candidate enters
+        # this comparison; older rows cannot be reconstructed retroactively.
+        publication=d.get("published_at")
+        decision=p.get("decision_at")
+        # The ledger insertion must precede the first feasible minute. A
+        # delayed publication (including pending-limit fills) cannot inherit
+        # a now-past entry opportunity from the earlier gate calculation.
+        timely=(type(publication) in (int,float) and type(decision) in (int,float)
+                and math.isfinite(publication) and math.isfinite(decision)
+                and decision<=publication<(int(decision)//60+1)*60)
+        if d.get("state")=="published" and type(signal_id) is int and signal_id>0 and timely and timing.get("version")==ENTRY_TIMING_VERSION and timing.get("decision_at")==decision:
+            for k,interval in (timing.get("variants") or {}).items():
+                if k not in ("next_m1_open","next_setup_open") or con.execute("SELECT 1 FROM precision_outcomes WHERE case_id=? AND variant=?",(key,k)).fetchone():continue
+                result=next_open_result(d["signal"],p["plans"]["original"],minutes,p["decision_at"],interval,now)
+                if result is not None:
+                    result.update(integrity_version=BAR_INTEGRITY_VERSION,entry_timing_version=ENTRY_TIMING_VERSION)
+                    con.execute("INSERT OR IGNORE INTO precision_outcomes VALUES(?,?,?)",(key,k,json.dumps(result)))
 
 def report(con):
-    from desk_forward import comparison_metrics,BAR_INTEGRITY_VERSION
+    from desk_forward import comparison_metrics,BAR_INTEGRITY_VERSION,classified_result
     schema(con); pairs=defaultdict(dict); contexts={}; counts=defaultdict(int); recent=[]
     if not con.execute("SELECT 1 FROM sqlite_master WHERE name='strategy_direct_cases'").fetchone(): return {"version":VERSION,"candidates":0}
     outcomes=defaultdict(dict)
@@ -152,15 +222,15 @@ def report(con):
     days=sorted({dt.datetime.fromtimestamp(p["decision_at"],dt.timezone.utc).date().isoformat() for p in contexts.values()})
     development=set(days[:10]); holdout=set(days[10:])
     def classifiable(v,k):
-        return all(x in v and v[x].get("integrity_version")==BAR_INTEGRITY_VERSION
+        return all(x in v and classified_result(v[x])[0]=="current"
                    and ("R" in v[x] or v[x].get("status")=="unfilled") for x in ("original",k))
-    for k in ("retracement_25","retracement_50","structure_targets"):
-        duo=[v for v in pairs.values() if classifiable(v,k)]
+    for k in ("retracement_25","retracement_50","structure_targets","next_m1_open","next_setup_open"):
+        duo=[v for v in pairs.values() if classifiable(v,k) and (not k.startswith("next_") or v[k].get("entry_timing_version")==ENTRY_TIMING_VERSION)]
         def matched_stats(vs):
             return {"matched":len(vs),"original":comparison_metrics([v["original"] for v in vs]),"alternative":comparison_metrics([v[k] for v in vs])}
         def subset(ds):
             return [v for key,v in pairs.items() if dt.datetime.fromtimestamp(contexts[key]["decision_at"],dt.timezone.utc).date().isoformat() in ds
-                    and classifiable(v,k)]
+                    and classifiable(v,k) and (not k.startswith("next_") or v[k].get("entry_timing_version")==ENTRY_TIMING_VERSION)]
         comparisons[k]={**matched_stats(duo),"development":matched_stats(subset(development)),"later_holdout":matched_stats(subset(holdout))}
     regimes=defaultdict(list); strat_regimes=defaultdict(list)
     for r in recent:
@@ -172,4 +242,4 @@ def report(con):
     return {"version":VERSION,"candidates":len(pairs),"minute_integrity":{"version":BAR_INTEGRITY_VERSION,
         "legacy_outcomes":sum(r.get("integrity_version")!=BAR_INTEGRITY_VERSION for v in pairs.values() for r in v.values()),
         "scope":"Paired and regime comparisons use only the corrected candle-integrity cohort; legacy outcomes remain in recent."},"execution_counts":dict(counts),"paired":comparisons,"regimes":{k:comparison_metrics(v) for k,v in regimes.items()},"strategy_regimes":{k:comparison_metrics(v) for k,v in strat_regimes.items()},"recent":recent[-30:],
-            "holdout":{"development_days":len(development),"later_days":len(holdout),"rule":"First ten observed UTC days development; strictly later days held out; descriptive, overlapping paper candidates only"},"scope":"Frozen forward paper variants, stop-first closed minute model, fixed cost and stress test; no broker fills or automatic promotion"}
+            "holdout":{"development_days":len(development),"later_days":len(holdout),"rule":"First ten observed UTC days development; strictly later days held out; descriptive, overlapping paper candidates only"},"scope":"Frozen forward paper variants, including feasible next-open timing on newly observed published candidates only. Stop-first closed native minute model, fixed cost and stress test; no broker fills or automatic promotion"}

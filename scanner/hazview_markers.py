@@ -6,6 +6,7 @@ reconstructed from current candles or from the aggregate backtest report.
 """
 import datetime as dt
 import math
+import time
 
 PAPER_TABLES = ("scanner_paper", "scanner_paper_before_20261228")
 SIGNAL_TABLES = ("signals", "signals_before_20261217")
@@ -48,20 +49,21 @@ def rows(con, table, tables, since=0):
     return (dict(zip(cols, r)) for r in cur)
 
 
-def projection(db, since=0):
+def projection(db, since=0, *, as_of=None):
     """All available recorded XAUUSD entries since a timestamp.
 
     Multiple stop/target research variants at the *same observed entry* are
     grouped to avoid painting identical calls repeatedly. Individual outcomes
     remain accessible in the research ledger, and are not blended into P&L.
     """
+    as_of = time.time() if as_of is None else as_of
     out, groups = [], {}
 
     def marker(r, table, kind, at, setup=None, source=None, reason=None):
         opened = timestamp(at)
         entry = number(r.get("entry"))
         side = str(r.get("side") or "").upper()
-        if opened is None or opened < since or entry is None or entry <= 0 or side not in ("BUY", "SELL"):
+        if opened is None or opened < since or opened > as_of or entry is None or entry <= 0 or side not in ("BUY", "SELL"):
             return None
         archived = table in (PAPER_TABLES[1], SIGNAL_TABLES[1])
         status = str(r.get("status") or "RECORDED")
@@ -114,31 +116,52 @@ def projection(db, since=0):
                     side=r.get("side")
                     watch_edge=number(watch.get("top") if side=="BUY" else watch.get("bottom")) if watch else None
                     watch_far=number(watch.get("bottom") if side=="BUY" else watch.get("top")) if watch else None
-                    zone_live=bool(watch and len(parts)==5 and parts[:2]==["sdp","live"] and tf in ("m1","m5")
-                                   and parts[2]==watch.get("color") and parts[4] in ("reclaim","sweep")
+                    watch_open=timestamp(watch.get("opened")) if watch else None
+                    watch_quote=timestamp(watch.get("quote_at")) if watch else None
+                    watch_born=timestamp(watch.get("born")) if watch else None
+                    touch=number(watch.get("entry")) if watch else None
+                    top=number(watch.get("top")) if watch else None
+                    bottom=number(watch.get("bottom")) if watch else None
+                    spread=number(r.get("spread"))
+                    quote_at=timestamp(r.get("quote_at"))
+                    quote_mid=number(r.get("quote_mid"))
+                    entry=number(r.get("entry"))
+                    confirmation_price=number(r.get("confirmation_price"))
+                    # A matching watch ID alone is not executable-entry
+                    # evidence. Require the observed two-sided quote record,
+                    # measured timing and its midpoint/side-price identity.
+                    # No fallback to entry time or today's candle/price.
+                    direction=1 if side=="BUY" else -1
+                    zone_live=bool(watch and r.get("rule")=="hazway-sdp-levels-zones"
+                                   and len(parts)==5 and parts[:2]==["sdp","live"] and tf in ("m1","m5")
+                                   and parts[2] in ("orange","blue","purple") and parts[2]==watch.get("color")
+                                   and parts[4] in ("reclaim","sweep") and side in ("BUY","SELL")
                                    and side==watch.get("side") and same(edge,watch_edge) and same(far,watch_far)
-                                   and same(timestamp(r.get("setup_at")),timestamp(watch.get("opened")))
+                                   and top is not None and bottom is not None and 0<bottom<=top
+                                   and same(timestamp(r.get("setup_at")),watch_open)
                                    and same(confirmation,timestamp(watch.get(tf+"_at")))
-                                   and timestamp(watch.get("quote_at")) is not None
-                                   and timestamp(watch.get("born")) is not None
-                                   and timestamp(watch.get("born"))<=timestamp(watch.get("quote_at"))<=confirmation
-                                   and number(watch.get("entry")) is not None
-                                   and min(edge,far)-.5<=number(watch.get("entry"))<=max(edge,far)+.5
-                                   and confirmation is not None and observed is not None and 0<=observed-confirmation<=25)
+                                   and all(v is not None for v in (watch_open,watch_quote,watch_born,touch,confirmation,observed,
+                                                                 quote_at,quote_mid,spread,entry,confirmation_price))
+                                   and watch_born<=watch_quote<=min(watch_open+2,confirmation)
+                                   and -2<=watch_open-watch_quote<=30
+                                   and watch_open<confirmation<=quote_at<=min(observed+2,as_of)
+                                   and 0<=observed-confirmation<=25
+                                   and bottom-.5<=touch<=top+.5
+                                   and confirmation%(int(tf[1:])*60)==0
+                                   and direction*(confirmation_price-edge)>0
+                                   and spread>0 and quote_mid-spread/2>0
+                                   and same(entry,quote_mid+direction*spread/2))
                     m = marker(r, table, "zone_entry" if zone_live else "research", r.get("opened"),
                                setup=variant, source="Verified live zone test" if zone_live else "Algorithm research (not a verified live zone reaction)")
                     if m:
                         m.update(confirmation_at=confirmation,watch_at=timestamp(r.get("setup_at")))
                         if zone_live:
-                            spread=number(r.get("spread"))
-                            quote_at=timestamp(r.get("quote_at"))
-                            quote_mid=number(r.get("quote_mid"))
                             m.update(zone=edge,zone_far=far,zone_color=parts[2],watch_id=int(-watch_id),confirmation_tf=tf,
                                      confirmation_price=number(r.get("confirmation_price")),latency_s=round(observed-confirmation,1),
-                                     quote_at=quote_at if quote_at is not None and confirmation<=quote_at<=observed+2 else None)
+                                     quote_at=quote_at)
                             # OANDA candles are mid-price; keep actual bid/ask entry in the details.
-                            m["plot_price"]=quote_mid if quote_mid is not None and quote_mid>0 else m["entry"]-(1 if side=="BUY" else -1)*spread/2 if spread is not None and spread>=0 else m["entry"]
-                            m["plot_at"]=m["quote_at"] or observed
+                            m["plot_price"]=quote_mid
+                            m["plot_at"]=quote_at
                         elif variant.startswith("sdp_live_"):
                             m["reason"]="Live zone linkage not verified; diagnostic only"
                 elif table == "gold_score_research":
@@ -175,7 +198,10 @@ def projection(db, since=0):
             if m:
                 top,bottom=number(r.get("top")),number(r.get("bottom"))
                 born,quoted=timestamp(r.get("born")),timestamp(r.get("quote_at"))
-                if top is None or bottom is None or born is None or quoted is None or not born<=quoted<=m["opened"]+2 or not bottom-.5<=m["entry"]<=top+.5:
+                if (top is None or bottom is None or not 0<bottom<=top or born is None or quoted is None
+                        or r.get("color") not in ("orange","blue","purple")
+                        or not born<=quoted<=min(m["opened"]+2,as_of) or not -2<=m["opened"]-quoted<=30
+                        or not bottom-.5<=m["entry"]<=top+.5):
                     continue
                 m.update(zone=number(r.get("top") if r.get("side")=="BUY" else r.get("bottom")),
                          zone_far=number(r.get("bottom") if r.get("side")=="BUY" else r.get("top")),

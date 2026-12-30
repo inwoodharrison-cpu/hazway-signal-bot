@@ -9,6 +9,7 @@ import time
 import city_desk
 from scanner import book as B
 from scanner import history as H
+from scanner.paper_display import projection
 
 UTC, UK = dt.timezone.utc, city_desk.UK
 STATUS = {"OPEN": "OPEN", "TARGET": "TP2", "STOP": "SL", "TIME": "EOD", "MANUAL": "MANUAL"}
@@ -17,7 +18,7 @@ iso = lambda t: dt.datetime.fromtimestamp(t, UTC).isoformat(timespec="seconds")
 name = lambda s: str(s or "Setup").capitalize() if str(s or "").isupper() else str(s or "Setup")
 
 
-def trades(S, private=False, limit=2000):
+def trades(S, private=False, limit=2000, now=None):
     """All active Auto positions plus bounded fresh-start closed history.
 
     Older archived closed trades stay outside this cohort; a position settling
@@ -29,7 +30,7 @@ def trades(S, private=False, limit=2000):
             SELECT id FROM scanner_paper WHERE status!='OPEN' AND (opened>=? OR closed>=?)
             ORDER BY COALESCE(closed,opened) DESC,id DESC LIMIT ?
         ) ORDER BY COALESCE(closed,opened) DESC,id DESC
-    """, (H.FRESH, H.FRESH, max(0,min(2000,int(limit))))))
+    """, (H.FRESH, H.FRESH, max(0,min(2000,int(limit))))), now=now)
 
 
 def chart_trades(S, private=False, *, symbol, history_limit=200):
@@ -52,16 +53,17 @@ def chart_trades(S, private=False, *, symbol, history_limit=200):
     return _project_trades(S, private, rows)
 
 
-def _project_trades(S, private, rows):
+def _project_trades(S, private, rows, now=None):
+    now = time.time() if now is None else now
     sc, out = getattr(S, "SCANNER", None), []
     for t in rows:
-        live = t["status"] == "OPEN"; show = private or not live; m = sc.src.markets.get(t["sym"]) if sc else None; q = (m.quote or {}) if m else {}
+        live = t["status"] == "OPEN"; show = private or not live; m = sc.src.markets.get(t["sym"]) if sc else None
         out.append({"id": t["id"], "symbol": t["sym"], "side": t["side"], "status": STATUS.get(t["status"], t["status"]), "setup": name(t["setup"]), "auto_name": name(t["setup"]), "origin": t["origin"], "score": t["score"],
                     "entry": t["entry"] if show else None, "sl": t["stop"] if show else None, "tp1": B.target_now(t) if show and not B.open_ended(t) else None, "tp2": B.target_now(t) if show and not B.open_ended(t) else None, "exit_plan": B.exit_plan(t) if private else None, "trail_stop": B.stop_now(t) if show else None, "received": iso(t["opened"]), "opened": int(t["opened"]),
                     "closed_at": int(t["closed"]) if t["closed"] else None, "upd_bar": int(t["closed"]) - 60 if t["closed"] else None, "auto_r": t["r"] if not live else None, "r_out": t["r"], "raw": None,
                     "live_r": round(t["live_r"], 2) if live and t.get("live_r") is not None else None,
-                    "open_realized_r": t.get("partial_realized") or 0 if live else None, "mark_at": t.get("mark_at") if live else None,
-                    "now": q.get("mid") if live and show else None})
+                    "open_realized_r": t.get("partial_realized") or 0 if live else None,
+                    **(projection(t,m,now,private) if live else dict.fromkeys(("now","mark_at","mark_age_s","mark_status","mark_source","quote_at","quote_source","quote_basis","quote_status")))})
     return out
 
 
@@ -157,20 +159,20 @@ def league(S):
 def desk(S, news, private=False, now=None, health=None):
     """/api/city/desk, from Hazway Auto."""
     now = now or dt.datetime.now(UTC)
-    rows = [r for r in trades(S, private) if r["opened"] <= now.timestamp() and
+    rows = [r for r in trades(S, private, now=now.timestamp()) if r["opened"] <= now.timestamp() and
             (r["closed_at"] is None or r["closed_at"] <= now.timestamp())]
     g = city_desk.game(rows, now); by = {r["id"]: r for r in rows}
     settled = [r for r in rows if city_desk._settled(r)]
     g["unresolved_closed"] = sum(r["status"]!="OPEN" and not city_desk._settled(r) for r in rows)
     for t in g["trades"]:
         r = by[t["id"]]
-        t.update({k: r[k] for k in ("symbol", "live_r", "now", "setup", "opened", "trail_stop", "exit_plan", "open_realized_r", "mark_at")})
+        t.update({k: r[k] for k in ("symbol", "live_r", "now", "setup", "opened", "trail_stop", "exit_plan", "open_realized_r", "mark_at", "mark_age_s", "mark_status", "mark_source", "quote_at", "quote_source", "quote_basis", "quote_status")})
     g["goals"]["weekly"] = [x for x in g["goals"]["weekly"] if x["id"] != "wlimit"]                      # Hazway Auto has no weekly limit
     lab = [r for r in settled if r["origin"] == "lab" and dt.datetime.fromtimestamp(r["closed_at"], UK).strftime("%Y%m") == now.astimezone(UK).strftime("%Y%m")]
     past = [t[7] for t in H.seed()["trades"]]; g["ghost"] = {"n": len(lab), "actual": round(sum(r["auto_r"] for r in lab), 2), "expected": round(len(lab) * sum(past) / len(past), 2) if past else 0}
     why = [{"time": x["time"], "strategy": x["strategy"], "side": x["side"], "entry": x["market"], "symbol": x["market"], "verdict": "TAKE" if x["taken"] else "SKIP", "score": None, "votes": [], "reasons": [] if x["taken"] else [x["reason"]]} for x in split(S)["rows"][:40]]
     today = now.astimezone(UK).date()
-    gold = [{**{k: r[k] for k in ("id", "symbol", "side", "status", "entry", "sl", "tp1", "tp2", "opened", "trail_stop", "exit_plan", "live_r", "open_realized_r", "mark_at")}, "closed": r["closed_at"]}
+    gold = [{**{k: r[k] for k in ("id", "symbol", "side", "status", "entry", "sl", "tp1", "tp2", "opened", "trail_stop", "exit_plan", "live_r", "open_realized_r", "mark_at", "mark_age_s", "mark_status", "mark_source", "quote_at", "quote_source", "quote_basis", "quote_status")}, "closed": r["closed_at"]}
             for r in rows if r["symbol"] == "XAUUSD" and (r["status"] == "OPEN" or dt.datetime.fromtimestamp(r["opened"], UK).date() == today or (r["closed_at"] is not None and dt.datetime.fromtimestamp(r["closed_at"], UK).date() == today))]
     return {"source": "Hazway Auto", "risk": risk(S, rows, now), "release": city_desk.next_release(news, now), "decisions": why, "agents": board(settled), "game": g, "health": health, "trades": gold[::-1]}
 
@@ -180,7 +182,7 @@ def state(S, private=False, now=None):
     now = now or time.time()
     # The dashboard keeps all active positions and a fresh-start closed cohort.
     # Earlier archived closed history stays excluded. Do not count future settlements or invent valuations for missing marks.
-    rows = [r for r in trades(S, private) if r["opened"] <= now and (r["closed_at"] is None or r["closed_at"] <= now)]
+    rows = [r for r in trades(S, private, now=now) if r["opened"] <= now and (r["closed_at"] is None or r["closed_at"] <= now)]
     numeric = lambda x: type(x) in (float, int) and math.isfinite(x)
     done = sorted((r for r in rows if r["status"] != "OPEN" and r["closed_at"] is not None and numeric(r["auto_r"])), key=lambda r: (r["closed_at"], r["id"]))
     per = B.PAPER_BALANCE * B.rules()["risk_pct"] / 100

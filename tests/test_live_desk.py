@@ -64,7 +64,7 @@ class Snapshot(unittest.TestCase):
         os.unlink(self.f)
 
     def scanner(self, quote=101.3):
-        m = types.SimpleNamespace(quote={"bid": quote, "ask": quote + 0.02, "mid": quote + 0.01, "ts": NOW}, bars={15: [(NOW - 900, 100, 101, 99.5, 100.4, 1), (NOW, 100.4, 101.5, 100.2, quote, 1)]}, source="oanda", digits=5)
+        m = types.SimpleNamespace(quote={"bid": quote, "ask": quote + 0.02, "mid": quote + 0.01, "ts": NOW, "tradeable": True}, bars={15: [(NOW - 900, 100, 101, 99.5, 100.4, 1), (NOW, 100.4, 101.5, 100.2, quote, 1)]}, source="oanda", digits=5)
         sc = types.SimpleNamespace(S=types.SimpleNamespace(db=self.db), src=types.SimpleNamespace(markets={"EURUSD": m}), state={"score": {"EURUSD": {"tf": {"15": 62.0, "60": 71.0, "240": 55.0, "1440": 51.0}}}}, bridge=None, pos_seen={})
         sc.digits = lambda s: 5
         sc.live_bridge = lambda now: sc.bridge if sc.bridge and now - sc.bridge["at"] <= B.BRIDGE_FRESH else None

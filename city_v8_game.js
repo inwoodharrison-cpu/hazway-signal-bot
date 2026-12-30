@@ -105,7 +105,7 @@ body.hz-quiet #hzLookBtn,body.mobile-ui #hzLookBtn{display:none}
     el(bar, 'span', 's ' + (dir > 0 ? 'g' : 'r'), t.side + ' ' + (t.symbol || 'GOLD'));
     const lr = t.live_r, open = data.game.trades.filter(q => q.status === 'OPEN').length;
     el(bar, 'span', lr > 0 ? 'g' : lr < 0 ? 'r' : '', lr == null ? '…' : (lr > 0 ? '+' : '') + lr.toFixed(2) + 'R');
-    el(bar, 'small', '', open > 1 ? open + ' open' : 'on paper');
+    el(bar, 'small', '', open > 1 ? open + ' open' : markNote(t));
   }
   const moment = el(document.body, 'div'); moment.id = 'hzMoment';
   const mBox = el(moment, 'div'), mTitle = el(mBox, 'b'), mSub = el(mBox, 'span');
@@ -199,6 +199,7 @@ body.hz-quiet #hzLookBtn,body.mobile-ui #hzLookBtn{display:none}
     if (sid) lastSession = sid;
   }
 
+  const markNote=t=>!Number.isFinite(t.live_r)?'Mark unavailable':!Number.isFinite(t.mark_at)||t.mark_at>Date.now()/1000?'Recorded mark · time unknown':Date.now()/1000-t.mark_at>300?'Recorded mark · stale':'Recorded paper mark';
   const openTrade = () => data?.game?.trades.find(t => t.status === 'OPEN' || t.status === 'TP1');
   function render() {
     renderBar(); const g = data?.game; root.hidden = !g || isInside(); if (!g) return;
@@ -269,12 +270,20 @@ body.hz-quiet #hzLookBtn,body.mobile-ui #hzLookBtn{display:none}
     const pips = price == null ? null : (price - t.entry) * dir / PIP;
     el(top, 'span', 'pips ' + (t.live_r > 0 ? 'g' : t.live_r < 0 ? 'r' : ''), t.live_r == null ? '…' : (t.live_r > 0 ? '+' : '') + t.live_r.toFixed(2) + 'R');
     if (t.entry == null) { el(box, 'small', '', t.setup + '. Sign in to see the levels.'); return; }
-    const span = (t.tp2 - t.sl) * dir, at = p => Math.max(0, Math.min(100, (p - t.sl) * dir / span * 100));
-    const track = el(box, 'div', 'track'), safe = t.status === 'TP1' || t.risk_free;
-    const mark = (p, label, cls = '') => { const m = el(track, 'i', 'mark ' + cls); m.style.left = at(p) + '%'; el(m, 'em', '', label); };
-    mark(t.sl, safe ? '' : 'SL', safe ? '' : 'stop'); mark(t.entry, safe ? 'SL · entry' : 'Entry', safe ? 'stop' : ''); if (t.tp1 !== t.tp2) mark(t.tp1, 'TP1'); mark(t.tp2, 'Target');
-    if (price != null) { const d = el(track, 'i', 'dot ' + (pips >= 0 ? 'g' : 'r')); d.style.left = at(price) + '%'; }
-    el(box, 'div', 'state ' + (safe ? 'y' : ''), t.status === 'TP1' ? 'TP1 banked. Running the rest risk free.' : t.risk_free ? 'Risk free. Stop is at entry.' : t.setup + ' · on paper');
+    const stop=t.trail_stop??t.sl, partial=t.exit_plan?.partial;
+    const targets=partial?.targets?.filter(q=>!q.filled&&Number.isFinite(q.price))||[];
+    const levels=[{p:stop,label:'Current SL',cls:'stop'},{p:t.entry,label:'Entry'},...targets.map(q=>({p:q.price,label:'TP '+q.r+'R'}))];
+    if(!partial&&Number.isFinite(t.tp2))levels.push({p:t.tp2,label:'Target'});
+    const valid=levels.filter(v=>Number.isFinite(v.p));
+    const current=Number.isFinite(t.now)&&Number.isFinite(t.quote_at)&&Date.now()/1000-t.quote_at<=300&&t.quote_at<=Date.now()/1000?t.now:null;
+    const vals=valid.map(v=>v.p).concat(current==null?[]:[current]);
+    const lo=Math.min(...vals),hi=Math.max(...vals),at=p=>5+90*(p-lo)/(hi-lo||1);
+    const track=el(box,'div','track');
+    for(const v of valid){const m=el(track,'i','mark '+(v.cls||''));m.style.left=at(v.p)+'%';el(m,'em','',v.label);}
+    if(current!=null){const d=el(track,'i','dot '+((current-t.entry)*dir>=0?'g':'r'));d.style.left=at(current)+'%';}
+    el(box,'div','state',markNote(t)+(current==null?' · quote unavailable':' · '+t.quote_basis+' quote'));
+    if(partial)el(box,'small','',Math.round(partial.remaining*100)+'% remaining · '+partial.realized_r.toFixed(2)+'R banked'+(partial.be_after_tp1?' · BE floor after TP1':''));
+    else if(!Number.isFinite(t.tp2))el(box,'small','','No fixed TP · stored stop / rule exit');
   }
 
   async function poll() {
@@ -288,7 +297,7 @@ body.hz-quiet #hzLookBtn,body.mobile-ui #hzLookBtn{display:none}
   }
   async function quote() {
     if (quoteBusy || document.hidden) return;
-    price = openTrade()?.now ?? null;               // each trade carries its own market's price
+    const t=openTrade();price = Number.isFinite(t?.now)&&Number.isFinite(t.quote_at)&&Date.now()/1000-t.quote_at<=300&&t.quote_at<=Date.now()/1000?t.now:null;               // each trade carries its own market's price
     render(); spireSync();
   }
   poll(); setInterval(poll, 10000); setInterval(quote, 2000);
@@ -353,13 +362,13 @@ body.hz-quiet #hzLookBtn,body.mobile-ui #hzLookBtn{display:none}
     core.material.color.set(col); halo.material.color.set(col); core.material.opacity = mood() === 'locked' ? .22 : mood() === 'hot' ? .8 : .5;
     tiers.forEach((m, i) => { m.visible = i <= lv; m.material.color.set(i === lv ? sess : col); m.material.opacity = i === lv ? 1 : .7; });
     const t = openTrade(); const k = (p) => 4 + (H - 8) * Math.max(0, Math.min(1, p));
-    if (t && t.sl && t.tp2 && t.entry != null) {
+    if (t && Number.isFinite(t.sl) && Number.isFinite(t.tp2) && t.tp2!==t.sl && t.entry != null) {
       const dir = t.side === 'BUY' ? 1 : -1, span = (t.tp2 - t.sl) * dir, at = p => (p - t.sl) * dir / span;
       const safe = t.status === 'TP1' || t.risk_free;
       marks.sl.position.y = k(0); marks.entry.position.y = k(at(t.entry)); marks.tp1.position.y = k(at(t.tp1)); marks.tp2.position.y = k(1);
       marks.sl.material.color.set(safe ? 0xf3d58f : 0xff6b7d); for (const m of Object.values(marks)) m.visible = true;
       const f = price == null ? at(t.entry) : at(price); orbTo = k(f);
-      const up = price == null ? 0 : (price - t.entry) * dir; orb.material.color.set(up > 0 ? 0x3ee6a0 : up < 0 ? 0xff6b7d : 0xffffff); orb.visible = true;
+      const up = price == null ? 0 : (price - t.entry) * dir; orb.material.color.set(up > 0 ? 0x3ee6a0 : up < 0 ? 0xff6b7d : 0xffffff); orb.visible = price!=null;
       if (!loopOn) { orbY = orbTo; }
     } else { for (const m of Object.values(marks)) m.visible = false; orb.visible = false; }
     markDirty(); startLoop();

@@ -16,8 +16,8 @@ export function initCityDesk({T,scene,camera,departments,isInside,markDirty}){
   if(!t){x.fillStyle='#f0dfb3';x.font='700 118px system-ui';x.fillText(fresh()?'NO OPEN TRADE':'WAITING FOR THE DESK',W/2,235);x.font='500 56px system-ui';x.fillStyle='#9fb6cc';x.fillText(desk?'Today '+signed(desk.risk.today_r)+'R':'',W/2,365)}
   else{const dir=t.side==='BUY'?1:-1,r=Number.isFinite(t.live_r)?t.live_r:null,more=openCount()-1;
    x.fillStyle=dir>0?'#2fd08a':'#ff5d6e';x.font='800 112px system-ui';x.fillText(t.side+'  '+(t.symbol||'XAUUSD')+(more>0?'  +'+more+' MORE':''),W/2,135,W-60);
-   x.fillStyle=r===null?'#9fb6cc':r>=0?'#2fd08a':'#ff5d6e';x.font='800 176px system-ui';x.fillText(r===null?'price unavailable':signed(r)+'R',W/2,325,W-60);
-   x.font='600 49px system-ui';if(t.entry==null){x.fillStyle='#9fb6cc';x.fillText('Sign in to see the levels',W/2,450)}else [['ENTRY',t.entry,'#ffd16b'],['STOP',t.sl,'#ff8297'],['TARGET',t.tp2,'#61e8b1']].forEach(([l,v,col],i)=>{x.fillStyle=col;x.fillText(l+' '+px(v),W*(i+.5)/3,450,W/3-20)})}
+   x.fillStyle=r===null?'#9fb6cc':r>=0?'#2fd08a':'#ff5d6e';x.font='800 176px system-ui';x.fillText(r===null?'mark unavailable':signed(r)+'R',W/2,325,W-60);
+   x.font='500 28px system-ui';x.fillStyle='#9fb6cc';x.fillText(r===null?'':Number.isFinite(t.mark_at)&&t.mark_at<=Date.now()/1000?(Date.now()/1000-t.mark_at>300?'STALE RECORDED MARK':'RECORDED PAPER MARK'):'MARK TIME UNKNOWN',W/2,366);x.font='600 49px system-ui';if(t.entry==null){x.fillStyle='#9fb6cc';x.fillText('Sign in to see the levels',W/2,450)}else [['ENTRY',t.entry,'#ffd16b'],['STOP',t.trail_stop??t.sl,'#ff8297'],['TARGET',t.tp2,'#61e8b1']].forEach(([l,v,col],i)=>{x.fillStyle=col;x.fillText(l+' '+px(v),W*(i+.5)/3,450,W/3-20)})}
   sky.tex.needsUpdate=true}
  function drawRanks(){const x=frame(ranks,'#d4ad5e');x.fillStyle='#f0dfb3';x.font='700 58px system-ui';x.fillText('STRATEGY LEADERBOARD',400,82);
   const a=(desk?.agents||[]);if(!a.length){x.font='500 36px system-ui';x.fillStyle='#9fb6cc';x.fillText('No closed trades yet',400,310)}

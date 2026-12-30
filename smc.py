@@ -157,17 +157,43 @@ def smc_score(sig, sm):
     return 0, ""
 
 # ── Monte Carlo ──────────────────────────────────────────────
+MC_VERSION = "fixed-outcome-shuffle-baseline-v2"
+MC_SCOPE = ("Exploratory fixed-outcome shuffle of selected historical simulation returns; "
+            "not a portfolio drawdown, independent holdout, calibrated probability, or future loss bound. "
+            "Underlying simulator and selection limitations remain.")
+
 def monte_carlo(rs, runs=1000, seed=7):
-    """Reshuffle the trade sequence: 95th-percentile worst drawdown (R) and losing streak."""
-    if len(rs) < 8: return None
-    r = np.array(rs); rng = np.random.default_rng(seed); dds, streaks = [], []
+    """Empirical 95th nearest-rank of maximum drawdown from zero and loss streak.
+
+    Permute the same observed simulated outcomes without replacement. This
+    deliberately changes their order, not the sample, regime, sizing or costs.
+    No inference of independent trades or future portfolio risk.
+    """
+    try:
+        r = np.asarray(rs, dtype=float)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if r.ndim != 1 or len(r) < 8 or not np.all(np.isfinite(r)) or type(runs) is not int or not 1<=runs<=10000:
+        return None
+    rng = np.random.default_rng(seed); dds, streaks = [], []
     for _ in range(runs):
-        x = rng.permutation(r); eq = np.cumsum(x); dds.append(float(np.max(np.maximum.accumulate(eq) - eq)))
+        x = rng.permutation(r)
+        # Include the initial zero-equity peak, particularly if the first
+        # trade (or every trade) loses.
+        eq = np.concatenate(([0.], np.cumsum(x)))
+        dd = float(np.max(np.maximum.accumulate(eq)-eq))
+        if not np.isfinite(dd):
+            return None
+        dds.append(dd)
         s = m = 0
         for v in x:
             s = s + 1 if v < 0 else 0; m = max(m, s)
         streaks.append(m)
-    return {"dd95_R": round(float(np.percentile(dds, 95)), 1), "streak95": int(np.percentile(streaks, 95))}
+    # Nearest-rank empirical percentile, not truncation of an interpolated
+    # fractional count of consecutive losses.
+    rank = (95*runs+99)//100-1
+    return {"dd95_R": round(sorted(dds)[rank], 3), "streak95": sorted(streaks)[rank],
+            "version": MC_VERSION, "scope": MC_SCOPE, "sample_n": len(r), "runs": runs, "seed": seed}
 
 # ── SUPPLY & DEMAND ZONES ────────────────────────────────────
 def supply_demand(c5, tfs=(15, 60), keep=3):
