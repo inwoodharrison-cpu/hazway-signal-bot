@@ -73,7 +73,14 @@ class Compatibility(unittest.TestCase):
         roster={"roles":{"notifier":{"worker_state":"running","evidence":{"state":"connection verified"}}}}
         sc=types.SimpleNamespace(live_bridge=lambda now:{"login_hash":"PRIVATE_ACCOUNT_X","currency":"PRIVATE_CURRENCY","balance":98765.4321,"symbols":{"XAUUSD":{"bid":98765.4321}}})
         with patch.object(server,"db",return_value=con),patch.object(server,"SCANNER",sc),patch.object(server,"agents",agents),patch.object(server,"desk_roster",return_value=roster),patch.object(server,"shared_quote",return_value={"status":"STREAMING","streaming":True,"age_s":1}),patch.object(TC,"calendar_block",return_value=None),patch.object(server,"broker_display_enabled",return_value=False),patch.object(server,"SIGNAL_MODE","paper"),patch.dict("os.environ",{"HAZWAY_BE80":"0"}):
-            reply=TestClient(server.app).get("/api/desk/readiness")
+            client=TestClient(server.app)
+            reply=client.get("/api/desk/readiness")
+            with patch.object(C,"report",side_effect=RuntimeError("test diagnostic failure")):
+                unavailable=client.get("/api/desk/readiness")
+        self.assertEqual(unavailable.status_code,200)
+        self.assertTrue(unavailable.json()["ready"])
+        self.assertEqual(unavailable.json()["mt5_plan_compatibility"]["state"],"unavailable")
+        self.assertEqual([(x["name"],x["ok"]) for x in unavailable.json()["checks"]],[(x["name"],x["ok"]) for x in reply.json()["checks"]])
         self.assertEqual(reply.status_code,200)
         body=reply.json();self.assertTrue(body["ready"]);self.assertEqual(len(body["checks"]),7)
         c=body["mt5_plan_compatibility"]
