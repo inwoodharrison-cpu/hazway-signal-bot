@@ -264,9 +264,12 @@ header{flex-wrap:wrap}
 /* Real mobile shell: six primary tabs, a normal-flow launcher on Home,
    no permanent second program bar covering chart/analysis screens. */
 nav.tabs .mobile-only,#quickPrograms .mobile-native{display:none}
-@media(max-width:900px){
- nav.tabs{display:flex;align-items:stretch;justify-content:space-between;gap:0;padding:3px max(3px,env(safe-area-inset-right)) calc(3px + env(safe-area-inset-bottom)) max(3px,env(safe-area-inset-left))}
+@media(max-width:900px),(pointer:coarse) and (orientation:landscape) and (max-height:480px){
+ body{padding-bottom:calc(68px + env(safe-area-inset-bottom))}
+ nav.tabs{position:fixed;z-index:30;left:0;right:0;bottom:0;margin:0;background:#0d0d0f;border-top:1px solid var(--line);display:flex;align-items:stretch;justify-content:space-between;gap:0;padding:3px max(3px,env(safe-area-inset-right)) calc(3px + env(safe-area-inset-bottom)) max(3px,env(safe-area-inset-left))}
  nav.tabs button{flex:1 1 0;min-width:44px;min-height:48px;font-size:11px!important;padding:4px 1px;justify-content:center;gap:3px}
+ nav.tabs .full{display:none}nav.tabs .short{display:inline}
+ nav.tabs button svg{display:block}
  nav.tabs button.mobile-extra{display:none}
  nav.tabs button.mobile-only{display:flex}
  nav.tabs button[data-tab=live]{order:1}nav.tabs button[data-tab=trade-room]{order:2}nav.tabs button[data-tab=workspace-chart]{order:3}nav.tabs button[data-tab=auto]{order:4}nav.tabs button[data-tab=results]{order:5}nav.tabs button[data-tab=workspace]{order:6}
@@ -294,6 +297,17 @@ nav.tabs .mobile-only,#quickPrograms .mobile-native{display:none}
 }
 @media(max-width:345px){#quickPrograms a{font-size:10px}nav.tabs button{font-size:10px!important}}
 
+
+/* On a short phone in landscape, give the active program nearly the whole
+   screen. The fixed primary tabs still provide a way back and to all tools. */
+@media (orientation:landscape) and (max-height:480px) and (max-width:1050px){
+ html[data-program-route^="workspace-"] header,html[data-section=trade-room] header{height:0;min-height:0;padding:0;border:0;position:static;background:transparent;overflow:visible;box-shadow:none}
+ html[data-program-route^="workspace-"] header .brand,html[data-program-route^="workspace-"] header .chips,html[data-section=trade-room] header .brand,html[data-section=trade-room] header .chips{display:none!important}
+ html[data-program-route^="workspace-"] #workspaceSelect{display:none}
+ html[data-program-route^="workspace-"] .ws-toolbar,#trade-room .room-banner{padding:0 0 3px}
+ html[data-program-route^="workspace-"] #workspaceFull,#trade-room .room-banner .btn{min-height:30px}
+ #workspace.page,#trade-room.page{padding-top:3px}
+}
 </style></head>
 <body>
 <header><a class="brand" href="#live" aria-label="Hazway auto trader"><svg viewBox="0 0 36 30" aria-hidden="true"><path fill="currentColor" d="M8 2h8l-3 10h8L24 2h8l-8 26h-8l3-10h-8L8 28H0z"/></svg><span>Hazway Auto</span></a>
@@ -541,7 +555,7 @@ function roomSync(){
  if(enabled&&!roomLoaded){roomLoaded=true;f.src='/trade-room?embed=scanner';}
  roomNotify();if(enabled)roomMeasure();
 }
-function roomMeasure(){if(tab!=='trade-room')return;const f=$('tradeRoomFrame');if(f.hidden)return;const bottom=innerWidth<=900?($('tabs').getBoundingClientRect().height||58):12;const viewport=window.visualViewport,top=Math.max(0,f.getBoundingClientRect().top-(viewport?.offsetTop||0));f.style.height=Math.max(innerWidth<=900?160:350,Math.floor((viewport?.height||innerHeight)-top-bottom-6))+'px';}
+function roomMeasure(){if(tab!=='trade-room')return;const f=$('tradeRoomFrame');if(f.hidden)return;const mobile=matchMedia('(max-width:900px),(pointer:coarse) and (orientation:landscape) and (max-height:480px)').matches,bottom=mobile?($('tabs').getBoundingClientRect().height||58):12;const viewport=window.visualViewport,top=Math.max(0,f.getBoundingClientRect().top-(viewport?.offsetTop||0));f.style.height=Math.max(mobile?160:350,Math.floor((viewport?.height||innerHeight)-top-bottom-6))+'px';}
 $('tradeRoomFrame').addEventListener('load',roomNotify);
 addEventListener('resize',roomMeasure);window.visualViewport?.addEventListener('resize',roomMeasure);document.addEventListener('visibilitychange',roomSync);
 const WORK=HazwayWorkspace.mount($('workspace'),{owner:()=>!!D?.private,replay:()=>!!RP||!!SNAP,navigate:id=>show(id?'workspace-'+id:'workspace'),native:(id,mode)=>{show(id);if(id==='live'&&mode){setLook(mode);if(D?.ready){viewV();if(!overviewOn()){railV();phoneV();go(0)}}}}});

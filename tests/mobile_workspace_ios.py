@@ -17,7 +17,7 @@ def main():
     try:
         with sync_playwright() as p:
             browser=p.webkit.launch(headless=True)
-            for w,h in ((320,568),(390,844),(430,932),(844,390)):
+            for w,h in ((320,568),(390,844),(430,932),(844,390),(932,430)):
                 context=browser.new_context(viewport={"width":w,"height":h}, is_mobile=True,
                     has_touch=True, device_scale_factor=3, user_agent=p.devices["iPhone 13"]["user_agent"])
                 page=context.new_page()
@@ -45,7 +45,7 @@ def main():
                   return f && n && f.height>200 && f.bottom<=n.top+3;
                 }""",timeout=8000)
                 expect(page.locator("#quickPrograms")).to_be_hidden()
-                assert frame.locator("#cells").bounding_box()["height"]>100,(w,h)
+                measured=frame.locator("#cells").bounding_box()["height"];assert measured>100,(w,h,measured,page.locator("#workspaceFrame").bounding_box(),page.locator("#tabs").bounding_box())
                 page.get_by_role("tab",name="Trade Room").tap()
                 room=page.frame_locator("#tradeRoomFrame")
                 room.locator("#chart[data-chart-engine=hazview] canvas").first.wait_for(state="visible",timeout=12000)
