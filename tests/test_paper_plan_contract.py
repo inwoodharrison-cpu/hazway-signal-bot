@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import unittest
+from unittest.mock import patch
 from scanner import book as B
 from scanner import paper_plan_contract as P
 from signal_tracking import VERSION as MID_VERSION
@@ -20,7 +21,7 @@ def signal(mode="part",**extra):
 def auto(profile=B.GOLD_PARTIAL_PROFILE,**extra):
     row={"sym":"XAUUSD","origin":"gold","source":"oanda","status":"OPEN","side":"BUY","entry":2000.,"stop":1992.,
          "target":2040.,"partial_at":OPENED+1,"partial_profile":profile,"partial_be":1.0,"partial_tiers":0.0,
-         "opened":OPENED,"close_by":NOW+3600,"trail":None,"lock":None,"manual_target":None}
+         "opened":OPENED,"close_by":NOW+3600,"trail":None,"lock":None,"manual_target":None,"best":None,"mark_at":NOW-1}
     row.update(extra)
     return row
 
@@ -37,6 +38,8 @@ class Contract(unittest.TestCase):
         self.assertEqual([x["fraction"] for x in p["legs"]],["0.25"]*4)
         self.assertEqual([x["target"] for x in p["legs"]],["2008","2016","2024","2032"])
         self.assertEqual(p["be"],{"mode":"after_target","after_leg":1,"to":"entry"})
+        self.assertEqual(p["recorded_effective_stop"],"1992")
+        self.assertEqual([x["target"] for x in p["legs"]],[P._str(t["price"]) for t in B.partial_info(auto())["targets"]])
         self.assertEqual(parts(p,"0.01")["state"],"rejected")
         r=parts(p,"0.04");self.assertEqual(r["leg_step_units"],[1,1,1,1]);self.assertFalse(r["activation"])
         self.assertEqual(parts(p,"0.05")["reason"],"nonintegral_exact_fraction")
@@ -58,6 +61,7 @@ class Contract(unittest.TestCase):
         self.assertTrue(b["legs"][0]["filled"])
         self.assertEqual(b["legs"][1],{"kind":"runner","fraction":"0.6","target":None,"r_ratio":None,"filled":False})
         self.assertEqual(b["trail"],{"mode":"distance","distance":"10"})
+        self.assertEqual(b["recorded_effective_stop"],"2000")
         self.assertEqual(parts(b,"0.05")["reason"],"source_plan_not_described")
 
     def test_exact_stored_signal_targets_and_eod(self):
@@ -96,6 +100,24 @@ class Contract(unittest.TestCase):
         self.assertEqual(fixed["state"],"unknown")
         self.assertFalse(fixed["uncapped_runner"])
         self.assertEqual(fixed["legs"][0]["target"],"2040")
+
+    def test_recorded_stop_clock_and_actual_float_targets(self):
+        # Actual float implementation can yield an extra binary representation
+        # digit; preserve the exact round-trip decimal, never tick-round it.
+        row=auto(stop=1992.04)
+        p=P.auto_plan(row,now=NOW)
+        self.assertEqual(p["state"],"described")
+        self.assertEqual([l["target"] for l in p["legs"]],[P._str(t["price"]) for t in B.partial_info(row)["targets"]])
+        self.assertEqual(p["legs"][-1]["target"],"2031.8400000000001")
+        self.assertEqual(P.auto_plan(auto(trail=10.,best=2012.,mark_at=NOW-301),now=NOW)["state"],"unknown")
+        moved=P.auto_plan(auto(trail=10.,best=2012.),now=NOW)
+        self.assertEqual(moved["initial_stop"],"1992")
+        self.assertEqual(moved["recorded_effective_stop"],"2002")
+        self.assertEqual(moved["reason"],"recorded_stop_already_adjusted")
+        self.assertEqual(parts(moved,"0.04")["state"],"rejected")
+        self.assertEqual(P.auto_plan(auto(trail=10.,mark_at=None),now=NOW)["reason"],"dynamic_stop_watermark_stale_or_missing")
+        with patch.object(B,"partial_info",return_value={"tiers":0,"targets":[]}):
+            self.assertEqual(P.auto_plan(auto(),now=NOW)["state"],"unknown")
 
     def test_corrupted_source_fraction_and_geometry_fail_closed(self):
         p=P.auto_plan(auto(),now=NOW)

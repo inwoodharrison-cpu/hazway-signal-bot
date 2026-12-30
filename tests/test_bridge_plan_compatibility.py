@@ -68,9 +68,9 @@ class Compatibility(unittest.TestCase):
         for i,r in enumerate((a,b)):
             fields=("status","side","entry","sl","tp1","tp2","raw","be80_bar")
             con.execute("INSERT INTO signals VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(i+1,"XAUUSD",*(r[k] for k in fields),dt.datetime.fromtimestamp(now-120,dt.timezone.utc).isoformat(),MID_VERSION))
-        con.execute("CREATE TABLE scanner_paper(id INTEGER PRIMARY KEY,status TEXT,origin TEXT,sym TEXT,side TEXT,entry REAL,stop REAL,target REAL,rr REAL,trail REAL,lock REAL,manual_target REAL,partial_at REAL,partial_profile TEXT,source TEXT,partial_be REAL,partial_tiers REAL,opened REAL,close_by REAL)")
+        con.execute("CREATE TABLE scanner_paper(id INTEGER PRIMARY KEY,status TEXT,origin TEXT,sym TEXT,side TEXT,entry REAL,stop REAL,target REAL,rr REAL,trail REAL,lock REAL,manual_target REAL,partial_at REAL,partial_profile TEXT,source TEXT,partial_be REAL,partial_tiers REAL,opened REAL,close_by REAL,best REAL,mark_at REAL)")
         r=auto(B.GOLD_PARTIAL_PROFILE,partial_at=now-60)
-        con.execute("INSERT INTO scanner_paper VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(1,*r.values(),"oanda",1.,0.,now-120,now+3600))
+        con.execute("INSERT INTO scanner_paper VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(1,*r.values(),"oanda",1.,0.,now-120,now+3600,None,now-1))
         agents=types.SimpleNamespace(get_settings=lambda s:{"min_score":8},SCAN_TIMING={"last":{"at":now}},NEWS={},INTEL={},market_status=lambda:(True,""))
         roster={"roles":{"notifier":{"worker_state":"running","evidence":{"state":"connection verified"}}}}
         sc=types.SimpleNamespace(live_bridge=lambda now:{"login_hash":"PRIVATE_ACCOUNT_X","currency":"PRIVATE_CURRENCY","balance":98765.4321,"symbols":{"XAUUSD":{"bid":98765.4321}}})

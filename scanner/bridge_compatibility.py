@@ -212,7 +212,7 @@ def report(S, now):
             result["private_plan_contract"]["signal_open"]=_book(con,"signals",("symbol","status","side","entry","sl","tp1","tp2","raw","be80_bar","received","tracking_version"),
                 "symbol='XAUUSD' AND status IN ('OPEN','TP1')",
                 lambda r:label(signal_plan(r,now=now,be80_enabled=os.getenv("HAZWAY_BE80","0")=="1")))
-            result["private_plan_contract"]["auto_gold_open"]=_book(con,"scanner_paper",("status","origin","sym","source","side","entry","stop","target","rr","trail","lock","manual_target","partial_at","partial_profile","partial_be","partial_tiers","opened","close_by"),
+            result["private_plan_contract"]["auto_gold_open"]=_book(con,"scanner_paper",("status","origin","sym","source","side","entry","stop","target","rr","trail","lock","manual_target","partial_at","partial_profile","partial_be","partial_tiers","opened","close_by","best","mark_at"),
                 "sym='XAUUSD' AND origin='gold' AND status='OPEN'",lambda r:label(auto_plan(r,now=now)))
     except Exception:
         pass

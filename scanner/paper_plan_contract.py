@@ -24,7 +24,7 @@ def _decimal(value, *, volume=False, positive=True):
     x=Decimal(raw)
     if not x.is_finite() or abs(x)>(_MAX_VOLUME if volume else _MAX_SAFE) or (x<=0 if positive else x<0):
         raise ValueError("invalid_decimal")
-    if x.as_tuple().exponent < (-8 if volume else -12):
+    if x.as_tuple().exponent < (-8 if volume else -16):
         raise ValueError("invalid_volume_precision")
     return x
 
@@ -87,7 +87,7 @@ def _time(v):
 
 def signal_plan(row, *, now=None, be80_enabled=None):
     """Stored Signal Bot targets plus its recorded tracking/exit provenance."""
-    from signal_tracking import VERSION as TRACKING_VERSION, BE_TRIGGER
+    from signal_tracking import VERSION as TRACKING_VERSION, BE_TRIGGER, BE_ACTIVE_FROM
     from paper_v2 import eod_for
     out=_blank("signal")
     try:
@@ -118,11 +118,14 @@ def signal_plan(row, *, now=None, be80_enabled=None):
             deadline={"mode":"utc_deadline","at":_str(Decimal(eod_for(received//60*60+60))),
                       "source":"stored_received_plus_paper_v2_eod_rule"}
         armed=row.get("be80_bar") is not None
+        if armed and not received<=_decimal(row["be80_bar"])<=clock:
+            raise ValueError("invalid_armed_be_clock")
         early={"mode":"unknown","source":"runtime_setting_not_persisted"}
         if type(be80_enabled) is bool:
             early={"mode":"fixed_distance" if be80_enabled or armed else "disabled","source":"current_runtime_setting_not_original_plan"}
-            if be80_enabled or armed:early.update(distance=_str(BE_TRIGGER),already_armed=armed)
-        out.update(side=side,entry=_str(e),initial_stop=_str(s),legs=legs,source_policy=mode or "stored_target_model",
+            if be80_enabled or armed:early.update(distance=_str(BE_TRIGGER),already_armed=armed,activation_from=BE_ACTIVE_FROM,trigger="completed_minute_then_next_minute")
+        out.update(side=side,entry=_str(e),initial_stop=_str(s),recorded_effective_stop=None if armed else _str(e if filled else s),
+                   recorded_stop_scope="early_be_armed_not_broker_stop" if armed else "stored_signal_state_not_broker_stop",legs=legs,source_policy=mode or "stored_target_model",
                    source_version=row.get("tracking_version") if isinstance(row.get("tracking_version"),str) else None,
                    be={"mode":"none"} if single else {"mode":"after_target","after_leg":1,"to":"entry"},
                    early_be=early,trail={"mode":"none"},profit_lock={"mode":"none"},deadline=deadline,
@@ -150,7 +153,7 @@ def auto_plan(row, *, now=None):
     from scanner import book as B
     out=_blank("auto")
     try:
-        if not {"sym","origin","source","status","opened","close_by","trail","lock","partial_at","partial_profile","partial_be","partial_tiers","manual_target"} <= set(row):
+        if not {"sym","origin","source","status","opened","close_by","trail","lock","partial_at","partial_profile","partial_be","partial_tiers","manual_target","best","mark_at"} <= set(row):
             raise ValueError("missing_auto_metadata")
         if row.get("sym")!="XAUUSD" or row.get("origin")!="gold" or row.get("source")!="oanda" or row.get("status")!="OPEN":
             raise ValueError("not_open_native_gold")
@@ -192,15 +195,42 @@ def auto_plan(row, *, now=None):
         else:fr=("0.4","0.4","0.2")
         priced=1 if runner else len(fr)
         if count>priced or (not runner and count==priced):raise ValueError("inconsistent_open_partial_count")
-        legs=[_leg(e+sign*risk*(i+1),e,sign,risk,fr[i],i<count) for i in range(priced)]
+        # Use the exact actual tracker-derived target output, not a new
+        # rounded level. Cross-check known profile and unmodified stored stop
+        # math against the source implementation; a drift is unclassified.
+        info=B.partial_info(row)
+        targets=info["targets"]
+        if info["tiers"]!=count or len(targets)!=priced:
+            raise ValueError("partial_info_mismatch")
+        legs=[]
+        for i,t in enumerate(targets):
+            expected=row["entry"]+sign*abs(row["entry"]-row["stop"])*(i+1)
+            if t.get("r")!=i+1 or t.get("filled") is not (i<count) or _str(t["fraction"])!=fr[i] or t["price"]!=expected:
+                raise ValueError("partial_info_mismatch")
+            leg=_leg(t["price"],e,sign,risk,fr[i],i<count)
+            leg["tier_r"]=i+1
+            legs.append(leg)
         if runner:legs.append({"kind":"runner","fraction":"0.6","target":None,"r_ratio":None,"filled":False})
         out.update(source_policy=profile,source_version=profile,legs=legs,
                    be={"mode":"after_target","after_leg":1,"to":"entry"} if bool(row["partial_be"]) else {"mode":"none"},
                    uncapped_runner=runner,partial_tiers_already_filled=count,wire_v1_support="unsupported")
-        if runner:
+        # The recorded paper stop is separate from initial risk. It may be
+        # tightened by already-earned BE or stored best/trail/lock. No live
+        # quote is fetched; missing/stale dynamic watermark fails closed.
+        if row.get("best") is not None:_decimal(row["best"])
+        effective=_decimal(B.stop_now(row))
+        if sign*(effective-s)<0:raise ValueError("recorded_stop_loosened")
+        out.update(recorded_effective_stop=_str(effective),recorded_stop_scope="stored_paper_watermark_not_live_or_broker_stop")
+        dynamic=bool(trail or lock or (count and row.get("partial_be")))
+        stamp=row.get("mark_at")
+        if dynamic and (stamp is None or not 0<_decimal(stamp)<=clock or clock-_decimal(stamp)>300):
+            out.update(state="unknown",reason="dynamic_stop_watermark_stale_or_missing")
+        elif runner:
             out.update(state="unsupported",reason="uncapped_runner_preflight_unsupported")
         elif count:
             out.update(state="unsupported",reason="existing_partial_not_new_plan")
+        elif effective!=s:
+            out.update(state="unsupported",reason="recorded_stop_already_adjusted")
         elif deadline<=clock:
             out.update(state="unsupported",reason="stored_deadline_already_due")
         elif lock:
@@ -224,6 +254,8 @@ def partition_volume(plan, *, total, minimum, maximum, step):
             return {**out,"state":"rejected","reason":"source_plan_not_described"}
         if plan.get("uncapped_runner") is not False or plan.get("partial_tiers_already_filled")!=0:
             return {**out,"state":"rejected","reason":"runner_or_existing_partial"}
+        if plan.get("recorded_effective_stop")!=plan.get("initial_stop") or (plan.get("early_be") or {}).get("mode") not in ("none","disabled") or (plan.get("profit_lock") or {}).get("mode")!="none":
+            return {**out,"state":"rejected","reason":"recorded_stop_or_extra_exit_state_not_supported"}
         legs=plan.get("legs")
         if not isinstance(legs,list) or not 1<=len(legs)<=4 or any(not isinstance(x,dict) or x.get("kind")!="target" or x.get("filled") is not False for x in legs):
             return {**out,"state":"rejected","reason":"unsupported_legs"}
