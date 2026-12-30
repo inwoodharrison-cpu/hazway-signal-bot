@@ -58,8 +58,8 @@ const Coach = (() => {
   select.onchange=()=>{coachStyle=select.value;renderContext()};renderContext();
   q('#ccOpenPlaybook').onclick=()=>{if(typeof Playbook==='undefined')return;$('#dlg').close();Playbook.set(coachStyle)};
   const manual=state.entries.filter(e=>e.source==='manual'),stats=C.summarize(manual),pending=manual.filter(e=>e.status==='planned').length;
-  journal.innerHTML='<b>Your next practice</b><p>'+E(pending?pending+' planned trade'+(pending===1?'':'s')+' to review before adding new plans.':stats.n?'Review your '+stats.n+' closed journal outcomes and practise one repeated mistake.':'Start by rehearsing a confirmed zone reaction and marking the stop before entry.')+'</p><div class="cc-grid"><div><small>Reviewed closed outcomes</small><strong>'+E(stats.n)+'</strong></div><div><small>Journal net R (manual only)</small><strong>'+E(r(stats.total))+'</strong></div></div><button class="sec cc-action" data-cc-tab="'+(pending?'journal':stats.n?'review':'quality')+'">'+(pending?'Review pending plans':stats.n?'Review performance':'Rehearse the next setup')+'</button>';
-  journal.querySelector('button').onclick=e=>{tabName=e.currentTarget.dataset.ccTab;reviewId=null;render();$('#dlg').scrollTop=0};
+  journal.innerHTML='<b>Your next practice</b><p>'+E(pending?pending+' planned trade'+(pending===1?'':'s')+' to review before adding new plans.':stats.n?'Review your '+stats.n+' closed journal outcomes and practise one repeated mistake.':'Start by rehearsing a confirmed zone reaction and marking the stop before entry.')+'</p><div class="cc-grid"><div><small>Reviewed closed outcomes</small><strong>'+E(stats.n)+'</strong></div><div><small>Journal net R (manual only)</small><strong>'+E(r(stats.total))+'</strong></div></div><button class="sec cc-action" data-next-coach-tool="'+(pending?'journal':stats.n?'review':'quality')+'">'+(pending?'Review pending plans':stats.n?'Review performance':'Rehearse the next setup')+'</button>';
+  journal.querySelector('button').onclick=e=>{tabName=e.currentTarget.dataset.nextCoachTool;reviewId=null;render();$('#dlg').scrollTop=0};
  }
  async function loadTpEvidence(box){
   if(!box)return;
