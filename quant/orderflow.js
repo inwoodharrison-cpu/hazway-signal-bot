@@ -302,8 +302,8 @@ const QuoteHeatmap=(()=>{
   const KEY='hzQuoteHeatmap', URL='/api/chart-quoted-liquidity', WINDOW=2100, MAX=420, POLL=5000;
   let enabled=false;try{enabled=localStorage.getItem(KEY)==='1';}catch{}
   let samples=[],epoch=null,environment=null,req=null,lastPoll=-Infinity,seen=0,sourceNow=0,state='waiting',dbg={cells:0};
-  const cells=()=>typeof allCells==='function'?allCells():[];
-  const active=()=>typeof document!=='undefined'&&!document.hidden&&enabled&&cells().some(c=>c.sym==='XAUUSD'&&c.chart.sym==='XAUUSD'&&c.chart.end==null&&c.chart.el?.isConnected&&c.chart.el.getClientRects().length>0);
+  const chartCells=()=>typeof cells!=='undefined'?cells:[];
+  const active=()=>typeof document!=='undefined'&&!document.hidden&&enabled&&chartCells().some(c=>c.sym==='XAUUSD'&&c.chart.sym==='XAUUSD'&&c.chart.end==null&&c.chart.el?.isConnected&&c.chart.el.getClientRects().length>0);
   function parse(d){
     if(d?.version!=='oanda-quoted-liquidity-v1'||d.source!=='OANDA XAU_USD account-specific quoted liquidity'||
        !['practice','live',null].includes(d.environment)||typeof d.epoch!=='string'||! /^[a-f0-9]{16}$/.test(d.epoch)||
@@ -410,16 +410,16 @@ const QuoteHeatmap=(()=>{
       if(!d)throw Error();
       merge(d);
     }catch{if(req===ctrl){state='unavailable';}}
-    finally{clearTimeout(timer);if(req===ctrl)req=null;for(const c of cells())c.chart.paint();}
+    finally{clearTimeout(timer);if(req===ctrl)req=null;for(const c of chartCells())c.chart.paint();}
   }
   function tick(){
     if(!active()){stopRequest();return;}
-    poll();for(const c of cells())if(c.chart.sym==='XAUUSD')c.chart.paint();
+    poll();for(const c of chartCells())if(c.chart.sym==='XAUUSD')c.chart.paint();
   }
   function set(v){
     enabled=!!v;try{localStorage.setItem(KEY,enabled?'1':'0');}catch{}
     if(!enabled){stopRequest();samples=[];epoch=null;environment=null;seen=0;state='waiting';lastPoll=-Infinity;}
-    for(const c of cells()){if(!enabled)clearStatus(c.chart);c.chart.paint();}
+    for(const c of chartCells()){if(!enabled)clearStatus(c.chart);c.chart.paint();}
     if(enabled)tick();
   }
   if(typeof window!=='undefined'){
