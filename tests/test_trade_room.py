@@ -56,7 +56,7 @@ class Room(unittest.TestCase):
             r=TestClient(S.app).get("/api/desk/trade-room")
             self.assertEqual(r.status_code,401)
             self.assertNotIn("price",r.text)
-        self.assertIn("Gold intelligence.",TestClient(S.app).get("/trade-room").text)
+        self.assertIn("XAUUSD · Gold / USD",TestClient(S.app).get("/trade-room").text)
     def test_owner_route(self):
         S=service(True);R.install(S)
         with patch("trade_room.time.time",return_value=NOW):
