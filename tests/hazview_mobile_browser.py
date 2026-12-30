@@ -27,8 +27,11 @@ def prices(res, end=NOW):
     )
 
 def fixture(route):
+    return fixture_for_host(route,"hazview-test.invalid")
+
+def fixture_for_host(route,allowed_host):
     url = urlparse(route.request.url)
-    if url.netloc != "hazview-test.invalid":
+    if url.netloc != allowed_host:
         return route.abort()
     path = url.path
     if path.startswith("/quant/data/") and path.endswith(".csv"):

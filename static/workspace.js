@@ -31,18 +31,37 @@ function mount(section,options){
  const e=(tag,text,cls)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;if(cls)el.className=cls;return el};
  const theme=[
  "@font-face{font-family:Geist;src:url(/scanner-file/geist.woff2) format('woff2');font-weight:100 900;font-display:swap}",
- ":root.hazway-shell:not([data-specialized]){--bg:#09090a;--panel:#101012;--line:#232326;--ink:#f6f5f2;--mute:#bdbcb8;--up:#27e58d;--dn:#ff4d6a;--am:#f2c462;--pu:#b98cff}",
+ ":root.hazway-shell:not([data-specialized]){color-scheme:dark;--bg:#09090a;--panel:#101012;--card:#101012;--line:#232326;--ink:#f6f5f2;--text:#f6f5f2;--mute:#bdbcb8;--muted:#bdbcb8;--up:#27e58d;--green:#27e58d;--dn:#ff4d6a;--red:#ff4d6a;--am:#f2c462;--gold:#f2c462;--pu:#b98cff}",
  ".hazway-shell body{font-family:Geist,system-ui,sans-serif!important;font-variant-numeric:tabular-nums}",
  ".hazway-shell:not([data-specialized]) body{background:#09090a;color:#f6f5f2}",
- ".hazway-shell:not([data-specialized]) .box,.hazway-shell:not([data-specialized]) .card{border-radius:8px;box-shadow:none}",
- ".hazway-shell:not([data-specialized]) button,.hazway-shell:not([data-specialized]) select{font-family:inherit}"
+ ".hazway-shell:not([data-specialized]) :is(.box,.card,.section,.kpi,.rules,.controls,details){border-radius:8px;box-shadow:none}",
+ ".hazway-shell:not([data-specialized]) :is(button,select,input){font-family:inherit}",
+ ".hazway-shell:not([data-specialized]) :is(h1,h2,h3){font-weight:600;letter-spacing:-.015em}",
+ ".hazway-shell:not([data-specialized]) :is(a,button,select,input):focus-visible{outline:2px solid #f2c462;outline-offset:2px}",
+ // Keep the existing OS/Gold bias hues and scene canvases. Only neutral UI surfaces are harmonized.
+ ".hazway-shell body.hz{--hz-bg:#09090a;--hz-pn:#101012;--hz-l:#232326;--hz-l2:#38383b;--hz-d:#bdbcb8;--hz-dd:#92918d;background:#09090a!important;transition:none!important}",
+ ".hazway-shell body.hz :is(.hzbar,.top,.hdr){background:#101012!important;border-color:#232326;box-shadow:none;transition:none!important}",
+ ".hazway-shell body.hz :is(.hzlogo,.hznav a,.hznav a small,.hzp,.hzclk,.hzwhy){font-family:Geist,system-ui,sans-serif}",
+ ".hazway-shell body.hz.os{--mono:Geist,system-ui,sans-serif}",
+ ".hazway-shell body.hz.os:after{display:none}",
+ ".hazway-shell body.hz :is(.pn,.pill,.btn,.hznav,.hzp){border-radius:8px;box-shadow:none}",
+ ".hazway-shell body.hz .pn{background:#101012!important;transition:none!important}",
+ ".hazway-shell body.hz .pn:before,.hazway-shell body.hz .pn:after{display:none}",
+ ".hazway-shell body.hz.os .phase .tag{box-shadow:none;text-shadow:none;border-radius:8px}",
+ ".hazway-shell[data-program='training'] :is(header,.section){background:#101012;border-color:#232326;color:#f6f5f2}",
+ ".hazway-shell[data-program='training'] :is(a,button,select){background:#1c1c1e;color:#f6f5f2;border:1px solid #38383b;border-radius:8px}",
+ ".hazway-shell[data-program='training'] button.active{color:#09090a;background:#f2c462;border-color:#f2c462}",
+ ".hazway-shell[data-program='training'] :is(.muted,.row span){color:#bdbcb8}",
+ ".hazway-shell[data-program='training'] :is(.row,td,th){border-color:#232326}",
+ ".hazway-shell:is([data-program='review'],[data-program='competition'],[data-program='skipped'],[data-program='research-external']) :is(a,h2,.pos){color:#f2c462}",
+ ".hazway-shell:is([data-program='review'],[data-program='competition'],[data-program='skipped']) :is(.meta,p.sub,.best){color:#bdbcb8}"
  ].join("");
  function attachTheme(){
   try{const d=frame.contentDocument;if(!d||!d.documentElement||frame.contentWindow.location.origin!==location.origin)return;
    const pathname=frame.contentWindow.location.pathname;
    // Specialist charts, 3D scenes and camera controls retain their own visuals.
-   const special=/^\/(quant|city(?:-v\d+)?|command|dappa)(?:\/|$)/.test(pathname);
-   d.documentElement.classList.add('hazway-shell');if(special)d.documentElement.dataset.specialized='1';
+   const special=/^\/(quant|gold|city(?:-v\d+)?|command|dappa)(?:\/|$)/.test(pathname);
+   d.documentElement.classList.add('hazway-shell');d.documentElement.dataset.program=pathname.replace(/^\//,'').replaceAll('/','-');if(special)d.documentElement.dataset.specialized='1';
    if(!d.getElementById('hazway-shell-design')){const s=d.createElement('style');s.id='hazway-shell-design';s.textContent=theme;d.head?.appendChild(s)}
    // Known internal app destinations stay inside the workspace; no nested scanner.
    d.addEventListener('click',evt=>{
@@ -56,7 +75,7 @@ function mount(section,options){
        evt.preventDefault();options.native(target.hash.replace(/^#/,'')||'live',null);return;
      }
      const m=catalogue.find(x=>!x.native&&x.href===relative);
-     if(m&&m.id!==selected){evt.preventDefault();options.navigate(m.id);}
+     if(m){evt.preventDefault();if(m.id!==selected)options.navigate(m.id);}
    });
   }catch{/* No cross-origin DOM access. */}
  }

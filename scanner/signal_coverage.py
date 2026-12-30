@@ -8,7 +8,7 @@ SCOPE = ("Latest completed XAUUSD Signal Bot scan only. The separate Gold Auto s
 def snapshot(last, now, session_of):
     current = session_of(now)
     result = dict(state="unavailable", session=current, sampled_at=None, armed=None,
-                  detected=None, scope=SCOPE)
+                  detected=None, strategies=None, scope=SCOPE)
     if not isinstance(last, dict):
         return result
     at = last.get("at")
@@ -25,8 +25,10 @@ def snapshot(last, now, session_of):
         return result
     if armed == 0 and detected != 0:
         return result
+    names=last.get("signal_strategies")
+    names=(names if isinstance(names,list) and len(names)==armed<=100 and all(isinstance(n,str) and 0<len(n)<=160 for n in names) and len(set(names))==armed else None)
     return {**result, "state":"armed" if armed else "unarmed", "sampled_at":at,
-            "armed":armed, "detected":detected}
+            "armed":armed, "detected":detected, "strategies":names}
 
 def current(server, now):
     try:
@@ -35,4 +37,4 @@ def current(server, now):
         return snapshot(timing.get("last"), now, session_of)
     except Exception:
         return { "state":"unavailable","session":None,"sampled_at":None,
-                 "armed":None,"detected":None,"scope":SCOPE }
+                 "armed":None,"detected":None,"strategies":None,"scope":SCOPE }

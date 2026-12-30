@@ -59,6 +59,16 @@ class Room(unittest.TestCase):
         self.assertEqual(c["status"],"fresh")
         self.assertEqual(c["candidates"],[{"side":"BUY","setup":"zone retest","origin":"scanner","pass":False,"reason":"Waiting for confirmation"}])
         self.assertEqual(R.scanner_context(S,NOW+300)["status"],"stale")
+    def test_signal_bot_arming_distinct_from_auto_context(self):
+        from strategies import session_of
+        S=service()
+        S.agents.SCAN_TIMING={"last":{"at":NOW-1,"signal_session":session_of(NOW),"funnel":{"version":"scan-funnel-v1","armed":0,"detected":0}}}
+        c=R.scanner_context(S,NOW)
+        self.assertEqual(c["status"],"unavailable")
+        self.assertEqual(c["signal_coverage"]["state"],"unarmed")
+        self.assertEqual(c["signal_coverage"]["armed"],0)
+        self.assertEqual(R.scanner_context(S,NOW+300)["signal_coverage"]["state"],"unavailable")
+
     def test_private_route(self):
         S=service(False);R.install(S)
         with patch.object(S.BROKER,"snapshot",side_effect=AssertionError("must not read private feed")):

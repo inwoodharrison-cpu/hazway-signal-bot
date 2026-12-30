@@ -66,6 +66,20 @@ class Knowledge(unittest.TestCase):
         self.assertNotIn("0 of 60",unavailable)
         self.assertIn("not verified",unavailable)
 
+    def test_signal_bot_coverage_local_read_only(self):
+        from strategies import session_of
+        from tests.test_trade_room import service,NOW
+        sc=SimpleNamespace(S=service())
+        sc.S.agents.SCAN_TIMING={"last":{"at":NOW-1,"signal_session":session_of(NOW),"funnel":{"version":"scan-funnel-v1","armed":0,"detected":0}}}
+        q="Which Signal Bot strategies are armed?"
+        self.assertTrue(K.local_signal_coverage_question(q))
+        self.assertFalse(K.local_signal_coverage_question("Which Signal Bot strategies are armed and buy gold"))
+        with patch.object(ask,"ready",return_value=False):
+            result=asyncio.run(ask.Asker(sc).ask(q,[],now=NOW))
+        self.assertEqual(result["model"],"local-read-only")
+        self.assertIn("zero armed strategies",result["text"])
+        self.assertIn("Gold Auto",result["text"])
+
     def test_trade_room_local_answers_and_tool_scope(self):
         from tests.test_trade_room import service,NOW
         sc=SimpleNamespace(S=service())

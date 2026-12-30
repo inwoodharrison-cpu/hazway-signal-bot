@@ -17,6 +17,13 @@ class SignalCoverage(unittest.TestCase):
         c=snapshot(self.last,self.now,self.session)
         self.assertEqual((c["state"],c["armed"],c["detected"]),("armed",2,0))
 
+    def test_exact_strategy_names_must_match_observed_count(self):
+        self.last["funnel"]["armed"]=1
+        self.last["signal_strategies"]=["Observed example"]
+        self.assertEqual(snapshot(self.last,self.now,self.session)["strategies"],["Observed example"])
+        self.last["signal_strategies"]=["A","B"]
+        self.assertIsNone(snapshot(self.last,self.now,self.session)["strategies"])
+
     def test_stale_future_invalid_or_other_session_is_not_zero(self):
         for overrides in [{"at":819},{"at":1001},{"at":True},{"signal_session":"OVERLAP"},
                           {"signal_session":None},{"funnel":None},

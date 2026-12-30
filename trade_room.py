@@ -179,12 +179,14 @@ def previous_levels(snap,now):
 def scanner_context(S,now):
     """Read only current scanner evidence. Do not poll providers, query private credentials,
     recalculate a trade decision, or alter any scanner flags."""
+    from scanner.signal_coverage import current as coverage
+    signal_coverage=coverage(S,now)
     sc=getattr(S,"SCANNER",None)
-    if sc is None:return {"status":"unavailable","candidates":[]}
+    if sc is None:return {"status":"unavailable","candidates":[],"signal_coverage":signal_coverage}
     state=getattr(sc,"state",None)
-    if not isinstance(state,dict):return {"status":"unavailable","candidates":[]}
+    if not isinstance(state,dict):return {"status":"unavailable","candidates":[],"signal_coverage":signal_coverage}
     stamp=state.get("now")
-    if not finite(stamp) or not 0<=now-stamp<=200:return {"status":"stale" if finite(stamp) else "unavailable","scan_at":stamp if finite(stamp) else None,"candidates":[]}
+    if not finite(stamp) or not 0<=now-stamp<=200:return {"status":"stale" if finite(stamp) else "unavailable","scan_at":stamp if finite(stamp) else None,"candidates":[],"signal_coverage":signal_coverage}
     out=[]
     seen=set()
     for key in ("cards","rest"):
@@ -201,7 +203,7 @@ def scanner_context(S,now):
             if len(out)>=12:break
         if len(out)>=12:break
     news=getattr(getattr(sc,"news",None),"ok",None)
-    return {"status":"fresh","scan_at":stamp,"auto":bool(getattr(sc,"auto",False)),"paused":bool(getattr(sc,"paused",False)),"gold_mode":bool(getattr(sc,"gold_mode",False)),"news_ok":news if type(news) is bool else None,"candidates":out}
+    return {"status":"fresh","scan_at":stamp,"auto":bool(getattr(sc,"auto",False)),"paused":bool(getattr(sc,"paused",False)),"gold_mode":bool(getattr(sc,"gold_mode",False)),"news_ok":news if type(news) is bool else None,"candidates":out,"signal_coverage":signal_coverage}
 
 def build(S,now):
     snap,quote=native_snapshot(S.BROKER,now)

@@ -1972,6 +1972,7 @@ async def run(S):
             # as a publication nor substitute counterfactual outcomes.
             SCAN_TIMING["last"]["funnel"]=dict(audit["funnel"])
             SCAN_TIMING["last"]["signal_session"]=now_ses
+            SCAN_TIMING["last"]["signal_strategies"]=list(active)
             # Publication has priority over trade-update messages and advisory context.
             await S.check_trades(c)
             if SD.enabled(S.SIGNAL_MODE):
