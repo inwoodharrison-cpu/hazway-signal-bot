@@ -66,14 +66,37 @@ ok(T.fq(1234) === '1.2K' && T.fq(86) === '86' && T.fq(0) === '', 'numbers print 
 }
 {
   const d = {t:[600,660,720],h:[101,103,106],l:[99,99,98]};
-  const e = {version:2,t:600,side:1,px:100,atr:5};
+  const e = {version:3,t:600,side:1,px:100,atr:5};
   ok(T.settleRecord(e,d,60,1) === false && !e.res, 'research threshold stays frozen at confirmation');
   ok(T.settleRecord(e,d,60,2) && e.res === 'worked', 'frozen threshold resolves only on later qualifying candle');
-  const old = {t:600,side:1,px:100};
+  const old = {version:2,t:600,side:1,px:100,atr:5};
   ok(!T.settleRecord(old,d,60,2) && !old.res, 'legacy retrospective observations excluded');
-  const gap = {version:2,t:600,side:1,px:100,atr:5};
+  const gap = {version:3,t:600,side:1,px:100,atr:5};
   ok(T.settleRecord(gap,{t:[600,720],h:[101,106],l:[99,98]},60,1) && gap.res === 'data_gap', 'no win assigned across missing chart candle');
-  const both = {version:2,t:600,side:1,px:100,atr:5};
+  const both = {version:3,t:600,side:1,px:100,atr:5};
   ok(T.settleRecord(both,{t:[600,660],h:[101,106],l:[99,94]},60,1) && both.res === 'failed', 'same-candle ambiguity is conservative');
+}
+{
+  const st = T.newStore('XAUUSDT', .01);
+  const k = (m, vol, buy) => [m*60000,0,0,0,0,vol,m*60000+59999,0,0,buy];
+  const a = k(10, 5, 3), b = k(11, 5, 2);
+  T.ingest(st,1,600000,2000,2,true); T.ingest(st,2,601000,2001,3,false);
+  T.ingest(st,3,660000,2000,3,true); T.ingest(st,4,661000,2001,2,false);
+  T.setKline(st,a,660000); T.setKline(st,b,690000);
+  ok(!T.researchCoverage(st,600,720), 'forming exchange snapshot cannot certify completed trade-tape coverage');
+  T.setKline(st,b,720000);
+  ok(!T.researchCoverage(st,600,720), 'local clock alone cannot certify venue progressed past confirmation');
+  T.ingest(st,6,720000,2000,1,false);
+  ok(T.researchCoverage(st,600,720), 'both complete venue minutes reconcile on total and delta');
+  T.setKline(st,b,690000);
+  ok(T.researchCoverage(st,600,720), 'late incomplete response cannot erase completed snapshot');
+  T.ingest(st,5,661000,2001,1,false);
+  ok(!T.researchCoverage(st,600,720), 'duplicate or missing trade volume fails even with no socket gap');
+  const rows = st.mins.get(11); rows.get(200100)[1] = 1; rows.get(200000)[0] = 4;
+  ok(!T.researchCoverage(st,600,720), 'equal aggregate volume but incorrect delta fails');
+  st.kl.delete(11);
+  ok(!T.researchCoverage(st,600,720), 'missing reference minute fails');
+  T.setKline(st,a,800000);T.setKline(st,k(10,6,3),800000);T.setKline(st,a,800000);
+  ok(st.klConflict.has(10)&&!st.kl.has(10),'conflicting completed reference revisions remain quarantined');
 }
 process.exit(fails ? 1 : 0);

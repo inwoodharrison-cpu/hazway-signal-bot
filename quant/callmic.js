@@ -92,8 +92,9 @@ const HazCallMic = (() => {
         const micSettings=stream.getAudioTracks()[0]?.getSettings?.()||{};
         echoCancellation=micSettings.echoCancellation!==false;
         await activation;
+        if(!running||session!==epoch||ctx!==activeContext)return false;
         if(activeContext.state==='suspended')await activeContext.resume();
-        if(!running||session!==epoch)return false;
+        if(!running||session!==epoch||ctx!==activeContext)return false;
         if(activeContext.state!=='running')throw Object.assign(Error('Audio input paused'),{code:'suspended'});
         src=ctx.createMediaStreamSource(stream);gain=ctx.createGain();gain.gain.value=0;
         // AudioWorklet collects PCM even while chart rendering or Pine
@@ -126,10 +127,16 @@ const HazCallMic = (() => {
     }
     async function resume(){
       if(!running||!stream||!ctx)return false;
-      if(!stream.getAudioTracks().some(t=>t.readyState!=='ended')){state('ended','microphone_ended');return false;}
-      if(ctx.state!=='running'){try{await ctx.resume()}catch{}}
-      if(!running||!ctx)return false;
-      if(ctx.state!=='running'){state('ended','suspended');return false}
+      const session=epoch,activeContext=ctx,activeStream=stream,resumeCapture=capture;
+      const current=()=>running&&epoch===session&&ctx===activeContext&&stream===activeStream;
+      if(!activeStream.getAudioTracks().some(t=>t.readyState!=='ended')){state('ended','microphone_ended');return false;}
+      if(activeContext.state!=='running'){try{await activeContext.resume()}catch{}}
+      // Safari/mobile resume may settle after hang-up, a new call, or an
+      // explicit pause. A stale promise must never switch another mic on.
+      if(!current())return false;
+      if(capture!==resumeCapture)return enabled;
+      if(!activeStream.getAudioTracks().some(t=>t.readyState!=='ended')){state('ended','microphone_ended');return false;}
+      if(activeContext.state!=='running'){state('ended','suspended');return false}
       if(!enabled){enabled=true;setTrack(true);setCapture(true);state('listening');}
       drain();return true;
     }

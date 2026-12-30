@@ -10,7 +10,7 @@ const Footprint = (() => {
   const store = {}; let dbg = { cells: 0, circles: 0, candles: 0, stacked: 0 };
 
   // ---------- data (pure, tested in node) ----------
-  const newStore = (sym, tick) => ({ sym, tick, mins: new Map(), kl: new Map(), klFrom: null, klAt: 0, from: null, gaps: [], lastWsId: -Infinity, trades: 0, ws: null, status: 'idle', loaded: 0, want: 0, lastT: 0 });
+  const newStore = (sym, tick) => ({ sym, tick, mins: new Map(), kl: new Map(), klConflict: new Set(), klFrom: null, klAt: 0, from: null, gaps: [], lastWsId: -Infinity, trades: 0, ws: null, status: 'idle', loaded: 0, want: 0, lastT: 0 });
   function ingest(st, id, tMs, price, qty, sell) {
     const m = Math.floor(tMs / 60000), lv = Math.round(price / st.tick);
     let mp = st.mins.get(m); if (!mp) st.mins.set(m, mp = new Map());
@@ -56,6 +56,44 @@ const Footprint = (() => {
     }
     return vol > 0 ? { coarse: true, list: [], vol, delta, poc: null, pocPrice: null, max: 0, stacked: [], k: 1 } : null;
   }
+  // Research-only check: the price-level trade tape must reconcile with the
+  // independently fetched, completed exchange minute's total and taker delta.
+  // A connected socket is not proof that all trades arrived. No missing minute,
+  // incomplete REST snapshot or unverified trade sum may certify a result.
+  function setKline(st, k, requestedAt) {
+    const open = +k[0], close = +k[6], vol = +k[5], tb = +k[9];
+    if (!Number.isFinite(open) || open < 0 || open % 60000 !== 0 || !Number.isFinite(vol) ||
+        !Number.isFinite(tb) || vol < 0 || tb < 0 || tb > vol) return;
+    const m = open / 60000, complete = close === open + 59999 && requestedAt > close, delta=2*tb-vol;
+    if (st.klConflict.has(m)) return;
+    const previous=st.kl.get(m);
+    if (previous?.[2]) {
+      if (!complete) return; // don't rewind a completed snapshot
+      const tolerance=Math.max(1e-8,previous[0]*1e-9);
+      if (Math.abs(previous[0]-vol)>tolerance || Math.abs(previous[1]-delta)>tolerance) {
+        st.klConflict.add(m); st.kl.delete(m); return;
+      }
+    }
+    st.kl.set(m, [vol, delta, complete]);
+  }
+  function researchCoverage(st, t0, t1) {
+    if (!Number.isFinite(t0) || !Number.isFinite(t1) || t0 % 60 || t1 % 60 ||
+        t1 <= t0 || !Number.isFinite(st.lastT) || st.lastT<t1*1000 || gapped(st,t0,t1)) return false;
+    for (let m = t0 / 60; m < t1 / 60; m++) {
+      const k = st.kl.get(m);
+      if (!k || k[2] !== true || !Number.isFinite(k[0]) || !Number.isFinite(k[1]) ||
+          k[0] < 0 || Math.abs(k[1]) > k[0] + 1e-8) return false;
+      let sell = 0, buy = 0;
+      for (const row of st.mins.get(m)?.values() || []) {
+        if (!row.every(v => Number.isFinite(v) && v >= 0)) return false;
+        sell += row[0]; buy += row[1];
+      }
+      const tolerance = Math.max(1e-8, k[0] * 1e-9);
+      if (Math.abs(sell + buy - k[0]) > tolerance ||
+          Math.abs(buy - sell - k[1]) > tolerance) return false;
+    }
+    return true;
+  }
   const fq = v => v >= 10000 ? Math.round(v / 1000) + 'K' : v >= 1000 ? (v / 1000).toFixed(1) + 'K' : v >= 10 ? String(Math.round(v)) : v >= 1 ? v.toFixed(1) : v > 0 ? v.toFixed(2) : '';
 
   // ---------- live feed ----------
@@ -100,16 +138,16 @@ const Footprint = (() => {
     try {
       fromSec = Math.max(fromSec, Date.now() / 1000 - 14 * 86400); let endMs = st.klFrom === null ? Date.now() : st.klFrom * 60000 - 1;
       while (!st.stop && (st.klFrom === null || st.klFrom * 60 > fromSec)) {
-        const r = await fetch('https://fapi.binance.com/fapi/v1/klines?symbol=' + st.sym + '&interval=1m&limit=1500&endTime=' + endMs); if (!r.ok) throw new Error('http ' + r.status);
+        const requestedAt = Date.now(); const r = await fetch('https://fapi.binance.com/fapi/v1/klines?symbol=' + st.sym + '&interval=1m&limit=1500&endTime=' + endMs); if (!r.ok) throw new Error('http ' + r.status);
         const rows = await r.json(); if (!rows.length) break;
-        for (const k of rows) { const m = Math.floor(+k[0] / 60000), vol = +k[5], tb = +k[9]; st.kl.set(m, [vol, 2 * tb - vol]); if (st.klFrom === null || m < st.klFrom) st.klFrom = m; }
+        for (const k of rows) { const m = Math.floor(+k[0] / 60000); setKline(st, k, requestedAt); if (st.klFrom === null || m < st.klFrom) st.klFrom = m; }
         endMs = +rows[0][0] - 1; st.klAt = Date.now(); post(st, st.status); await new Promise(r => setTimeout(r, 400));
       }
     } catch (e) { st.klError = String(e.message || e); }
     st.klBusy = false;
   }
   async function refreshKlineTail(st) {
-    st.klAt = Date.now(); try { const r = await fetch('https://fapi.binance.com/fapi/v1/klines?symbol=' + st.sym + '&interval=1m&limit=5'); if (!r.ok) return; for (const k of await r.json()) st.kl.set(Math.floor(+k[0] / 60000), [+k[5], 2 * +k[9] - +k[5]]); } catch { }
+    const requestedAt = st.klAt = Date.now(); try { const r = await fetch('https://fapi.binance.com/fapi/v1/klines?symbol=' + st.sym + '&interval=1m&limit=5'); if (!r.ok) return; for (const k of await r.json()) setKline(st, k, requestedAt); } catch { }
   }
   function ensure(ch, symKey, wantSec) {
     const m = MAP[symKey]; if (!m) return null; let st = store[m[0]]; if (!st) st = store[m[0]] = newStore(m[0], m[1]);
@@ -124,7 +162,7 @@ const Footprint = (() => {
   // level that price fails to break is "buyers absorbed": sellers were resting there. If the next candle's flow flips and it closes down,
   // the sellers have taken over. It is a live read of order flow, not a tested system: every signal is logged with what price did next.
   const LOGK = 'hzAbsLog'; // legacy entries are retained, but never combined with prospective evidence
-  const LOG_VERSION = 2;
+  const LOG_VERSION = 3;
   let lvCache = { key: '', list: [] };
   function keyLevels(ch) {
     const d = ch.d, key = ch.sym + ':' + ch.tf + ':' + ch.n + ':' + d.t[ch.n - 1] + ':' + (ch.scannerZones || []).map(z => [z.top,z.bottom,z.side,z.born].join('/')).join(','); if (lvCache.key === key) return lvCache.list; const out = [];
@@ -183,7 +221,7 @@ const Footprint = (() => {
       if (!hit) continue;
       // the other side takes over: the next closed candle has flow against the first and closes through the absorption candle's close
       const N = cache[i + 1], took = i + 1 <= lastClosed(ch) && d.t[i + 1] === d.t[i] + tf && N && !N.coarse && ((side < 0 && N.delta < 0 && d.c[i + 1] < d.c[i]) || (side > 0 && N.delta > 0 && d.c[i + 1] > d.c[i]));
-      out.push({ i, side, level: hit.name, took: !!took, ratio, ext, atr });
+      out.push({ i, side, level: hit.name, took: !!took, ratio, ext, atr, historyFrom: d.t[i - rg.length] });
     }
     return { out };
   }
@@ -249,8 +287,8 @@ const Footprint = (() => {
         x.globalAlpha = .92; x.fillStyle = 'rgba(8,10,14,.88)'; x.fillRect(lx - w / 2, Y - 8, w, 16); x.strokeStyle = col; x.lineWidth = e.took ? 2 : 1; x.strokeRect(lx - w / 2 + .5, Y - 8 + .5, w - 1, 15); x.globalAlpha = 1; x.fillStyle = col; x.fillText(txt, lx, Y);
         x.beginPath(); x.moveTo(X, up ? ch.y(d.l[e.i]) + 3 : ch.y(d.h[e.i]) - 3); x.lineTo(X + (up ? -4 : -4), up ? ch.y(d.l[e.i]) + 9 : ch.y(d.h[e.i]) - 9); x.lineTo(X + 4, up ? ch.y(d.l[e.i]) + 9 : ch.y(d.h[e.i]) - 9); x.closePath(); x.fill(); dbg.absorb = (dbg.absorb || 0) + 1;
         const confirmedAt = d.t[e.i + 1] + tf, age = Date.now() / 1000 - confirmedAt;
-        if (e.took && e.i + 1 === lastClosed(ch) && age >= 0 && age <= Math.min(60, tf) && !gapped(st, d.t[e.i], confirmedAt) && !done.has(d.t[e.i + 1] + ':' + e.side)) {
-          const l2 = readLog(); l2.push({ version: LOG_VERSION, t: d.t[e.i + 1], confirmedAt, recordedAt: Date.now() / 1000, sym: ch.sym, tf: ch.tf, side: e.side, px: d.c[e.i + 1], level: e.level, atr: e.atr, venue: st.sym }); writeLog(l2); done.add(d.t[e.i + 1] + ':' + e.side);
+        if (e.took && e.i + 1 === lastClosed(ch) && age >= 0 && age <= Math.min(60, tf) && researchCoverage(st, e.historyFrom, confirmedAt) && !done.has(d.t[e.i + 1] + ':' + e.side)) {
+          const l2 = readLog(); l2.push({ version: LOG_VERSION, t: d.t[e.i + 1], confirmedAt, recordedAt: Date.now() / 1000, sym: ch.sym, tf: ch.tf, side: e.side, px: d.c[e.i + 1], level: e.level, atr: e.atr, venue: st.sym, coverage: "completed_venue_minute_volume_and_delta", historyFrom: e.historyFrom }); writeLog(l2); done.add(d.t[e.i + 1] + ':' + e.side);
         } }
       var absLog = log.filter(e => e.version === LOG_VERSION && e.sym === ch.sym && e.tf === ch.tf); }
     x.restore();
@@ -263,7 +301,8 @@ const Footprint = (() => {
     else if (!dbg.candles) msg = 'collecting trades, the first full ' + ch.tf + 'm candle will be ready at ' + hh(Math.ceil(((st.from || Date.now() / 1000) + 1) / tf) * tf) + (st.status === 'loading' ? ' (loading history…)' : '');
     else msg = st.status === 'loading' ? 'loading history…' : st.status === 'error' ? 'history unavailable (' + st.error + '), live trades only' : 'live';
     const dn = (typeof absLog !== 'undefined' ? absLog : []).filter(e => e.res), won = dn.filter(e => e.res === 'worked').length;
-    msg += dn.length ? ' · prospective observations: ' + dn.length + ', ' + won + ' moved 1 ATR their way first; ' + dn.filter(e => e.res === 'data_gap').length + ' data gaps' : '';
+    const pending = (typeof absLog !== 'undefined' ? absLog : []).filter(e => !e.res).length;
+    msg += dn.length || pending ? ' · reconciled observations: ' + dn.length + ' settled, ' + pending + ' pending; ' + won + ' moved 1 ATR their way first; ' + dn.filter(e => e.res === 'data_gap').length + ' outcome data gaps' : ' · no reconciled observations yet';
     hud('Footprint · ' + st.sym + ' (Binance)' + since + ' · ' + msg);
   }
 
@@ -279,7 +318,7 @@ const Footprint = (() => {
   if (typeof window !== 'undefined') setInterval(() => { if (!on) return; apply(); for (const c of allCells()) if (c.chart.footprint) c.chart.paint(); }, 1000);
   function set(v) { on = !!v; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { } apply();
     if (on && typeof toast === 'function') toast(allCells().some(c => MAP[c.sym]) ? 'Footprint on: reading each price level needs a few seconds of live trades' : 'Footprint needs real trade data: it works on Gold, Bitcoin and Ethereum'); }
-  const api = { on: () => on, set, toggle: () => set(!on), apply, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped, absorption, coarse, settleRecord } };
+  const api = { on: () => on, set, toggle: () => set(!on), apply, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped, absorption, coarse, settleRecord, setKline, researchCoverage } };
   if (typeof module !== 'undefined') module.exports = api;
   return api;
 })();

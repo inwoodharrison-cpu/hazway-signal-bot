@@ -346,13 +346,18 @@ const Voice = (() => {
   }
   async function listen(){
     if(!on||processing||starting||document.hidden||(!persistentCall&&!D))return false;
-    starting=true;keyboardFallback=false;const epoch=callEpoch;
+    starting=true;keyboardFallback=false;const epoch=callEpoch;let again=false;
     try{
       const ok=persistentCall?await C.resume():await D.start();
-      if(ok===false)throw Object.assign(Error('Microphone interrupted'),{code:'interrupted'});
-      if(on&&callEpoch===epoch){show('cstate','Listening');$('#call').classList.remove('off');$('#ctext').hidden=true}
-    }catch(e){if(on&&epoch===callEpoch)typed(e.code==='not_granted'?'The microphone was not allowed':'Microphone interrupted. Tap to retry.')}
-    finally{if(epoch===callEpoch)starting=false}
+      if(ok===false){
+        // A deliberate tab pause may cancel an outstanding async resume.
+        // Keep the call open; retry only after the page becomes visible.
+        if(persistentCall&&C?.active?.()&&!keyboardFallback){again=true;return false;}
+        throw Object.assign(Error('Microphone interrupted'),{code:'interrupted'});
+      }
+      if(on&&callEpoch===epoch&&!document.hidden){show('cstate','Listening');$('#call').classList.remove('off');$('#ctext').hidden=true}
+    }catch(e){if(on&&epoch===callEpoch&&!document.hidden)typed(e.code==='not_granted'?'The microphone was not allowed':'Microphone interrupted. Tap to retry.')}
+    finally{if(epoch===callEpoch){starting=false;if(again&&!document.hidden&&!keyboardFallback)resume(epoch,120)}}
     return true;
   }
   function callDetails(expand){

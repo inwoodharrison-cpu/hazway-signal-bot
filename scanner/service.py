@@ -1186,13 +1186,22 @@ class Scanner:
         return "\n".join(lines) + "\n"
 
 
-async def _body(req, limit):
-    if not req.headers.get("content-type", "").startswith("application/json"): raise HTTPException(415, "JSON required")
-    raw = await req.body()
-    if len(raw) > limit: raise HTTPException(413, "Too large")
-    try: j = json.loads(raw.decode("utf-8", "replace").rstrip("\x00"))
-    except ValueError: raise HTTPException(400, "Invalid JSON")
-    if not isinstance(j, dict): raise HTTPException(400, "Invalid JSON")
+async def _limited_body(req,limit):
+    """Bound memory before accumulating untrusted chunked request data."""
+    raw=bytearray()
+    async for chunk in req.stream():
+        if len(raw)+len(chunk)>limit: raise HTTPException(413,"Too large")
+        raw.extend(chunk)
+    return raw
+
+async def _body(req,limit,*,require_json=True):
+    if require_json and not req.headers.get("content-type","").lower().startswith("application/json"):
+        raise HTTPException(415,"JSON required")
+    raw=await _limited_body(req,limit)
+    # Preserve MT5's trailing NUL compatibility; reject non-object payloads.
+    try:j=json.loads(raw.decode("utf-8","replace").rstrip("\x00"))
+    except (ValueError,RecursionError):raise HTTPException(400,"Invalid JSON")
+    if not isinstance(j,dict):raise HTTPException(400,"Invalid JSON")
     return j
 
 
@@ -1270,8 +1279,7 @@ def install(S):
         from fastapi.responses import RedirectResponse
         origin = request.headers.get("origin")
         if origin and origin != "null" and not valid_origin(origin): raise HTTPException(403, "Open the scanner directly")
-        body = await request.body()
-        if len(body) > 2048: raise HTTPException(413, "Too large")
+        body=await _limited_body(request,2048)
         from urllib.parse import parse_qs
         code = (parse_qs(body.decode("utf-8", "replace")).get("code") or [""])[0]
         got = collab.accept(S.db, code)
@@ -1397,7 +1405,11 @@ def install(S):
         """Jarvis speech is for this page only. Sign-in is not required, so the neural voice works signed out."""
         from broker_access import valid_origin
         origin = req.headers.get("origin")
-        local = bool(origin and (origin.startswith("http://localhost") or origin.startswith("http://127.0.0.1")))
+        from urllib.parse import urlsplit
+        try:
+            parts=urlsplit(origin or "")
+            local=parts.scheme in ("http","https") and parts.hostname in ("localhost","127.0.0.1","::1") and not parts.username and not parts.password and not parts.path and not parts.query and not parts.fragment
+        except ValueError:local=False
         if (origin and origin != "null" and not valid_origin(origin) and not local) or req.headers.get("x-hazway-request") != "1" or req.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
             raise HTTPException(403, "Open the scanner directly")
 
@@ -1409,9 +1421,8 @@ def install(S):
         if request.method == "GET":
             text, voice = request.query_params.get("text") or "", request.query_params.get("voice")
         else:
-            try: j = await request.json()
-            except Exception: j = {}
-            text, voice = str((j or {}).get("text") or ""), (j or {}).get("voice")
+            j=await _body(request,8192,require_json=False)
+            text,voice=str(j.get("text") or ""),j.get("voice")
         text = str(text).strip()[:400]
         if not text: raise HTTPException(400, "Nothing to say")
         try: audio = await jarvis.speak_mp3(text, voice)
@@ -1430,8 +1441,7 @@ def install(S):
     async def scanner_jarvis_ask(request: Request):
         """Answer a spoken Jarvis question from live Hazway state. Read only."""
         page_guard(request)
-        try: j = await request.json()
-        except Exception: j = {}
+        j=await _body(request,65536,require_json=False)
         role = scanner_role(request)
         got = await jarvis_brain.ask(
             sc, role, (j or {}).get("question") or (j or {}).get("q"),
@@ -1446,9 +1456,8 @@ def install(S):
     async def scanner_jarvis(request: Request):
         """Parse a Jarvis phrase and return a safe UI plan plus a live spoken summary. Read only."""
         guard(request)
-        try: j = await request.json()
-        except Exception: j = {}
-        q = str((j or {}).get("q") or "")[:400]
+        j=await _body(request,8192,require_json=False)
+        q = str(j.get("q") or "")[:400]
         role = scanner_role(request)
         state = sc.view(role == "owner", role=role)
         symbols = [m["s"] for m in state.get("markets") or []]
