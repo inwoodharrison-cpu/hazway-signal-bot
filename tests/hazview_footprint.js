@@ -66,14 +66,14 @@ ok(T.fq(1234) === '1.2K' && T.fq(86) === '86' && T.fq(0) === '', 'numbers print 
 }
 {
   const d = {t:[600,660,720],h:[101,103,106],l:[99,99,98]};
-  const e = {version:3,t:600,side:1,px:100,atr:5};
+  const e = {version:4,t:600,side:1,px:100,atr:5};
   ok(T.settleRecord(e,d,60,1) === false && !e.res, 'research threshold stays frozen at confirmation');
   ok(T.settleRecord(e,d,60,2) && e.res === 'worked', 'frozen threshold resolves only on later qualifying candle');
-  const old = {version:2,t:600,side:1,px:100,atr:5};
+  const old = {version:3,t:600,side:1,px:100,atr:5};
   ok(!T.settleRecord(old,d,60,2) && !old.res, 'legacy retrospective observations excluded');
-  const gap = {version:3,t:600,side:1,px:100,atr:5};
+  const gap = {version:4,t:600,side:1,px:100,atr:5};
   ok(T.settleRecord(gap,{t:[600,720],h:[101,106],l:[99,98]},60,1) && gap.res === 'data_gap', 'no win assigned across missing chart candle');
-  const both = {version:3,t:600,side:1,px:100,atr:5};
+  const both = {version:4,t:600,side:1,px:100,atr:5};
   ok(T.settleRecord(both,{t:[600,660],h:[101,106],l:[99,94]},60,1) && both.res === 'failed', 'same-candle ambiguity is conservative');
 }
 {
@@ -98,5 +98,36 @@ ok(T.fq(1234) === '1.2K' && T.fq(86) === '86' && T.fq(0) === '', 'numbers print 
   ok(!T.researchCoverage(st,600,720), 'missing reference minute fails');
   T.setKline(st,a,800000);T.setKline(st,k(10,6,3),800000);T.setKline(st,a,800000);
   ok(st.klConflict.has(10)&&!st.kl.has(10),'conflicting completed reference revisions remain quarantined');
+}
+{
+  const st=T.newStore('XAUUSDT',.01), control=T.newStore('XAUUSDT',.01), tf=300, n=10;
+  st.klFrom=control.klFrom=0;
+  const d={t:[],o:[],h:[],l:[],c:[],complete:[]};
+  for(let i=0;i<n;i++){d.t.push(i*tf);d.o.push(1998);d.h.push(1999);d.l.push(1997);d.c.push(1998);d.complete.push(i<n-1);}
+  const ch={sym:'XAUUSD',tf:5,d,n:8};
+  d.complete[7]=false;d.complete[8]=false;
+  const f=T.freezeLevels(ch,2390);
+  ok(f&&f.reactionAt===2400&&f.observedAt===2390&&f.contextThrough===2100,'actual pre-reaction snapshot has frozen timestamp and prior confirmed context');
+  ok(!T.freezeLevels(ch,2400),'snapshot cannot be manufactured at or after reaction open');
+  ch.n=n; d.complete[7]=true;d.complete[8]=true;d.complete[9]=true;
+  // advance to reaction = index 8 and confirmation = 9
+  d.o[8]=1998;d.h[8]=2000;d.l[8]=1996;d.c[8]=1997;
+  d.o[9]=1997;d.h[9]=1998;d.l[9]=1994;d.c[9]=1995;
+  for(let m=0;m<50;m++){
+    const sell=m>=45?8:m>=40?6:5,buy=m>=45?2:m>=40?14:5;
+    T.ingest(st,m*2,m*60000,2000,sell,true);T.ingest(st,m*2+1,m*60000,2000,buy,false);
+    T.setKline(st,[m*60000,0,0,0,0,sell+buy,m*60000+59999,0,0,buy],3000001);
+    const cs=m>=40&&m<45?10:sell, cb=m>=40&&m<45?10:buy;
+    T.ingest(control,m*2,m*60000,2000,cs,true);T.ingest(control,m*2+1,m*60000,2000,cb,false);
+    T.setKline(control,[m*60000,0,0,0,0,cs+cb,m*60000+59999,0,0,cb],3000001);
+  }
+  T.ingest(st,101,3000000,2000,1,false);T.ingest(control,101,3000000,2000,1,false);
+  const e=T.matchedObservation(ch,st,f,3010);
+  ok(e&&e.absorptionDelta&&e.side===-1&&e.levelObservedAt===2390,'matched rejection and opposing delta use the same actual level, time and outcome');
+  ok(!T.matchedObservation(ch,st,{...f,observedAt:2401},3010),'late snapshot rejected');
+  const baseline=T.matchedObservation(ch,control,f,3010);
+  ok(baseline&&!baseline.absorptionDelta&&baseline.px===e?.px&&baseline.atr===e?.atr,'price-only control retained without absorption; identical entry and risk proxy');
+  st.kl.delete(42);
+  ok(!T.matchedObservation(ch,st,f,3010),'incomplete flow coverage cannot enter either matched cohort');
 }
 process.exit(fails ? 1 : 0);

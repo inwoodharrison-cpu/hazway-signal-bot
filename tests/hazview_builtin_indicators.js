@@ -8,3 +8,4 @@ const bad = []; let n = 0;
 for (const x of m.exports.filter(x => x.code)) for (const tf of [1, 5, 15, 60, 240, 1440]) { n++; try { const o = HQ.run(x.code, candles(tf), tf, { sym: 'XAUUSD' }); if (!o.meta) bad.push(x.name + ' ' + tf + 'm: no meta'); } catch (e) { bad.push(x.name + ' ' + tf + 'm: ' + e.message); } }
 if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
 console.log('Built-in indicators PASS (' + n + ' runs)');
+require('./hazview_price_efficiency.js');

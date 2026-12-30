@@ -70,14 +70,18 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
     events, calls, rejected, councils = [], [], [], []
     # Evaluate each completed five-minute candle using its prefix. No retrospective labels.
     sigs=[]; seen=set()
+    evaluation_attempts = evaluation_failures = 0
+    unsupported = sorted({n for lst in by_session.values() for n in lst if n not in names or entry_mode.get(n,"market") != "market"})
     for i in day_idx:
         for n in by_session.get(SG.session_of(c[i]["time"]),[]):
             if n not in names or entry_mode.get(n,"market")!="market": continue
+            evaluation_attempts += 1
             try:
                 for signal in SG.signals(n,c[max(0,i-999):i+1],"market"):
                     if signal["time"]!=c[i]["time"] or (n,signal["time"],signal["side"]) in seen: continue
                     seen.add((n,signal["time"],signal["side"])); sigs.append({**signal,"strat":n})
             except Exception:
+                evaluation_failures += 1
                 continue
     sigs.sort(key=lambda s:s["time"])
     idx = {x["time"]: i for i, x in enumerate(c)}
@@ -190,4 +194,5 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
             zsnap = []
     return {"ok": True, "day": day, "zones": zsnap, "candles": c[max(0, i0 - 120):i1 + 1], "start": c[i0]["time"], "end": c[i1]["time"],
             "events": events, "calls": calls, "rejected": rejected, "councils": councils, "summary": summary, "strategies": names,
+            "evaluation_coverage": {"attempted": evaluation_attempts, "failed": evaluation_failures, "unsupported_strategies": unsupported},
             "note": "Exploratory five-minute visual replay uses current strategy selection and weights; not independent validation. Missing historical news, macro, executable quotes and positioning. See Training Centre for chronological one-minute technical replay."}

@@ -18,8 +18,32 @@ name = lambda s: str(s or "Setup").capitalize() if str(s or "").isupper() else s
 
 def trades(S, private=False, limit=2000):
     """Paper trades, newest first, in the shape the City already understands. Prices of an open trade are for the owner only, as on the scanner page."""
+    return _project_trades(S, private, B.rows(S.db, "SELECT * FROM scanner_paper WHERE opened>=? ORDER BY id DESC LIMIT ?", (H.FRESH, limit)))
+
+
+def chart_trades(S, private=False, *, symbol, history_limit=200):
+    """Current Auto positions plus recent history for one chart market.
+
+    The fresh-start date and history page size constrain closed history, never
+    live positions still present in the active ledger. Archived tables are not
+    queried. Select in one SQLite statement, so a concurrent close cannot
+    cause a trade to vanish between the open and closed queries.
+    """
+    rows = B.rows(S.db, """
+        SELECT * FROM scanner_paper WHERE sym=? AND (
+            status='OPEN' OR id IN (
+                SELECT id FROM scanner_paper
+                WHERE sym=? AND status!='OPEN' AND opened>=?
+                ORDER BY id DESC LIMIT ?
+            )
+        ) ORDER BY (status!='OPEN'), id DESC
+    """, (symbol, symbol, H.FRESH, max(0, min(200, int(history_limit)))))
+    return _project_trades(S, private, rows)
+
+
+def _project_trades(S, private, rows):
     sc, out = getattr(S, "SCANNER", None), []
-    for t in B.rows(S.db, "SELECT * FROM scanner_paper WHERE opened>=? ORDER BY id DESC LIMIT ?", (H.FRESH, limit)):
+    for t in rows:
         live = t["status"] == "OPEN"; show = private or not live; m = sc.src.markets.get(t["sym"]) if sc else None; q = (m.quote or {}) if m else {}
         out.append({"id": t["id"], "symbol": t["sym"], "side": t["side"], "status": STATUS.get(t["status"], "EOD"), "setup": name(t["setup"]), "auto_name": name(t["setup"]), "origin": t["origin"], "score": t["score"],
                     "entry": t["entry"] if show else None, "sl": t["stop"] if show else None, "tp1": B.target_now(t) if show and not B.open_ended(t) else None, "tp2": B.target_now(t) if show and not B.open_ended(t) else None, "exit_plan": B.exit_plan(t) if private else None, "trail_stop": B.stop_now(t) if show else None, "received": iso(t["opened"]), "opened": int(t["opened"]),
