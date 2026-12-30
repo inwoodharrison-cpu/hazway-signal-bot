@@ -1,5 +1,6 @@
 """Bounded actual scan coverage, not synthetic fills or unrecorded cycles."""
 import json,sqlite3,tempfile,unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import patch
 from scanner import scan_funnel as F
@@ -84,4 +85,71 @@ class Funnel(unittest.TestCase):
             c=F.summary(self.path,NOW)["counts"];self.assertEqual(c["uninspected_cycles"],1)
         with patch.object(F,"MAX_INSPECT_BYTES",1):
             self.assertEqual(F.summary(self.path,NOW)["counts"]["uninspected_cycles"],2)
+class ConfigurationEpoch(unittest.TestCase):
+    BUILD="a"*40
+    def state(self):
+        import strategies as SG
+        S=SimpleNamespace(SIGNAL_MODE="paper",ZONE_PCT=.25,MAX_SL_PIPS=100)
+        name="London breakout 15m (midpoint stop)"
+        armed={s:[] for s in SG.SESSIONS};armed["LONDON"]=[name]
+        st={"entry_mode":{name:"market"},"min_score":8,"max_per_day":None}
+        return S,st,SG,armed
+
+    def test_reproducible_policy_and_source_change(self):
+        from scanner import config_epoch as E
+        S,st,SG,armed=self.state()
+        with patch.dict("os.environ",{"HAZWAY_CORE":"1","HAZWAY_FOCUS":"1","HAZWAY_STRATEGY_DIRECT":"1"}):
+            a=E.stamp(S,st,SG,armed,build=self.BUILD)
+            self.assertTrue(E.valid_stamp(a))
+            self.assertEqual(a,E.stamp(S,{**st,"quote":98765.4321,"clock":123,"min_score":999},SG,armed,build=self.BUILD))
+            self.assertNotEqual(a,E.stamp(S,st,SG,armed,build="b"*40))
+            self.assertNotEqual(a,E.stamp(S,st,SG,{**armed,"LONDON":[]},build=self.BUILD))
+            S.ZONE_PCT=.30
+            self.assertNotEqual(a,E.stamp(S,st,SG,armed,build=self.BUILD))
+            S.ZONE_PCT=.25
+            with patch.dict("os.environ",{"HAZWAY_FOCUS":"0"}):
+                self.assertNotEqual(a,E.stamp(S,st,SG,armed,build=self.BUILD))
+            self.assertIsNone(E.stamp(S,st,SG,armed,build="dev"))
+            self.assertEqual(S.SIGNAL_MODE,"paper")
+
+    def test_first_receipt_immutable_and_old_unknown(self):
+        from scanner import config_epoch as E
+        import strategy_direct as SD
+        con=sqlite3.connect(":memory:");self.addCleanup(con.close)
+        S=SimpleNamespace(db=lambda:con)
+        a={"version":E.VERSION,"id":"a"*64};b={"version":E.VERSION,"id":"b"*64}
+        sig=dict(candidate,_scan_config_epoch=a)
+        SD.record(S,sig,"rejected","held")
+        SD.record(S,dict(sig,_scan_config_epoch=b),"rejected","held again",first_receipt_epoch=b,receipt_epoch_changed=False)
+        row=json.loads(con.execute("SELECT evidence FROM strategy_direct_cases").fetchone()[0])
+        self.assertEqual(row["first_receipt_epoch"],a)
+        self.assertTrue(row["receipt_epoch_changed"])
+        old=dict(candidate,time=candidate["time"]-300)
+        SD.record(S,old,"rejected","legacy")
+        SD.record(S,dict(old,_scan_config_epoch=b),"rejected","later")
+        rows=[json.loads(x[0]) for x in con.execute("SELECT evidence FROM strategy_direct_cases ORDER BY confirmed_at")]
+        self.assertNotIn("first_receipt_epoch",rows[0])
+        self.assertNotIn("receipt_epoch_changed",rows[0])
+
+    def test_aggregate_endpoint_known_unknown_and_changed(self):
+        import server
+        from fastapi.testclient import TestClient
+        from scanner import config_epoch as E
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"private.sqlite"
+            with sqlite3.connect(path) as c:
+                c.execute("CREATE TABLE training_scan_audit(at real primary key,evidence text)")
+                for i,epoch in enumerate([None,"a"*64,"b"*64,"malformed"]):
+                    row=audit()
+                    if epoch is not None:row["config_epoch"]={"version":E.VERSION,"id":epoch,"secret":98765.4321}
+                    c.execute("INSERT INTO training_scan_audit VALUES(?,?)",(NOW-i-1,json.dumps(row)))
+            with patch.object(server,"DB_PATH",str(path)),patch.object(F,"cached_summary",side_effect=lambda p:F.summary(p,NOW)):
+                reply=TestClient(server.app).get("/api/desk/scan-funnel")
+            self.assertEqual(reply.status_code,200)
+            e=reply.json()["config_epoch_coverage"]
+            self.assertEqual((e["known_cycles"],e["unknown_cycles"],e["distinct_epochs"]),(2,2,2))
+            self.assertIsNone(e["latest_epoch"])
+            self.assertNotIn("98765.4321",reply.text)
+            self.assertNotIn("secret",reply.text)
+
 if __name__=="__main__":unittest.main()

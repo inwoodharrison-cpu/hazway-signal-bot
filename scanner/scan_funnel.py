@@ -8,6 +8,7 @@ import json
 import math
 import sqlite3
 import time
+from scanner.config_epoch import valid_stamp, VERSION as EPOCH_VERSION
 
 VERSION="scan-funnel-coverage-v2"
 HOURS=3
@@ -46,7 +47,7 @@ def _funnel(r):
 def summary(path,now=None):
     stamp=time.time() if now is None else now
     out={"version":VERSION,"scope":SCOPE,"as_of_s":stamp,"hours":HOURS,"state":"unavailable",
-         "counts":None,"versioned_stage_counts":None,"arming_coverage":None}
+         "counts":None,"versioned_stage_counts":None,"arming_coverage":None,"config_epoch_coverage":None}
     if type(stamp) not in (int,float) or not math.isfinite(stamp) or stamp<HOURS*3600:return {**out,"reason":"invalid_clock"}
     start=stamp-HOURS*3600
     try:
@@ -60,6 +61,7 @@ def summary(path,now=None):
                 versioned_cycles=0,invalid_versioned_cycles=0,cycles_no_detected=0,cycles_with_conflict=0)
             stages=Counter();modes=Counter();distinct=set();held=set();exp180=set();exp300=set();nbytes=0
             arming=Counter({k:0 for k in ARM_FIELDS});sessions={};latest=None
+            epochs=Counter();epoch_unknown=0;epoch_latest=None;epoch_latest_seen=False
             for at,raw in con.execute("""SELECT at,CASE WHEN length(CAST(evidence AS BLOB))<=? THEN evidence END
                 FROM training_scan_audit WHERE at>=? AND at<=? ORDER BY at DESC LIMIT ?""",(MAX_ROW_BYTES,start,stamp,MAX_ROWS)):
                 if isinstance(raw,str):
@@ -85,6 +87,12 @@ def summary(path,now=None):
                 if not f or f["detected"]!=len(d) or f["timing_held"]!=len(h):
                     counts["invalid_versioned_cycles"]+=1;continue
                 counts["versioned_cycles"]+=1;modes[f["mode"]]+=1;stages.update({k:f[k] for k in FIELDS})
+                stamp_epoch=r.get("config_epoch")
+                epoch_id=stamp_epoch["id"] if valid_stamp(stamp_epoch) else None
+                if epoch_id is None:epoch_unknown+=1
+                else:epochs[epoch_id]+=1
+                if not epoch_latest_seen:
+                    epoch_latest=epoch_id;epoch_latest_seen=True
                 session=r.get("session")
                 session=session if isinstance(session,str) and session in SESSIONS else "UNKNOWN"
                 group="armed" if f["armed"] else "unarmed"
@@ -114,6 +122,10 @@ def summary(path,now=None):
                     "versioned_stage_counts":dict(stages) if counts["versioned_cycles"] else None,
                     "versioned_modes":dict(modes),"limit_scans":MAX_ROWS,
                     "arming_coverage":{**arming,"latest_versioned":latest,"by_session":{k:dict(v) for k,v in sessions.items()},"scope":ARM_SCOPE} if latest else None,
+                    "config_epoch_coverage":{"version":EPOCH_VERSION,"known_cycles":sum(epochs.values()),
+                        "unknown_cycles":epoch_unknown,"distinct_epochs":len(epochs),
+                        "latest_epoch":epoch_latest,"latest_epoch_cycles":epochs.get(epoch_latest,0),
+                        "scope":"Valid versioned completed scans only; opaque configuration digests, not execution or decision-time policy certification."},
                     "near_expiry_scope":"Bounded recently expired candidate identities preserved in versioned scans; observation only, no eligibility or timing change."}
     except (sqlite3.Error,OSError,ValueError,TypeError,OverflowError):return {**out,"reason":"storage_unavailable"}
 
