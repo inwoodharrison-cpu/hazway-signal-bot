@@ -162,7 +162,8 @@ const Footprint = (() => {
   // level that price fails to break is "buyers absorbed": sellers were resting there. If the next candle's flow flips and it closes down,
   // the sellers have taken over. It is a live read of order flow, not a tested system: every signal is logged with what price did next.
   const LOGK = 'hzAbsLog'; // legacy entries are retained, but never combined with prospective evidence
-  const LOG_VERSION = 3;
+  const LOG_VERSION = 4;
+  const frozenByChart = new WeakMap();
   let lvCache = { key: '', list: [] };
   function keyLevels(ch) {
     const d = ch.d, key = ch.sym + ':' + ch.tf + ':' + ch.n + ':' + d.t[ch.n - 1] + ':' + (ch.scannerZones || []).map(z => [z.top,z.bottom,z.side,z.born].join('/')).join(','); if (lvCache.key === key) return lvCache.list; const out = [];
@@ -172,6 +173,73 @@ const Footprint = (() => {
       for (const z of Marks.sr(d, end, Marks.atrSeries(d))) out.push({ lo: z.lo, hi: z.hi, name: z.side > 0 ? 'support' : 'resistance' }); } } catch { }
     const p = d.c[ch.n - 1], r = Math.round(p / 50) * 50; for (let k = -3; k <= 3; k++) out.push({ lo: r + k * 50, hi: r + k * 50, name: 'round ' + (r + k * 50) });
     lvCache = { key, list: out }; return out;
+  }
+  // Snapshot actual levels observed BEFORE the next reaction candle opens.
+  // Do not use the current/forming candle to calculate levels or infer that
+  // a later scanner snapshot existed earlier. This is browser-local evidence.
+  function freezeLevels(ch, now) {
+    const d = ch.d, tf = ch.tf * 60, i = ch.n - 1, start = d.t[i] + tf;
+    if (ch.sym !== 'XAUUSD' || ch.tf !== 5 || !Array.isArray(d.complete) || !Number.isFinite(now) || now >= start || start - now > 60 ||
+        lastClosed(ch) !== i - 1 || d.t[i - 1] + tf !== d.t[i]) return null;
+    const out = [];
+    // Restrict to chart-computed confirmed levels: scanner snapshots have no
+    // per-chart freshness receipt here. Their visible overlay remains intact.
+    try { if (typeof Marks !== 'undefined') {
+      for (const z of Marks.sessions(d, i - 1)) out.push({lo:z.lo, hi:z.hi, side:z.side, name:z.name});
+      for (const z of Marks.sr(d, i - 1, Marks.atrSeries(d))) out.push({lo:z.lo, hi:z.hi, side:z.side, name:z.side > 0 ? 'support' : 'resistance'});
+    } } catch { }
+    const price = d.c[i - 1];
+    const r = Math.round(price / 50) * 50;
+    for (let k = -3; k <= 3; k++) {
+      const p = r + k * 50;
+      if (p !== price) out.push({lo:p, hi:p, side:p < price ? 1 : -1, name:'round ' + p});
+    }
+    const levels = out.filter(z => Number.isFinite(z.lo) && Number.isFinite(z.hi) && z.lo <= z.hi && [1,-1].includes(z.side));
+    return {sym:ch.sym, tf:ch.tf, reactionAt:start, observedAt:now, contextThrough:d.t[i - 1]+tf, levels};
+  }
+  // Matched experimental cohort: the same closed level rejection and price
+  // confirmation either has the existing absorption + opposing-delta evidence
+  // or not. Not a volume-profile test, nor a complete trading strategy.
+  function matchedObservation(ch, st, frozen, now) {
+    const d = ch.d, tf = ch.tf * 60, j = lastClosed(ch), i = j - 1;
+    if (!frozen || ch.sym !== 'XAUUSD' || st.sym !== 'XAUUSDT' || ch.tf !== 5 || !Array.isArray(d.complete) || frozen.sym !== ch.sym || frozen.tf !== ch.tf ||
+        i < 5 || frozen.reactionAt !== d.t[i] || frozen.observedAt >= d.t[i] ||
+        frozen.contextThrough > frozen.observedAt || d.t[j] !== d.t[i]+tf ||
+        now < d.t[j]+tf || now > d.t[j]+tf+60) return null;
+    const prior = [];
+    for (let k = i-1; k >= Math.max(0,i-14); k--) {
+      if (d.t[k+1] !== d.t[k]+tf || d.complete[k] !== true) break;
+      const range = d.h[k]-d.l[k]; if (!Number.isFinite(range) || range < 0) return null;
+      prior.push(range);
+    }
+    if (prior.length < 5 || !researchCoverage(st,d.t[i-prior.length],d.t[j]+tf) ||
+        d.complete[i] !== true || d.complete[j] !== true) return null;
+    const atr = prior.reduce((a,b)=>a+b,0)/prior.length, rng = d.h[i]-d.l[i], body = d.c[i]-d.o[i];
+    if (!(atr > 0) || !(rng > 0) || ![d.c[i],d.o[i],d.c[j]].every(Number.isFinite)) return null;
+    const side = d.c[i] <= d.l[i]+.5*rng && body <= .3*rng && d.c[j] < d.c[i] ? -1 :
+      d.c[i] >= d.l[i]+.5*rng && body >= -.3*rng && d.c[j] > d.c[i] ? 1 : 0;
+    if (!side) return null;
+    const ext = side < 0 ? d.h[i] : d.l[i], pad = .3*atr;
+    const hit = frozen.levels.find(l => l.side === side && ext >= l.lo-pad && ext <= l.hi+pad &&
+      (side < 0 ? l.hi >= d.c[i]-pad : l.lo <= d.c[i]+pad));
+    if (!hit) return null;
+    const totals = k => coarse(st,d.t[k],d.t[k]+tf);
+    const vols = prior.map((_,k) => totals(i-1-k)?.vol || 0).sort((a,b)=>a-b);
+    const A = totals(i), N = totals(j), m = vols[vols.length>>1];
+    const absorptionDelta = !!(m > 0 && A && N && A.vol >= 1.5*m && side*A.delta/A.vol <= -.2 && side*N.delta > 0);
+    return {version:LOG_VERSION,sym:ch.sym,tf:ch.tf,t:d.t[j],confirmedAt:d.t[j]+tf,recordedAt:now,
+      side,px:d.c[j],level:hit.name,levelLo:hit.lo,levelHi:hit.hi,levelObservedAt:frozen.observedAt,
+      contextThrough:frozen.contextThrough,atr,venue:st.sym,coverage:'completed_venue_minute_volume_and_delta',
+      historyFrom:d.t[i-prior.length],absorptionDelta};
+  }
+  function observe(ch, st, now) {
+    let m = frozenByChart.get(ch);
+    if (!m) {m=new Map(); frozenByChart.set(ch,m);}
+    const snapshot = freezeLevels(ch,now);
+    if (snapshot) m.set(snapshot.sym+':'+snapshot.reactionAt,snapshot);
+    for (const [key,s] of m) if (now-s.reactionAt > 3*s.tf*60) m.delete(key);
+    const i = lastClosed(ch)-1, f = m.get(ch.sym+':'+ch.d.t[i]);
+    return matchedObservation(ch,st,f,now);
   }
   function readLog() { try { return JSON.parse(localStorage.getItem(LOGK) || '[]'); } catch { return []; } }
   function writeLog(l) { try { localStorage.setItem(LOGK, JSON.stringify(l.slice(-300))); } catch { } }
@@ -286,10 +354,11 @@ const Footprint = (() => {
         x.font = '700 ' + (e.took ? 11 : 10) + 'px system-ui,sans-serif'; const w = x.measureText(txt).width + 10, lx = Math.max(w / 2 + 2, Math.min(ch.pw - w / 2 - 2, X));
         x.globalAlpha = .92; x.fillStyle = 'rgba(8,10,14,.88)'; x.fillRect(lx - w / 2, Y - 8, w, 16); x.strokeStyle = col; x.lineWidth = e.took ? 2 : 1; x.strokeRect(lx - w / 2 + .5, Y - 8 + .5, w - 1, 15); x.globalAlpha = 1; x.fillStyle = col; x.fillText(txt, lx, Y);
         x.beginPath(); x.moveTo(X, up ? ch.y(d.l[e.i]) + 3 : ch.y(d.h[e.i]) - 3); x.lineTo(X + (up ? -4 : -4), up ? ch.y(d.l[e.i]) + 9 : ch.y(d.h[e.i]) - 9); x.lineTo(X + 4, up ? ch.y(d.l[e.i]) + 9 : ch.y(d.h[e.i]) - 9); x.closePath(); x.fill(); dbg.absorb = (dbg.absorb || 0) + 1;
-        const confirmedAt = d.t[e.i + 1] + tf, age = Date.now() / 1000 - confirmedAt;
-        if (e.took && e.i + 1 === lastClosed(ch) && age >= 0 && age <= Math.min(60, tf) && researchCoverage(st, e.historyFrom, confirmedAt) && !done.has(d.t[e.i + 1] + ':' + e.side)) {
-          const l2 = readLog(); l2.push({ version: LOG_VERSION, t: d.t[e.i + 1], confirmedAt, recordedAt: Date.now() / 1000, sym: ch.sym, tf: ch.tf, side: e.side, px: d.c[e.i + 1], level: e.level, atr: e.atr, venue: st.sym, coverage: "completed_venue_minute_volume_and_delta", historyFrom: e.historyFrom }); writeLog(l2); done.add(d.t[e.i + 1] + ':' + e.side);
-        } }
+      }
+      const candidate = observe(ch,st,Date.now()/1000);
+      if (candidate && !done.has(candidate.t+':'+candidate.side)) {
+        const next=readLog(); next.push(candidate); writeLog(next); log.push(candidate);
+      }
       var absLog = log.filter(e => e.version === LOG_VERSION && e.sym === ch.sym && e.tf === ch.tf); }
     x.restore();
     const hh = t => new Date(t * 1000).toISOString().slice(11, 16) + ' UTC', since = (st.from ? ' · data from ' + hh(st.from) : '') + (Math.abs(off) >= .05 ? ' · Binance gold is ' + (off > 0 ? '+' : '−') + Math.abs(off).toFixed(2) + ' vs your chart, shifted to match' : '');
@@ -300,9 +369,10 @@ const Footprint = (() => {
     else if (dbg.coarse && !dbg.cells) msg = 'volume and buyer/seller delta per candle' + (ch.tf > 15 ? ' (price-level detail is on 1m to 15m)' : '') + (st.klBusy ? ' · loading history…' : '');
     else if (!dbg.candles) msg = 'collecting trades, the first full ' + ch.tf + 'm candle will be ready at ' + hh(Math.ceil(((st.from || Date.now() / 1000) + 1) / tf) * tf) + (st.status === 'loading' ? ' (loading history…)' : '');
     else msg = st.status === 'loading' ? 'loading history…' : st.status === 'error' ? 'history unavailable (' + st.error + '), live trades only' : 'live';
-    const dn = (typeof absLog !== 'undefined' ? absLog : []).filter(e => e.res), won = dn.filter(e => e.res === 'worked').length;
+    const dn = (typeof absLog !== 'undefined' ? absLog : []).filter(e => e.res);
     const pending = (typeof absLog !== 'undefined' ? absLog : []).filter(e => !e.res).length;
-    msg += dn.length || pending ? ' · reconciled observations: ' + dn.length + ' settled, ' + pending + ' pending; ' + won + ' moved 1 ATR their way first; ' + dn.filter(e => e.res === 'data_gap').length + ' outcome data gaps' : ' · no reconciled observations yet';
+    const comparable = dn.filter(e=>e.res!=='data_gap'), enhanced=comparable.filter(e=>e.absorptionDelta);
+    msg += dn.length || pending ? ' · level/rejection baseline: ' + comparable.filter(e=>e.res==='worked').length+'/'+comparable.length+' moved 1 ATR first; absorption+delta subset: '+enhanced.filter(e=>e.res==='worked').length+'/'+enhanced.length+'; '+pending+' pending; '+dn.filter(e=>e.res==='data_gap').length+' outcome gaps' : ch.sym==='XAUUSD' && ch.tf===5 ? ' · no matched 5m observations yet' : '';
     hud('Footprint · ' + st.sym + ' (Binance)' + since + ' · ' + msg);
   }
 
@@ -318,7 +388,7 @@ const Footprint = (() => {
   if (typeof window !== 'undefined') setInterval(() => { if (!on) return; apply(); for (const c of allCells()) if (c.chart.footprint) c.chart.paint(); }, 1000);
   function set(v) { on = !!v; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { } apply();
     if (on && typeof toast === 'function') toast(allCells().some(c => MAP[c.sym]) ? 'Footprint on: reading each price level needs a few seconds of live trades' : 'Footprint needs real trade data: it works on Gold, Bitcoin and Ethereum'); }
-  const api = { on: () => on, set, toggle: () => set(!on), apply, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped, absorption, coarse, settleRecord, setKline, researchCoverage } };
+  const api = { on: () => on, set, toggle: () => set(!on), apply, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped, absorption, coarse, settleRecord, setKline, researchCoverage, freezeLevels, matchedObservation } };
   if (typeof module !== 'undefined') module.exports = api;
   return api;
 })();

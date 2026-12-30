@@ -2082,8 +2082,8 @@ def chart_trades_api(request: Request, sym: str = "XAUUSD"):
     import mainframe
     keys = ("id", "side", "status", "setup", "entry", "sl", "tp1", "opened", "closed_at", "auto_r", "live_r", "trail_stop", "exit_plan")
     private = broker_authorized(request)
-    market_rows = [r for r in mainframe.trades(sys.modules[__name__], private) if r["symbol"] == sym]
-    rows = [{k: r.get(k) for k in keys} for r in sorted(market_rows,key=lambda r:r["status"]!="OPEN")[:200]]
+    market_rows = mainframe.chart_trades(sys.modules[__name__], private, symbol=sym)
+    rows = [{k: r.get(k) for k in keys} for r in market_rows]
     if not private:
         for row in rows:
             for k in ("entry", "sl", "tp1", "trail_stop"):

@@ -59,6 +59,16 @@ const INDICATORS = (() => {
     I('sqz', 'Volatility', 'Squeeze (Bollinger inside Keltner)', `len = input.int(20, "Length", minval=2)\n[b, bu, bl] = ta.bb(close, len, 2.0)\nr = ta.atr(len) * 1.5\nk = ta.ema(close, len)\nsq = bu < k + r and bl > k - r\nmom = close - ta.sma(close, len)\nplot(mom, "Momentum", color=mom >= 0 ? (mom >= mom[1] ? #26a69a : #b2dfdb) : (mom <= mom[1] ? #ef5350 : #ffcdd2), style=plot.style_columns)\nplot(0, "Squeeze", color=sq ? #f23645 : #089981, linewidth=3, style=plot.style_circles)`, false),
     I('bbw', 'Volatility', 'Bollinger bandwidth', `len = input.int(20, "Length", minval=2)\n[b, bu, bl] = ta.bb(close, len, 2.0)\nplot((bu - bl) / b * 100, "Bandwidth %", color=#2962ff)`, false),
     I('hv', 'Volatility', 'ATR percent', `plot(ta.atr(input.int(14, "Length", minval=1)) / close * 100, "ATR %", color=#f23645)`, false),
+    { ...I('efficiency', 'Volatility', 'Directional price efficiency', `// Signed net price change / observed close-to-close path. No volume or trade-flow estimate.
+len = input.int(20, "Lookback (closed bars)", minval=2, maxval=200)
+closedPrice = barstate.isconfirmed ? close : na
+path = math.sum(math.abs(ta.change(closedPrice)), len)
+net = closedPrice - closedPrice[len]
+eff = na(path) or na(net) ? na : path == 0 ? 0 : math.max(-100, math.min(100, 100 * net / path))
+plot(barstate.isconfirmed ? eff : na, "Price efficiency %", color=eff > 0 ? #089981 : eff < 0 ? #f23645 : #787b86, linewidth=2)
+hline(100, "All upward", color=#089981)
+hline(0, "No net direction", color=#787b86)
+hline(-100, "All downward", color=#f23645)`, false), about: 'Closed-bar price path efficiency: +100 all upward, -100 all downward, near zero mostly back-and-forth or flat. Uses observed closes, not executed volume or a trading signal.' },
     I('round', 'Levels', 'Round number levels', `step = input.float(10.0, "Step", minval=0.0001)\nbase = math.floor(close / step) * step\nplot(base, "Below", color=color.new(#787b86, 40), style=plot.style_linebr)\nplot(base + step, "Above", color=color.new(#787b86, 40), style=plot.style_linebr)`),
     I('wk', 'Levels', 'Previous week high and low', `[h, l] = request.security(syminfo.tickerid, "W", [high[1], low[1]], lookahead=barmerge.lookahead_on)\nplot(h, "Week high", color=#f23645, style=plot.style_linebr)\nplot(l, "Week low", color=#089981, style=plot.style_linebr)`),
     I('dopen', 'Levels', 'Daily open', `var float d = na\nif dayofmonth != dayofmonth[1] or na(d)\n    d := open\nplot(d, "Daily open", color=#ff9800, style=plot.style_linebr, linewidth=2)`)

@@ -93,11 +93,62 @@ class ChartTradesTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         import mainframe, server
         row = {"id": 1, "symbol": "XAUUSD", "side": "BUY", "status": "OPEN", "setup": "x", "entry": None, "sl": None, "tp1": None, "opened": 1, "closed_at": None, "auto_r": None, "live_r": 0.0}
-        with patch.object(mainframe, "trades", return_value=[row, {**row, "id": 2, "symbol": "EURUSD"}]) as trades:
+        with patch.object(mainframe, "chart_trades", return_value=[row]) as trades:
             r = TestClient(server.app).get("/api/chart-trades?sym=XAUUSD")
         self.assertEqual(r.status_code, 200)
         self.assertEqual([t["id"] for t in r.json()["trades"]], [1])
         self.assertIs(trades.call_args.args[1], False)
+        self.assertEqual(trades.call_args.kwargs["symbol"], "XAUUSD")
+
+
+    def test_chart_selects_active_market_before_history_limit(self):
+        import sqlite3, tempfile
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        import mainframe, server
+        from scanner import book as B, history as H
+
+        with tempfile.TemporaryDirectory() as tmp:
+            def db():
+                return sqlite3.connect(tmp + "/ledger.db")
+            B.init(db)
+            insert = """INSERT INTO scanner_paper(opened,sym,side,setup,entry,stop,target,rr,status,closed,r,live_r)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"""
+            def row(market, setup, opened, status="OPEN"):
+                return (opened, market, "SELL", setup, 2700, 2708, 2676, 3, status,
+                        None if status == "OPEN" else opened+60,
+                        None if status == "OPEN" else 3, .5)
+            with db() as con:
+                con.execute(insert, row("XAUUSD", "Older active", H.FRESH-600))
+                con.execute(insert, row("XAUUSD", "Active with partials", H.FRESH+60))
+                con.execute(insert, row("XAUUSD", "Before fresh start", H.FRESH-600, "TARGET"))
+                con.execute("UPDATE scanner_paper SET partial_at=?,partial_tiers=1,partial_realized=.4,partial_be=1,partial_profile=? WHERE id=2",
+                            (H.FRESH+60,B.GOLD_PARTIAL_PROFILE_OLD))
+                con.executemany(insert, [row("XAUUSD", str(i), H.FRESH+120+i, "TARGET") for i in range(205)])
+                con.executemany(insert, [row("EURUSD", str(i), H.FRESH+500+i, "TARGET") for i in range(2001)])
+                con.execute("CREATE TABLE scanner_paper_before_20261228 AS SELECT * FROM scanner_paper WHERE id=1")
+            with patch.object(server,"db",db), patch.object(server,"SCANNER",None), patch.object(server,"broker_authorized",return_value=True):
+                response=TestClient(server.app).get("/api/chart-trades?sym=XAUUSD")
+                self.assertEqual(response.status_code,200)
+                got=response.json()
+                self.assertEqual(len(got["trades"]),202)
+                self.assertEqual([r["id"] for r in got["trades"][:2]],[2,1])
+                self.assertEqual(got["book"]["closed"],205)
+                self.assertTrue(all(t["status"]!="OPEN" for t in got["trades"][2:]))
+                self.assertEqual([r["id"] for r in got["trades"][2:]],list(range(208,8,-1)))
+                partial=got["trades"][0]
+                self.assertEqual((partial["entry"],partial["sl"],partial["trail_stop"],partial["tp1"]),(2700,2708,2700,None))
+                self.assertEqual([t["price"] for t in partial["exit_plan"]["partial"]["targets"]],[2692,2684,2676])
+                self.assertTrue(partial["exit_plan"]["partial"]["targets"][0]["filled"])
+                self.assertEqual(got["trades"][1]["tp1"],2676)
+                self.assertEqual(mainframe.trades(server,True)[-1]["symbol"],"EURUSD")
+                with patch.object(server,"broker_authorized",return_value=False):
+                    public=TestClient(server.app).get("/api/chart-trades?sym=XAUUSD").json()
+                    self.assertTrue(public["positions_private"])
+                    for t in public["trades"][:2]:
+                        for field in ("entry","sl","tp1","trail_stop","exit_plan"):
+                            self.assertIsNone(t[field])
+                    self.assertEqual(public["broker"]["state"],"private")
 
 
 class FastCandles(unittest.TestCase):
