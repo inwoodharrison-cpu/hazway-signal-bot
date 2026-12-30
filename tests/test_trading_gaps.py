@@ -1,4 +1,4 @@
-"""Weekend gap, weekly loss latch, Lab trial pause, news lookback, and MT5 EA 1.26 sanity."""
+"""Weekend gap, weekly loss latch, Lab trial pause, news lookback, and MT5 EA 1.28 sanity."""
 import datetime as dt
 import os
 import sys
@@ -174,9 +174,9 @@ class NewsLookback(unittest.TestCase):
 
 
 class BridgeEA(unittest.TestCase):
-    def test_ea_127_weekend_weekly_breakeven_trail_and_real_account_lock(self):
+    def test_ea_128_weekend_weekly_breakeven_trail_and_real_account_lock(self):
         src = EA.read_text()
-        self.assertRegex(src, r'#property version\s+"1.27"')
+        self.assertRegex(src, r'#property version\s+"1.28"')
         self.assertRegex(src, r"InpAllowRealAccount\s*=\s*false")
         self.assertRegex(src, r"InpDailyStopPct\s*=\s*2\.0")
         self.assertRegex(src, r"InpWeeklyStopPct\s*=\s*5\.0")
@@ -196,6 +196,46 @@ class BridgeEA(unittest.TestCase):
         self.assertIn("week_stop_latched", src)
         self.assertIn("ProtectModify", src)
         self.assertNotIn("SCANNER_LIVE=1", src)
+
+    def test_bridge_disabled_real_account_is_reporting_only(self):
+        src = EA.read_text()
+        self.assertIn("return IsDemo() || InpAllowRealAccount;", src)
+        self.assertIn('if(!IsDemo() && (f[9] != "0" || !InpAllowRealAccount))', src)
+        for signature, guard in (
+            ("void ManageOpen()", "if(!AccountActionsAllowed() ||"),
+            ("bool ProtectModify(", "if(!AccountActionsAllowed()) return false;"),
+            ("void Follow(", "if(!AccountActionsAllowed()) return;"),
+            ("bool SendCommand(", "if(!AccountActionsAllowed()) return false;"),
+            ("void RunCommand(", "if(!AccountActionsAllowed()) return;"),
+            ("void PauseAtStop(", "if(!AccountActionsAllowed()) return;"),
+        ):
+            with self.subTest(function=signature):
+                first = src.split(signature, 1)[1].split("{", 1)[1].strip()
+                if signature == "void ManageOpen()":
+                    first = first.split(";", 1)[1].strip()  # local static quiet timer only
+                self.assertTrue(first.startswith(guard), first[:150])
+        self.assertIn("if(AccountActionsAllowed() && DailyStop(start) && InpPauseBotsAtStop)", src)
+        self.assertIn("if(AccountActionsAllowed()) WeeklyStop(week);", src)
+        self.assertIn('if(Online()) Sync(start, week);', src)
+        self.assertIn('REPORTING ONLY', src)
+
+    def test_bridge_raw_broker_mutations_have_account_guards(self):
+        src = EA.read_text()
+        self.assertEqual(src.count("trade.PositionClose("), 1)
+        self.assertEqual(src.count("trade.PositionModify("), 1)
+        self.assertIn("return AccountActionsAllowed() && trade.PositionClose(ticket);", src)
+        self.assertIn("return AccountActionsAllowed() && trade.PositionModify(ticket, sl, tp);", src)
+        # Every actual close and stop change is through the guarded wrapper.
+        self.assertEqual(src.count("AllowedClose(t)"), 4)
+        self.assertEqual(src.count("AllowedModify(t,"), 1)
+        self.assertEqual(src.count("AllowedModify(ticket,"), 1)
+        self.assertEqual(src.count("trade.Buy("), 1)
+        self.assertEqual(src.count("trade.Sell("), 1)
+        send = src.split("int Send(", 1)[1].split("\n}", 1)[0]
+        self.assertLess(send.index("if(!AccountActionsAllowed()) return 0;"), send.index("trade.Buy("))
+        self.assertLess(send.index("if(!AccountActionsAllowed()) return 0;"), send.index("trade.Sell("))
+        self.assertNotIn("trade.OrderDelete(", src)
+        self.assertNotIn("trade.OrderModify(", src)
 
 
 if __name__ == "__main__":

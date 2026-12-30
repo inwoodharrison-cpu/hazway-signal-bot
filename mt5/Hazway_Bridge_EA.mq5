@@ -10,8 +10,9 @@
 //|    sizes them from the stop, places them with stop and target,   |
 //|    and closes them at their time limit                            |
 //|                                                                   |
-//| SAFETY: demo accounts only unless you turn InpAllowRealAccount    |
-//| on. Fixed risk per trade, daily stop over ALL bots, weekly stop,  |
+//| SAFETY: demo account actions only unless InpAllowRealAccount     |
+//| is on. Other accounts remain reporting-only by default.          |
+//| Fixed risk per trade, daily stop over ALL bots, weekly stop,      |
 //| open-trade limit. An order id is never placed twice. No martingale|
 //| no grid. Needs a hedging account (netting accounts are refused).  |
 //| Non-crypto trades flatten before the Friday weekend gap.          |
@@ -20,7 +21,7 @@
 //| the server address below, paste your key into InpKey.             |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.27"
+#property version   "1.28"
 #property description "Connects MT5 to the Hazway scanner. Demo only by default."
 
 #include <Trade/Trade.mqh>
@@ -89,6 +90,10 @@ string LoginHash()                         // identifies the account without rev
    return StringFormat("%08x%08x", h1, h2);
 }
 bool   IsDemo() { return AccountInfoInteger(ACCOUNT_TRADE_MODE) == ACCOUNT_TRADE_MODE_DEMO; }
+// Recheck the current account for every mutation, including existing positions and other EA commands.
+bool   AccountActionsAllowed() { return IsDemo() || InpAllowRealAccount; }
+bool   AllowedClose(const ulong ticket) { return AccountActionsAllowed() && trade.PositionClose(ticket); }
+bool   AllowedModify(const ulong ticket, const double sl, const double tp) { return AccountActionsAllowed() && trade.PositionModify(ticket, sl, tp); }
 bool   AlgoOn() { return (bool)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) && (bool)MQLInfoInteger(MQL_TRADE_ALLOWED) && (bool)AccountInfoInteger(ACCOUNT_TRADE_EXPERT); }
 
 int OnInit()
@@ -101,7 +106,7 @@ int OnInit()
    g_startMs = GetTickCount64(); g_lastSync = 0; g_busy = false;
    EventSetTimer(1);
    if(!Hedging()) Print("Hazway bridge: this is a netting account. Scanner orders are refused; a hedging account is needed.");
-   Print("Hazway bridge started. ", IsDemo() ? "Demo account." : (InpAllowRealAccount ? "REAL account, allowed by you." : "REAL account: orders are blocked."));
+   Print("Hazway bridge started. ", IsDemo() ? "Demo account." : (InpAllowRealAccount ? "REAL account, allowed by you." : "REAL account: bridge account actions blocked (reporting only)."));
    return INIT_SUCCEEDED;
 }
 void OnDeinit(const int reason) { EventKillTimer(); Comment(""); }
@@ -311,6 +316,7 @@ bool KillWaiting(const string file)       // a kill the bot has not read yet mus
 }
 bool SendCommand(const string file, const string cmd)
 {
+   if(!AccountActionsAllowed()) return false;
    if(KillWaiting(file)) return cmd == "kill";
    int h = FileOpen(file, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ | FILE_SHARE_WRITE);
    if(h == INVALID_HANDLE) { Print("Hazway bridge: could not write ", file); return false; }
@@ -349,6 +355,7 @@ string BotJson(const string file)
 // Each command id is carried out once, even across restarts, and acknowledged until the server has heard.
 void RunCommand(const string cid, const string bot, const string cmd)
 {
+   if(!AccountActionsAllowed()) return;  // no command file or acknowledgement of a blocked command
    if(StringLen(cid) == 0 || StringLen(cid) > 20 || (cmd != "pause" && cmd != "resume" && cmd != "kill")) return;
    string gv = "HZK_" + cid;
    if(!GlobalVariableCheck(gv))
@@ -362,6 +369,7 @@ void RunCommand(const string cid, const string bot, const string cmd)
 }
 void PauseAtStop(const string file, const string status, const string key)
 {
+   if(!AccountActionsAllowed()) return;
    string gv = "HZB_" + key + "_" + LoginHash();
    if(DoneToday(gv) || MathAbs((double)TimeGMT() - StringToDouble(Field(ReadCommon(status), "heartbeat"))) > 120) return;    // done, or not running
    if(SendCommand(file, "pause") || KillWaiting(file)) GlobalVariableSet(gv, Today());                                      // a waiting kill pauses it too
@@ -523,6 +531,7 @@ bool LiveTick(const string s, MqlTick &tk)      // a symbol only just added to M
 int Send(const bool buy, const double lots, const string s, const double sl, const double tp, const string id, const ulong other, ulong &ticket, double &price, double &filled)
 {
    ticket = 0; price = 0; filled = lots;
+   if(!AccountActionsAllowed()) return 0;
    bool sent = buy ? trade.Buy(lots, s, 0, sl, tp, TAG + id) : trade.Sell(lots, s, 0, sl, tp, TAG + id);
    uint rc = trade.ResultRetcode();
    bool clear = sent && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_DONE_PARTIAL);
@@ -669,6 +678,7 @@ bool TouchedSince(const string s, const bool buy, const datetime opened, const d
 
 bool ProtectModify(const ulong ticket, const string s, const bool buy, const double want, const double tp, const double minChange)
 {
+   if(!AccountActionsAllowed()) return false;
    if(!PositionSelectByTicket(ticket)) return false;
    double sl = PositionGetDouble(POSITION_SL);
    double point = SymbolInfoDouble(s, SYMBOL_POINT);
@@ -680,12 +690,13 @@ bool ProtectModify(const ulong ticket, const string s, const bool buy, const dou
    if(!buy && want <= px + room) return false;
    if(sl > 0 && (buy ? want <= sl + minChange : want >= sl - minChange)) return true;   // already protected; do not spam PositionModify
    int dg = (int)SymbolInfoInteger(s, SYMBOL_DIGITS);
-   return trade.PositionModify(ticket, NormalizeDouble(want, dg), tp) && trade.ResultRetcode() == TRADE_RETCODE_DONE;
+   return AllowedModify(ticket, NormalizeDouble(want, dg), tp) && trade.ResultRetcode() == TRADE_RETCODE_DONE;
 }
 
 // Trail the stop a fixed distance behind the best price since the trade opened. One-minute bars cover time the PC was away.
 void Follow(const ulong t, const string s, const bool buy, const double open, const datetime opened, const double tp, const double d, const double minChange, ulong &quietUntil)
 {
+   if(!AccountActionsAllowed()) return;
    double bid = SymbolInfoDouble(s, SYMBOL_BID), ask = SymbolInfoDouble(s, SYMBOL_ASK);
    if(bid <= 0 || ask <= 0) return;
    double best = buy ? MathMax(open, bid) : MathMin(open, ask);
@@ -698,7 +709,7 @@ void Follow(const ulong t, const string s, const bool buy, const double open, co
    double want = buy ? best - d : best + d;
    if(buy ? bid <= want : ask >= want)                               // already through where the stop belongs
    {
-      if(!(trade.PositionClose(t) && trade.ResultRetcode() == TRADE_RETCODE_DONE)) { Print("Hazway bridge: could not close trailed trade ", t, ": ", trade.ResultRetcodeDescription()); quietUntil = GetTickCount64() + 2000; }
+      if(!(AllowedClose(t) && trade.ResultRetcode() == TRADE_RETCODE_DONE)) { Print("Hazway bridge: could not close trailed trade ", t, ": ", trade.ResultRetcodeDescription()); quietUntil = GetTickCount64() + 2000; }
       return;
    }
    double point = SymbolInfoDouble(s, SYMBOL_POINT);
@@ -714,7 +725,7 @@ void Follow(const ulong t, const string s, const bool buy, const double open, co
 void ManageOpen()
 {
    static ulong quietUntil = 0;
-   if(GetTickCount64() < quietUntil || !Online() || !AlgoOn()) return;
+   if(!AccountActionsAllowed() || GetTickCount64() < quietUntil || !Online() || !AlgoOn()) return;
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong t = PositionGetTicket(i);
@@ -728,13 +739,13 @@ void ManageOpen()
       Remember(t, id);                                               // reading keeps the record from expiring
       if(FridayFlattenNow() && !CryptoSym(Ours(s)) && !CryptoSym(s))
       {
-         if(trade.PositionClose(t) && trade.ResultRetcode() == TRADE_RETCODE_DONE && !PositionSelectByTicket(t)) Print("Hazway bridge: ", s, " closed before the weekend gap.");
+         if(AllowedClose(t) && trade.ResultRetcode() == TRADE_RETCODE_DONE && !PositionSelectByTicket(t)) Print("Hazway bridge: ", s, " closed before the weekend gap.");
          else { Print("Hazway bridge: could not flatten ", t, " before the weekend: ", trade.ResultRetcodeDescription()); quietUntil = GetTickCount64() + 5000; }
          continue;
       }
       if(GlobalVariableCheck("HZC_" + id) && (double)TimeGMT() >= GlobalVariableGet("HZC_" + id))
       {
-         if(trade.PositionClose(t) && trade.ResultRetcode() == TRADE_RETCODE_DONE && !PositionSelectByTicket(t)) Print("Hazway bridge: ", s, " closed at its time limit.");
+         if(AllowedClose(t) && trade.ResultRetcode() == TRADE_RETCODE_DONE && !PositionSelectByTicket(t)) Print("Hazway bridge: ", s, " closed at its time limit.");
          else { Print("Hazway bridge: could not close ", t, " at its time limit: ", trade.ResultRetcodeDescription()); quietUntil = GetTickCount64() + 5000; }
          continue;
       }
@@ -751,8 +762,8 @@ void ManageOpen()
          {
             double room = (double)SymbolInfoInteger(s, SYMBOL_TRADE_STOPS_LEVEL) * point;
             bool ok = true;
-            if(gain > room) ok = trade.PositionModify(t, NormalizeDouble(open, (int)SymbolInfoInteger(s, SYMBOL_DIGITS)), tp) && trade.ResultRetcode() == TRADE_RETCODE_DONE;
-            else if(gain <= 0) ok = trade.PositionClose(t) && trade.ResultRetcode() == TRADE_RETCODE_DONE && !PositionSelectByTicket(t);                // price is already back at entry: this is where the stop would have been
+            if(gain > room) ok = AllowedModify(t, NormalizeDouble(open, (int)SymbolInfoInteger(s, SYMBOL_DIGITS)), tp) && trade.ResultRetcode() == TRADE_RETCODE_DONE;
+            else if(gain <= 0) ok = AllowedClose(t) && trade.ResultRetcode() == TRADE_RETCODE_DONE && !PositionSelectByTicket(t);                // price is already back at entry: this is where the stop would have been
             if(!ok) { Print("Hazway bridge: could not protect ", t, " at entry: ", trade.ResultRetcodeDescription()); quietUntil = GetTickCount64() + 2000; }
             continue;
          }
@@ -801,14 +812,14 @@ void OnTimer()
       g_lastSync = ms;
       double start = DayStart();
       double week = WeekStart();
-      if(DailyStop(start) && InpPauseBotsAtStop)
+      if(AccountActionsAllowed() && DailyStop(start) && InpPauseBotsAtStop)
       {
          PauseAtStop("HZ_cmd.txt", "HZ_status.json", "PG");
          PauseAtStop("XAU_SAR_cmd.txt", "XAU_SAR_status.json", "PS");
       }
-      WeeklyStop(week);
+      if(AccountActionsAllowed()) WeeklyStop(week);
       if(Online()) Sync(start, week); else g_note = "MT5 is offline";
-      Comment("Hazway bridge  |  ", IsDemo() ? "DEMO" : "REAL", Hedging() ? "" : " NETTING (orders refused)", "  |  ", g_note, "\nToday ", start > 0 ? DoubleToString(Eq() - start, 2) : "?", " ", AccountInfoString(ACCOUNT_CURRENCY),
+      Comment("Hazway bridge  |  ", IsDemo() ? "DEMO" : "REAL", Hedging() ? "" : " NETTING (orders refused)", AccountActionsAllowed() ? "" : " REPORTING ONLY", "  |  ", g_note, "\nToday ", start > 0 ? DoubleToString(Eq() - start, 2) : "?", " ", AccountInfoString(ACCOUNT_CURRENCY),
               StopLatched() ? "  |  DAILY STOP" : "", WeekLatched() ? "  |  WEEKLY STOP" : "", "  |  scanner trades open: ", OpenIdeas());
    }
    g_busy = false;
