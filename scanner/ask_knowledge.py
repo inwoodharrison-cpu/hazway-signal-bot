@@ -206,7 +206,23 @@ def local_funnel_answer(sc,now=None):
     v=scan_funnel_status(sc,now);c=v.get("counts");f=v.get("versioned_stage_counts")
     if not isinstance(c,dict) or not c.get("valid_cycles"):
         return "I don't have classifiable recent Signal Bot scan records. That does not establish whether the bot missed a setup. Hazway Auto is a separate paper ledger."
-    text=(f"Over the last {v['hours']} hours, {c['valid_cycles']} recorded Signal Bot scan cycles had usable audit evidence; "
+    arm=v.get("arming_coverage")
+    text=""
+    if isinstance(arm,dict):
+        latest=arm.get("latest_versioned")
+        if isinstance(latest,dict):
+            session=latest.get("session","UNKNOWN")
+            label="unknown session" if session=="UNKNOWN" else session
+            if latest.get("armed")==0:
+                text+=f"The latest versioned Signal Bot scan ({label}, {latest['age_s']:g}s ago) recorded zero strategies armed for that session. "
+                if latest.get("detected")==0:
+                    text+="It had no active strategies to look for setups in that session. "
+                else:text+="It still recorded detections; these can span session boundaries. "
+            else:
+                text+=f"The latest versioned Signal Bot scan ({label}, {latest['age_s']:g}s ago) recorded {latest['armed']} armed strategies and {latest['detected']} detections. "
+        text+=f"Of the versioned cycles, {arm['unarmed_cycles']} had no armed strategies and {arm['armed_no_detection']} had armed strategies but no detections. Older cycles do not establish arming. "
+    else:text+="Arming evidence is unavailable for these records. "
+    text+=(f"Over the last {v['hours']} hours, {c['valid_cycles']} recorded Signal Bot scan cycles had usable audit evidence; "
           f"{c['cycles_no_detected']} had no fresh candidates. {c['distinct_detected']} distinct candidates were detected and {c['distinct_timing_held']} had a recorded timing hold.")
     if isinstance(f,dict) and "published" in f:
         text+=f" New-version cycles logged {f['published']} published receipts and {f['pending']} waiting for a pullback."
