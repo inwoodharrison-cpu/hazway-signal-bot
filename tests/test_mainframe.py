@@ -52,6 +52,36 @@ class Main(Base):
         self.assertIsNone(F.desk(self.S, {}, False, AT(now))["game"]["trades"][0]["entry"]); self.assertEqual(F.state(self.S, False, now)["auto_log"], [])            # a stranger never sees an open trade's levels
         self.assertEqual((d["risk"]["limit_r"], d["risk"]["state"]), (2.0, "calm")); json.dumps([s, d])
 
+    def test_banked_partial_visible_without_double_count_when_closed(self):
+        self.paper(sym="XAUUSD", origin="gold", status="OPEN", live=.5)
+        self.paper(sym="GER40", r=1.2)
+        with self.db() as con:
+            con.execute("UPDATE scanner_paper SET partial_realized=.25,partial_tiers=1 WHERE sym='XAUUSD'")
+        now=T0+9000
+        st=F.state(self.S,True,now)
+        canonical=B.paper_account(self.db,B.rules()["risk_pct"])
+        self.assertEqual(st["paper"]["balance"],canonical["balance"])
+        self.assertEqual(st["paper"]["open_realized_gbp"],25)
+        self.assertEqual(st["paper"]["closed_balance"],10120)
+        self.assertEqual(len(st["paper"]["trades"]),1)
+        self.assertEqual(st["paper"]["by_id"],{2:120})
+        self.assertEqual(st["record"]["closed"],1)
+        with self.db() as con:
+            con.execute("UPDATE scanner_paper SET status='MANUAL',closed=?,r=.6 WHERE sym='XAUUSD'",(now,))
+        st=F.state(self.S,True,now)
+        self.assertEqual(st["paper"]["balance"],B.paper_account(self.db,B.rules()["risk_pct"])["balance"])
+        self.assertEqual(st["paper"]["open_realized_gbp"],0)
+        self.assertEqual(st["paper"]["balance"],10180)
+        self.assertEqual(st["record"]["closed"],2)
+
+    def test_future_and_unknown_marks_do_not_become_settled(self):
+        self.paper(sym="NAS100", status="OPEN", live=None)
+        self.paper(sym="GER40", status="TARGET", r=4, at=T0+60)
+        st=F.state(self.S,True,T0+100)
+        self.assertEqual(st["record"]["closed"],0)
+        self.assertEqual(st["paper"]["balance"],10000)
+        self.assertIsNone(st["signals"][0]["live_r"])
+
     def test_empty_start_league_and_review(self):
         for x in (F.split(self.S), F.state(self.S), F.desk(self.S, {})): json.dumps(x)
         self.assertEqual(F.state(self.S)["paper"]["balance"], B.PAPER_BALANCE); L = F.league(self.S); self.assertEqual([(b["name"], b["R"], b["rank"], b["best"]) for b in L], [("Stretch fade 2.5", 0, 1, None)])

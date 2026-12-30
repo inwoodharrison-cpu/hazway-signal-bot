@@ -192,7 +192,8 @@ def desk_latency():
     return {"server_time": now(), "scanner": agents.SCAN_TIMING,
             "stream_validation": STREAM.shadow_report(), "stream_detector": agents.STREAM_SCAN,
             "independent_broker": broker_public_status(),
-            "publication_policy": "confirmed REST candles; existing strong-only gates"}
+            "publication_policy": ("Confirmed REST candles; Strategy Direct mandatory strategy and independent safety checks; council/score advisory"
+                                   if SD.enabled(SIGNAL_MODE) else "Confirmed REST candles; configured non-direct approval and safety checks")}
 
 @app.get("/api/desk/broker-feed")
 def broker_feed_status():
@@ -2891,6 +2892,13 @@ def lab_api():
     armed=effective_armed(st,SG.LINEUP)
     from trade_quality import MAX_PIPS as PAPER_CAP, MIN_PIPS as PAPER_FLOOR
     cap=PAPER_CAP if SIGNAL_MODE=="paper" else MAX_SL_PIPS
+    from scanner import book as B
+    direct=SD.enabled(SIGNAL_MODE)
+    signal_policy=("Strategy Direct: mandatory strategy and independent safety checks; council/score advisory"
+                   if direct else "Configured signal approval and safety checks")
+    auto_policy={"profile":B.GOLD_PARTIAL_PROFILE,"targets_r":[1,2,3,4],
+                 "fractions":list(B.PARTIAL_FRACTIONS),"be_after_tp1":True,
+                 "scope":"New Gold-origin Auto paper positions; existing overrides and grandfathered runners retain stored plans"}
     return {"lab": agents.lab_read(S_, "lab.json", {}), "cloud": agents.lab_read(S_, "sweep_cloud.json"),
             "curves": agents.lab_read(S_, "curves.json", {}), "rows": lb.get("rows") or [], "tested_at": lb.get("at"), "days": lb.get("days", 60),
             "vault": {n: {k: x.get(k) for k in ("trades", "total_R", "avg_R", "years_up", "years_active", "pass", "years", "sessions")} for n, x in v.items()},
@@ -2898,7 +2906,9 @@ def lab_api():
             "session": SG.session_of(time.time()), "sessions": list(SG.SESSIONS), "entry_mode": st.get("entry_mode") or {},
             "rules": {"risk_pct": [0.5, 1.0], "min_stop_pips": PAPER_FLOOR if SIGNAL_MODE=="paper" else None, "max_stop_pips": cap, "max_stop_pips_1h": cap if SIGNAL_MODE=="paper" else cap * 2.5, "max_calls_day": st.get("max_per_day"),
                       "min_score": st.get("min_score"), "entry_zone_pct": ZONE_PCT, "pause_after_stops": 3, "pause_hours": 2, "news_before_min": 30, "news_after_min": 15,
-                      "qualify": "8+ trades, profitable over 60 days, and still profitable over the last 20", "tp": "TP1 at 2R (half off, stop to entry), TP2 at 3R"},
+                      "qualify": "Legacy 60-day research screen: 8+ trades, profitable overall and over the last 20 days; not independent validation",
+                      "strategy_direct":direct,"signal_publication":signal_policy,"auto_gold_exit":auto_policy,
+                      "tp": "Signal Bot: strategy-specific stored targets/exit plans. Auto Gold origin: 25% at 1R/2R/3R/4R, BE after TP1; existing stored overrides/runners may differ."},
             "market": dict(zip(("open", "note"), agents.market_status()))}
 
 @app.get("/api/skipped")

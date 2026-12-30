@@ -3,6 +3,7 @@
 Nothing is copied or changed: this only reshapes what the scanner already stores. The gold signal bot keeps its own ledger for
 its own checks (gold loss limit, Telegram updates, /gold), and none of it is counted here. Starts from the scanner's fresh start."""
 import datetime as dt
+import math
 import time
 
 import city_desk
@@ -48,7 +49,9 @@ def _project_trades(S, private, rows):
         out.append({"id": t["id"], "symbol": t["sym"], "side": t["side"], "status": STATUS.get(t["status"], "EOD"), "setup": name(t["setup"]), "auto_name": name(t["setup"]), "origin": t["origin"], "score": t["score"],
                     "entry": t["entry"] if show else None, "sl": t["stop"] if show else None, "tp1": B.target_now(t) if show and not B.open_ended(t) else None, "tp2": B.target_now(t) if show and not B.open_ended(t) else None, "exit_plan": B.exit_plan(t) if private else None, "trail_stop": B.stop_now(t) if show else None, "received": iso(t["opened"]), "opened": int(t["opened"]),
                     "closed_at": int(t["closed"]) if t["closed"] else None, "upd_bar": int(t["closed"]) - 60 if t["closed"] else None, "auto_r": t["r"] if not live else None, "r_out": t["r"], "raw": None,
-                    "live_r": round(t["live_r"] or 0, 2) if live else None, "now": q.get("mid") if live and show else None})
+                    "live_r": round(t["live_r"], 2) if live and t.get("live_r") is not None else None,
+                    "open_realized_r": t.get("partial_realized") or 0 if live else None, "mark_at": t.get("mark_at") if live else None,
+                    "now": q.get("mid") if live and show else None})
     return out
 
 
@@ -155,16 +158,33 @@ def desk(S, news, private=False, now=None, health=None):
 
 def state(S, private=False, now=None):
     """The trade parts of /api/state: calls, record, paper account and what Hazway Auto has been doing."""
-    now = now or time.time(); rows = trades(S, private); done = sorted((r for r in rows if r["auto_r"] is not None), key=lambda r: (r["closed_at"], r["id"])); per = B.PAPER_BALANCE * B.rules()["risk_pct"] / 100
+    now = now or time.time()
+    # This dashboard's fresh-start cohort deliberately excludes earlier archived
+    # history. Do not count future settlements or invent valuations for missing marks.
+    rows = [r for r in trades(S, private) if r["opened"] <= now and (r["closed_at"] is None or r["closed_at"] <= now)]
+    numeric = lambda x: type(x) in (float, int) and math.isfinite(x)
+    done = sorted((r for r in rows if r["status"] != "OPEN" and r["closed_at"] is not None and numeric(r["auto_r"])), key=lambda r: (r["closed_at"], r["id"]))
+    per = B.PAPER_BALANCE * B.rules()["risk_pct"] / 100
     bal = peak = B.PAPER_BALANCE; dd = 0.; ledger = []
     for r in done: g = r["auto_r"] * per; bal += g; peak = max(peak, bal); dd = max(dd, (peak - bal) / peak); ledger.append({"id": r["id"], "time": iso(r["closed_at"]), "gbp": round(g, 2), "balance": round(bal, 2), "lots": None})
     midnight = dt.datetime.fromtimestamp(now, UK).replace(hour=0, minute=0, second=0, microsecond=0).timestamp(); made = lambda t: round(sum(r["auto_r"] for r in done if r["closed_at"] >= t) * per, 2)
-    b = board(rows); wins = sum(r["auto_r"] > 0 for r in done); start = B.PAPER_BALANCE; n = lambda s: sum(r["status"] == s for r in rows)
+    # The open position's realized part is already banked (same semantics
+    # as scanner.book.paper_account), but the closed trade ledger is unchanged.
+    # Its historical daily/weekly chronology cannot be reconstructed from the
+    # current aggregate alone. Do not credit it twice when the row settles.
+    opened = [r for r in rows if r["status"] == "OPEN"]
+    banked = sum(r["open_realized_r"] for r in opened if numeric(r["open_realized_r"]))
+    closed_balance = bal
+    bal += banked * per
+    b = board(done); wins = sum(r["auto_r"] > 0 for r in done); start = B.PAPER_BALANCE; n = lambda s: sum(r["status"] == s for r in rows)
     log = [{"id": f"auto-{x['id']}", "t": iso(x["t"]), "agent": "head", "status": "ok", "note": "Auto: " + x["text"]} for x in B.rows(S.db, "SELECT id,t,kind,text FROM scanner_log ORDER BY id DESC LIMIT 25")] if private else []
     return {"signals": [{**r, "verdict": "HAZWAY AUTO", "outcome": None, "raw_council": None} for r in rows[:30]],
-            "record": {"calls": len(rows), "open": n("OPEN"), "closed": len(done), "tp2": n("TP2"), "be": 0, "sl": n("SL"), "win_rate": round(wins / len(done), 3) if done else None, "total_R": round(sum(r["auto_r"] for r in done), 1), "since": iso(H.FRESH),
+            "record": {"calls": len(rows), "open": n("OPEN"), "closed": len(done), "unresolved_closed": len(rows)-len(opened)-len(done), "tp2": sum(r["status"]=="TP2" for r in done), "be": 0, "sl": sum(r["status"]=="SL" for r in done), "win_rate": round(wins / len(done), 3) if done else None, "total_R": round(sum(r["auto_r"] for r in done), 1), "since": iso(H.FRESH),
                        "by_strategy": [{"strategy": a["agent"], "calls": a["trades"], "R": round(a["r"], 1), "wins": a["wins"]} for a in b]},
-            "paper": {"start": start, "balance": round(bal, 2), "pnl": round(bal - start, 2), "pct": round((bal / start - 1) * 100, 2), "today": made(midnight), "week": made(now - 7 * 86400), "max_dd_pct": round(dd * 100, 2), "trades": ledger[-200:], "by_id": {x["id"]: x["gbp"] for x in ledger}},
+            "paper": {"start": start, "balance": round(bal, 2), "pnl": round(bal - start, 2), "pct": round((bal / start - 1) * 100, 2), "today": made(midnight), "week": made(now - 7 * 86400), "max_dd_pct": round(dd * 100, 2),
+                      "closed_balance": round(closed_balance, 2), "open_realized_gbp": round(banked * per, 2),
+                      "scope": "Fresh-start Auto cohort (up to 2,000 recent ledger rows), modeled fixed GBP per R; balance includes banked open partials. Daily/weekly and drawdown track closed trades only; not live broker equity.",
+                      "trades": ledger[-200:], "by_id": {x["id"]: x["gbp"] for x in ledger}},
             "leaderboard": {"rows": [{"strategy": a["agent"], "total_R": a["r"], "trades": a["trades"], "win_rate": a["win_rate"]} for a in b]}, "stats": {"total": len(rows[:30]), "buys": sum(r["side"] == "BUY" for r in rows[:30]), "sells": sum(r["side"] == "SELL" for r in rows[:30]), "avg_score": None}, "auto_log": log}
 
 
