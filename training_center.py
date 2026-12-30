@@ -65,6 +65,9 @@ def readiness(S):
         from trade_quality import config as quality_config
         result.update(structure_policy=structure_config(),stop_policy=quality_config(),
                       last_structure_gate=(getattr(S.agents,"INTEL",{}) or {}).get("structure_gate"))
+    # Diagnostic only: do not include plan support in the operational ready gate.
+    from scanner.bridge_compatibility import report as bridge_compatibility
+    result["mt5_plan_compatibility"]=bridge_compatibility(S,now)
     return result
 
 def freeze_briefing(S,day):
