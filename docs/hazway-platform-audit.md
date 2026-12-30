@@ -96,3 +96,10 @@ The owner also wants a post-audit comparison with other automated trading bots a
 - Added optional Directional Price Efficiency, a signed confirmed-close path ratio (not volume, not an entry signal), tested across timeframes and mobile/desktop synthetic charts. Existing 60+ indicators were inventoried; no duplicate replacement. Actual MT5 terminal is intentionally offline while the owner is away; skip terminal-specific blockers and continue every other workstream. Do not claim attachment/compile/execution verified or enable live orders.
 
 - Integrated batch verification before publishing: 16 targeted walk-forward/Quant endpoint tests, 41 footprint checks, 282 indicator runs and directional efficiency causal-path fixture passed locally; the new browser fixture is included in Desk validation. Merge requires both hosted PR workflows on the exact head; subsequent Railway health and paper-only checks remain mandatory.
+
+## Benchmark and causality checkpoint (30 Dec)
+
+- #297 deployed e6c8d12; both CI and exact Railway runtime verified paper-only, Gold and Strategy Direct enabled. Directional Price Efficiency is live.
+- Public external capability benchmark: [engineering benchmark](hazway-external-platform-benchmark.md). Reproducible matched breakout experiment: [Gold breakout comparison](hazway-gold-breakout-comparison.md). Both generic M15 models were negative on the full reused dataset at each width; avoid vendor-performance claims.
+- Broader point-in-time and warmup audit of 25 strategy/mode combinations showed no sampled timestamp/geometry mismatch across 75 prefix and 75 warmup comparisons, but a dedicated legacy Fib regression reproduced and corrected a same-bar loss wrongly backdated to an earlier bar. Current market strategy execution unchanged.
+- Owner explicitly requires 100% free additions, no new paid APIs, subscriptions, trials, data services, or paid infrastructure. Keep all 12 workstreams and final UI selection gate.
