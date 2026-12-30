@@ -41,6 +41,7 @@ SPOT_ONLY={"structure","liquidity","smc","atlas","regime"}
 
 def age_of(stamp, now):
     try:
+        if isinstance(stamp,bool):return None
         if isinstance(stamp,str):
             stamp=dt.datetime.fromisoformat(stamp.replace("Z","+00:00")).timestamp()
         age=now-float(stamp)
@@ -90,8 +91,10 @@ def roster(agents, stamps, tasks, news, quote, market_open, now, telegram_ok=Non
             state="off-session"
         ev=evidence_state(key,stamps,now) if key in TTL else None
         if key=="news":
+            source=news.get("calendar_source") if "calendar_source" in news else "Forex Factory"
+            reported=source if source in ("Forex Factory","Trading Economics") and source in (news.get("sources") or []) else None
             ev={"state":"unavailable" if calendar_block(news,now)=="economic calendar unavailable or stale" else "fresh calendar",
-                "age_s":age_of(news.get("at"),now),"source":"Forex Factory"}
+                "age_s":age_of(news.get("calendar_at") if "calendar_at" in news else news.get("at"),now),"source":reported}
         if key=="listener":
             ev={"state":quote.get("status","UNAVAILABLE"),"age_s":quote.get("age_s"),"source":quote.get("source")}
         if key=="notifier":

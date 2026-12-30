@@ -565,7 +565,7 @@ class Scanner:
         def record(tags):
             mine = [t for t in rows if t["setup"] in tags]
             done = [t["r"] for t in mine if t["status"] != "OPEN" and t["r"] is not None]
-            live = [{"side": t["side"], "r": round(t["live_r"] or 0, 2)} for t in mine if t["status"] == "OPEN"]
+            live = [{"side": t["side"], "r": round(t["live_r"], 2) if t["live_r"] is not None else None} for t in mine if t["status"] == "OPEN"]
             return {"n": len(done), "total": round(sum(done), 2), "open": live}
 
         core = [{"name": r["tag"], "about": r["about"], "wait": wait.get(k) or "Loading the price history", **record({r["tag"]})} for k, r in goldrules.RULES.items() if r["core"] or r["kind"] in goldrules.OWN]
@@ -1047,8 +1047,8 @@ class Scanner:
             "dropped": R["dropped"], "missing": s["missing"], "verdicts": verdicts, "blocked": sum(not v["pass"] for v in verdicts),
             "rules": {k: rl[k] for k in ("risk_pct", "daily_stop_pct", "weekly_stop_pct", "max_open", "min_score", "proof_trades", "live")},
             "proof": B.proof(self.S.db, rl["proof_trades"]), "paper": B.paper_account(self.S.db, rl["risk_pct"]),
-            "paper_open": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["live_r"] or 0, 2), "rr": t["rr"], "opened": t["opened"], "trail": bool(t.get("trail")), "exit_plan": B.exit_plan(t), "px": [f"{x:.{self.digits(t['sym'])}f}" for x in (t["entry"], B.stop_now(t))] + ["none" if B.open_ended(t) else f"{B.target_now(t):.{self.digits(t['sym'])}f}"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' ORDER BY id DESC LIMIT 40")],
-            "paper_closed": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["r"], 2), "status": t["status"], "closed": t["closed"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status!='OPEN' ORDER BY closed DESC LIMIT 30")],
+            "paper_open": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["live_r"], 2) if t["live_r"] is not None else None, "rr": t["rr"], "opened": t["opened"], "trail": bool(t.get("trail")), "exit_plan": B.exit_plan(t), "px": [f"{x:.{self.digits(t['sym'])}f}" for x in (t["entry"], B.stop_now(t))] + ["none" if B.open_ended(t) else f"{B.target_now(t):.{self.digits(t['sym'])}f}"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status='OPEN' ORDER BY id DESC LIMIT 40")],
+            "paper_closed": [{"s": t["sym"], "side": t["side"], "setup": t["setup"], "r": round(t["r"], 2) if t["r"] is not None else None, "status": t["status"], "closed": t["closed"]} for t in B.rows(self.S.db, "SELECT * FROM scanner_paper WHERE status!='OPEN' ORDER BY closed DESC LIMIT 30")],
             "breadth": [[t["ts"], t["bull"], t["bear"]] for t in reversed(B.rows(self.S.db, "SELECT ts,bull,bear FROM scanner_scans ORDER BY ts DESC LIMIT 90"))]})
         if not private:
             for trade in base["paper_open"]: trade.pop("px", None); trade.pop("exit_plan", None)
@@ -1058,7 +1058,7 @@ class Scanner:
         base["gold"] = self.gold_view(private, now, rl)
         base["paper"]["gold_partial_results"] = B.gold_partial_results(self.S.db)
         day = dt.datetime.fromtimestamp(now, LONDON).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-        base["today_r"] = round(sum(t["r"] for t in B.rows(self.S.db, "SELECT r FROM scanner_paper WHERE status!='OPEN' AND closed>=?", (day,))), 2)
+        base["today_r"] = round(sum(t["r"] for t in B.rows(self.S.db, "SELECT r FROM scanner_paper WHERE status!='OPEN' AND r IS NOT NULL AND closed>=?", (day,))), 2)
         base["risk"] = desk.risk_view(rl, base["paper"], base["paper_open"], base["today_r"], self.bridge if private else None)
         syms = [c["s"] for c in base["longs"] + base["shorts"]] + [t["s"] for t in base["paper_open"]]
         base["correlation"] = desk.correlation_view(syms, self.corr)

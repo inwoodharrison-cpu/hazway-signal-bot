@@ -38,6 +38,9 @@ const server={version:'orderflow-status-aggregate-v1',venue_evidence:{recent:{re
 const text=T.formatServer(server);
 assert(text.includes('3/60')&&text.includes('2 contiguous')&&text.includes('4 uninspected')&&text.includes('1 overdue')&&!text.includes('DO_NOT_DISPLAY'));
 assert(T.formatServer({}).includes('unavailable'));
+const proxy={...server,oanda_quote_activity_proxy:{state:'observed_contiguous_samples',quote_activity:{up_midpoint:4,down_midpoint:3,unchanged_midpoint:2}}};
+assert(T.formatServer(proxy).includes('OANDA quote proxy: 4 up / 3 down / 2 unchanged (not executed volume)'));
+assert(T.formatServer({...server,oanda_quote_activity_proxy:{state:'gap'}}).includes('OANDA quote proxy unavailable or gapped'));
 console.log('PASS routed order-flow strict parsing, dedup/freshness/gap, depth and aggregate-status projection');
 const t1=10000,mids=[],trades=[];
 for(let t=t1-620;t<t1-30;t+=.25)mids.push([t,3600+Math.sin(t/7)*.4]);
