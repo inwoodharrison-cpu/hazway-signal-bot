@@ -45,6 +45,9 @@ class Lifecycle(unittest.TestCase):
         r=run(p,[b],900)
         self.assertEqual(r["reason"],"stop")
         self.assertEqual(r["events"],[{"kind":"stop","at":START+900,"price":"1988","step_units":4}])
+        row=auto(last_bar=START,spread=0,live_r=0)
+        actual=B.paper_step(row,[(START,1988,2032,1987,2001)],None,START+900,executable_bars=True)
+        self.assertEqual((actual[0],actual[1]),("STOP",1988))
 
     def test_auto_old_profile_and_sell_exact_targets(self):
         row=auto(B.GOLD_PARTIAL_PROFILE_OLD,side="SELL",stop=2008.)
@@ -78,6 +81,9 @@ class Lifecycle(unittest.TestCase):
         r=run(p,[bar(0,2000,2001,1999,2000),bar(900,2003,2010,2001,2004)],1800)
         self.assertEqual(r["reason"],"deadline")
         self.assertEqual(r["events"][0]["price"],"2003")
+        row=auto(close_by=START+900,last_bar=START,spread=0,live_r=0)
+        actual=B.paper_step(row,[(START,2000,2001,1999,2000),(START+900,2003,2010,2001,2004)],None,START+1800,executable_bars=True)
+        self.assertEqual((actual[0],actual[1]),("TIME",2003))
         s=P.signal_plan(signal("eod",tp1=2040.),now=NOW,be80_enabled=False)
         # Replay only last synthetic minute before the actual described deadline.
         end=int(s["deadline"]["at"]);start=end-60
@@ -85,6 +91,22 @@ class Lifecycle(unittest.TestCase):
         r=D.replay(s,total="0.01",minimum="0.01",maximum="10",step="0.01",start=start,now=end,events=[b])
         self.assertEqual(r["reason"],"deadline")
         self.assertEqual(r["events"][0]["price"],"2001")
+
+    def test_terminal_prefix_invariance_and_malformed_pending_prefix(self):
+        p=P.auto_plan(auto(),now=NOW)
+        events=[q(1,2033)]
+        r=run(p,events,100)
+        self.assertEqual(r["reason"],"targets")
+        # Irrelevant unused suffix even if malformed or future; corrections
+        # to consumed evidence need an explicitly corrected replay.
+        self.assertEqual(run(p,events+[None,q(100000,2000),q(1,1900)],100),r)
+        pending=run(p,[q(1,2009),{"kind":"quote","at":2,"price":"NaN"}],2)
+        self.assertEqual(pending["state"],"unresolved")
+        self.assertEqual(len(pending["events"]),1)
+        self.assertEqual(pending["remaining_steps"],3)
+        # Cannot infer a deadline close over an omitted completed bucket.
+        deadline=P.auto_plan(auto(close_by=START+900),now=NOW)
+        self.assertEqual(run(deadline,[bar(900,2003,2010,2001,2004)],1800)["reason"],"missing_completed_bar")
 
     def test_missing_future_duplicate_and_incompatible_fail_closed(self):
         p=P.auto_plan(auto(),now=NOW)

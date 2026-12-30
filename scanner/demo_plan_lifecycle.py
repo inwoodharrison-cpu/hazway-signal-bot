@@ -44,7 +44,9 @@ def replay(plan, *, total, minimum, maximum, step, start, now, events):
     Bars must be contiguous by the source interval. Auto quotes may arrive
     within an unclosed bucket; after a partial, the mixed bar is excluded.
     Conflicting repeated identities, missing due bars and unknown inputs
-    leave the observed prefix unresolved, not a terminal result.
+    leave the observed prefix unresolved, not a terminal result. Once terminal,
+    the unused suffix (including later corrections) is outside the replay proof;
+    a separate corrected-prefix replay is needed to challenge such a result.
     """
     try:
         p=partition_volume(plan,total=total,minimum=minimum,maximum=maximum,step=step)
@@ -86,6 +88,9 @@ def replay(plan, *, total, minimum, maximum, step, start, now, events):
         def status(state,reason):
             return _output(state,reason,fills,remaining,stop,duplicates)
         for event in events:
+            # A terminal causal prefix is complete; subsequent observations
+            # are outside its proof window and cannot rewrite the outcome.
+            if terminal:break
             if not isinstance(event,dict):return status("unresolved","malformed_event")
             kind=event.get("kind"); at=_clock(event.get("at"))
             if kind=="bar":
@@ -105,7 +110,6 @@ def replay(plan, *, total, minimum, maximum, step, start, now, events):
             if observed<prior_time:return status("unresolved","out_of_order_event")
             if at<start:return status("unresolved","pre_start_event")
             seen[key]=value;prior_time=observed
-            if terminal:continue
             if kind=="bar":
                 if at<cursor:
                     # Only the Auto mixed bucket deliberately skipped after a quote-tier.
@@ -146,4 +150,6 @@ def replay(plan, *, total, minimum, maximum, step, start, now, events):
         if now>=cursor+interval:return status("unresolved","missing_completed_bar")
         return status("pending","no_terminal_observation")
     except (KeyError,TypeError,ValueError,AttributeError,InvalidOperation,OverflowError,ZeroDivisionError):
+        if "fills" in locals():
+            return _output("unresolved","invalid_plan_or_event",fills,remaining,stop,duplicates)
         return _output("rejected","invalid_plan_or_event")
