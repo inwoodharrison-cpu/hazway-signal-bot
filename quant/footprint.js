@@ -8,7 +8,7 @@ const Footprint = (() => {
   const COL = { buy: '#3db88e', sell: '#e2706a', ink: '#b9c3cf', dim: '#7d8896', poc: '#d6b35a' };
   let on = false; try { on = localStorage.getItem(KEY) === '1'; } catch { }
   const store = {}; let dbg = { cells: 0, circles: 0, candles: 0, stacked: 0 };
-  let proxy = null, proxyAt = -Infinity, proxyRequest = null;
+  let proxy = null, proxyAt = -Infinity, proxySeenAt = -Infinity, proxyRequest = null;
   const PROXY_MS = 30000;
   // These are the broker's own completed candle counts of price updates,
   // not a buy/sell split or estimated executed volume. Do not reuse tick/second
@@ -29,7 +29,7 @@ const Footprint = (() => {
     if(d?.version!=='orderflow-status-aggregate-v1'||p?.version!=='oanda-received-quote-activity-v1'||
        p?.state!=='observed_contiguous_samples'||p.source!=='OANDA XAU_USD stored bid/ask samples'||
        p.window_s!==300||![p.start_s,p.end_exclusive_s,p.as_of_s,p.window_age_s].every(Number.isFinite)||
-       p.end_exclusive_s-p.start_s!==300||p.window_age_s<0||
+       p.start_s<0||p.end_exclusive_s-p.start_s!==300||p.window_age_s<0||
        Math.abs(p.as_of_s-p.end_exclusive_s-p.window_age_s)>2)return null;
     const [up,down,flat,n]=[q?.up_midpoint,q?.down_midpoint,q?.unchanged_midpoint,q?.unique_provider_observations];
     if(![up,down,flat,n].every(v=>Number.isSafeInteger(v)&&v>=0)||n<1||up+down+flat!==n-1)return null;
@@ -37,7 +37,7 @@ const Footprint = (() => {
   }
   function proxyText(at=Date.now()) {
     if(!proxy)return 'OANDA 5m quote window unavailable';
-    const age=proxy.age+Math.max(0,(at-proxyAt)/1000);
+    const age=proxy.age+Math.max(0,(at-proxySeenAt)/1000);
     // Last completed 5m window may be nearly 5 minutes old by design.
     if(age>600)return 'OANDA 5m quote window stale';
     return `5m quotes ↑${proxy.up} ↓${proxy.down} =${proxy.flat} · ended ${Math.floor(age/60)}m ${Math.floor(age%60)}s ago`;
@@ -50,7 +50,7 @@ const Footprint = (() => {
     try{
       const r=await fetch('/api/desk/orderflow-status',{cache:'no-store',signal:ctrl.signal});if(!r.ok)throw Error();
       const raw=await r.text();if(raw.length>32768)throw Error();
-      if(proxyRequest===ctrl&&on){proxy=parseProxy(JSON.parse(raw));proxyAt=Date.now();}
+      if(proxyRequest===ctrl&&on){proxy=parseProxy(JSON.parse(raw));proxySeenAt=Date.now();}
     }catch{if(proxyRequest===ctrl){proxy=null;proxyAt=Date.now();}}
     finally{clearTimeout(timer);if(proxyRequest===ctrl)proxyRequest=null;}
   }
@@ -125,7 +125,12 @@ const Footprint = (() => {
   const gapped = (st, t0, t1) => st.from === null || t0 < st.from || (st.dropped && t1 > Math.floor(st.dropped / 1000)) || st.gaps.some(g => t0 < g[1] && t1 > g[0]);
   // Candle-level volume and buyer/seller delta from the exchange's own 1-minute candles (taker buy volume), for any timeframe and any
   // stretch the live trades do not cover. No price levels in it, just what traded and who was the aggressor.
+  function venueRange(ch,t0,t1){
+    return ['candles','hollow','bars','heikin','line','area'].includes(ch.type)&&Number.isSafeInteger(ch.tf)&&ch.tf>=1&&ch.tf<43200&&Number.isSafeInteger(t0)&&Number.isSafeInteger(t1)&&
+      t0%60===0&&t1%60===0&&t1>t0;
+  }
   function coarse(st, t0, t1, requireComplete=false) {
+    if(!Number.isSafeInteger(t0)||!Number.isSafeInteger(t1)||t0%60!==0||t1%60!==0||t1<=t0)return null;
     if (st.klFrom === null) return null; const m0 = Math.floor(t0 / 60), m1 = Math.ceil(t1 / 60); if (m0 < st.klFrom) return null;
     let vol = 0, delta = 0; for (let m = m0; m < m1; m++) {
       const c = st.kl.get(m);
@@ -393,7 +398,7 @@ const Footprint = (() => {
     const ref = d.c[Math.min(b, ch.n - 1)], px = Math.abs(ch.y(ref + 1) - ch.y(ref)), step = nice(px, st.tick, 10), rowH = px * step;
     const wide = ch.w >= 42 && rowH >= 9, fs = Math.max(7, Math.min(11, rowH * .72));
     const vols = [], cache = [], compact=[];
-    for (let i = Math.max(0, a - 30); i <= Math.min(b, ch.n - 1); i++) { const t0 = d.t[i], t1 = t0 + tf; let A = null; if (!gapped(st, t0, t1) && ch.tf <= 15) { const L = levels(st, t0, t1, step); A = analyse(L.rows, st.tick, L.k); } if (!A) A = coarse(st, t0, t1, true); cache[i] = A; if (A) vols.push([i, A.vol]); if(i>=a){const total=coarse(st,t0,t1,true);if(total)compact.push({i,v:total.vol,delta:total.delta});} }
+    for (let i = Math.max(0, a - 30); i <= Math.min(b, ch.n - 1); i++) { const t0 = d.t[i], t1 = t0 + tf; let A = null; if (venueRange(ch,t0,t1)&&!gapped(st, t0, t1) && ch.tf <= 15) { const L = levels(st, t0, t1, step); A = analyse(L.rows, st.tick, L.k); } if (!A&&venueRange(ch,t0,t1)) A = coarse(st, t0, t1, true); cache[i] = A; if (A) vols.push([i, A.vol]); if(i>=a){const total=venueRange(ch,t0,t1)?coarse(st,t0,t1,true):null;if(total)compact.push({i,v:total.vol,delta:total.delta});} }
     // Binance futures gold and your broker's gold differ by a few dollars (the basis), so the footprint is shifted to sit on the candles:
     // the offset is the median gap between the middle of each candle's traded range here and on your chart.
     const gaps = []; for (let i = Math.max(0, a - 30); i <= Math.min(b, ch.n - 1); i++) { const A = cache[i]; if (!A || A.coarse || !A.list.length) continue; let lo = Infinity, hi = -Infinity; for (const l of A.list) { if (l.r < lo) lo = l.r; if (l.r > hi) hi = l.r; } gaps.push(((lo + hi + 1) / 2) * A.k * st.tick - (d.h[i] + d.l[i]) / 2); }
@@ -456,7 +461,7 @@ const Footprint = (() => {
     dbg.venueBars=wide?0:activityStrip(ch,compact,'venue');
     const venueVisible=dbg.cells>0||dbg.venueBars>0||(wide&&dbg.coarse>0);
     dbg.quoteBars=venueVisible?0:activityStrip(ch,quoteBars(ch,a,b),'quote');
-    const fresh=Number.isFinite(st.live)&&Date.now()-st.live>=0&&Date.now()-st.live<=15000&&!st.dropped;
+    const fresh=Number.isFinite(st.live)&&Date.now()-st.live>=0&&Date.now()-st.live<=15000&&Date.now()-st.lastT>=-2000&&Date.now()-st.lastT<=15000&&!st.dropped;
     let venueState=fresh?'observed recent trades':(st.trades?'trade feed stale':(st.error||st.klError||(st.wsFails||0)>=2?'venue unavailable':'waiting for trades'));
     const lines=[];
     if(venueVisible){
@@ -488,16 +493,16 @@ const Footprint = (() => {
   }
   // keep new charts and symbol changes in step, and redraw as trades arrive
   if (typeof window !== 'undefined') setInterval(() => { if (!on||document.hidden) return; apply();pollProxy(); for (const c of allCells()) if (c.chart.footprint) c.chart.paint(); }, 1000);
-  function set(v) { on = !!v; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { } apply();if(on)pollProxy();else{proxyRequest?.abort();proxyRequest=null;proxy=null;proxyAt=-Infinity;}
+  function set(v) { on = !!v; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { } apply();if(on)pollProxy();else{proxyRequest?.abort();proxyRequest=null;proxy=null;proxyAt=proxySeenAt=-Infinity;}
     if (on && typeof toast === 'function') toast(allCells().some(c => MAP[c.sym]) ? 'Footprint on: executed venue data where available; OANDA quote activity is separate' : 'Footprint needs real trade data: it works on Gold, Bitcoin and Ethereum'); }
-  function replaceBody(ch,i){
+  function replaceBody(ch,i,b){
     const st=store[ch.footprint?.sym];if(!st||ch.footprint?.key!==ch.sym||ch.w<42||ch.tf>15||ch.tf<1||!ch.d?.t)return false;
-    const t0=ch.d.t[i],t1=t0+ch.tf*60,ref=ch.d.c[i],px=Math.abs(ch.y(ref+1)-ch.y(ref));
-    if(px*nice(px,st.tick,10)<9||gapped(st,t0,t1))return false;
-    for(let m=Math.floor(t0/60);m<Math.ceil(t1/60);m++)if(st.mins.get(m)?.size)return true;
+    const t0=ch.d.t[i],t1=t0+ch.tf*60,ref=ch.d.c[Math.min(b,ch.n-1)],px=Math.abs(ch.y(ref+1)-ch.y(ref));
+    if(!Number.isFinite(px)||px*nice(px,st.tick,10)<9||!venueRange(ch,t0,t1)||gapped(st,t0,t1))return false;
+    for(let m=t0/60;m<t1/60;m++)for(const row of st.mins.get(m)?.values()||[])if(row.every(v=>Number.isFinite(v)&&v>=0)&&row.some(v=>v>0))return true;
     return false;
   }
-  const api = { on: () => on, set, toggle: () => set(!on), apply, replaceBody, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped, absorption, coarse, settleRecord, setKline, researchCoverage, freezeLevels, matchedObservation, tradeUrl, parseWsTrade, beforeLive,quoteBars,parseProxy } };
+  const api = { on: () => on, set, toggle: () => set(!on), apply, replaceBody, supported: s => !!MAP[s], debug: () => ({ ...dbg }), store, draw, _t: { ingest, levels, analyse, newStore, nice, fq, gapped, absorption, coarse, settleRecord, setKline, researchCoverage, freezeLevels, matchedObservation, tradeUrl, parseWsTrade, beforeLive,quoteBars,parseProxy,venueRange } };
   if (typeof module !== 'undefined') module.exports = api;
   return api;
 })();
