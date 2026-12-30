@@ -17,7 +17,10 @@ const CoachLots = (() => {
  const DAY=86400000, planKey=s=>'hazview.fixed-lot.v1.'+encodeURIComponent(s);
  function validPlan(p){
   return p&&[p.lots,p.equity,p.riskPct,p.budget,p.savedAt,p.days].every(x=>typeof x==='number'&&Number.isFinite(x)&&x>0)
-   &&p.riskPct<=100&&Number.isInteger(p.days)&&p.days<=365;
+   &&p.riskPct<=100&&Number.isInteger(p.days)&&p.days<=365
+   &&(p.maxDistance==null||typeof p.maxDistance==='number'&&Number.isFinite(p.maxDistance)&&p.maxDistance>0)
+   &&(p.oneR==null||typeof p.oneR==='number'&&Number.isFinite(p.oneR)&&p.oneR>0)
+   &&(p.goalEquity==null||typeof p.goalEquity==='number'&&Number.isFinite(p.goalEquity)&&p.goalEquity>p.equity);
  }
  function loadFixed(sym){
   try{const p=JSON.parse(localStorage.getItem(planKey(sym)));return validPlan(p)?p:null;}catch{return null;}
@@ -28,18 +31,30 @@ const CoachLots = (() => {
   const units=(n-min)/step;
   if(!C.finite(lots)||n<min||n>max||!Number.isSafeInteger(Math.round(units))||Math.abs(units-Math.round(units))>1e-7||Math.abs(n-Number(n.toFixed(8)))>1e-12)
    return {ok:false,error:'Enter a fixed lot size that matches the broker minimum, increment and maximum.'};
-  const risk=n*calculated.lossLot, pct=risk/+inputs.equity*100, rows=Array.from({length:10},(_,i)=>({r:i+1,gbp:(i+1)*risk}));
-  if(![risk,pct,...rows.map(x=>x.gbp)].every(Number.isFinite)||risk<=0)return {ok:false,error:'Fixed-lot risk is outside the supported numeric range.'};
+  const risk=n*calculated.lossLot, pct=risk/+inputs.equity*100, rows=Array.from({length:10},(_,i)=>({r:i+1,gbp:(i+1)*risk,balance:+inputs.equity+(i+1)*risk}));
+  if(![risk,pct,...rows.flatMap(x=>[x.gbp,x.balance])].every(Number.isFinite)||risk<=0)return {ok:false,error:'Fixed-lot risk is outside the supported numeric range.'};
   const warnings=[];
   const over=(a,b)=>a>b+Math.max(1e-12,b*1e-12);
   if(over(risk,calculated.budget))warnings.push('Fixed lot exceeds your current risk budget.');
+  let fitsStop=true,canIncrease=true;
   if(validPlan(saved)){
+   if(saved.maxDistance!=null&&over(calculated.distance,saved.maxDistance)){fitsStop=false;warnings.push('Stop exceeds the saved maximum distance. Review the plan before using this size.');}
+   if(saved.goalEquity!=null){
+    if(+inputs.equity>=saved.goalEquity)warnings.push('Saved 10R balance goal reached. Review explicitly before any change; no automatic sizing increase.');
+    else if(n>saved.lots){canIncrease=false;warnings.push('Fixed-size plan: review the 10R balance goal before increasing lots.');}
+   }
    if(over(saved.equity,+inputs.equity))warnings.push('Account equity has fallen since your saved review.');
    if(over(risk,saved.budget)||over(pct,saved.riskPct))warnings.push('Fixed lot exceeds your previously selected risk budget.');
    if(now>=saved.savedAt+saved.days*DAY||now<saved.savedAt)warnings.push('Saved plan review is due.');
    if(n!==saved.lots)warnings.push('Entered lot differs from your saved fixed lot.');
   }
-  return {ok:true,risk,pct,rows,warnings,withinBudget:!over(risk,calculated.budget)};
+  return {ok:true,risk,pct,rows,warnings,withinBudget:!over(risk,calculated.budget),fitsStop,canIncrease,goalEquity:rows[9].balance};
+ }
+ function createFixedPlan(inputs,calculated,lots,days,saved,now=Date.now()){
+  const f=fixedRisk(inputs,calculated,lots,saved,now);
+  if(!f.ok||!f.withinBudget||!f.canIncrease||!Number.isInteger(days)||days<1||days>365)return null;
+  const goalEquity=validPlan(saved)&&saved.goalEquity!=null&&+lots===saved.lots&&+inputs.equity<saved.goalEquity?saved.goalEquity:f.goalEquity;
+  return {lots:+lots,equity:+inputs.equity,riskPct:+inputs.riskPct,budget:calculated.budget,savedAt:now,days,maxDistance:calculated.distance,oneR:f.risk,goalEquity};
  }
  function fixedHtml(){
   const saved=loadFixed(v.symbol);
@@ -61,6 +76,11 @@ const CoachLots = (() => {
   if(opened)return;
   opened=true;if(x?.sym&&x.sym!=='XAUUSD')resetMarket(x.sym,'custom');
   else if(x&&C.finite(x.spread))v.spread=String(x.spread);
+  const saved=loadFixed(v.symbol);
+  if(saved&&v.equity===''&&v.riskPct===''){
+   v.equity=String(saved.equity);v.riskPct=String(saved.riskPct);
+   if(saved.maxDistance!=null&&v.distance===''){v.stopMode='price';v.distance=String(saved.maxDistance);}
+  }
  }
  function fromPlan(d){
   if(symbolDirty||v.symbol!==d.sym)resetMarket(d.sym,d.sym==='XAUUSD'?'gold':'custom');
@@ -98,11 +118,11 @@ const CoachLots = (() => {
    const saved=loadFixed(v.symbol),size=q('#lotFixedSize').value,days=Number(q('#lotFixedDays').value);
    currentFixed=fixedRisk(v,p,size,saved);currentCalc=p;
    const a=currentFixed,validDays=Number.isInteger(days)&&days>=1&&days<=365;
-   btn.disabled=!a.ok||!a.withinBudget||!validDays;
+   btn.disabled=!a.ok||!a.withinBudget||!a.canIncrease||!validDays;
    const baseline=saved?'<p class="cc-caption">Saved '+vol(saved.lots)+' lots · budget '+money(saved.budget)+' ('+fmt(saved.riskPct)+'%) · equity '+money(saved.equity)+' · review due '+esc(new Date(saved.savedAt+saved.days*DAY).toLocaleDateString('en-GB'))+'.</p>':'<p class="cc-caption">No plan saved for this symbol.</p>';
    box.innerHTML=baseline+(a.ok?'<p><strong>1R = '+money(a.risk)+'</strong> estimated loss at stop · '+fmt(a.pct)+'% of entered equity.</p>'+
     (a.warnings.length?'<ul class="lot-fixed-warnings">'+a.warnings.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'')+
-    '<p class="cc-caption">Hypothetical positive R outcomes (not forecasts or target prices); 1R is estimated risk including entered costs. Further costs, gaps and slippage can change actual P&L.</p><div class="lot-r-grid">'+a.rows.map(x=>'<div><small>+'+x.r+'R</small><strong>'+money(x.gbp)+'</strong></div>').join('')+'</div>':'<p class="note">'+esc(a.error)+'</p>'+(saved&&(Date.now()>=saved.savedAt+saved.days*DAY||Date.now()<saved.savedAt)?'<p class="lot-fixed-warnings">Saved plan review is due.</p>':''))+
+    '<p class="cc-caption">Hypothetical positive R outcomes (not forecasts or target prices); 1R is estimated risk including entered costs. Further costs, gaps and slippage can change actual P&L.</p><div class="lot-r-grid">'+a.rows.map(x=>'<div><small>+'+x.r+'R</small><strong>'+money(x.gbp)+'</strong><small>Balance '+money(x.balance)+'</small></div>').join('')+'</div><p class="cc-caption">10R scenario balance '+money(a.goalEquity)+'; use a fixed lot and review sooner if equity falls. Not a forecast.</p>':'<p class="note">'+esc(a.error)+'</p>'+(saved&&(Date.now()>=saved.savedAt+saved.days*DAY||Date.now()<saved.savedAt)?'<p class="lot-fixed-warnings">Saved plan review is due.</p>':''))+
     (!validDays?'<p class="note">Review interval must be a whole number from 1 to 365 days.</p>':'');
   }
   function calculate(){
@@ -144,11 +164,11 @@ const CoachLots = (() => {
   });
   q('#lotFixedSave')?.addEventListener('click',()=>{
    calculate();const btn=q('#lotFixedSave');if(btn.disabled||!currentFixed?.ok)return;
-   const plan={lots:Number(q('#lotFixedSize').value),equity:+v.equity,riskPct:+v.riskPct,budget:currentCalc.budget,savedAt:Date.now(),days:Number(q('#lotFixedDays').value)};
+   const plan=createFixedPlan(v,currentCalc,q('#lotFixedSize').value,Number(q('#lotFixedDays').value),loadFixed(v.symbol));if(!plan)return;
    try{localStorage.setItem(planKey(v.symbol),JSON.stringify(plan));updateFixed(currentCalc);q('#lotFixedStatus').textContent='Saved locally for '+v.symbol+'. No order placed.';}catch{q('#lotFixedStatus').textContent='Local storage unavailable; plan was not saved.';}
   });
   calculate();
   if(!autoFXTried&&v.fx===''&&q('#lotUseFx')){autoFXTried=true;q('#lotUseFx').click();}
  }
- return {html,bind,fromPlan,fixedRisk};
+ return {html,bind,fromPlan,fixedRisk,createFixedPlan,loadFixed};
 })();

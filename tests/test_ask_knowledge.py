@@ -97,9 +97,11 @@ class Knowledge(unittest.TestCase):
         self.assertEqual(context["state"],"streaming")
         self.assertNotIn("charts",context)
         self.assertIn("scanner",context)
+        self.assertEqual(context["poi"]["selected"]["provenance"],"canonical scanner zone")
+        self.assertIn("shared_plan",context["targets"])
         self.assertIn("trade_room_context",{t["function"]["name"] for t in ask.TOOLS})
         sc.S.BROKER.snapshot=lambda now:{"fresh":False}
-        self.assertIn("unavailable",K.local_trade_room_answer(sc,NOW,q))
+        self.assertIn("unavailable",K.local_trade_room_answer(sc,NOW+3,q))
 
     def test_native_quote_heatmap_status_and_local_answer_without_model(self):
         for q in ("Is the heatmap working?","Is the OANDA quote liquidity heatmap live?","What's the liquidity heatmap coverage?","How many samples of heatmap data have we collected?"):

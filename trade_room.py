@@ -5,15 +5,21 @@ import asyncio
 import datetime as dt
 import math
 import time
+import threading
+import hashlib
+import json
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from scanner import trade_room_intel as TI
+from scanner.shared_trade_plan import compose
 from scanner.elder_context import _price_window
 
 VERSION="trade-room-v1"
 FED={}
 UTC=dt.timezone.utc
 TF=(1,5,15,30,60,120,240,1440)
+_SHARED_LOCK=threading.Lock()
+_SHARED_CACHE=None
 
 def finite(v):
     return type(v) in (int,float) and math.isfinite(v)
@@ -138,7 +144,7 @@ def zones_from_watch(watch,price,now):
         if not all(finite(v) for v in (top,bottom,born)) or not 0<bottom<=top or not 0<=born<=now or z.get("color") not in ("orange","blue","purple") or z.get("side") not in (1,-1):continue
         distance=max(0,price-top,bottom-price)
         zones.append({"color":z["color"],"side":"demand" if z["side"]==1 else "supply","top":top,"bottom":bottom,
-                      "born":born,"distance":distance,"at_zone":distance==0, "kind":{"orange":"M5 supply/demand","blue":"M15 fair value gap","purple":"Previous-week profile level"}[z["color"]]})
+                      "born":born,"zone_key":str(z.get("key") or "")[:128],"distance":distance,"at_zone":distance==0, "kind":{"orange":"M5 supply/demand","blue":"M15 fair value gap","purple":"Previous-week profile level"}[z["color"]]})
     zones.sort(key=lambda z:z["distance"])
     return {"state":"observed","as_of":watch["checked_at"],"zones":zones[:12],
             "next":"At a scanner zone. Watch a completed M1 reclaim and structure confirmation; do not chase." if any(z["at_zone"] for z in zones) else "Monitor nearest active zone; do not assume a reaction." if zones else "No active strong zone available."}
@@ -167,13 +173,32 @@ def previous_levels(snap,now):
     if not snap:return []
     daily=[r for r in snap["bars"].get(1440,[]) if r.get("complete") is True and type(r.get("time")) is int and r["time"]+86400<=now and all(finite(r.get(k)) for k in ("open","high","low","close")) and 0<r["low"]<=min(r["open"],r["close"])<=max(r["open"],r["close"])<=r["high"]]
     if not daily:return []
-    latest=max(daily,key=lambda b:b["time"]);out=[{"name":"Latest completed daily high","price":latest["high"],"time":latest["time"]},{"name":"Latest completed daily low","price":latest["low"],"time":latest["time"]}]
+    latest=max(daily,key=lambda b:b["time"]);out=[{"name":"Latest completed daily high","price":latest["high"],"time":latest["time"],"tf_minutes":1440},{"name":"Latest completed daily low","price":latest["low"],"time":latest["time"],"tf_minutes":1440}]
     today=dt.datetime.fromtimestamp(now,UTC).date()
     start=dt.datetime.combine(today-dt.timedelta(days=today.weekday()+7),dt.time(),UTC).timestamp()
     week=[r for r in daily if start<=r["time"]<start+7*86400]
     # A previous week may be shortened by holiday closes: report observed native bars, not unsampled levels.
     if len(week)>=4:
-        out.extend([{"name":"Previous UTC week observed high","price":max(r["high"] for r in week),"time":start},{"name":"Previous UTC week observed low","price":min(r["low"] for r in week),"time":start}])
+        out.extend([{"name":"Previous UTC week observed high","price":max(r["high"] for r in week),"time":start,"tf_minutes":10080},{"name":"Previous UTC week observed low","price":min(r["low"] for r in week),"time":start,"tf_minutes":10080}])
+    first=today.replace(day=1);last=first-dt.timedelta(days=1)
+    month_start=dt.datetime.combine(last.replace(day=1),dt.time(),UTC).timestamp()
+    month_end=dt.datetime.combine(first,dt.time(),UTC).timestamp()
+    month=[r for r in daily if month_start<=r["time"]<month_end]
+    if len({r["time"] for r in month})>=15:
+        out.extend([{"name":"Previous UTC month observed high","price":max(r["high"] for r in month),"time":month_start,"tf_minutes":43200},
+                    {"name":"Previous UTC month observed low","price":min(r["low"] for r in month),"time":month_start,"tf_minutes":43200}])
+    # Current or most recent local weekday session, only with complete native M1 coverage.
+    for label,zone,start_hour,end_hour in (("Tokyo","Asia/Tokyo",9,18),("London","Europe/London",8,17),("New York","America/New_York",8,17)):
+        tz=ZoneInfo(zone);local=dt.datetime.fromtimestamp(now,tz);day=local.date()
+        while day.weekday()>=5 or dt.datetime.combine(day,dt.time(start_hour),tz)>local:day-=dt.timedelta(days=1)
+        start=int(dt.datetime.combine(day,dt.time(start_hour),tz).timestamp())
+        end=min(int(now)//60*60,int(dt.datetime.combine(day,dt.time(end_hour),tz).timestamp()))
+        count=(end-start)//60
+        if count<=0 or count>600:continue
+        cov,rows=_price_window(snap,1,end,count)
+        if cov["state"]=="complete":
+            out.extend([{"name":label+" observed session high","price":max(r["high"] for r in rows),"time":end,"tf_minutes":1},
+                        {"name":label+" observed session low","price":min(r["low"] for r in rows),"time":end,"tf_minutes":1}])
     return out
 
 def scanner_context(S,now):
@@ -205,6 +230,28 @@ def scanner_context(S,now):
     news=getattr(getattr(sc,"news",None),"ok",None)
     return {"status":"fresh","scan_at":stamp,"auto":bool(getattr(sc,"auto",False)),"paused":bool(getattr(sc,"paused",False)),"gold_mode":bool(getattr(sc,"gold_mode",False)),"news_ok":news if type(news) is bool else None,"candidates":out,"signal_coverage":signal_coverage}
 
+def zone_reaction(S,plan,now):
+    """Read the existing live watch, not a second or retrospective signal detector."""
+    z=plan.get("poi") or {};key=z.get("zone_key")
+    if not key or plan.get("state")!="observed" or not callable(getattr(S,"db",None)):
+        return {"state":"unavailable","scope":"No matching forward watch verified"}
+    try:
+        from contextlib import closing
+        with closing(S.db()) as con:
+            con.execute("PRAGMA query_only=ON")
+            con.execute("PRAGMA busy_timeout=150")
+            row=con.execute("SELECT zone_key,side,top,bottom,born,opened,quote_at,status,m1_at,m5_at,reason FROM gold_zone_watch WHERE zone_key=? AND opened>=? AND opened<=? ORDER BY opened DESC LIMIT 1",(key,now-600,now)).fetchone()
+        if row is None:return {"state":"waiting","scope":"No live stream touch recorded in the last ten minutes"}
+        r=dict(row)
+        if r["side"]!=("BUY" if z["side"]=="demand" else "SELL") or r["top"]!=z["top"] or r["bottom"]!=z["bottom"] or r["born"]!=z["born"] or not finite(r["opened"]) or not finite(r["quote_at"]) or not 0<=r["opened"]-r["quote_at"]<=25:
+            return {"state":"unavailable","scope":"Watch provenance mismatch"}
+        closes={tf:r[col] for tf,col in (("M1","m1_at"),("M5","m5_at")) if finite(r[col]) and r["opened"]<=r[col]<=now}
+        state="confirmed_research" if r["status"]=="CONFIRMED" and closes else "watching" if r["status"]=="WATCH" else "invalidated" if r["status"]=="INVALIDATED" else "expired"
+        return {"state":state,"touch_at":r["opened"],"confirmed":closes if state=="confirmed_research" else {},
+                "reason":str(r.get("reason") or "")[:200],"scope":"Recorded forward OANDA zone watch; confirmation is separate research, not a trade call."}
+    except Exception:
+        return {"state":"unavailable","scope":"Recorded zone watch unavailable"}
+
 def build(S,now):
     snap,quote=native_snapshot(S.BROKER,now)
     tech=[];charts={}
@@ -231,9 +278,31 @@ def build(S,now):
                 levels=[{"ratio":r,"from_low":lo+(hi-lo)*r,"from_high":hi-(hi-lo)*r} for r in (.5,.618,.705,.786,.882)]
     directions=[t["trend"] for t in tech if t["tf"] in (15,60,240) and t["state"]=="observed"]
     verdict=("bullish structure" if len(directions)==3 and all(x=="UP" for x in directions) else "bearish structure" if len(directions)==3 and all(x=="DOWN" for x in directions) else "mixed or ranging" if len(directions)==3 else "insufficient confirmed context")
+    analysis=TI.observe(snap,now);fundamentals=macro(S.agents.INTEL or {},now)
+    scanner=scanner_context(S,now);previous=previous_levels(snap,now)
+    plan=compose(quote=quote,poi=poi,analysis=analysis,verdict=verdict,fundamentals=fundamentals,
+                 scanner=scanner,charts=charts,previous_levels=previous,snapshot=snap,now=now)
+    reaction=zone_reaction(S,plan,now);plan["reaction"]=reaction
+    if reaction["state"]=="confirmed_research":plan["coach"]="Forward "+"/".join(reaction["confirmed"])+" reclaim recorded as research. Check the actual Scanner decision; no entry inferred."
+    elif reaction["state"]=="watching":plan["coach"]="Live zone touch recorded; waiting for a confirmed reclaim. "+reaction.get("reason","")
+    elif reaction["state"]=="invalidated":plan["coach"]="The forward watch was invalidated; do not treat the touch as an entry."
+    plan["snapshot_id"]=hashlib.sha256(json.dumps(plan,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()[:12]
     return {"version":VERSION,"as_of":now,"mode":"paper research only","quote":quote,"sessions":sessions(now),
-            "market_open":bool(S.agents.market_status()[0]),"scanner_context":scanner_context(S,now),"analysis":TI.observe(snap,now),"poi":poi,"fib":levels,"previous_levels":previous_levels(snap,now),"verdict":verdict,
-            "technicals":tech,"charts":charts,"fundamentals":macro(S.agents.INTEL or {},now),"news":calendar(S.agents.NEWS or {},now)}
+            "market_open":bool(S.agents.market_status()[0]),"scanner_context":scanner,"analysis":analysis,"poi":poi,"fib":levels,"previous_levels":previous,"verdict":verdict,
+            "technicals":tech,"charts":charts,"fundamentals":fundamentals,"news":calendar(S.agents.NEWS or {},now),"shared_plan":plan}
+
+def shared_snapshot(S,now=None):
+    """One bounded immutable-by-convention snapshot across owner views and Jarvis."""
+    global _SHARED_CACHE
+    now=time.time() if now is None else now
+    with _SHARED_LOCK:
+        if _SHARED_CACHE and _SHARED_CACHE[0] is S and 0<=now-_SHARED_CACHE[1]<=2:
+            cached=_SHARED_CACHE[2];q=cached["quote"]
+            if q.get("state")!="streaming" or finite(q.get("at")) and 0<=now-q["at"]<=15:
+                return cached
+        data=build(S,now)
+        _SHARED_CACHE=(S,now,data)
+        return data
 
 def fed_fetch():
     import feeds
@@ -263,7 +332,13 @@ def install(S):
         hdr={"Cache-Control":"private, no-store","Vary":"Cookie","X-Content-Type-Options":"nosniff"}
         if not (S.broker_display_enabled() and S.broker_authorized(request)):
             return JSONResponse({"detail":"Owner sign-in required"},status_code=401,headers=hdr)
-        return JSONResponse(build(S,time.time()),headers=hdr)
+        return JSONResponse(shared_snapshot(S),headers=hdr)
+    @S.app.get("/api/desk/shared-plan")
+    def shared_plan(request:Request):
+        hdr={"Cache-Control":"private, no-store","Vary":"Cookie","X-Content-Type-Options":"nosniff"}
+        if not (S.broker_display_enabled() and S.broker_authorized(request)):
+            return JSONResponse({"detail":"Owner sign-in required"},status_code=401,headers=hdr)
+        return JSONResponse(shared_snapshot(S)["shared_plan"],headers=hdr)
     @S.app.on_event("startup")
     async def _fed():
         S.app.state.trade_room_fed_task=asyncio.create_task(fed_loop())

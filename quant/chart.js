@@ -202,7 +202,8 @@ class Chart {
       x.globalAlpha=z.color==='purple'?.2:z.color==='blue'?.13:.09;x.fillRect(left,top,this.pw-left,h);x.globalAlpha=z.color==='purple'?.9:.6;x.setLineDash(z.color==='orange'?[2,3]:z.color==='blue'?[5,3]:[]);x.strokeRect(left,top,Math.max(1,this.pw-left),h);x.setLineDash([]);
       x.globalAlpha=1;
       const compact=this.pw<340, px=((z.top+z.bottom)/2).toFixed(this.dg), what=z.color==='purple'?(compact?'WEEKLY':'WEEKLY VOLUME'):(z.color==='orange'?'M5 ':'M15 ')+(z.side>0?(compact?'D':'DEMAND'):(compact?'S':'SUPPLY')),
-        label=(this.scannerZoneStale?'LAST SCAN ':'')+what+' '+px;
+        shared=this.sharedPOI&&z.color===this.sharedPOI.color&&z.born===this.sharedPOI.born&&z.top===this.sharedPOI.top&&z.bottom===this.sharedPOI.bottom&&z.side===(this.sharedPOI.side==='demand'?1:-1),
+        label=(this.scannerZoneStale?'LAST SCAN ':shared?'POI ':'')+what+' '+px;
       const w=x.measureText(label).width+8, pos=this.placeCallLabel(w,this.pw-w/2-3,top-9,-1);
       if(pos) {
         if(Math.abs(pos.y-top)>14) { x.globalAlpha=.65;x.beginPath();x.moveTo(this.pw-4,top);x.lineTo(Math.max(pos.x-w/2,Math.min(pos.x+w/2,this.pw-4)),pos.y);x.stroke();x.globalAlpha=1; }

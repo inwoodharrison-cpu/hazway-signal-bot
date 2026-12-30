@@ -886,6 +886,7 @@ const TV = (() => {
 
   /* ── Hazway Auto's own paper trades on the chart ── */
   const BOT = {}, BOOK = {}, BROKER_POS = {}, BOT_CHECKED = {}; let botBusy=false;
+  let SHARED_PLAN=null, lastSharedPlan=0;
   let MARKERS = [], REPLAY_MARKERS = [], SCANNER_ZONES = [], ZONES_AS_OF = null, ZONES_CHECKED_AT = null, markerState = 'loading', markerBusy = false, lastMarkers = 0, lastMarkerHistory = 0, markerListRefresh = null;
   const markerLabel = {paper:'PAPER',signal:'SIGNAL',research:'RESEARCH',skipped:'SKIP',research_replay:'REPLAY',zone_watch:'WATCH',zone_entry:'LIVE TEST'};
   const markerShown = m => m.kind === 'paper' || m.kind === 'signal' ? P.bot !== false :
@@ -894,12 +895,13 @@ const TV = (() => {
   async function pollMarkers(force = false) {
     if (document.hidden || markerBusy || (!force && Date.now()-lastMarkers < 1900) || !cells.some(c => c.sym==='XAUUSD')) return;
     markerBusy = true;
-    const previousState=markerState,previousRows=JSON.stringify([MARKERS,SCANNER_ZONES,ZONES_AS_OF]),previousFresh=ZONES_CHECKED_AT!=null&&Date.now()/1000-ZONES_CHECKED_AT<=30;
+    const previousState=markerState,previousRows=JSON.stringify([MARKERS,SCANNER_ZONES,ZONES_AS_OF,SHARED_PLAN]),previousFresh=ZONES_CHECKED_AT!=null&&Date.now()/1000-ZONES_CHECKED_AT<=30;
     try {
       const now=Date.now(), refreshHistory=now-lastMarkerHistory>60000;
       const since = markerState === 'ready' && !force ? now/1000 - (refreshHistory?7*86400:3600) : 0;
-      const r = await fetch('/api/chart-markers?sym=XAUUSD&since='+since,{cache:'no-store'});
-      if (r.status === 401) { MARKERS = []; REPLAY_MARKERS = []; SCANNER_ZONES=[]; ZONES_AS_OF=null; ZONES_CHECKED_AT=null; markerState = 'signedout'; }
+      const needShared=force||now-lastSharedPlan>=12000;
+      const r = await fetch('/api/chart-markers?sym=XAUUSD&since='+since+(needShared?'&shared=true':''),{cache:'no-store'});
+      if (r.status === 401) { MARKERS = []; REPLAY_MARKERS = []; SCANNER_ZONES=[]; ZONES_AS_OF=null; ZONES_CHECKED_AT=null; markerState = 'signedout';SHARED_PLAN=null;lastSharedPlan=0; }
       else if (r.ok) {
         const data = await r.json();
         if (!Array.isArray(data.markers)) throw Error('Bad marker data');
@@ -907,10 +909,11 @@ const TV = (() => {
         MARKERS.sort((a,b)=>b.opened-a.opened);
         SCANNER_ZONES=Array.isArray(data.scanner_zones)?data.scanner_zones:[]; ZONES_AS_OF=data.zones_as_of??null; ZONES_CHECKED_AT=data.zones_checked_at??null;
         markerState = 'ready';
+        if(needShared){lastSharedPlan=now;const p=data.shared_plan;SHARED_PLAN=p&&p.state==='observed'&&Number.isFinite(p.as_of)&&p.as_of<=now/1000+5&&now/1000-p.as_of<=30?p:null;}
       } else throw Error('Markers unavailable');
       if(refreshHistory||force)lastMarkerHistory=now;
-      if(previousState!==markerState||previousRows!==JSON.stringify([MARKERS,SCANNER_ZONES,ZONES_AS_OF])||previousFresh!==(ZONES_CHECKED_AT!=null&&Date.now()/1000-ZONES_CHECKED_AT<=30)||force){markerPaint();markerListRefresh?.();}
-    } catch (_) { markerState = 'unavailable';markerListRefresh?.(); }
+      if(previousState!==markerState||previousRows!==JSON.stringify([MARKERS,SCANNER_ZONES,ZONES_AS_OF,SHARED_PLAN])||previousFresh!==(ZONES_CHECKED_AT!=null&&Date.now()/1000-ZONES_CHECKED_AT<=30)||force){markerPaint();markerListRefresh?.();}
+    } catch (_) { markerState = 'unavailable';SHARED_PLAN=null;markerPaint();markerListRefresh?.(); }
     finally { markerBusy = false; lastMarkers = Date.now(); }
   }
   function markerRows() { return [...MARKERS,...REPLAY_MARKERS].sort((a,b)=>b.opened-a.opened); }
@@ -933,7 +936,7 @@ const TV = (() => {
       const q = id => d.querySelector(id);
       q('#markPaper').textContent = 'Paper & signals: '+(P.bot===false?'Off':'On');
       q('#markExactZones').textContent='Exact scanner zones: '+(P.exactScannerZones===false?'Off':'On');
-      q('#exactZoneStatus').textContent=ZONES_AS_OF===null?'No scanner zone snapshot available yet.':SCANNER_ZONES.length+' directional scanner levels · M5 orange / M15 blue / M10 weekly purple. Last scan '+new Date(ZONES_CHECKED_AT*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'})+' UK. '+(Date.now()/1000-ZONES_CHECKED_AT>30?'Stale/paused snapshot. ':'')+'Your Pine chart may differ by timeframe/settings.';
+      q('#exactZoneStatus').textContent=ZONES_AS_OF===null?'No scanner zone snapshot available yet.':SCANNER_ZONES.length+' directional scanner levels · M5 orange / M15 blue / M10 weekly purple. Last scan '+new Date(ZONES_CHECKED_AT*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'})+' UK. '+(Date.now()/1000-ZONES_CHECKED_AT>30?'Stale/paused snapshot. ':'')+'Your Pine chart may differ by timeframe/settings.'+(SHARED_PLAN?.snapshot_id?' Shared analysis '+SHARED_PLAN.snapshot_id+'.':'' );
       q('#markZones').textContent = 'Live zones: '+(P.liveZoneMarks===false?'Off':'On');
       q('#markResearch').textContent = 'Algorithm diagnostics: '+(P.algorithmResearchMarks===true?'On':'Off');
       q('#markReplay').textContent = 'Imported replay: '+(P.replayMarks===false?'Off':'On');
@@ -992,6 +995,8 @@ const TV = (() => {
     c.chart.callMarkers=c.sym==='XAUUSD'?markerRows().filter(m=>markerShown(m)&&!suppressed(c.sym,m.kind==='paper'||m.kind==='signal'?'positions':'research')):[];
     c.chart.scannerZones=c.sym==='XAUUSD'&&P.exactScannerZones!==false&&!suppressed(c.sym,'zones')?SCANNER_ZONES:[];
     c.chart.scannerZoneStale=ZONES_CHECKED_AT==null||Date.now()/1000-ZONES_CHECKED_AT>30;
+    const p=SHARED_PLAN,z=p?.poi;
+    c.chart.sharedPOI=c.sym==='XAUUSD'&&!c.chart.scannerZoneStale&&p&&Date.now()/1000-p.as_of<=30&&z&&c.chart.scannerZones.some(x=>x.color===z.color&&x.born===z.born&&x.top===z.top&&x.bottom===z.bottom&&x.side===(z.side==='demand'?1:-1))?z:null;
   }
   let lastBotPoll = 0;
   async function pollBot() {

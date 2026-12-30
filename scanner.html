@@ -237,6 +237,15 @@ body{background:var(--bg);font-variant-numeric:tabular-nums}.brand{border:0;box-
 .ovStrategies{list-style:none;padding:0;margin:10px 0}.ovStrategies li{display:flex;gap:12px;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}.ovStrategies li span{text-align:right;flex:none;font-size:12px}
 .ovText{border:0;background:none;color:var(--am);font-weight:600;padding:8px 0;min-height:44px;text-align:left;font-size:13px}
 @media(max-width:760px){.ovHero{grid-template-columns:1fr;padding:14px;gap:12px}.ovMeta{gap:6px;grid-template-columns:repeat(3,minmax(0,1fr))}.ovMeta b{font-size:12px}.ovGrid{grid-template-columns:1fr}.ovKpis{grid-template-columns:repeat(2,1fr)}.ovKpis>div{padding:11px}.ovLinks .btn{flex:1}.ovTitle span{font-size:11px}#deskStrip{gap:4px}#deskStrip #deskFeed{max-width:100%}#viewModes{flex:none}#viewModes button{min-height:44px;padding:8px 10px}}
+#sharedPlan{grid-column:1/-1;min-width:0;margin:0}
+#sharedPlan[hidden]{display:none!important}
+.shared-plan-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:9px 0}
+.shared-plan-grid>div{padding:8px 10px;border:1px solid var(--line,#2d3035);border-radius:9px;min-width:0;overflow-wrap:anywhere}
+.shared-plan-grid small,.shared-plan-grid b{display:block}
+.shared-plan-grid small{font-size:11px;color:var(--mute,#aaa)}
+.shared-plan-grid b{font-size:14px;margin-top:3px}
+.shared-plan-links{display:flex;gap:7px;flex-wrap:wrap}.shared-plan-links a{min-height:40px;display:inline-flex;align-items:center}
+@media(max-width:680px){.shared-plan-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.shared-plan-links a{font-size:11px;padding:8px}}
 </style>
 <script src="/scanner-file/gbp.js"></script>
 <script src="/scanner-file/overview.js"></script>
@@ -323,7 +332,10 @@ nav.tabs .mobile-only,#quickPrograms .mobile-native{display:none}
 <div id="deskStrip"><div><b id="deskClock"></b><span id="deskFeed"></span></div><div><span id="deskNet" hidden role="status">Connection lost</span><span id="deskAuto"></span><button type="button" class="lnk" data-chart="XAUUSD">XAU Map</button></div></div>
 <div id="liveDesk" hidden aria-live="polite"></div>
 <section id="live" class="live" role="tabpanel" aria-label="Live">
-<div id="viewModes" role="group" aria-label="Live view"><button data-lookmode="overview" type="button">Desk</button><button data-lookmode="new" type="button">Brain</button><button data-lookmode="old" type="button">Flow</button></div><section id="overview" aria-label="Trading desk"></section>
+<div id="viewModes" role="group" aria-label="Live view"><button data-lookmode="overview" type="button">Desk</button><button data-lookmode="new" type="button">Brain</button><button data-lookmode="old" type="button">Flow</button></div><section id="sharedPlan" class="box" aria-label="Shared gold trading context" hidden>
+<div class="ovTitle"><h2>Gold trading context</h2><small id="sharedPlanAge">Waiting for verified data</small></div>
+<div id="sharedPlanGrid" class="shared-plan-grid"></div><p id="sharedPlanCoach" class="ovNote"></p><div class="shared-plan-links"><a class="btn" href="#trade-room" data-tab="trade-room">Full analysis &amp; news</a><a class="btn" href="#workspace-chart" data-tab="workspace-chart">HazView</a><a class="btn" href="#workspace-lots" data-tab="workspace-lots">Risk &amp; lot size</a></div>
+</section><section id="overview" aria-label="Trading desk"></section>
  <button class="bdYes" id="bdYes" type="button" hidden></button>
  <div id="board"></div>
  <div class="box" id="phoneDesk" hidden></div>
@@ -820,7 +832,29 @@ function render(j){HazwayGBP.update(j.gbp_fx);deskOffline=false;$('deskNet').hid
  const fresh=j.ts!==lastTs,flip=render.auto!==j.auto;lastTs=j.ts;render.auto=j.auto;if(fresh||flip||!SL.length){const was=RP&&RP.shown&&!calm&&geo?geo:null,wk=render.tops;build();render.tops=tops();if(was&&was.n===geo.n){MO={a:was,b:geo,t:performance.now(),ms:Math.min(800,RP.gap/RP.rate/RP.spd*800),k:render.tops.map((s,i)=>s!==wk?.[i])};geo=was}else MO=null;if(RP)RP.shown=true;SL=slides();$('pipe').innerHTML=[['scan','Scan',j.count.scored+' markets','--cy'],['sort','Sort','strongest → weakest','--bl'],['target','Shortlist',`top ${Math.max(Math.min(18,j.longs.length),Math.min(18,j.shorts.length))} each side`,'--up'],j.auto?['bolt','Auto trade','no taps, same rules','--dn']:['lock','Your yes','paper first','--dn']].map(([i,a,b,c],k)=>`<button data-pipe="${k}" style="--c:var(${c})"><i>${svg(i)}</i><span><b>${a}</b><small>${E(b)}</small></span></button>`).join('');pipeOn=-1;if(first)go(0);else{headV();if(!slide&&fresh&&!RP)replay()}}
  viewV();headAuto();if(BD&&boardOn())BD.data(j);if(!overviewOn())railV();views();if(LIVE)LIVE.apply(j.live||HazwayLive.fromState(j));else if(j.paper)balV({c:j.mt5&&j.private&&j.mt5.live?j.mt5.currency:'GBP',bal:j.mt5&&j.private&&j.mt5.live?j.mt5.equity:j.paper.equity,day:j.mt5&&j.private&&j.mt5.live?(j.mt5.equity-(j.mt5.day_start||j.mt5.balance)):((j.today_r||0)*(j.paper.per_r||0)),tag:j.mt5&&j.private&&j.mt5.live?(j.mt5.demo?'MT5 demo':'MT5 real'):'paper'})}
 function tgV(){const t=D.private&&!RP?D.telegram:null,e=$('tgW'),bad=t&&t.ok===false;e.hidden=!bad;if(!bad)return;const b=/^\w{4,40}$/.test(t.bot||'')?t.bot:'',W={start:['Telegram can\'t message you yet','Tap Open the bot, then tap Start in Telegram. That connects it. Until then you won\'t get stop warnings or the 9pm summary.'],blocked:['You\'ve blocked the Hazway bot','Unblock it in Telegram to get stop warnings and the 9pm summary again.'],off:['Telegram isn\'t set up properly','The bot\'s key on the server isn\'t being accepted, so no private alerts can be sent.'],other:['Telegram isn\'t answering','Private alerts aren\'t getting through. Hazway keeps trying.']}[t.why]||['Telegram isn\'t answering','Private alerts aren\'t getting through. Hazway keeps trying.'],h=`${svg('warn')}<div><b>${W[0]}</b><span>${W[1]}${t.held?` ${t.held} alert${t.held>1?'s are':' is'} waiting for you.`:''}</span></div>${b&&(t.why==='start'||t.why==='blocked')?`<a class="btn" href="https://t.me/${b}${/^[\w-]{10,64}$/.test(t.code||'')?'?start='+t.code:''}" target="_blank" rel="noopener">Open the bot</a>`:''}`;if(e.dataset.h!==h){e.dataset.h=h;e.innerHTML=h}}
-function views(){roomSync();WORK.refresh();tgV();const on=t=>(!RP&&!overviewOn())||tab===t;if(on('markets')){rowsV();mkV()}if(on('auto'))autoV();if(on('lab'))labV();if(on('settings'))setV();if(on('bots'))botsV();if(!overviewOn())phoneV();if(RP)document.querySelectorAll('#app [data-bot],#app [data-id],#app [data-alert],#app [data-style]').forEach(b=>b.disabled=true)}
+function views(){roomSync();WORK.refresh();tgV();sharedPlanRefresh();const on=t=>(!RP&&!overviewOn())||tab===t;if(on('markets')){rowsV();mkV()}if(on('auto'))autoV();if(on('lab'))labV();if(on('settings'))setV();if(on('bots'))botsV();if(!overviewOn())phoneV();if(RP)document.querySelectorAll('#app [data-bot],#app [data-id],#app [data-alert],#app [data-style]').forEach(b=>b.disabled=true)}
+// Same owner-only backend context as Trade Room. No signal or risk override.
+let sharedAt=0,sharedBusy=false,sharedEpoch=0;
+function clearSharedPlan(){sharedEpoch++;sharedAt=0;$('sharedPlan').hidden=true;$('sharedPlanGrid').replaceChildren();$('sharedPlanCoach').textContent='';}
+async function sharedPlanRefresh(){
+ const host=$('sharedPlan'),grid=$('sharedPlanGrid'),note=$('sharedPlanCoach');
+ if(!D?.ready||!D.private||RP||SNAP||deskOffline||tab!=='live'||document.hidden){if(!host.hidden||sharedBusy)clearSharedPlan();return;}
+ if(sharedBusy||Date.now()-sharedAt<12000)return;sharedBusy=true;sharedAt=Date.now();const stamp=++sharedEpoch;
+ try{
+  const r=await fetch('/api/desk/shared-plan',{cache:'no-store',credentials:'same-origin'});if(!r.ok)throw Error();const p=await r.json();
+  if(stamp!==sharedEpoch||!D?.private||RP||SNAP||tab!=='live')return;
+  if(p.version!=='shared-trade-plan-v1'||!Number.isFinite(p.as_of)||Date.now()/1000-p.as_of>30||p.as_of-Date.now()/1000>5)throw Error();
+  const z=p.poi,t=p.targets?.find(x=>x.slot===1),sc=p.scanner_context||{},cov=sc.signal_coverage||{};
+  const format=x=>Number.isFinite(x)?x.toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
+  const items=[['Structure',p.verdict||'Unavailable'],['AMD',p.amd?.phase||'Indeterminate'],['Active POI',z?z.side+' '+format(z.bottom)+' – '+format(z.top):'None verified'],['First target (observed)',t?.kind==='observed'?format(t.level?.price):'Not identified'],['Fundamentals',p.fundamental_bias||'Unavailable'],['Signal Bot',cov.state==='armed'?cov.armed+' armed · '+cov.detected+' detected':cov.state==='unarmed'?'No armed strategies':'Unavailable'],['Scanner',sc.status==='fresh'?(sc.paused?'Paused':sc.candidates?.length?sc.candidates.length+' candidates':'No recorded candidate'):'Unavailable'],['H1 research POI',p.research_poi?format(p.research_poi.bottom)+' – '+format(p.research_poi.top):'None verified']];
+  grid.replaceChildren();for(const [k,v] of items){const cell=document.createElement('div'),label=document.createElement('small'),value=document.createElement('b');label.textContent=k;value.textContent=v;cell.append(label,value);grid.append(cell)}
+  $('sharedPlanAge').textContent=p.state==='observed'?'Observed '+new Date(p.as_of*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London'})+' UK · '+(p.snapshot_id||'paper research'):'Unavailable · no fresh quote';
+  note.textContent=(p.coach||'Await verified data.')+' Strategy Direct controls paper signals; research context is not a trade call.';host.hidden=false;
+ }catch{if(stamp===sharedEpoch){grid.replaceChildren();note.textContent='Shared analysis unavailable. Do not infer a trade.';$('sharedPlanAge').textContent='Unavailable';host.hidden=false}}
+ finally{sharedBusy=false;}
+}
+setInterval(sharedPlanRefresh,4000);
+document.addEventListener('visibilitychange',sharedPlanRefresh);
 async function load(){if(RP)return;if(SNAP){render(SNAP.data);return}try{const r=await fetch('/api/scanner/state',{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json();if(!RP)render(j)}catch{if(!RP){deskOffline=true;$('deskNet').hidden=false;chip($('cAuto'),'bad','Connection lost');paintOverview()}if(!D)$('waitT').textContent='Could not reach the server. Trying again.'}}
 async function post(u,b){if(RP){toast('This is a replay, so buttons that trade are off.');return}if(SNAP){toast('This is a preview with recorded data, so buttons are off.');return}try{const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json','X-Hazway-Request':'1'},body:JSON.stringify(b)}),j=await r.json();toast(j.message||j.detail||'Done');load()}catch{toast('That did not go through. Nothing was sent.')}}
 

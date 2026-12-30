@@ -34,6 +34,8 @@ jobs:
           PY
           for f in /tmp/city-*.mjs; do node --check "$f"; done
 
+      - run: python -m unittest tests.test_trade_room tests.test_trade_room_intel
+
       - name: Check BMW engine audio control
         run: node test_city_engine.mjs
 
