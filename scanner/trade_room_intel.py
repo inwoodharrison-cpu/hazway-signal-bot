@@ -123,7 +123,7 @@ def observe(snapshot,cutoff):
         l["rank"]=rank;l["distance"]=abs(l["price"]-px)
         if l["state"]=="untouched_in_observed_window" and l["price"]!=px:
             out["targets"]["observed_above" if l["price"]>px else "observed_below"].append(
-                {k:l[k] for k in ("name","price","origin_open_s","established_at_s","provenance","rank")})
+                {k:l[k] for k in ("name","price","tf_minutes","origin_open_s","established_at_s","provenance","rank")})
     box=out["amd"].get("range")
     if box:
         width=box["hi"]-box["lo"]

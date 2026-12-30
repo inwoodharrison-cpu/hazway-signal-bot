@@ -19,6 +19,8 @@ class Handler(BaseHTTPRequestHandler):
             body=b': test stream\n\n';ty='text/event-stream'
         elif self.path.startswith('/api/desk/trade-room'):
             body=json.dumps({**FIXTURE,"as_of":time.time(),"quote":{**FIXTURE["quote"],"at":time.time()-1}}).encode();ty="application/json"
+        elif self.path in ("/quant/coach-core.js","/quant/coach-lots.js"):
+            body=(ROOT/self.path.lstrip("/")).read_bytes();ty="application/javascript"
         elif self.path=="/trade-room":
             body=(ROOT/"trade_room.html").read_bytes();ty="text/html"
         else:
@@ -42,21 +44,36 @@ try:
             page.get_by_role("button",name="15m",exact=True).click()
             page.wait_for_function("document.querySelector('#chart-status').textContent.includes('15m')")
             page.get_by_role("button",name="Analysis",exact=True).click()
+            page.get_by_text("C · Key liquidity zones",exact=True).click()
             assert page.locator("#zones").is_visible() and "M5 supply/demand · demand" in page.locator("#zones").inner_text()
+            assert page.locator("#analysis-chart").is_visible()
+            assert page.locator("#poi-title").inner_text().startswith("Demand")
             check_width()
             page.get_by_role("button",name="News",exact=True).click()
             page.get_by_label("Dollar index scenario").select_option("1")
             assert "+1 / 6" in page.locator("#manual-score").inner_text()
-            page.get_by_role("button",name="Reset hypothetical inputs").click()
-            assert "0 / 6" in page.locator("#manual-score").inner_text()
+            page.get_by_role("button",name="Restore automatic inputs ↻").click()
+            assert "— / 6" in page.locator("#manual-score").inner_text()
             check_width()
             page.get_by_role("button",name="Lots",exact=True).click()
             assert page.get_by_role("link",name="Open lot-size calculator ↗").get_attribute("href")=="/quant#lots"
+            page.locator("#change-plan").click()
+            for k,v in {"equity":"1000","risk":"1","distance":"10","fx":".8","spread":".3"}.items():page.locator("#lot-"+k).fill(v)
+            assert page.locator("#lot-size").inner_text()=="— lots"
+            page.locator("#lot-confirm").check()
+            assert page.locator("#lot-size").inner_text()=="0.01 lots"
+            assert "+£8.24" in page.locator("#lot-profit1").inner_text()
+            assert "+£82.40" in page.locator("#lot-profit10").inner_text()
+            assert page.locator("#lot-forecast tr").count()==10
+            page.locator("#lot-save").click()
+            assert "Saved 0.01 lots" in page.locator("#lot-saved").inner_text()
+            assert page.locator(".nav").evaluate("el=>Math.abs(el.getBoundingClientRect().bottom-innerHeight)<2")
             check_width()
-            page.get_by_role("button",name="Desk",exact=True).click()
+            page.get_by_role("button",name="Analysis",exact=True).click()
             page.get_by_role("button",name="Pause",exact=True).click()
             assert "Paused" in page.locator("#notice").inner_text()
             page.get_by_role("button",name="Resume",exact=True).click()
+            page.get_by_role("button",name="Desk",exact=True).click()
             page.wait_for_function("document.querySelector('#price').textContent === '$3500.00'")
             assert not errors,errors
             print(f"Trade room {width}px: tabs, chart, scenario lab, lot link, pause/resume passed")
