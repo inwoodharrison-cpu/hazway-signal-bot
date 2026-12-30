@@ -200,7 +200,7 @@ class BridgeEA(unittest.TestCase):
     def test_bridge_disabled_real_account_is_reporting_only(self):
         src = EA.read_text()
         self.assertIn("return IsDemo() || InpAllowRealAccount;", src)
-        self.assertIn('if(!AccountActionsAllowed() || (!IsDemo() && f[9] != "0"))', src)
+        self.assertIn('if(!IsDemo() && (f[9] != "0" || !InpAllowRealAccount))', src)
         for signature, guard in (
             ("void ManageOpen()", "if(!AccountActionsAllowed() ||"),
             ("bool ProtectModify(", "if(!AccountActionsAllowed()) return false;"),

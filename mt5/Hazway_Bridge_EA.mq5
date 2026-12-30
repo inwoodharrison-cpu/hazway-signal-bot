@@ -593,7 +593,7 @@ void PlaceOrder(string &f[], const double dayStart, const double weekStart)
    double risk = MathMin(StringToDouble(f[8]), MathMin(1.0, InpMaxRiskPct)), dist = MathAbs(entry - stop);
    long closeBy = StringToInteger(f[11]);
    if(!buy && f[3] != "SELL") { Result(id, false, "unknown side"); return; }
-   if(!AccountActionsAllowed() || (!IsDemo() && f[9] != "0")) { Result(id, false, "real account is blocked"); return; }
+   if(!IsDemo() && (f[9] != "0" || !InpAllowRealAccount)) { Result(id, false, "real account is blocked"); return; }
    if(!Hedging()) { Result(id, false, "netting account: a hedging account is needed"); return; }
    if(!AlgoOn()) { Result(id, false, "Algo Trading is off"); return; }
    if(!CryptoSym(f[2]) && FridayNoEntry()) { Result(id, false, "no new non-crypto trades after Friday midday UK"); return; }
