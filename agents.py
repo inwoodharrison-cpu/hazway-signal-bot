@@ -913,13 +913,12 @@ async def herald_loop(S):
             S.mark("news", "failed", f"news scan error: {str(e)[:120]}")
         await market_aware_sleep(300 if market_status()[0] else 1800)   # every 5 min open, 30 min when closed
 
-# ── market hours (gold: Sunday 18:00 to Friday 17:00 New York time, daily break 17:00-18:00) ──
+# ── market hours (OANDA XAU/USD regular 18:05 New York reopening) ──
 def trading_bar(ts):
-    """True if a candle starting at unix time ts falls while gold actually trades (not the weekend, not the daily 17-18 NY break).
-    Twelve Data keeps sending tiny weekend ticks for XAU/USD; those aren't real trading and are dropped everywhere."""
-    from zoneinfo import ZoneInfo
-    ny = dt.datetime.fromtimestamp(int(ts), ZoneInfo("America/New_York")); wd, h = ny.weekday(), ny.hour
-    return not ((wd == 5) or (wd == 6 and h < 18) or (wd == 4 and h >= 17) or (wd < 4 and h == 17))
+    """True for a bar starting in the regular OANDA gold session, excluding daily/weekend breaks."""
+    from agent_market_data import scheduled_closed
+    return not scheduled_closed(ts,"oanda")
+
 
 def gold_holiday(d):
     """Days gold doesn't trade: Christmas Day, New Year's Day and Good Friday."""
@@ -929,15 +928,17 @@ def gold_holiday(d):
     m = 3 + (k + 40) // 44; easter = dt.date(y, m, k + 28 - 31 * (m // 4)); return d == easter - dt.timedelta(days=2)
 
 def _gold_open(ny):
-    wd, h, day = ny.weekday(), ny.hour, ny.date()
-    if (wd == 5) or (wd == 6 and h < 18) or (wd == 4 and h >= 17) or (wd < 4 and h == 17): return False
-    return not (gold_holiday(day) and h < 18) and not (gold_holiday(day + dt.timedelta(days=1)) and h >= 17)
+    from agent_market_data import scheduled_closed,OANDA_GOLD_OPEN
+    h,day=ny.hour,ny.date()
+    if scheduled_closed(ny.timestamp(),"oanda"): return False
+    return not (gold_holiday(day) and h < OANDA_GOLD_OPEN.hour) and not (gold_holiday(day + dt.timedelta(days=1)) and h >= 17)
 
 def market_status(now=None):
     from zoneinfo import ZoneInfo
     ny = (now or dt.datetime.now(dt.timezone.utc)).astimezone(ZoneInfo("America/New_York"))
     if _gold_open(ny): return True, ""
-    nxt = ny.replace(hour=18, minute=0, second=0, microsecond=0)
+    from agent_market_data import OANDA_GOLD_OPEN
+    nxt=ny.replace(hour=OANDA_GOLD_OPEN.hour,minute=OANDA_GOLD_OPEN.minute,second=0,microsecond=0)
     while nxt <= ny or not _gold_open(nxt): nxt += dt.timedelta(days=1)
     left = nxt - ny; hrs = int(left.total_seconds() // 3600); mins = int(left.total_seconds() % 3600 // 60)
     uk = nxt.astimezone(ZoneInfo("Europe/London"))

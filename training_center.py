@@ -13,8 +13,9 @@ UK=ZoneInfo("Europe/London")
 VERSION="training-centre-v1"
 
 def bounds(day):
+    from agent_market_data import OANDA_GOLD_OPEN
     d=dt.date.fromisoformat(day)
-    return (int(dt.datetime.combine(d-dt.timedelta(days=1),dt.time(18),NY).timestamp()),
+    return (int(dt.datetime.combine(d-dt.timedelta(days=1),OANDA_GOLD_OPEN,NY).timestamp()),
             int(dt.datetime.combine(d,dt.time(17),NY).timestamp()))
 
 def current_day():
@@ -325,7 +326,8 @@ async def run_day(S,day):
             record.update({"state":"complete" if not missing and result and intelligence and technical and technical.get("state")=="technical replay complete" else "partial",
                 "technical_replay":technical,"technical_error":technical_error,
                 "intelligence_benchmark":intelligence,"intelligence_error":intelligence_error,
-                "source":"OANDA XAU/USD historical candles","coverage":{"expected_minutes":len(expected),"received_minutes":len(actual),"missing_minutes":missing,"gap_recovery":gap_recovery},
+                "source":"OANDA XAU/USD historical candles","coverage":{"expected_minutes":len(expected),"received_minutes":len(actual),"missing_minutes":missing,"gap_recovery":gap_recovery,
+                    "schedule":"OANDA regular XAU/USD New York 18:05 reopening; minute buckets through 16:59, prior reports preserved"},
                 "research":result,"research_error":research_error,
                 "limitations":["Chronological technical council plus sweep/radar research; unavailable historical live inputs and operational roles are not reconstructed.","Fixed illustrative execution cost; no broker fills.","Historical news, macro and point-in-time strategy selection not reconstructed.","Unresolved positions and missing data excluded from resolved outcomes."],
                 "debrief":["Compare early rejection vs displacement only on independent samples.","Investigate rejected candidates with actual fill evidence.","Do not promote strategy changes based on a single session."]})

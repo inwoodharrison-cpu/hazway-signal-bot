@@ -47,3 +47,19 @@ The last-quarter subset for this cohort has only six common candidates and negat
 4. HazView overlays should show the shared evidence and why criteria passed or failed. Auto must consume the same confirmed decision and management contract in paper mode only.
 5. Validate all agents by measurable contribution, latency, failure and actual evidence; remove redundant decision votes only if the ablation supports removal.
 6. Continue hosted regression gates, mobile/desktop real-browser checks, database/reconnect/notification checks, and Railway public health verification. No new strategies auto-promoted.
+
+## 30 December: matched stop width and trailing exit extension
+
+Reran the existing research tool on the same authorized owner-provided 126,096 historical M1 observations. No raw candles are included here. Added the scanner 25% x 4 R-target model with a 100-pip trail that updates only from a previously completed bar, and a paired fixed-150 widening experiment. For the stop-width comparison, 731 candidate entries were eligible and 587 were fully classifiable in every one of the six cells; 144 unresolved candidates were excluded from every cell.
+
+| Stop model | 40/40/20 at 1/2/3R + BE | 25% x 4 at 1/2/3/4R + 100-pip trail |
+|---|---:|---:|
+| Structural (60–100 pips) | −51.42R | −96.81R |
+| Fixed 100 pips | −39.34R | −83.82R |
+| Fixed 150 pips | −2.07R | −56.74R |
+
+These are sums across correlated, overlapping candidate variants, not an independent portfolio. The same already-screened historical sample was reused; assumed spread/slippage, bar-ordering and missing-data limitations remain. The 150-pip test only widens already eligible <=100-pip candidates; it does not validate allowing new deep structural stops or clipping wider necessary stops. All six aggregate cells are negative. No policy has been promoted, and the standalone MT5 EA still needs broker-specific demo verification.
+
+The historical desktop replay is explicitly a current-configuration what-if, not the recorded-configuration chronological Training Centre. Cache results are isolated by date, mode, data and actual config fingerprints; missing outcome paths are not scored as wins.
+
+OANDA's published regular XAU/USD reopening is 18:05 New York (https://www.oanda.com/uk-en/trading/hours-of-operation/). The 29 December training report's four missing minutes were the 18:00–18:04 opening interval (before the 18:05 session). The actual backup request returned no eligible candles. The shared gold/research schedule is aligned to 18:05; no previous report is rewritten and no nonexistent candles are synthesized.

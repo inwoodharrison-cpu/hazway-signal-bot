@@ -8,12 +8,15 @@ from strong_policy import closed_minutes,complete_fives
 STATE={"mode":"paper observation only","state":"initializing","source":None}
 # Private in-process snapshot, not returned by public endpoints.
 CURRENT=None
+# OANDA XAU/USD regular trading hours, New York time:
+# https://www.oanda.com/uk-en/trading/hours-of-operation/
+OANDA_GOLD_OPEN=dt.time(18,5)
 
 def scheduled_closed(ts, source=''):
     ny=dt.datetime.fromtimestamp(ts,ZoneInfo("America/New_York"))
     wd,h=ny.weekday(),ny.hour
     # OANDA XAU/USD resumes at 18:05 New York, not 18:00.
-    if source.lower().startswith("oanda") and wd in (6,0,1,2,3) and h==18 and ny.minute<5:
+    if source.lower().startswith("oanda") and wd in (6,0,1,2,3) and h==OANDA_GOLD_OPEN.hour and ny.minute<OANDA_GOLD_OPEN.minute:
         return True
     return wd==5 or (wd==6 and h<18) or (wd==4 and h>=17) or (wd<4 and h==17)
 

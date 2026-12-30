@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 import numpy as np
-from tools.gold_entry_replay import exit_trade, paired_exit_trade, HOLD, SLIPPAGE
+from tools.gold_entry_replay import exit_trade, paired_exit_trade, paired_exit_evaluate, HOLD, SLIPPAGE
 
 def candle(t, o=100, h=101, l=99, c=100):
     return (t,o,h,l,c,1)
@@ -61,6 +61,24 @@ class PairedExitIntegrity(unittest.TestCase):
         result=self.replay([candle(600),candle(660,o=101,h=125,l=101,c=120)],"scanner_25x4")
         self.assertAlmostEqual(result,2.5-SLIPPAGE/6)
 
+    def test_fixed_100_pip_trail_uses_previous_bar_and_gap_open(self):
+        with patch("tools.gold_entry_replay.B.friday_flatten_at", return_value=100000):
+            rows=np.array([candle(600,h=112,l=95,c=111),candle(660,o=101,h=102,l=101,c=101)],float)
+            result=paired_exit_trade(rows,{"side":"BUY"},0,100,15,"scanner_25x4_trail100")
+            # First bar has no TP1; its executable high raises next bar's stop.
+            self.assertAlmostEqual(result,(101-.175-.05-100)/15)
+    def test_fixed_trail_does_not_award_after_missing_bar(self):
+        self.assertIsNone(self.replay([candle(600),candle(720,h=125)],"scanner_25x4_trail100"))
+    def test_stop_comparison_uses_identical_complete_candidates(self):
+        a=np.array([candle(600),candle(660)],float)
+        choices={"legacy_retest":[((0,100,6),{"side":"BUY"}),((1,100,6),{"side":"BUY"})]}
+        def outcome(a,g,i,e,risk,policy):
+            return None if i==1 and risk==15 else risk/10
+        with patch("tools.gold_entry_replay.collect_choices",return_value=([],choices)),              patch("tools.gold_entry_replay.paired_exit_trade",side_effect=outcome):
+            out=paired_exit_evaluate(a,a)["stop_width_matched"]["legacy_retest"]
+        self.assertEqual((out["eligible"],out["paired"],out["unclassified"]),(2,1,1))
+        self.assertTrue(all(v["n"]==1 for v in out["results"].values()))
+        self.assertEqual(out["results"]["fixed_150|partials_40_40_20"]["net_R"],1.5)
     def test_runner_stop_uses_only_previous_bar_best(self):
         result=self.replay([candle(600),candle(660,o=101,h=121,l=101,c=120),
             candle(720,o=115,h=116,l=114,c=115)],"partials_40_30_20_runner10")
