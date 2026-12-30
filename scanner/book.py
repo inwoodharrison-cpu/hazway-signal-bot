@@ -14,7 +14,7 @@ import secrets
 import time
 from zoneinfo import ZoneInfo
 
-from .sources import quote_live
+from .sources import QUOTE_FUTURE, quote_live
 
 UK = ZoneInfo("Europe/London")
 GATES = ["AI RANKS", "CODE CHECKS", "RISK CAPS", "PAPER FIRST", "YOUR YES"]
@@ -130,7 +130,7 @@ def init(db):
         if "lined" not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute("ALTER TABLE scanner_paper ADD COLUMN lined INTEGER")
         if "entry_ref" not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute("ALTER TABLE scanner_paper ADD COLUMN entry_ref TEXT")
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS gold_paper_entry_ref ON scanner_paper(entry_ref) WHERE origin='gold' AND entry_ref IS NOT NULL")
-        for col in ("trail", "best", "lock", "manual_target", "manual_at", "partial_at", "partial_tiers", "partial_realized", "partial_be"):                                    # trailing stop: distance, and the best price seen
+        for col in ("trail", "best", "lock", "manual_target", "manual_at", "partial_at", "partial_tiers", "partial_realized", "partial_be", "mark_at"):                                    # trailing stop: distance, and the best price seen
             if col not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute(f"ALTER TABLE scanner_paper ADD COLUMN {col} REAL")
         if "partial_profile" not in [r[1] for r in con.execute("PRAGMA table_info(scanner_paper)")]: con.execute("ALTER TABLE scanner_paper ADD COLUMN partial_profile TEXT")
         con.execute("CREATE TABLE IF NOT EXISTS scanner_paper_manual(id INTEGER PRIMARY KEY, trade_id INTEGER, at REAL, action TEXT, target REAL, price REAL, r REAL)")
@@ -379,6 +379,24 @@ def stop_now(t):
     return stop
 
 
+def paper_quote(t, q, now, rest_age=300, future=QUOTE_FUTURE):
+    """Two-sided executable paper mark, no earlier than recorded evidence.
+
+    mark_at is separate from last_bar: after a tranche last_bar may skip a
+    mixed-time candle, but an intervening fresh quote can still exit the runner.
+    Older legacy rows have no mark_at; never invent past observed timestamps.
+    """
+    try:
+        bid, ask, at = q["bid"], q["ask"], q["ts"]
+        if not all(isinstance(v, (float, int)) and not isinstance(v, bool) and math.isfinite(v) for v in (bid, ask, at)):
+            return False
+        return (0 < bid <= ask and -future <= now-at <= rest_age
+                and at >= max(t["opened"], t.get("mark_at") or t["opened"])
+                and quote_live(q, now, rest_age))
+    except (TypeError, KeyError, ValueError, OverflowError):
+        return False
+
+
 def paper_step(t, bars15, quote, now, *, bar_seconds=900, executable_bars=False):
     """Advance one open paper trade. Returns (status, exit, r, last_bar, live_r).
 
@@ -402,7 +420,8 @@ def paper_step(t, bars15, quote, now, *, bar_seconds=900, executable_bars=False)
     for b in bars15:
         target = target_now(t) if t.get("manual_at") is None or b[0] >= t["manual_at"] else t["target"]
         if t.get("partial_at") is not None and b[0]>=t["partial_at"]: target=s*math.inf
-        if b[0] < last or b[0] < t["opened"] or (executable_bars and b[0]+bar_seconds>now): continue
+        if b[0] < last or b[0] < t["opened"] or b[0]+bar_seconds>now: continue
+        t["mark_at"] = max(t.get("mark_at") or t["opened"], b[0] + bar_seconds)
         o, worst, best = b[1] - s * half, (b[3] if s > 0 else b[2]) - s * half, (b[2] if s > 0 else b[3]) - s * half
         if b[0] >= deadline:
             # After a missed deadline only the first executable open is known.
@@ -417,7 +436,8 @@ def paper_step(t, bars15, quote, now, *, bar_seconds=900, executable_bars=False)
         if s * (best - target) >= 0: return "TARGET", target, r_at(target), b[0] + bar_seconds, r_at(target)
         follow(best); last = b[0] + bar_seconds
     live = t["live_r"]
-    if quote_live(quote, now):
+    if paper_quote(t, quote, now):
+        t["mark_at"] = quote["ts"]
         target = s*math.inf if t.get("partial_at") is not None else target_now(t)
         px = quote["bid"] if s > 0 else quote["ask"]; live = r_at(px)
         if s * (px - stop) <= 0: return "STOP", px, live, last, live
@@ -445,9 +465,9 @@ def track_paper(db, markets, now):
             continue
         st, px, r, last, live = paper_market_step(t,m,m.quote,now)
         with db() as con:
-            if st == "OPEN": con.execute("UPDATE scanner_paper SET last_bar=?,live_r=?,best=? WHERE id=? AND status='OPEN'", (last, live, t.get("best"), t["id"]))
+            if st == "OPEN": con.execute("UPDATE scanner_paper SET last_bar=?,live_r=?,best=?,mark_at=? WHERE id=? AND status='OPEN'", (last, live, t.get("best"), t.get("mark_at"), t["id"]))
             else:
-                con.execute("UPDATE scanner_paper SET status=?,exit=?,r=?,closed=?,last_bar=?,live_r=? WHERE id=? AND status='OPEN'", (st, px, r, now, last, r, t["id"]))
+                con.execute("UPDATE scanner_paper SET status=?,exit=?,r=?,closed=?,last_bar=?,live_r=?,mark_at=? WHERE id=? AND status='OPEN'", (st, px, r, now, last, r, t.get("mark_at"), t["id"]))
                 closed.append({**t, "status": st, "r": r})
         if st=="OPEN" and is_current_gold_paper(t):
             # User explicitly authorized this exact current paper trade. Retry
@@ -475,15 +495,15 @@ def track_partial(db, trade_id, market, now):
         raw=(t["live_r"]-realized)/remaining if t["live_r"] is not None and remaining else 0
         # paper_step tracks best in its input; use a single mutable trial.
         trial={**t,"live_r":raw}
-        qok=quote_live(q,now,15) and q.get("ask") and q["ask"]>=q["bid"] and -2<=now-float(q["ts"])<=15 and q["ts"]>t["partial_at"]
+        qok=paper_quote(t,q,now,15,2) and q["ts"]>t["partial_at"]
         st,px,r,last,live=paper_market_step(trial,market,q if qok else None,now)
         if st!="OPEN":
             total=realized+remaining*r
-            con.execute("UPDATE scanner_paper SET status=?,exit=?,closed=?,r=?,live_r=?,last_bar=? WHERE id=? AND status='OPEN'",(st,px,now,total,total,last,trade_id))
+            con.execute("UPDATE scanner_paper SET status=?,exit=?,closed=?,r=?,live_r=?,last_bar=?,mark_at=? WHERE id=? AND status='OPEN'",(st,px,now,total,total,last,trial.get("mark_at"),trade_id))
             return {**t,"status":st,"r":total}
         s=1 if t["side"]=="BUY" else -1
         risk=abs(t["entry"]-t["stop"])
-        if qok and risk>0:
+        if qok and paper_quote(trial,q,now,15,2) and risk>0:
             price=q["bid"] if s>0 else q["ask"]
             while count<n_tiers(t) and s*(price-t["entry"])/risk>=count+1:
                 tier=count+1
@@ -496,10 +516,10 @@ def track_partial(db, trade_id, market, now):
                 step=getattr(market,"replay_step",900)
                 last=max(last,math.ceil(now/step)*step)
             if count==len(fr):
-                con.execute("UPDATE scanner_paper SET partial_tiers=?,partial_realized=?,status='TARGET',exit=?,closed=?,r=?,live_r=?,last_bar=? WHERE id=? AND status='OPEN'",(count,realized,t["entry"]+s*count*risk,now,realized,realized,last,trade_id))
+                con.execute("UPDATE scanner_paper SET partial_tiers=?,partial_realized=?,status='TARGET',exit=?,closed=?,r=?,live_r=?,last_bar=?,mark_at=? WHERE id=? AND status='OPEN'",(count,realized,t["entry"]+s*count*risk,now,realized,realized,last,trial.get("mark_at"),trade_id))
                 return {**t,"status":"TARGET","r":realized}
         weighted=realized+round(1-sum(fr[:count]),8)*live
-        con.execute("UPDATE scanner_paper SET partial_tiers=?,partial_realized=?,last_bar=?,live_r=?,best=? WHERE id=? AND status='OPEN'",(count,realized,last,weighted,trial.get("best"),trade_id))
+        con.execute("UPDATE scanner_paper SET partial_tiers=?,partial_realized=?,last_bar=?,live_r=?,best=?,mark_at=? WHERE id=? AND status='OPEN'",(count,realized,last,weighted,trial.get("best"),trial.get("mark_at"),trade_id))
         return None
 
 
@@ -521,7 +541,7 @@ def manual_paper(db, markets, now, trade_id, action, target=None):
         t=dict(zip([d[0] for d in cur.description],row))
         m=markets.get(t["sym"])
         q=m.quote if m and m.source==t["source"] else None
-        if not quote_live(q, now, 15) or not q.get("ask") or q["ask"]<q["bid"] or not -2 <= now-float(q["ts"]) <=15: raise ValueError("Fresh OANDA quote required")
+        if not paper_quote(t, q, now, 15, 2): raise ValueError("Fresh OANDA quote required")
         s=1 if t["side"]=="BUY" else -1
         px=float(q["bid"] if s>0 else q["ask"])
         risk=abs(t["entry"]-t["stop"])
@@ -544,6 +564,7 @@ def manual_paper(db, markets, now, trade_id, action, target=None):
             r=weighted_r(t,s*(px-t["entry"])/risk)
             con.execute("UPDATE scanner_paper SET manual_at=COALESCE(manual_at,?),status='MANUAL',exit=?,closed=?,r=?,live_r=? WHERE id=? AND status='OPEN'",(now,px,now,r,r,trade_id))
         else: raise ValueError("Unknown paper action")
+        con.execute("UPDATE scanner_paper SET mark_at=? WHERE id=?", (q["ts"],trade_id))
         con.execute("INSERT INTO scanner_paper_manual(trade_id,at,action,target,price,r) VALUES(?,?,?,?,?,?)",(trade_id,now,action,target,px,r))
         return {"id":trade_id,"action":action,"target":target,"price":px,"r":r}
 

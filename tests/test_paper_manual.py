@@ -21,7 +21,7 @@ class PaperManual(unittest.TestCase):
         self.assertEqual(B.target_now(t),2490)
         self.assertEqual(B.exit_plan(t)['mode'],'fixed')
         self.assertEqual(B.paper_step(t,[(self.now-900,2495,2496,2485,2495)],self.q,self.now)[0],'OPEN')
-        self.assertEqual(B.paper_step(t,[],dict(self.q,ask=2489.9),self.now)[0],'TARGET')
+        self.assertEqual(B.paper_step(t,[],dict(self.q,bid=2489.6,ask=2489.9,ts=self.now+1),self.now+1)[0],'TARGET')
         result=B.manual_paper(self.db,self.markets,self.now,1,'close')
         self.assertAlmostEqual(result['r'],0.5)
         self.assertEqual(B.rows(self.db,"SELECT * FROM scanner_paper")[0]['status'],'MANUAL')

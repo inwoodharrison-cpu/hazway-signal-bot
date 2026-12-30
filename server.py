@@ -160,24 +160,24 @@ def training_status():
     return {"latest":dict(row) if row else None,"schedule":"23:30 UK","mode":"paper research only"}
 
 @app.get("/api/training/centre")
-def training_centre_api():
+def training_centre_api(request: Request):
     import training_center as TC
-    return JSONResponse(TC.stored(sys.modules[__name__]),headers={"Cache-Control":"no-store"})
+    return _desk_read_response(request, TC.stored(sys.modules[__name__]))
 
 @app.get("/api/desk/readiness")
-def readiness_api():
+def readiness_api(request: Request):
     import training_center as TC
-    return JSONResponse(TC.readiness(sys.modules[__name__]),headers={"Cache-Control":"no-store"})
+    return _desk_read_response(request, TC.readiness(sys.modules[__name__]))
 
 @app.get("/api/desk/intelligence")
-def intelligence_api():
+def intelligence_api(request: Request):
     import trading_intelligence as TI
-    return JSONResponse(TI.status(sys.modules[__name__]),headers={"Cache-Control":"no-store"})
+    return _desk_read_response(request, TI.status(sys.modules[__name__]))
 
 @app.get("/api/desk/intelligence/study")
-def intelligence_study_api():
+def intelligence_study_api(request: Request):
     import trading_intelligence as TI
-    return JSONResponse(TI.study(sys.modules[__name__]),headers={"Cache-Control":"no-store"})
+    return _desk_read_response(request, TI.study(sys.modules[__name__]))
 
 @app.get("/api/desk/tracking")
 def tracking_api():
@@ -2040,17 +2040,17 @@ def desk_roster():
                   agents.market_status()[0],stamp,telegram_ok=age is not None and age<=420 and not TG_HEALTH.get("down_since"))
 
 @app.get("/api/desk/forward")
-def desk_forward_api():
+def desk_forward_api(request: Request):
     from desk_forward import report
     with db() as con:
-        result=report(con)
+        result=dict(report(con))
     result["quote"]=shared_quote()
     result["head_comparison"]=agents.INTEL.get("head_comparison")
-    return JSONResponse(result,headers={"Cache-Control":"no-store"})
+    return _desk_read_response(request, result)
 
 @app.get("/api/desk/roles")
-def desk_roles_api():
-    return JSONResponse(desk_roster(),headers={"Cache-Control":"no-store"})
+def desk_roles_api(request: Request):
+    return _desk_read_response(request, desk_roster())
 
 @app.get("/api/desk/strategy-direct")
 def strategy_direct_api():
