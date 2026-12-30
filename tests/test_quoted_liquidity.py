@@ -15,7 +15,7 @@ def event(t,q=100):
 
 class QuotedLiquidity(unittest.TestCase):
     def setUp(self):
-        self.b=BrokerFeed();self.b.state="connected";self.b.environment="practice";self.now=time.time()-20
+        self.b=BrokerFeed();self.b.state="connected";self.b.environment="practice";self.now=int(time.time())-20
 
     def test_only_sample_valid_observed_buckets_and_bound(self):
         t=self.now
@@ -46,7 +46,7 @@ class QuotedLiquidity(unittest.TestCase):
         e=event(self.now);e["asks"]=[];self.assertIsNone(quote_liquidity_buckets(e))
 
     def test_authorization_and_public_counts_only(self):
-        t=time.time()-2;self.b.ingest(event(t),t)
+        t=int(time.time())-2;self.b.ingest(event(t),t)
         password="synthetic-owner-password-123456"
         owner=issue_session(password,time.time())
         client=TestClient(S.app)

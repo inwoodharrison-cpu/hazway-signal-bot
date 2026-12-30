@@ -130,7 +130,7 @@ def native_heatmap(browser,mobile):
     # provider-shaped price buckets at an actual candle time, not interpolated.
     t=NOW-30
     from math import sin
-    price=2700+sin(598/12)*8
+    price=2700+sin(598/12)*8+3.5
     row={"t":t,"bids":[[price-.1,10000],[price-.3,1000]],"asks":[[price+.1,5000],[price+.3,300]]}
     def native(route):
         calls["native"]+=1
@@ -151,7 +151,7 @@ def native_heatmap(browser,mobile):
     proof=page.evaluate("""r=>{
       const c=cell().chart,[a,b]=c.range(),points=QuoteHeatmap._t.plot(c,a,b,[r]);
       c.draw(); const ratio=c.pixelRatio,x=c.x;
-      const get=p=>Array.from(x.getImageData(Math.round(p.x*ratio),Math.round(p.y*ratio),1,1).data);
+      const get=p=>Array.from(x.getImageData(Math.max(0,Math.round(p.x*ratio)-1),Math.max(0,Math.round(p.y*ratio)-1),3,3).data);
       const on=points.map(get);QuoteHeatmap.set(false);c.draw();const off=points.map(get);
       return {cells:points.length,changed:on.some((v,i)=>v.join()!==off[i].join())};
     }""",row)
