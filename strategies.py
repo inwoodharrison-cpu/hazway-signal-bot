@@ -922,9 +922,12 @@ def fib_entry(sigs, c, tf, f):
             x = c[j]
             if (x["low"] <= lvl) if buy else (x["high"] >= lvl):
                 stopped = (x["low"] <= sl) if buy else (x["high"] >= sl)
-                t = c[j - 1]["time"] if stopped else x["time"]      # stop in the fill bar counts as a loss
-                n = make(t, s["side"], lvl, sl)
-                if n: out.append(n)
+                # Same-bar ambiguity is conservatively a loss, but its fill
+                # cannot be published or attributed to the previous candle.
+                n = make(x["time"], s["side"], lvl, sl)
+                if n:
+                    if stopped: n["stopped_on_fill"] = True
+                    out.append(n)
                 break
             if (x["low"] <= sl) if buy else (x["high"] >= sl): break   # stopped before filling: no trade
     return out

@@ -313,6 +313,12 @@ def sim(c, sigs, be50=False):
         if s["time"] not in idx: continue
         if "own_R" in s: Rs.append((s["own_R"], s["time"])); continue      # strategy carries its own trade management (Dappzway)
         i0 = idx[s["time"]]; buy = s["side"] == "BUY"; e, sl = s["entry"], s["sl"]; risk = abs(e - sl)
+        # A legacy Fib limit touching its stop in the fill candle is
+        # economically the same conservative full loss, at the true fill bar.
+        if s.get("stopped_on_fill"):
+            if risk > 0 and math.isfinite(risk):
+                Rs.append(((-risk - 0.25) / risk, s["time"]))
+            continue
         stop, half, pnl, done, size, be = sl, False, 0.0, False, 1.0, False
         trig = e + BE50[0] if buy else e - BE50[0]
         for x in c[i0 + 1:i0 + 289]:
