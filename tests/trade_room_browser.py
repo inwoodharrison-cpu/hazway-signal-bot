@@ -166,7 +166,7 @@ def run():
                 page.get_by_role("link",name="HazView charts",exact=False).click()
                 page.wait_for_selector("#workspaceOwner",state="visible")
                 assert page.locator("#workspaceFrame").is_hidden()
-                page.locator("#workspaceAll").click()
+                page.get_by_role("tab",name="All tools").click() if width<=900 else page.locator("#workspaceAll").click()
                 page.get_by_role("link",name="Core · Command Centre",exact=False).click()
                 frame=page.frame_locator("#workspaceFrame")
                 frame.locator("#fixtureProgram").wait_for()
