@@ -32,7 +32,7 @@ const html = L.cardHtml({
   entry: 1.1, sl: 1.09, tp: 1.13, now: 1.1065, r: 0.65, cash: 6.5, c: "GBP",
   risk: 1, opened: Date.now() / 1000 - 258, digits: 5, path: [1.1, 1.102, 1.1065],
 }, Date.now() / 1000);
-assert.match(html, /LIVE/);
+assert.match(html, />OPEN</);
 assert.match(html, /LONG/);
 assert.match(html, /PAPER/);
 assert.match(html, /\+0\.65R/);
@@ -54,3 +54,33 @@ assert.equal(from.account.tone, "up");
 assert.equal(from.trades[0].src, "PAPER");
 
 console.log("live desk helpers ok");
+
+const older={ts:101,trades:[],prices_private:false}, newer={ts:102,trades:[],prices_private:false}, publicOld={ts:100,trades:[],prices_private:true};
+assert.equal(L.acceptSnapshot(newer,older,102,true,false),false);
+assert.equal(L.acceptSnapshot(older,newer,101,true,false),true);
+assert.equal(L.acceptSnapshot(newer,publicOld,102,false,false),true);
+assert.equal(L.acceptSnapshot(publicOld,older,102,false,false),false);
+assert.equal(L.acceptSnapshot(publicOld,older,102,true,false),false);
+assert.equal(L.acceptSnapshot(newer,{trades:[],prices_private:false},102,true,false),false);
+assert.equal(L.acceptSnapshot(newer,older,102,true,true),true);
+assert.equal(L.acceptSnapshot(newer,null,102,true,false),false);
+console.log("Live desk: cross-request timestamp ordering, owner redaction and replay isolation passed");
+
+globalThis.document={getElementById:()=>null,querySelectorAll:()=>[],addEventListener:()=>{},hidden:false};
+let resolveFetch,requests=0,owner=true,replaying=false;
+globalThis.fetch=()=>{requests++;return new Promise(resolve=>{resolveFetch=resolve});};
+const mounted=L.mount(null,{owner:()=>owner,replay:()=>replaying});
+await mounted.pull();await mounted.pull();
+assert.equal(requests,1,"slow poll must not overlap");
+mounted.apply(newer);
+resolveFetch({ok:true,json:async()=>older});
+await new Promise(r=>setTimeout(r,0));
+assert.equal(mounted.snapshot().ts,102,"slow reply must not rewind newer scanner state");
+owner=false;mounted.apply(publicOld);
+assert.equal(mounted.snapshot().prices_private,true);
+mounted.apply(newer);assert.equal(mounted.snapshot().prices_private,true);
+replaying=true;mounted.apply(older);
+assert.equal(mounted.snapshot().ts,101);
+replaying=false;owner=true;mounted.apply(newer);assert.equal(mounted.snapshot().ts,102);
+mounted.stop();
+console.log("Live desk mount: one in-flight fetch, out-of-order response rejected, owner and replay transitions passed");

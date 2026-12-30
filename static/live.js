@@ -221,15 +221,29 @@
       <div class="ltStack"${open ? "" : " hidden"}>${snap.trades.map((t) => cardHtml(t, now)).join("")}</div>`;
   }
 
+  // A 10-second scanner refresh and 1-second live desk refresh share the
+  // same timestamped snapshot. Reject old replies so the account and positions
+  // cannot rewind; a redaction must always take precedence over recency.
+  function acceptSnapshot(previous, next, highWater, owner, replay) {
+    if (!next || !Array.isArray(next.trades)) return false;
+    if (replay) return true;
+    if (next.prices_private === false && owner === false) return false;
+    if (next.prices_private === true && previous?.prices_private === false) return true;
+    const t=next.ts;
+    if (typeof t === "number" && Number.isFinite(t) && t>0) return t>=highWater;
+    return highWater===0;
+  }
+
   function mount(host, opts) {
     opts = opts || {};
-    let snap = { trades: [], account: null }, expanded = true, lastBal = null, lastCash = {}, tickT = 0, pollT = 0, clockT = 0;
+    let snap = { trades: [], account: null }, expanded = true, lastBal = null, lastCash = {}, tickT = 0, pollT = 0, clockT = 0, pulling=false, highWater=0, replayMode=!!opts.snap;
     const calm = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     try { expanded = localStorage.hazwayLiveDesk !== "shut"; } catch {}
 
     function paintBal(account) {
       const el = document.getElementById("hBal");
-      if (!el || !account) return;
+      if (!el) return;
+      if(!account){el.hidden=true;lastBal=null;el.removeAttribute("aria-label");for(const child of el.children)child.textContent="";return;}
       el.hidden = false;
       const tone = account.tone || balanceTone(account.day);
       const dir = tickDir(lastBal, account.bal);
@@ -339,17 +353,25 @@
     }
 
     async function pull() {
-      if (opts.snap || opts.replay && opts.replay()) return;
+      if (pulling || opts.snap || opts.replay && opts.replay()) return;
+      pulling=true;
+      const control=new AbortController(),timeout=setTimeout(()=>control.abort(),8000);
       try {
-        const r = await fetch("/api/scanner/live", { cache: "no-store" });
+        const r = await fetch("/api/scanner/live", { cache: "no-store", signal:control.signal });
         if (!r.ok) return;
-        snap = await r.json();
-        if(Object.hasOwn(snap,"gbp_fx"))GBP.update(snap.gbp_fx);paint();
-      } catch {}
+        const next=await r.json();
+        if (opts.snap || opts.replay && opts.replay()) return;
+        apply(next);
+      } catch {} finally {clearTimeout(timeout);pulling=false;}
     }
 
     function apply(next) {
-      snap = next && next.trades ? next : fromState(next);
+      next = next && next.trades ? next : fromState(next);
+      const replay=!!opts.snap||!!opts.replay?.();
+      if (replay!==replayMode){highWater=0;replayMode=replay}
+      if(!acceptSnapshot(snap,next,highWater,opts.owner?.(),replay))return;
+      snap=next;
+      if(!replay&&typeof next.ts==="number"&&Number.isFinite(next.ts))highWater=Math.max(highWater,next.ts);
       if(Object.hasOwn(snap,"gbp_fx"))GBP.update(snap.gbp_fx);paint();
     }
 
@@ -392,5 +414,5 @@
     return { apply, pull, paint, snapshot: () => snap, stop: () => { clearInterval(pollT); clearInterval(clockT); } };
   }
 
-  return { pipSize, rMultiple, mood, balanceTone, tickDir, fmtDuration, fmtR, fmtPx, progress, pips, sparkPoints, money, signedMoney, fromState, cardHtml, stageHtml, mount };
+  return { pipSize, rMultiple, mood, balanceTone, tickDir, fmtDuration, fmtR, fmtPx, progress, pips, sparkPoints, money, signedMoney, fromState, cardHtml, stageHtml, acceptSnapshot, mount };
 });

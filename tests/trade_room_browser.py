@@ -1,5 +1,5 @@
 """Browser regression using deterministic fixture data; never published."""
-import json,os,sys,threading,time
+import json,os,re,sys,threading,time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -201,12 +201,15 @@ try:
             page.context.add_cookies([{"name":"test-owner","value":"1","url":base}])
             def isolated_chart(r):chart_fixture(r,host)
             page.route("**/*",lambda r:r.continue_() if urlsplit(r.request.url).netloc==host else r.abort())
-            page.route("**/quant?**",isolated_chart)
-            page.route("**/quant/**",isolated_chart)
+            page.route(re.compile(r"^"+re.escape(base)+r"/quant(?:[/?]|$)"),isolated_chart)
             page.route("**/api/chart-*",isolated_chart)
+            errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
             page.goto(base+"/scanner#workspace-chart")
+            page.wait_for_function("D && D.private===true")
+            page.wait_for_selector("#workspaceFrame",state="visible")
             chart=page.frame_locator("#workspaceFrame")
-            chart.locator("#cells .cell").wait_for()
+            try:chart.locator("#cells .cell").wait_for(timeout=15000)
+            except Exception as e:raise AssertionError((width,page.url,[f.url for f in page.frames],errors)) from e
             chart.locator("html").evaluate("""async el=>{
               for(let i=0;i<200;i++){
                 if(el.ownerDocument.defaultView.eval("typeof cell==='function' && cell()?.chart?.scripts?.some(s=>s.res)"))break;
