@@ -12,6 +12,42 @@ const CoachLots = (() => {
  const field=(k,label,extra='')=>'<label class="cc-field">'+label+'<input data-lot="'+k+'" type="number" inputmode="decimal" step="any" value="'+esc(v[k])+'" '+extra+'></label>';
  const select=(k,label,arr)=>'<label class="cc-field">'+label+'<select data-lot="'+k+'">'+opts(arr,v[k])+'</select></label>';
  const ccys=[['GBP','GBP (£)'],['USD','USD ($)'],['USC','US cents (USC)'],['EUR','EUR (€)'],['JPY','JPY (¥)'],['AUD','AUD'],['CAD','CAD'],['CHF','CHF'],['OTHER','Other (enter conversion)']];
+ // Fixed-volume rehearsal only. A saved plan is a baseline, not an order
+ // or permission to increase exposure. No account balances are fetched.
+ const DAY=86400000, planKey=s=>'hazview.fixed-lot.v1.'+encodeURIComponent(s);
+ function validPlan(p){
+  return p&&[p.lots,p.equity,p.riskPct,p.budget,p.savedAt,p.days].every(x=>typeof x==='number'&&Number.isFinite(x)&&x>0)
+   &&p.riskPct<=100&&Number.isInteger(p.days)&&p.days<=365;
+ }
+ function loadFixed(sym){
+  try{const p=JSON.parse(localStorage.getItem(planKey(sym)));return validPlan(p)?p:null;}catch{return null;}
+ }
+ function fixedRisk(inputs,calculated,lots,saved,now=Date.now()){
+  if(!inputs.verified||!calculated?.ok)return {ok:false,error:'Enter valid current calculator inputs and confirm your broker specifications.'};
+  const n=Number(lots),min=+inputs.min,step=+inputs.step,max=inputs.max===''||inputs.max==null?Infinity:+inputs.max;
+  const units=(n-min)/step;
+  if(!C.finite(lots)||n<min||n>max||!Number.isSafeInteger(Math.round(units))||Math.abs(units-Math.round(units))>1e-7||Math.abs(n-Number(n.toFixed(8)))>1e-12)
+   return {ok:false,error:'Enter a fixed lot size that matches the broker minimum, increment and maximum.'};
+  const risk=n*calculated.lossLot, pct=risk/+inputs.equity*100, rows=Array.from({length:10},(_,i)=>({r:i+1,gbp:(i+1)*risk}));
+  if(![risk,pct,...rows.map(x=>x.gbp)].every(Number.isFinite)||risk<=0)return {ok:false,error:'Fixed-lot risk is outside the supported numeric range.'};
+  const warnings=[];
+  const over=(a,b)=>a>b+Math.max(1e-12,b*1e-12);
+  if(over(risk,calculated.budget))warnings.push('Fixed lot exceeds your current risk budget.');
+  if(validPlan(saved)){
+   if(over(saved.equity,+inputs.equity))warnings.push('Account equity has fallen since your saved review.');
+   if(over(risk,saved.budget)||over(pct,saved.riskPct))warnings.push('Fixed lot exceeds your previously selected risk budget.');
+   if(now>=saved.savedAt+saved.days*DAY||now<saved.savedAt)warnings.push('Saved plan review is due.');
+   if(n!==saved.lots)warnings.push('Entered lot differs from your saved fixed lot.');
+  }
+  return {ok:true,risk,pct,rows,warnings,withinBudget:!over(risk,calculated.budget)};
+ }
+ function fixedHtml(){
+  const saved=loadFixed(v.symbol);
+  return '<details class="cc-detail" id="lotFixed"><summary>Fixed-lot plan &amp; R scenarios</summary><p class="note">One fixed size, no compounding or automatic increases. Local to this browser and symbol. Enter current account equity and broker inputs above before reviewing.</p>'+
+   '<div class="cc-grid"><label class="cc-field">Fixed lots<input id="lotFixedSize" type="number" inputmode="decimal" step="any" min="0" value="'+esc(saved?.lots??'')+'"></label>'+
+   '<label class="cc-field">Review every (days)<input id="lotFixedDays" type="number" inputmode="numeric" step="1" min="1" max="365" value="'+esc(saved?.days??7)+'"></label></div>'+
+   '<div id="lotFixedResult" aria-live="polite"></div><button class="sec cc-action" id="lotFixedSave" type="button" disabled>Save / review current plan</button><p class="cc-caption" role="status" id="lotFixedStatus"></p></details>';
+ }
  // A broker's volume rules, conversion, tick values and costs belong to
  // one symbol. Keep them for the same market, never silently borrow gold's
  // example for another instrument or carry another instrument's settings.
@@ -51,14 +87,27 @@ const CoachLots = (() => {
    field('min','Minimum lot','min="0"')+field('step','Volume increment','min="0"')+field('max','Maximum lot (optional)','min="0"')+
    field('spread','Extra spread (price units)','min="0"')+field('slippage','Slippage buffer (price units)','min="0"')+field('commission','Round-trip commission per lot (£)','min="0"')+'</div>'+
    '<p class="note">For executable entry and stop quotes, do not count the spread twice. The default gold spread is only a chart estimate, not your current broker spread. Enter actual costs or zero if not applicable.</p><label class="cc-check"><input type="checkbox" data-lot="verified"'+(v.verified?' checked':'')+'> I checked these contract and volume inputs in my broker specification.</label></details>'+
-   '<p class="note">An estimate, not a guarantee: gaps, execution, commission, financing and currency conversion can change the loss. This does not test available margin or broker approval. Real trading is not enabled by the calculator.</p>';
+   fixedHtml()+ '<p class="note">An estimate, not a guarantee: gaps, execution, commission, financing and currency conversion can change the loss. This does not test available margin or broker approval. Real trading is not enabled by the calculator.</p>';
  }
  function bind(root,rerender){
   const q=s=>root.querySelector(s);
   function read(){root.querySelectorAll('[data-lot]').forEach(n=>{v[n.dataset.lot]=n.type==='checkbox'?n.checked:n.value});}
+  let currentFixed=null,currentCalc=null;
+  function updateFixed(p){
+   const box=q('#lotFixedResult'),btn=q('#lotFixedSave');if(!box||!btn)return;
+   const saved=loadFixed(v.symbol),size=q('#lotFixedSize').value,days=Number(q('#lotFixedDays').value);
+   currentFixed=fixedRisk(v,p,size,saved);currentCalc=p;
+   const a=currentFixed,validDays=Number.isInteger(days)&&days>=1&&days<=365;
+   btn.disabled=!a.ok||!a.withinBudget||!validDays;
+   const baseline=saved?'<p class="cc-caption">Saved '+vol(saved.lots)+' lots · budget '+money(saved.budget)+' ('+fmt(saved.riskPct)+'%) · equity '+money(saved.equity)+' · review due '+esc(new Date(saved.savedAt+saved.days*DAY).toLocaleDateString('en-GB'))+'.</p>':'<p class="cc-caption">No plan saved for this symbol.</p>';
+   box.innerHTML=baseline+(a.ok?'<p><strong>1R = '+money(a.risk)+'</strong> estimated loss at stop · '+fmt(a.pct)+'% of entered equity.</p>'+
+    (a.warnings.length?'<ul class="lot-fixed-warnings">'+a.warnings.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'')+
+    '<p class="cc-caption">Hypothetical positive R outcomes (not forecasts or target prices); 1R is estimated risk including entered costs. Further costs, gaps and slippage can change actual P&L.</p><div class="lot-r-grid">'+a.rows.map(x=>'<div><small>+'+x.r+'R</small><strong>'+money(x.gbp)+'</strong></div>').join('')+'</div>':'<p class="note">'+esc(a.error)+'</p>'+(saved&&(Date.now()>=saved.savedAt+saved.days*DAY||Date.now()<saved.savedAt)?'<p class="lot-fixed-warnings">Saved plan review is due.</p>':''))+
+    (!validDays?'<p class="note">Review interval must be a whole number from 1 to 365 days.</p>':'');
+  }
   function calculate(){
    const same=v.accountCcy===v.profitCcy&&v.accountCcy!=='OTHER',p=symbolDirty||!v.symbol.trim()?{ok:false,error:'Confirm the custom symbol and enter its broker specifications.'}:C.lotSize({...v,fx:same?1:v.fx}),box=q('#lotResult'),mini=q('#lotMini');if(mini)mini.textContent=p.ok?(p.belowMinimum?'0.00 lots · below minimum':vol(p.lots)+' lots · £'+fmt(p.risk)+' est. loss'):'— lots · enter risk and stop';
-   if(!p.ok){box.innerHTML='<div class="lot-answer lot-empty"><small>Estimated size</small><b>— lots</b><p>'+esc(p.error)+'</p></div>';return}
+   updateFixed(p);if(!p.ok){box.innerHTML='<div class="lot-answer lot-empty"><small>Estimated size</small><b>— lots</b><p>'+esc(p.error)+'</p></div>';return}
    const spec=v.verified?'Broker values entered and checked by you.':'Example / unverified broker settings. Open specifications to check them.';
    box.innerHTML='<div class="lot-answer '+(p.belowMinimum?'lot-no':'')+'"><small>Estimated size within your risk budget</small><b>'+vol(p.lots)+' <span>lots</span></b>'+
     (p.belowMinimum?'<p><strong>Below the broker minimum.</strong> Do not round up; '+vol(+v.min)+' lot would exceed your risk budget.</p>':'<p>Rounded down using the entered increment. '+esc(spec)+'</p>')+
@@ -66,10 +115,11 @@ const CoachLots = (() => {
     '<p class="cc-caption">Raw calculated size '+vol(p.raw)+' lots. '+esc(spec)+'</p></div>';
   }
   root.oninput=e=>{
+   if(e.target.matches('#lotFixedSize,#lotFixedDays')){q('#lotFixedStatus').textContent='';updateFixed(currentCalc);return;}
    if(!e.target.matches('[data-lot]'))return;
    if(e.target.dataset.lot==='symbol'&&e.target.value!==v.symbol)symbolDirty=true;
    if(e.target.dataset.lot==='fx'){v.fxNote='Manual FX assumption.';v.fxAt=null;clearTimeout(fxTimer);}
-   if(['contract','min','step','max','tickSize','tickLoss','symbol'].includes(e.target.dataset.lot)){v.verified=false;const c=q('[data-lot=verified]');if(c)c.checked=false;}
+   if(['contract','min','step','max','tickSize','tickLoss','symbol','profitCcy','method'].includes(e.target.dataset.lot)){v.verified=false;const c=q('[data-lot=verified]');if(c)c.checked=false;}
    read();q('#lotFxNote').textContent=v.fxNote;calculate();
   };
   root.onchange=e=>{
@@ -89,11 +139,16 @@ const CoachLots = (() => {
     if(!button.isConnected||v.accountCcy!==account||v.profitCcy!==profit||v.fx!==priorFx)return;
     v.fx=String(account==='GBP'?1/+a.price:+a.price);v.fxAt=+a.time;v.fxNote='GBP/USD chart snapshot '+new Date(+a.time*1000).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/London'})+' UK; indicative, not broker FX.';
     q('[data-lot=fx]').value=Number(v.fx).toFixed(8);v.fx=q('[data-lot=fx]').value;q('#lotFxNote').textContent=v.fxNote;calculate();
-    clearTimeout(fxTimer);const stamp=v.fxAt;fxTimer=setTimeout(()=>{if(v.fxAt!==stamp)return;v.fx='';v.fxAt=null;v.fxNote='Chart FX snapshot expired. Refresh or enter an assumption.';const current=document.querySelector('#coach [data-lot=fx]');if(current){current.value='';const note=document.querySelector('#coach #lotFxNote'),result=document.querySelector('#coach #lotResult');if(note)note.textContent=v.fxNote;const mini=document.querySelector('#lotMini');if(mini)mini.textContent='— lots · FX expired';if(result)result.innerHTML='<div class="lot-answer lot-empty"><small>Estimated size</small><b>— lots</b><p>Chart FX expired. Refresh or enter an assumption.</p></div>';}},Math.max(10,(901-age)*1000));
+    clearTimeout(fxTimer);const stamp=v.fxAt;fxTimer=setTimeout(()=>{if(v.fxAt!==stamp)return;v.fx='';v.fxAt=null;v.fxNote='Chart FX snapshot expired. Refresh or enter an assumption.';const current=document.querySelector('#coach [data-lot=fx]');if(current){current.value='';const note=document.querySelector('#coach #lotFxNote'),result=document.querySelector('#coach #lotResult');if(note)note.textContent=v.fxNote;const mini=document.querySelector('#lotMini');if(mini)mini.textContent='— lots · FX expired';const fixed=document.querySelector('#coach #lotFixedResult'),save=document.querySelector('#coach #lotFixedSave');if(fixed)fixed.textContent='Chart FX expired. Refresh or enter an assumption.';if(save)save.disabled=true;currentCalc=null;currentFixed=null;if(result)result.innerHTML='<div class="lot-answer lot-empty"><small>Estimated size</small><b>— lots</b><p>Chart FX expired. Refresh or enter an assumption.</p></div>';}},Math.max(10,(901-age)*1000));
    }catch(e){if(button.isConnected)q('#lotFxNote').textContent=e.message;}finally{if(button.isConnected)button.disabled=false;}
+  });
+  q('#lotFixedSave')?.addEventListener('click',()=>{
+   calculate();const btn=q('#lotFixedSave');if(btn.disabled||!currentFixed?.ok)return;
+   const plan={lots:Number(q('#lotFixedSize').value),equity:+v.equity,riskPct:+v.riskPct,budget:currentCalc.budget,savedAt:Date.now(),days:Number(q('#lotFixedDays').value)};
+   try{localStorage.setItem(planKey(v.symbol),JSON.stringify(plan));updateFixed(currentCalc);q('#lotFixedStatus').textContent='Saved locally for '+v.symbol+'. No order placed.';}catch{q('#lotFixedStatus').textContent='Local storage unavailable; plan was not saved.';}
   });
   calculate();
   if(!autoFXTried&&v.fx===''&&q('#lotUseFx')){autoFXTried=true;q('#lotUseFx').click();}
  }
- return {html,bind,fromPlan};
+ return {html,bind,fromPlan,fixedRisk};
 })();

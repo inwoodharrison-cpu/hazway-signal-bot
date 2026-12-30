@@ -48,3 +48,18 @@ for(const x of [true,false,[],[1],{},' ','0x10','Infinity'])assert.equal(C.finit
 for(const x of [0,1,'0','-1.5','1e-3',' .25 '])assert.equal(C.finite(x),true);
 assert.equal(C.plan({side:'BUY',entry:true,stop:.5,target:3,spread:0}).ok,false);
 console.log('Explicit closed-outcome denominator and malformed numeric fields passed');
+// Fixed-lot rehearsal uses the exact calculator loss per lot and independent
+// saved/current budgets. No broker or account service is needed.
+const vm=require('node:vm'),fs=require('node:fs'),ctx=vm.createContext({CoachCore:C});
+vm.runInContext(fs.readFileSync(require('node:path').join(__dirname,'../quant/coach-lots.js'),'utf8')+'\nglobalThis.fixedRisk=CoachLots.fixedRisk;',ctx);
+const f=ctx.fixedRisk;
+const fi={verified:true,equity:1000,riskPct:1,stopMode:'pips',distance:100,pipSize:.1,spread:.3,slippage:0,commission:0,contract:100,fx:.8,min:.01,step:.01,max:1};
+const fp=C.lotSize(fi),fnow=Date.UTC(2026,11,30),saved={lots:.01,equity:1000,riskPct:1,budget:10,savedAt:fnow,days:7};
+const fr=f(fi,fp,.01,saved,fnow);assert(fr.ok);assert.equal(fr.risk,fp.risk);assert.equal(fr.rows.length,10);assert.equal(fr.rows[9].gbp,fr.risk*10);assert.equal(fr.warnings.length,0);
+assert(!f({...fi,verified:false},fp,.01,saved,fnow).ok);
+assert(!f(fi,fp,.015,saved,fnow).ok);assert(!f(fi,fp,0,saved,fnow).ok);assert(!f(fi,fp,1.01,saved,fnow).ok);assert(!f(fi,fp,'',saved,fnow).ok);
+const over=f(fi,fp,.02,saved,fnow);assert(over.ok);assert(!over.withinBudget);assert(over.warnings.some(x=>x.includes('previously')));
+const fallen={...fi,equity:800,riskPct:2};const fall=f(fallen,C.lotSize(fallen),.01,saved,fnow+7*86400000);assert(fall.withinBudget);assert(fall.warnings.some(x=>x.includes('fallen')));assert(fall.warnings.some(x=>x.includes('previously')));assert(fall.warnings.some(x=>x.includes('review is due')));
+assert(f(fi,fp,.01,saved,fnow+7*86400000-1).warnings.length===0);
+assert(!f(fi,{ok:false},.01,saved,fnow).ok);
+console.log('Fixed-lot coach: exact R values, verified specs, volume boundaries, independent budgets, equity decline and review deadline passed');

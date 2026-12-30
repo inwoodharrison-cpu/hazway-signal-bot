@@ -42,6 +42,23 @@ def run(browser,w,h):
     expect(page.locator("#lotFxNote")).to_contain_text("No recent GBP/USD")
     fill("fx",.8)
     expect(page.locator("#lotResult")).to_contain_text("0.01 lots")
+    # Fixed-volume plan is local, verified, explicit and not an order.
+    if not page.locator("#lotSpecs").evaluate("e=>e.open"):page.locator("#lotSpecs summary").click()
+    page.locator("#lotFixed summary").click()
+    page.locator("#lotFixedSize").fill(".01")
+    expect(page.locator("#lotFixedSave")).to_be_disabled()
+    page.locator("[data-lot=verified]").check()
+    expect(page.locator("#lotFixedResult")).to_contain_text("1R = £8.24")
+    expect(page.locator("#lotFixedResult")).to_contain_text("£82.40")
+    page.locator("#lotFixedSave").click()
+    expect(page.locator("#lotFixedStatus")).to_contain_text("Saved locally for XAUUSD")
+    fill("equity",500)
+    expect(page.locator("#lotFixedResult")).to_contain_text("equity has fallen")
+    expect(page.locator("#lotFixedResult")).to_contain_text("previously selected risk budget")
+    expect(page.locator("#lotFixedSave")).to_be_disabled()
+    expect(page.locator("#lotFixedSize")).to_have_value(".01")
+    fill("equity",1000)
+    assert page.locator("#lotFixedResult").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
     page.screenshot(path=f"/tmp/coach-lots-{w}.png")
     page.locator("[data-cc-tab=home]").click()
     expect(page.locator(".cc-tool-card")).to_have_count(6)
@@ -50,6 +67,8 @@ def run(browser,w,h):
     page.locator("#ccPlanLots").click()
     expect(page.locator("[data-lot=entry]")).to_have_value("2750")
     expect(page.locator("[data-lot=stop]")).to_have_value("2740")
+    expect(page.locator("#lotFixedSize")).to_have_value("0.01")
+    expect(page.locator("#lotFixedDays")).to_have_value("7")
     page.locator("#coachClose").click()
     assert page.evaluate("TVBasicPriority('open lot size calculator') && TVBasic('open lot size calculator',false)")
     expect(page.locator("#lotResult")).to_be_visible()
@@ -123,3 +142,8 @@ if __name__=="__main__":
         for w,h in [(320,640),(390,844),(1280,800)]:run(b,w,h)
         run_market_isolation(b)
         b.close()
+
+    # New integrated trade-room UI regression runs in the same CI browser job.
+    import subprocess, sys
+    from pathlib import Path
+    subprocess.run([sys.executable,str(Path(__file__).with_name("trade_room_browser.py"))],check=True)
