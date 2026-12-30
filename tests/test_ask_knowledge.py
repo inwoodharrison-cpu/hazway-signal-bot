@@ -53,6 +53,21 @@ class Knowledge(unittest.TestCase):
         self.assertNotIn("0 of 60",unavailable)
         self.assertIn("not verified",unavailable)
 
+    def test_signal_bot_funnel_local_answer_without_model(self):
+        self.assertTrue(K.local_funnel_question("Why isn't the Gold Signal Bot trading?"))
+        self.assertFalse(K.local_funnel_question("Why is gold going up?"))
+        self.assertFalse(K.local_funnel_question("Why isn't Auto trading?"))
+        from scanner import scan_funnel as F
+        r={"hours":3,"counts":{"valid_cycles":40,"cycles_no_detected":36,"distinct_detected":3,"distinct_timing_held":1},
+           "versioned_stage_counts":{"published":1,"pending":1}}
+        sc=SimpleNamespace(S=SimpleNamespace(DB_PATH="fixture"))
+        with patch.object(F,"cached_summary",return_value=r),patch.object(ask,"ready",return_value=False):
+            got=asyncio.run(ask.Asker(sc).ask("Why isn't the Gold Signal Bot trading?",[],now=123))
+        self.assertEqual(got["model"],"local-read-only")
+        self.assertIn("36 had no fresh",got["text"])
+        self.assertIn("1 published receipts and 1 waiting",got["text"])
+        self.assertIn("Hazway Auto is separate",got["text"])
+
     def test_agent_evidence_tool_separate_current_and_legacy(self):
         import tempfile,sqlite3
         with tempfile.TemporaryDirectory() as directory:

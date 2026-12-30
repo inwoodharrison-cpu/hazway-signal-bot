@@ -7,6 +7,7 @@ from strong_policy import confirmed_at, closed_minutes
 from execution_plan import aggregate, swings
 
 VERSION = "quality-v5-60-100-wick-clearance"
+LOSS_REVIEW_VERSION = "loss-review-native-mid-v2"
 PIP = .10
 MIN_PIPS = 60
 MAX_PIPS = 100
@@ -171,10 +172,11 @@ def review_loss(row, minutes, now):
     if received.tzinfo is None: received=received.replace(tzinfo=dt.timezone.utc)
     start=(int(received.timestamp())//60+1)*60
     end=start+HORIZONS.get(int(row["tf"]),6*3600)
-    out=dict(version=VERSION,signal_id=row["id"],official_status=row["status"],start=start,end=end,
+    out=dict(version=VERSION,review_version=LOSS_REVIEW_VERSION,official_tracking_version=row.get("tracking_version"),signal_id=row["id"],official_status=row["status"],start=start,end=end,
              original={k:row[k] for k in ("entry","sl","tp1","tp2","risk_pips","tf","side","setup")})
     if row["status"]!="SL" or row.get("tracking_version")!=TRACKING or row.get("upd_bar") is None:
         return dict(out,state="unverified_official_stop")
+    out["price_basis"]="OANDA native MID price-level model"
     bars={b["time"]:b for b in closed_minutes(minutes,now)}
     upto=min(end,int(now)//60*60)
     if upto<=start: return dict(out,state="pending")
@@ -220,6 +222,10 @@ def advance(con,minutes,now):
     for raw in rows:
         row=dict(raw)
         prev=con.execute("SELECT evidence FROM quality_loss_research WHERE signal_id=?",(row["id"],)).fetchone()
+        from signal_tracking import VERSION as CURRENT_TRACKING
+        # Preserve previously recorded historical/legacy loss reviews, even
+        # incomplete ones. A new MID proof contract cannot recertify old rows.
+        if prev and row.get("tracking_version")!=CURRENT_TRACKING:continue
         if prev and json.loads(prev[0]).get("state") in ("complete","unverified_official_stop","data_gap_expired"): continue
         try: result=review_loss(row,minutes,now)
         except ValueError: continue      # one old record with impossible levels must not stop the others

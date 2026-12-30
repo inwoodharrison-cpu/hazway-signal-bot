@@ -26,6 +26,7 @@ MODULES = {
     "scanner/orderflow_profile.py": "Read-only admitted venue profile and migration evidence.",
     "scanner/elder_freeze.py": "Bounded prospective research declarations and observations; independent basis unknown.",
     "scanner/orderflow_status.py": "Read-only aggregate evidence coverage; no provider call, no collector activation.",
+    "scanner/scan_funnel.py": "Recorded Signal Bot scan-stage evidence and distinct candidate counts; no inference from missing cycles.",
     "signal_tracking.py": "Gold Signal Bot modeled stored-plan settlement audit, legacy excluded.",
     "quant/quick.js": "Chart-based hypothetical setup boxes; not live trade execution.",
     "scanner/service.py": "Scanner state, owner API, schedule, gold strategies and paper management.",
@@ -164,6 +165,26 @@ def local_orderflow_answer(sc,now=None):
         coverage+=f" OANDA quote proxy: {metrics['up_midpoint']} up and {metrics['down_midpoint']} down midpoint observations, not executed volume."
     return coverage+" Executed venue research is not OANDA or COMEX flow. Live browser connection and cross-venue basis are not verified by this check."
 
+def scan_funnel_status(sc,now=None):
+    from .scan_funnel import cached_summary
+    path=getattr(getattr(sc,"S",None),"DB_PATH",None)
+    return cached_summary(path,time.time() if now is None else now)
+
+def local_funnel_question(question):
+    q=" ".join(str(question or "").lower().strip().split()).rstrip("?!.")
+    return bool(re.fullmatch(r"why (?:isn't|is not|hasn't|has not) (?:the )?(?:gold )?signal bot (?:trading|making trades|calling trades|finding trades|made a trade|called a trade)",q))
+
+def local_funnel_answer(sc,now=None):
+    v=scan_funnel_status(sc,now);c=v.get("counts");f=v.get("versioned_stage_counts")
+    if not isinstance(c,dict) or not c.get("valid_cycles"):
+        return "I don't have classifiable recent Signal Bot scan records. That does not establish whether the bot missed a setup. Hazway Auto is a separate paper ledger."
+    text=(f"Over the last {v['hours']} hours, {c['valid_cycles']} recorded Signal Bot scan cycles had usable audit evidence; "
+          f"{c['cycles_no_detected']} had no fresh candidates. {c['distinct_detected']} distinct candidates were detected and {c['distinct_timing_held']} had a recorded timing hold.")
+    if isinstance(f,dict) and "published" in f:
+        text+=f" New-version cycles logged {f['published']} published receipts and {f['pending']} waiting for a pullback."
+    else:text+=" Publication-stage counts are not available for these older scans."
+    return text+" Missing cycles or unobserved trades cannot prove there was no opportunity. Hazway Auto is separate."
+
 def lookup(sc,name,a,v):
     if name=="project_knowledge":return project(a.get("query"))
     if name=="orderflow_status":return orderflow_status(sc)
@@ -175,6 +196,7 @@ def lookup(sc,name,a,v):
         return {"source":"existing scanner news and macro collection, check timestamps","drivers":d.get("drivers"),"news_at":d.get("news_at"),"headlines":[{k:x.get(k) for k in ("title","at")} for x in (d.get("news") or [])[:5]],"events":(d.get("events") or [])[:5]}
     if name=="desk_status":
         area=a.get("area")
+        if area=="scan_funnel":return scan_funnel_status(sc)
         if area=="agent_evidence":
             from agent_evidence import report
             from contextlib import closing

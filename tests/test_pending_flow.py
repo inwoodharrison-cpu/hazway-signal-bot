@@ -44,6 +44,7 @@ class Flow(unittest.TestCase):
             self.assertEqual(tuple(con.execute("SELECT state,reason FROM paper_pending").fetchone()), ("filled", None))
         self.assertEqual((len(rows), rows[0]["status"], rows[0]["entry"], rows[0]["sl"]), (1, "OPEN", lim, 3991.25))
         self.assertEqual(len(sent), 1)
+        self.assertEqual(json.loads(rows[0]["raw"])["pending_fill_version"],V2.FILL_VERSION)
         got = dt.datetime.fromisoformat(rows[0]["received"]).timestamp()
         self.assertEqual(got, ca + 180 + 59)
 
@@ -64,14 +65,36 @@ class Flow(unittest.TestCase):
             self.assertEqual(con.execute("SELECT COUNT(*) FROM signals").fetchone()[0], 0)
             self.assertEqual(tuple(con.execute("SELECT state,reason FROM paper_pending").fetchone()), ("cancelled", "kill switch is on"))
 
-    def test_expired_order_is_cancelled(self):
+    def test_expiry_without_history_is_unresolved(self):
         sig = {"strat": "Donchian breakout 15m (50) \u26a1", "setup": "D", "side": "SELL", "symbol": "XAUUSD", "tf": "15", "entry": 4000.0, "sl": 4005.0,
                "tp1": 3990.0, "tp2": 3985.0, "time": TUE, "risk_pips": 70, "strategy_direct": {"verified": True}}
         V2.apply(sig); self.S.queue_pending(sig)
         with mock.patch.object(self.S.agents, "NEWS", {}):
             asyncio.run(self.S.resolve_pending([], TUE + 300 + 3600 + 400))
         with self.db() as con:
+            state,reason=con.execute("SELECT state,reason FROM paper_pending").fetchone()
+            self.assertEqual(state,"unresolved");self.assertIn("missing confirmed MID minute",reason)
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM signals").fetchone()[0],0)
+
+
+    def test_gap_wait_then_valid_expiry(self):
+        sig = {"strat": "London ORB 15m (retest)", "setup": "ORB", "side": "BUY", "symbol": "XAUUSD", "tf": "15",
+               "entry": 4000.0, "sl": 3993.0, "tp1": 4010.0, "tp2": 4015.0, "time": TUE, "risk_pips": 70,
+               "strategy_direct": {"verified": True}}
+        V2.apply(sig); self.S.queue_pending(sig)
+        ca = TUE + 300
+        seq = [{"time": ca+60*k, "open": 4001, "high": 4002, "low": 4000.5, "close": 4001, "complete": True} for k in range(60)]
+        asyncio.run(self.S.resolve_pending(seq[1:2], ca+120))
+        with self.db() as con:
+            state, reason = con.execute("SELECT state,reason FROM paper_pending").fetchone()
+            self.assertEqual(state, "pending"); self.assertIn("missing confirmed MID minute", reason)
+        asyncio.run(self.S.resolve_pending(seq[:2], ca+120))
+        with self.db() as con:
+            self.assertEqual(tuple(con.execute("SELECT state,reason FROM paper_pending").fetchone()), ("pending",None))
+        asyncio.run(self.S.resolve_pending(seq, ca+3600+400))
+        with self.db() as con:
             self.assertEqual(con.execute("SELECT state FROM paper_pending").fetchone()[0], "cancelled")
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM signals").fetchone()[0],0)
 
 
 if __name__ == "__main__":

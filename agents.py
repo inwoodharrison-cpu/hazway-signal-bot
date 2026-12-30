@@ -1604,6 +1604,33 @@ STREAM_CANDIDATES={}
 def candidate_key(x):
     return (x["strat"],int(x["time"]),x["side"])
 
+def publication_receipt(value):
+    """The existing direct API returns an int ledger ID, True for pending,
+    False for a hold/error. bool is an int subclass: never bind True as ID 1."""
+    if type(value) is int and value>0:return {"state":"published","signal_id":value}
+    if value is True:return {"state":"pending","signal_id":None}
+    return {"state":"held_or_error","signal_id":None}
+
+def attach_advisory_to_signal(con,candidate,receipt,evidence):
+    """Read/write only the exact published case, not an unrelated ledger row.
+    Advisory evidence cannot create, approve or change a trade's execution."""
+    import strategy_direct as SD
+    if receipt.get("state")!="published" or type(receipt.get("signal_id")) is not int or receipt["signal_id"]<=0 or not evidence:return False
+    sid=receipt["signal_id"];key=SD.case_key(candidate)
+    case=con.execute("SELECT signal_id FROM strategy_direct_cases WHERE case_id=?",(key,)).fetchone()
+    if not case or case[0]!=sid:return False
+    old=con.execute("SELECT raw FROM signals WHERE id=?",(sid,)).fetchone()
+    if not old:return False
+    try:
+        raw=json.loads(old[0])
+        if not isinstance(raw.get("strategy_direct"),dict) or SD.case_key(raw)!=key:return False
+        raw["council"]={**(evidence.get("signal",{}).get("council") or {}),"votes":evidence.get("votes",[]),"verdict":evidence.get("decision"),"support":evidence.get("support")}
+        raw["research_score"]=evidence.get("score")
+        raw["strategy_direct"]["optional"]=evidence.get("score_parts",{})
+        return con.execute("UPDATE signals SET raw=? WHERE id=? AND raw=?",(json.dumps(raw),sid,old[0])).rowcount==1
+    except (KeyError,TypeError,ValueError,AttributeError):return False
+
+
 async def stream_scan_loop(S):
     """Run strategy detection once per newly observed minute without additional REST calls.
     No Telegram, trade ledger, council approval or live policy changes originate here.
@@ -1795,6 +1822,7 @@ async def run(S):
                         except Exception: pass
                     S.mark("listener","ok","NO TRADE · "+reason,feed=False)
                     if SD.enabled(S.SIGNAL_MODE): SD.record(S,x,"rejected",reason)
+            timing_eligible=len(viable)
             if len({x["side"] for x in viable})>1:
                 audit["conflict"]=True
                 S.mark("head","ok","NO TRADE · conflicting fresh BUY and SELL setups")
@@ -1802,6 +1830,9 @@ async def run(S):
                     for x in viable: SD.record(S,x,"rejected","conflicting fresh BUY and SELL setups")
                 viable=[]
             fresh=viable
+            audit["funnel"]={"version":"scan-funnel-v1","mode":"strategy_direct" if SD.enabled(S.SIGNAL_MODE) else "council",
+                "armed":len(active),"detected":len(audit["detected"]),"timing_held":len(audit["rejected"]),
+                "timing_eligible":timing_eligible,"conflict_held":timing_eligible if audit["conflict"] else 0}
             if SD.enabled(S.SIGNAL_MODE):
                 # Freeze baseline risk/entry evidence before any new ledger entries.
                 # All direct publication precedes council analysis.
@@ -1822,8 +1853,10 @@ async def run(S):
                     direct_reviews.append((candidate,sig,{"at":stamp,"risk":rb,"minutes":minutes,"quote":quote}))
                 published=[]
                 for candidate,sig,snapshot in direct_reviews:
-                    sid=await S.publish_strategy_candidate(candidate,{**st,"dropped":dropped})
-                    published.append((candidate,sig,snapshot,sid))
+                    result=await S.publish_strategy_candidate(candidate,{**st,"dropped":dropped})
+                    published.append((candidate,sig,snapshot,publication_receipt(result)))
+                audit["funnel"].update(attempted=len(published),published=sum(x[3]["state"]=="published" for x in published),
+                    pending=sum(x[3]["state"]=="pending" for x in published),held_or_error=sum(x[3]["state"]=="held_or_error" for x in published))
             if fresh:
                 # Technical votes must use the same completed spot snapshot as the scanner.
                 import smc as SM
@@ -1846,7 +1879,7 @@ async def run(S):
             if SD.enabled(S.SIGNAL_MODE):
                 # Council remains active as research. It cannot modify the publication verdict.
                 approved=[]
-                for candidate,sig,snapshot,sid in published:
+                for candidate,sig,snapshot,receipt in published:
                     sig["city_review_id"]=S.record_city_event("council_started",sig,state="Strategy Direct advisory review",advisory=True)
                     try:
                         case=await council_round(S,sig,candidate["strat"],c,daily_above,st,assess_only=True,research_snapshot=snapshot)
@@ -1854,24 +1887,17 @@ async def run(S):
                         with S.db() as con:
                             row=con.execute("SELECT evidence FROM desk_cases WHERE case_id=?",(SD.case_key(candidate),)).fetchone()
                             evidence=json.loads(row[0]) if row else {}
-                            if sid and evidence:
-                                old=con.execute("SELECT raw FROM signals WHERE id=?",(sid,)).fetchone()
-                                if old:
-                                    raw=json.loads(old[0])
-                                    raw["council"]={**(evidence.get("signal",{}).get("council") or {}),"votes":evidence.get("votes",[]),"verdict":evidence.get("decision"),"support":evidence.get("support")}
-                                    raw["research_score"]=evidence.get("score")
-                                    raw["strategy_direct"]["optional"]=evidence.get("score_parts",{})
-                                    con.execute("UPDATE signals SET raw=? WHERE id=?",(json.dumps(raw),sid))
+                            attach_advisory_to_signal(con,candidate,receipt,evidence)
                         SD.record(S,candidate,None,council=evidence.get("decision","unavailable"),score=evidence.get("score"),
                                   optional=evidence.get("score_parts",{}),council_reasons=(evidence.get("signal",{}).get("strong_review") or {}).get("reasons",[]))
                     except Exception as exc:
                         SD.record(S,candidate,None,council="error",council_error=type(exc).__name__)
                         S.record_city_event("council_error",sig,review_id=sig.get("city_review_id"),reason=type(exc).__name__)
                 selected=choose_desk_case(approved)
-                for candidate,sig,snapshot,sid in published:
+                for candidate,sig,snapshot,receipt in published:
                     SD.record(S,candidate,None,baseline_selected=bool(selected and selected["case_id"]==SD.case_key(candidate)))
                 if published:
-                    S.mark("head","ok",f"STRATEGY DIRECT · {sum(bool(x[3]) for x in published)}/{len(published)} paper setups published; council advisory",feed=False)
+                    S.mark("head","ok",f"STRATEGY DIRECT · {audit['funnel']['published']} published / {audit['funnel']['pending']} waiting for pullback / {audit['funnel']['held_or_error']} held or unavailable; council advisory",feed=False)
                 elif not audit["conflict"]:
                     S.mark("head","idle",f"NO TRADE · {len(audit['detected'])} detected, {len(fresh)} timing-eligible; monitoring",feed=False)
             else:
@@ -1911,6 +1937,9 @@ async def run(S):
                     S.mark("head","ok","NO TRADE · unresolved opposing approved setups")
                 elif not audit["conflict"]:
                     S.mark("head","idle",f"NO TRADE · {len(audit['detected'])} detected, {len(fresh)} timing-eligible, none approved",feed=False)
+            # Attach observed scan-level stages; never count a pending receipt
+            # as a publication nor substitute counterfactual outcomes.
+            SCAN_TIMING["last"]["funnel"]=dict(audit["funnel"])
             # Publication has priority over trade-update messages and advisory context.
             await S.check_trades(c)
             if SD.enabled(S.SIGNAL_MODE):
@@ -1933,6 +1962,12 @@ async def run(S):
                     print("HAZWAY_MTF_CONTEXT_ERROR",type(exc).__name__,flush=True)
             try:
                 from training_center import record_scan
+                # Keep only bounded count/identity diagnostics in the new funnel;
+                # raw historical detector totals are not unique opportunities.
+                audit["detector_counts"]=[{"strategy":name, **{k:counts[k] for k in ("eligible","duplicate","future","session_excluded","expiry_180_candidates","expiry_300_candidates") if k in counts},
+                    "excluded":counts.get("excluded"),
+                    "recent_expired":[{k:r[k] for k in ("side","tf","confirmed_at","age_s")} for r in counts.get("recent_expired",[])[:10]]}
+                    for name,counts in detection_diagnostics.items()]
                 await asyncio.to_thread(record_scan,S,scan_now,audit)
                 S.record_transfer("listener", "archive", f"Scan audit recorded: {len(audit['detected'])} detected, {len(audit['rejected'])} timing rejects, {len(active)} armed strategies; not a trade call", "scan_audit")
                 from desk_accountability import calendar_block

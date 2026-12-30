@@ -119,6 +119,18 @@ class Quality(unittest.TestCase):
         self.assertEqual(b["fixed_target_alternatives"]["100"]["status"],"TP2")
         self.assertEqual(b["alternatives"]["100"]["status"],"pending")
         self.assertAlmostEqual(b["observed_max_stop_overshoot_pips"],10)
+    def test_legacy_incomplete_loss_review_remains_unchanged(self):
+        import sqlite3,json,datetime as dt
+        from signal_tracking import LEGACY_VERSION
+        c=sqlite3.connect(":memory:");self.addCleanup(c.close);c.row_factory=sqlite3.Row
+        c.execute("CREATE TABLE signals(id integer,status text,tracking_version text)")
+        c.execute("INSERT INTO signals VALUES(4,'SL',?)",(LEGACY_VERSION,))
+        Q.schema(c)
+        evidence={"state":"pending","alternatives":{"80":{"status":"pending"}}}
+        c.execute("INSERT INTO quality_loss_research VALUES(4,?)",(json.dumps(evidence),))
+        Q.advance(c,[dict(time=T,open=2000,high=2001,low=1999,close=2000)],T+60)
+        self.assertEqual(json.loads(c.execute("SELECT evidence FROM quality_loss_research WHERE signal_id=4").fetchone()[0]),evidence)
+
     def test_pip(self):
         self.assertIsNone(Q.plan(sig(),candles(),pip=.01)[0])
 if __name__=="__main__": unittest.main()

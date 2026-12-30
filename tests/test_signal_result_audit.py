@@ -1,6 +1,7 @@
 """Stored geometry price-level outcome reporting; no rewrite or live orders."""
 import json,sqlite3,datetime as dt,types,unittest
 import signal_tracking as T
+from paper_v2 import FILL_VERSION
 import agents
 from unittest.mock import patch
 
@@ -33,6 +34,8 @@ class Audit(unittest.TestCase):
         same=sample(status="SL",upd_bar=BAR-60)
         self.assertEqual(T.model_result(same,NOW),(None,"invalid_settlement_clock"))
         same["raw"]=json.dumps({"paper_v2":{"pending":True,"exit":"part"}})
+        self.assertEqual(T.model_result(same,NOW),(None,"legacy_pending_fill_basis"))
+        same["raw"]=json.dumps({"paper_v2":{"pending":True,"exit":"part"},"pending_fill_version":FILL_VERSION})
         self.assertAlmostEqual(T.model_result(same,NOW)[0],-1-.25/8,places=6)
     def test_summary_and_legacy_display_remain_distinct(self):
         c=sqlite3.connect(":memory:");self.addCleanup(c.close);c.row_factory=sqlite3.Row
