@@ -196,9 +196,21 @@ def london_range_mid(c, tf=15, cutoff=10):
     for day in sorted(set(local.date)):
         m=local.date==day; g=d[m]; l=local[m]
         asia=g[l.hour<7]; t=g[(l.hour>=7)&(l.hour<cutoff)]
-        if len(asia)<20 or t.empty: continue
+        if asia.empty or t.empty: continue
+        # Require the complete frozen UK wall-clock range. Use UTC instants
+        # between local boundaries so an offset change cannot conceal a gap.
+        start=pd.Timestamp(day,tz="Europe/London")
+        finish=pd.Timestamp(str(day)+" 07:00",tz="Europe/London")
+        step=tf*60
+        expected=list(range(int(start.timestamp())+offset,int(finish.timestamp()),step))
+        if asia.time.tolist()!=expected: continue
         hi,lo=float(asia.high.max()),float(asia.low.min())
+        first=int(finish.timestamp())+offset
         for _,r in t.iterrows():
+            # A missing/invalid earlier London candle means this cannot be
+            # certified as the first strong close outside the frozen range.
+            if int(r.time)!=first: break
+            first+=step
             s=1 if r.close>hi else -1 if r.close<lo else 0
             if not s or s*(r.close-r.open)<.5*(r.high-r.low): continue
             x=make(r.time,"BUY" if s==1 else "SELL",r.close,(hi+lo)/2)
