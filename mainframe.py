@@ -80,12 +80,44 @@ def split(S):
 
 
 def risk(S, rows, now):
-    """The limits Hazway Auto trades under. Locked only when it has really stopped."""
-    sc, R = getattr(S, "SCANNER", None), B.rules(); limit = round(R["daily_stop_pct"] / R["risk_pct"], 1); today = now.astimezone(UK).date(); monday = today - dt.timedelta(days=today.weekday())
-    at = lambda r: dt.datetime.fromtimestamp(r["closed_at"], UK).date(); done = [r for r in rows if r["closed_at"]]
-    day, week = (round(sum(r["auto_r"] or 0 for r in done if at(r) >= d), 2) for d in (today, monday)); b = sc.live_bridge(now.timestamp()) if sc else None; base = (b or {}).get("day_start") or 0
-    hit = bool(b and (b.get("stop_latched") or (base > 0 and (b["equity"] - base) / base * 100 <= -R["daily_stop_pct"])))
-    return {"state": "locked" if hit else "warning" if day <= -.6 * limit else "calm", "today_r": day, "limit_r": limit, "pause_until": None, "week_r": week, "week_limit_r": None}
+    """Read-only risk display: actual stop/paused state, not a prediction."""
+    import go_live
+    sc, R = getattr(S, "SCANNER", None), B.rules()
+    limit = round(R["daily_stop_pct"] / R["risk_pct"], 1)
+    weekly_limit = R.get("weekly_stop_pct", 5)
+    today = now.astimezone(UK).date()
+    monday = today - dt.timedelta(days=today.weekday())
+    at = lambda r: dt.datetime.fromtimestamp(r["closed_at"], UK).date()
+    done = [r for r in rows if r["closed_at"] and r["closed_at"] <= now.timestamp()]
+    day, week = (round(sum(r["auto_r"] or 0 for r in done if at(r) >= d), 2) for d in (today, monday))
+    b = sc.live_bridge(now.timestamp()) if sc else None
+    base = (b or {}).get("day_start") or (b or {}).get("balance") or 0
+    week_base = (b or {}).get("week_start") or 0
+    flags=[]
+    if go_live.blocked(S): flags.append("Kill switch on")
+    if getattr(sc,"paused",False): flags.append("Scanner paused")
+    weekly_latched=go_live.weekly_blocked(S,now.timestamp())
+    if weekly_latched: flags.append("Weekly stop latched")
+    if b:
+        equity=b.get("equity")
+        if b.get("stop_latched") or (equity is not None and base>0 and (equity-base)/base*100<=-R["daily_stop_pct"]):
+            flags.append("Bridge daily stop")
+        elif base<=0 or equity is None:
+            flags.append("Bridge risk information unavailable")
+        if b.get("week_stop_latched") or (equity is not None and week_base>0 and (equity-week_base)/week_base*100<=-weekly_limit):
+            flags.append("Bridge weekly stop")
+    # Show existing stops; don't create a new gate from a hypothetical paper
+    # loss or missing bridge. Paper and live-account protection differ.
+    state="locked" if flags else "warning" if day<=-.6*limit else "calm"
+    until=None
+    if weekly_latched:
+        raw=go_live.load(S.db).get("weekly_until")
+        if raw: until=iso(raw)
+    return {"state":state,"today_r":day,"limit_r":limit,"pause_until":until,
+            "week_r":week,"week_limit_r":None,
+            "weekly_stop_pct":weekly_limit,"weekly_latched":weekly_latched,
+            "bridge_connected":bool(b),"risk_flags":flags,
+            "risk_note":"Existing scanner/bridge stop state. Paper R is illustrative; no account or fill guarantee."}
 
 
 def board(rows):

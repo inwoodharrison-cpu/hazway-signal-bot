@@ -147,20 +147,25 @@ def report(con, now=None, minutes=None, private=False):
     for (kind,k),rs in groups.items(): grouped[kind][k]=metrics(rs)
     # Rejected candidate benchmark: recorded scan rejections only, excluding candidates
     # later reviewed in the council ledger. Never assert unknown missed setups.
-    rejection=Counter(); examined=0
+    from opportunity_review import rejection_disposition, rejection_grade, rejection_metrics
+    rejection=Counter(); dispositions=Counter(); examined=0; rejection_results=[]
     if exists(con,"opportunity_rejections"):
         for cid,result in con.execute("SELECT id,result FROM opportunity_rejections ORDER BY first_seen DESC LIMIT ?",(LIMIT,)):
-            if has_cases and con.execute("SELECT 1 FROM desk_cases WHERE case_id=?",(cid,)).fetchone(): continue
-            if has_direct and con.execute("SELECT 1 FROM strategy_direct_cases WHERE case_id=? AND signal_id IS NOT NULL",(cid,)).fetchone(): continue
-            examined+=1; r=parse(result)
-            rejection["positive_modelled_R" if number(r.get("R")) and r["R"]>0 else r.get("status","pending")]+=1
+            disposition=rejection_disposition(con,cid,has_cases,has_direct)
+            dispositions[disposition]+=1
+            if disposition!="rejected_only": continue
+            examined+=1; r=rejection_grade(result); rejection_results.append(r)
+            rejection["positive_modelled_R" if number(r.get("R")) and r["R"]>0 else r["status"]]+=1
     return {"version":VERSION,"mode":"read-only paper research","scope":"Latest 200 per source; frozen precision-v1 shadow results, not account performance or executable fills; no automatic strategy changes.",
             "official_ledger_status_counts":dict(ledger),"precision_candidates":len(candidates),"precision_breakdown":dict(grouped),
             "same_direction_strategy_pairs_within_5m":len(clusters),"recent_overlaps":clusters[:20],
             "overlap_scope":"Contemporaneous distinct strategy candidates; not measured correlation or a suggested block.",
             "pre_exit_excursion_coverage":dict(paths),"recent_pre_exit_excursions":path_rows[:30],"loss_reviews":losses[:30],
             "loss_scope":"Existing stop-first minute research; later target contact is not proof that a wider stop was safe.",
-            "rejection_benchmark":{"examined":examined,"statuses":dict(rejection),"scope":"Persisted scan rejections only; excludes known later reviews/publishes; paper model, not proof of missed fills."},
+            "rejection_benchmark":{"examined":examined,"statuses":dict(rejection),"captured":sum(dispositions.values()),
+                                   "later_published":dispositions["later_published"],"later_reviewed":dispositions["later_reviewed"],
+                                   "coverage":rejection_metrics(rejection_results),
+                                   "scope":"Latest persisted scan rejections only; excludes later reviews/publishes and legacy outcomes from current return metrics; paper model, not proof of missed fills."},
             "tick_archive":"not implemented; OANDA price stream is not a complete exchange tick record",
             "cost_scope":"Existing shadow outcomes use fixed research costs; not observed execution costs",
             "individual_agent_performance":"not independently attributed by this report"}

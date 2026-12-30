@@ -66,6 +66,17 @@
   }
   return r;
  }
+ // A chart repaint is asynchronous; replay's actual revealed cutoff is
+ // authoritative even if the canvas still holds its previous live extent.
+ function decisionRows(data,n,tf,through=null){
+  if(!finite(tf)||+tf<=0)return [];
+  return rows(data,n).filter(b=>through===null||Number.isFinite(through)&&b.t+tf*60<=through);
+ }
+ function samePlanContext(d,x){
+  if(!x)return d.source==='manual'&&d.decisionBarAt==null;
+  if(d.sym!==x.sym||d.tf!==x.tf||d.source!==(x.replay?'replay':'manual'))return false;
+  return !x.replay||Number.isFinite(d.decisionBarAt)&&d.decisionBarAt===x.last?.t;
+ }
  // Only contiguous, provider-confirmed history; random selection uses no outcome data.
  function scenario(data,n,tf,pick=Math.random,context=36,horizon=12,avoid=[]){
   const r=rows(data,n), span=tf*60, windows=[];let run=0;
@@ -111,7 +122,7 @@
   const reviewed=entries.filter(e=>['yes','no'].includes(e.followed)), followed=reviewed.filter(e=>e.followed==='yes').length;
   const mistakes={};for(const e of entries)for(const x of new Set(e.mistakes||[]))if(MISTAKES.some(m=>m[0]===x))mistakes[x]=(mistakes[x]||0)+1;
   const by={};for(const e of result){const k=e.setup||'Unclassified';(by[k]||=[]).push(+e.r);}
-  const offsets=entries.filter(e=>e.source==='manual'&&e.status==='closed').map(entryOffset).filter(Boolean);
+  const offsets=entries.filter(e=>(e.source==='manual'||e.source==='replay')&&e.status==='closed').map(entryOffset).filter(Boolean);
   return {offsetN:offsets.length,offsetAvg:offsets.length?offsets.reduce((a,x)=>a+x.r,0)/offsets.length:null,n:result.length,wins,losses,flat:result.length-wins-losses,total:sum,avg:result.length?sum/result.length:null,winRate:result.length?wins/result.length:null,
    followed,reviewed:reviewed.length,passed:entries.filter(e=>e.status==='passed').length,pending:entries.filter(e=>e.status==='planned').length,
    mistakes:Object.entries(mistakes).sort((a,b)=>b[1]-a[1]),by:Object.entries(by).map(([setup,a])=>({setup,n:a.length,avg:a.reduce((s,v)=>s+v,0)/a.length})).sort((a,b)=>b.n-a.n)};
@@ -126,5 +137,5 @@
   {id:'discipline',title:'Process vs profit',q:'You ignore your entry rule and the trade wins. How should you journal it?',a:['A winning outcome and a rule violation','A perfect trade because it won','Delete it'],correct:0,why:'Outcome and decision quality are different. A winning rule breach can reinforce a bad habit. Keep the evidence and work on repeatable decisions.'},
   {id:'risk',title:'Capital protection',q:'A stop is set at a particular price. Can a loss exceed the planned amount?',a:['No, a stop guarantees exact execution','Yes, gaps and slippage can worsen fills','No if I use leverage'],correct:1,why:'Ordinary stops are not guarantees of execution price. Leverage magnifies risk. Practise with simulated funds and check costs and broker terms.'}
  ];
- return {CHECKS,MISTAKES,SETUPS,LESSONS,finite,plan,lotSize,rows,scenario,lock,advance,entryOffset,summarize};
+ return {CHECKS,MISTAKES,SETUPS,LESSONS,finite,plan,lotSize,rows,decisionRows,samePlanContext,scenario,lock,advance,entryOffset,summarize};
 });

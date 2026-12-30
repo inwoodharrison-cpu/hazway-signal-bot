@@ -68,7 +68,7 @@ class EntryResearch(unittest.TestCase):
             self.assertFalse(SCORE.observe(self.db,card,self.m,ctx,info,paper,False))
             blocked={**card,"side":"SELL","held":"news blackout"}
             self.assertFalse(SCORE.observe(self.db,blocked,self.m,ctx,info,paper,False))
-            passed={**card,"side":"SELL","strength":85}
+            passed={**card,"side":"SELL","strength":85,"plan":{**card["plan"],"entry":3000.,"stop":3007.,"target":2986.}}
             self.assertTrue(SCORE.observe(self.db,passed,self.m,ctx,info,paper,True))
             self.assertFalse(SCORE.observe(self.db,{**card,"plan":{**card["plan"],"tag":"other"}},self.m,{**ctx,"killed":True},info,paper,False))
             self.assertFalse(SCORE.observe(self.db,card,self.m,{**ctx,"rules":{**ctx["rules"],"live":True}},info,paper,False))
