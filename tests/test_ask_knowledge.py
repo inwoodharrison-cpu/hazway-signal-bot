@@ -66,6 +66,34 @@ class Knowledge(unittest.TestCase):
         self.assertNotIn("0 of 60",unavailable)
         self.assertIn("not verified",unavailable)
 
+    def test_native_quote_heatmap_status_and_local_answer_without_model(self):
+        for q in ("Is the heatmap working?","Is the OANDA quote liquidity heatmap live?","What's the liquidity heatmap coverage?","How many samples of heatmap data have we collected?"):
+            self.assertTrue(K.local_orderflow_question(q),q)
+        for q in ("Show me the heatmap","Draw the liquidity heatmap","What is a heatmap?","Is the heatmap bullish?","Is the heatmap working and draw supply zones"):
+            self.assertFalse(K.local_orderflow_question(q),q)
+        from scanner import orderflow_status as OF
+        snapshot={"venue_evidence":{"state":"not_initialized"},"prospective":{"state":"not_initialized"}}
+        status={"version":"oanda-quoted-liquidity-v1","state":"observed","sample_count":339,
+                "sample_interval_s":5,"history_window_s":2100,"raw":{"price":98765.4321}}
+        broker=SimpleNamespace(liquidity_status=lambda stamp:status)
+        sc=SimpleNamespace(S=SimpleNamespace(DB_PATH="synthetic",BROKER=broker))
+        with patch.object(OF,"cached_summary",return_value=snapshot),patch.object(ask,"ready",return_value=False):
+            got=asyncio.run(ask.Asker(sc).ask("Is the heatmap working?",[],now=123))
+            data=K.orderflow_status(sc,123)
+        self.assertEqual(got["model"],"local-read-only")
+        self.assertIn("339 retained samples",got["text"]);self.assertIn("up to 35 minutes",got["text"])
+        self.assertIn("not exchange resting orders or executed volume",got["text"])
+        self.assertIn("no initialized retained venue evidence",got["text"])
+        self.assertNotIn("98765.4321",got["text"]);self.assertNotIn("raw",data["oanda_quoted_liquidity"])
+        self.assertNotIn("oanda_quoted_liquidity",snapshot)
+        status["state"]="unavailable"
+        stale=K.local_orderflow_answer(SimpleNamespace(S=SimpleNamespace(BROKER=broker)),now=123)
+        self.assertIn("currently unavailable",stale);self.assertIn("339 retained samples are not a live reading",stale)
+        for bad in (True,-1,99999,"339"):
+            status["sample_count"]=bad
+            self.assertNotIn("sample_count",K.native_heatmap_status(sc,123))
+        self.assertEqual(K.native_heatmap_status(SimpleNamespace(S=SimpleNamespace()),123)["state"],"unavailable")
+
     def test_signal_bot_funnel_local_answer_without_model(self):
         self.assertTrue(K.local_funnel_question("Why isn't the Gold Signal Bot trading?"))
         self.assertFalse(K.local_funnel_question("Why is gold going up?"))
@@ -129,6 +157,30 @@ class Knowledge(unittest.TestCase):
         self.assertIn("Detailed counts are unavailable",unavailable)
         self.assertIn("London midpoint input coverage is unavailable",unavailable)
         self.assertNotIn("0 raw outputs",unavailable)
+
+    def test_overlap_input_coverage_reports_causal_counts_not_prices(self):
+        self.assertTrue(K.local_funnel_question("Show me the overlap zone input coverage"))
+        self.assertFalse(K.local_funnel_question("Draw an overlap supply zone"))
+        from scanner import scan_funnel as F
+        cv={"state":"aligned_inputs_available","zone_state":"first_encounters_without_rejection",
+            "session_due_m5":7,"session_contiguous_m5":7,"detector_h1":15,"aligned_detector_h1":15,
+            "zone_pool":5,"waiting":3,"broken":1,"touch_no_rejection":1,"rejection_build_held":0,
+            "rejection_built":0,"spaced_rejections":0,"risk_cap_rejections":0,"price":98765.4321}
+        r={"hours":3,"counts":{"valid_cycles":4,"cycles_no_detected":4,"distinct_detected":0,"distinct_timing_held":0},
+           "versioned_stage_counts":{"published":0,"pending":0},
+           "overlap_sd_input_coverage":{"version":"overlap-sd-zone-input-v1","latest":{"at":1798632000,"coverage":cv}}}
+        sc=SimpleNamespace(S=SimpleNamespace(DB_PATH="fixture"))
+        with patch.object(F,"cached_summary",return_value=r),patch.object(ask,"ready",return_value=False):
+            got=asyncio.run(ask.Asker(sc).ask("Show me the overlap zone input coverage",[],now=123))
+        self.assertEqual(got["model"],"local-read-only")
+        for part in ("7/7 due M5 contiguous","15/15 detector H1 buckets aligned","5 zones inspected","3 waiting",
+                     "1 first touches without rejection","not a count of unique missed opportunities"):
+            self.assertIn(part,got["text"])
+        self.assertNotIn("98765.4321",got["text"])
+        cv["waiting"]=None
+        self.assertIn("Zone encounter evidence is unavailable",self._funnel_fixture_answer(F,sc,r))
+        cv["state"]="bad"
+        self.assertIn("Overlap S/D input and reaction coverage is unavailable",self._funnel_fixture_answer(F,sc,r))
 
     def _funnel_fixture_answer(self,F,sc,row):
         with patch.object(F,"cached_summary",return_value=row):
