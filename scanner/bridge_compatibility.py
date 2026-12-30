@@ -177,7 +177,7 @@ def report(S, now):
             "minimum_rule":"If either leg is below broker minimum, EA sends one whole ticket at final target; TP1 touch can still trigger BE, not a partial.",
             "odd_step_rule":"Odd step counts can split unequally. Equal halves cannot be inferred without exact broker volume constraints and actual filled size.",
             "signal_mapping":"Signal cards copy entry, stop, TP1 and final target, not tested exit/EOD metadata. Single-target independent BE/trailing settings may differ.",
-            "auto_mapping":"Auto cards send their pre-overlay tested plan, not later stored paper quarter ladder, manual targets or uncapped runner.",
+            "auto_mapping":"Auto cards send their pre-overlay tested plan, not later stored paper quarter ladder, manual targets or explicit uncapped runner. Nonpartial open-ended display may still enforce a stored finite target; no uncapped intent is inferred.",
             "fill_scope":"Broker entry is rebased to broker price, first leg/second leg may be accepted or refused independently; paper MID results are not fills."
         },
         "reference_profiles":{
@@ -197,6 +197,23 @@ def report(S, now):
                 lambda r:signal_shape(r,be80_enabled=os.getenv("HAZWAY_BE80","0")=="1"))
             result["auto_gold_open_plans"]=_book(con,"scanner_paper",("status","origin","sym","side","entry","stop","target","rr","trail","lock","manual_target","partial_at","partial_profile"),
                 "sym='XAUUSD' AND origin='gold' AND status='OPEN'",auto_shape)
+    except Exception:
+        pass
+    # Separate aggregate of known source-plan representations, never geometry
+    # or a transport payload; a missing field/table is explicitly unavailable.
+    from scanner.paper_plan_contract import VERSION as PLAN_VERSION, signal_plan, auto_plan
+    result["private_plan_contract"]={"version":PLAN_VERSION,"activation":False,"wire_version":"not_implemented",
+        "scope":"Counts of private stored source-plan descriptions only. Exact volume partition requires caller-supplied already specified hypothetical total and real broker volume constraints.",
+        "signal_open":{"state":"unavailable","open_count":None,"inspected":0,"uninspected":None,"shapes":{}},
+        "auto_gold_open":{"state":"unavailable","open_count":None,"inspected":0,"uninspected":None,"shapes":{}}}
+    def label(p): return p["state"]+":"+p["reason"]
+    try:
+        with S.db() as con:
+            result["private_plan_contract"]["signal_open"]=_book(con,"signals",("symbol","status","side","entry","sl","tp1","tp2","raw","be80_bar","received","tracking_version"),
+                "symbol='XAUUSD' AND status IN ('OPEN','TP1')",
+                lambda r:label(signal_plan(r,now=now,be80_enabled=os.getenv("HAZWAY_BE80","0")=="1")))
+            result["private_plan_contract"]["auto_gold_open"]=_book(con,"scanner_paper",("status","origin","sym","source","side","entry","stop","target","rr","trail","lock","manual_target","partial_at","partial_profile","partial_be","partial_tiers","opened","close_by"),
+                "sym='XAUUSD' AND origin='gold' AND status='OPEN'",lambda r:label(auto_plan(r,now=now)))
     except Exception:
         pass
     return result
