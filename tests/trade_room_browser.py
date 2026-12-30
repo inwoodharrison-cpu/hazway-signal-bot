@@ -1,11 +1,11 @@
 """Browser regression using deterministic fixture data; never published."""
-import json,os,sys,threading
+import json,os,sys,threading,time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
-NOW=1798653600
+NOW=int(time.time())
 # This is a deterministic browser fixture, never served by production.
 FIXTURE={"version":"trade-room-v1","as_of":NOW,"mode":"paper research only","quote":{"state":"streaming","price":3500.0,"at":NOW-1,"source":"test feed"},
     "sessions":[],"market_open":True,"analysis":{"amd":{"phase":"accumulation"},"liquidity":[],"targets":{"observed_above":[],"observed_below":[],"projected":[]}},
@@ -15,8 +15,10 @@ FIXTURE={"version":"trade-room-v1","as_of":NOW,"mode":"paper research only","quo
     "news":{"events":[],"primary_fresh":False,"official_sources":{}}}
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path.startswith('/api/desk/trade-room'):
-            body=json.dumps(FIXTURE).encode();ty="application/json"
+        if self.path.startswith('/api/live-stream'):
+            body=b': test stream\n\n';ty='text/event-stream'
+        elif self.path.startswith('/api/desk/trade-room'):
+            body=json.dumps({**FIXTURE,"as_of":time.time(),"quote":{**FIXTURE["quote"],"at":time.time()-1}}).encode();ty="application/json"
         elif self.path=="/trade-room":
             body=(ROOT/"trade_room.html").read_bytes();ty="text/html"
         else:
@@ -40,7 +42,7 @@ try:
             page.get_by_role("button",name="15m",exact=True).click()
             page.wait_for_function("document.querySelector('#chart-status').textContent.includes('15m')")
             page.get_by_role("button",name="Analysis",exact=True).click()
-            assert page.get_by_text("M5 supply/demand · demand",exact=True).is_visible()
+            assert page.locator("#zones").is_visible() and "M5 supply/demand · demand" in page.locator("#zones").inner_text()
             check_width()
             page.get_by_role("button",name="News",exact=True).click()
             page.get_by_label("Dollar index scenario").select_option("1")
