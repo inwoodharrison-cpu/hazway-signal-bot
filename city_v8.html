@@ -1968,6 +1968,22 @@ const levels=opsSection('Nearest range and session boundaries');for(const lv of 
  opsLine(fu,'Latest versioned scan session',la?la.session+' · '+opsAge(la.age_s):null);
  opsLine(fu,'Latest recorded strategies armed',la?.armed);
  if(la)opsNode(fu,'p',la.armed===0?(la.detected===0?'No strategies armed for that recorded session; no setups could be sought in it.':'No strategies armed for that recorded session; detections can span session boundaries.'):'The recorded session had '+la.armed+' armed strategies and '+la.detected+' detections.');
+ const dc=fdata?.detector_observation_coverage,latestCounts=dc?.latest?.counts;
+ const validCount=n=>Number.isInteger(n)&&n>=0,pair=(a,b)=>validCount(a)&&validCount(b)?a+' / '+b:null;
+ opsLine(fu,'Detector receipts known / unknown',pair(dc?.known_cycles,dc?.unknown_cycles));
+ opsLine(fu,'Latest raw / expired outputs',pair(latestCounts?.raw,latestCounts?.expired));
+ opsLine(fu,'Latest fresh detector outputs',validCount(latestCounts?.eligible)?latestCounts.eligible:null);
+ opsNode(fu,'p','Raw outputs may repeat historical detections. Fresh outputs are before later timing and risk checks; these are not missed trades or orders.');
+ const li=fdata?.london_midpoint_input_coverage,lc=li?.latest,cv=lc?.coverage;
+ const stateLabels={range_input_incomplete:'Range input incomplete',waiting_first_london_close:'Waiting for first M15 close',london_prefix_input_incomplete:'London inputs incomplete',aligned_inputs_available:'Due inputs aligned',window_elapsed:'Decision window elapsed'};
+ const ukClock=t=>typeof t==='number'&&Number.isFinite(t)&&t>=0&&t<8640000000000?new Date(t*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit'}):null;
+ if(cv&&Object.prototype.hasOwnProperty.call(stateLabels,cv.state)){
+   const stamp=ukClock(lc.at),first=ukClock(cv.first_possible_confirmation_at);
+   opsLine(fu,'Latest London midpoint inputs',stateLabels[cv.state]+(stamp?' · '+stamp+' UK':''));
+   opsLine(fu,'Asia M15 aligned / expected',pair(cv.range_aligned_m15,cv.range_expected_m15));
+   opsLine(fu,'London M15 contiguous / due',pair(cv.london_contiguous_m15,cv.london_due_m15));
+   opsNode(fu,'p',(validCount(li?.known_cycles)&&validCount(li?.unknown_cycles)?li.known_cycles+' London receipts with input coverage, '+li.unknown_cycles+' unavailable. ':'')+(first?'First possible confirmation '+first+' UK. ':'')+'Timestamp coverage only; a due bar may still be arriving. Alignment does not establish a setup or eligibility.');
+ }else opsNode(fu,'p','London midpoint input coverage unavailable for the latest applicable or older records.');
  opsLine(fu,'Unarmed versioned cycles',arm?.unarmed_cycles);
  opsLine(fu,'Armed cycles without detections',arm?.armed_no_detection);
  opsLine(fu,'Unarmed cycles with detections',arm?.unarmed_detected);

@@ -200,7 +200,8 @@ def scan_funnel_status(sc,now=None):
 
 def local_funnel_question(question):
     q=" ".join(str(question or "").lower().strip().split()).rstrip("?!.")
-    return bool(re.fullmatch(r"why (?:isn't|is not|hasn't|has not) (?:the )?(?:gold )?signal bot (?:trading|making trades|calling trades|finding trades|made a trade|called a trade)",q))
+    return bool(re.fullmatch(r"why (?:isn't|is not|hasn't|has not) (?:the )?(?:gold )?signal bot (?:trading|making trades|calling trades|finding trades|made a trade|called a trade)",q)
+                or re.fullmatch(r"(?:(?:show(?: me)?|what is|what's) )?(?:the )?london (?:midpoint )?input coverage",q))
 
 def local_funnel_answer(sc,now=None):
     v=scan_funnel_status(sc,now);c=v.get("counts");f=v.get("versioned_stage_counts")
@@ -227,6 +228,36 @@ def local_funnel_answer(sc,now=None):
     if isinstance(f,dict) and "published" in f:
         text+=f" New-version cycles logged {f['published']} published receipts and {f['pending']} waiting for a pullback."
     else:text+=" Publication-stage counts are not available for these older scans."
+    obs=v.get("detector_observation_coverage")
+    if isinstance(obs,dict):
+        latest=obs.get("latest")
+        counts=latest.get("counts") if isinstance(latest,dict) else None
+        known=obs.get("known_cycles");unknown=obs.get("unknown_cycles")
+        valid_count=lambda n:type(n) is int and n>=0
+        if isinstance(counts,dict) and all(valid_count(counts.get(k)) for k in ("raw","expired","eligible")):
+            text+=f" Latest armed-detector receipt: {counts['raw']} raw outputs, {counts['expired']} expired, {counts['eligible']} fresh before timing and risk checks. Raw outputs can be repeated historical detections, not missed trades."
+        else:text+=" Detailed counts are unavailable for the latest detector receipt."
+        if valid_count(known) and valid_count(unknown):
+            text+=f" Count receipts: {known} with evidence, {unknown} unknown."
+    else:text+=" Detailed detector counts are unavailable for older or missing records."
+    london=v.get("london_midpoint_input_coverage")
+    latest=london.get("latest") if isinstance(london,dict) else None
+    cv=latest.get("coverage") if isinstance(latest,dict) else None
+    labels={"range_input_incomplete":"range inputs incomplete","waiting_first_london_close":"waiting for the first M15 close",
+            "london_prefix_input_incomplete":"London inputs incomplete","aligned_inputs_available":"due inputs aligned",
+            "window_elapsed":"decision window elapsed"}
+    from zoneinfo import ZoneInfo
+    def uk_clock(t):
+        if type(t) not in (int,float) or not math.isfinite(t):return None
+        try:return dt.datetime.fromtimestamp(t,ZoneInfo("Europe/London")).strftime("%H:%M")
+        except (ValueError,OSError,OverflowError):return None
+    if isinstance(cv,dict) and isinstance(cv.get("state"),str) and cv["state"] in labels and all(
+            type(cv.get(k)) is int and cv[k]>=0 for k in ("range_aligned_m15","range_expected_m15","london_contiguous_m15","london_due_m15")):
+        stamp=uk_clock(latest.get("at"));first=uk_clock(cv.get("first_possible_confirmation_at"))
+        text+=" Latest recorded London midpoint inputs"+(f" at {stamp} UK" if stamp else "")+f": {labels[cv['state']]}; Asia {cv['range_aligned_m15']}/{cv['range_expected_m15']} M15 aligned, London {cv['london_contiguous_m15']}/{cv['london_due_m15']} due M15 contiguous."
+        if first:text+=f" First possible confirmation {first} UK, not a trade."
+        text+=" Timestamp coverage only; a due candle may still be arriving and alignment does not prove a setup."
+    else:text+=" London midpoint input coverage is unavailable for the latest applicable or older records."
     return text+" Missing cycles or unobserved trades cannot prove there was no opportunity. Hazway Auto is separate."
 
 def lookup(sc,name,a,v):

@@ -96,6 +96,44 @@ class Knowledge(unittest.TestCase):
         self.assertIn("Older cycles do not establish arming",text)
         self.assertIn("Hazway Auto is separate",text)
 
+    def test_london_input_and_detector_receipt_local_answer(self):
+        self.assertTrue(K.local_funnel_question("Show me the London midpoint input coverage"))
+        self.assertFalse(K.local_funnel_question("Is London going bullish?"))
+        from scanner import scan_funnel as F
+        r={"hours":3,"counts":{"valid_cycles":40,"cycles_no_detected":40,"distinct_detected":0,"distinct_timing_held":0},
+           "versioned_stage_counts":{"published":0,"pending":0},
+           "arming_coverage":{"unarmed_cycles":12,"armed_no_detection":28,
+                             "latest_versioned":{"session":"LONDON","armed":1,"detected":0,"age_s":4}},
+           "detector_observation_coverage":{"known_cycles":7,"unknown_cycles":33,
+                  "latest":{"counts":{"raw":1,"expired":1,"eligible":0,"entry":98765.4321}}},
+           "london_midpoint_input_coverage":{"latest":{"at":1798617000,"coverage":{
+                  "state":"aligned_inputs_available","range_aligned_m15":28,"range_expected_m15":28,
+                  "london_contiguous_m15":3,"london_due_m15":3,"first_possible_confirmation_at":1798614900,
+                  "entry":98765.4321}}}}
+        sc=SimpleNamespace(S=SimpleNamespace(DB_PATH="fixture"))
+        with patch.object(F,"cached_summary",return_value=r),patch.object(ask,"ready",return_value=False):
+            got=asyncio.run(ask.Asker(sc).ask("Show me the London midpoint input coverage",[],now=123))
+        self.assertEqual(got["model"],"local-read-only")
+        text=got["text"]
+        for part in ("1 raw outputs, 1 expired, 0 fresh","repeated historical detections, not missed trades",
+                     "7 with evidence, 33 unknown","Asia 28/28 M15 aligned","London 3/3 due M15 contiguous",
+                     "not a trade","alignment does not prove a setup"):
+            self.assertIn(part,text)
+        self.assertNotIn("98765.4321",text)
+        r["london_midpoint_input_coverage"]["latest"]["coverage"].update(
+            state="london_prefix_input_incomplete",london_contiguous_m15=1)
+        self.assertIn("London inputs incomplete", self._funnel_fixture_answer(F,sc,r))
+        r["detector_observation_coverage"]["latest"]["counts"]=None
+        r["london_midpoint_input_coverage"]["latest"]["coverage"]=None
+        unavailable=self._funnel_fixture_answer(F,sc,r)
+        self.assertIn("Detailed counts are unavailable",unavailable)
+        self.assertIn("London midpoint input coverage is unavailable",unavailable)
+        self.assertNotIn("0 raw outputs",unavailable)
+
+    def _funnel_fixture_answer(self,F,sc,row):
+        with patch.object(F,"cached_summary",return_value=row):
+            return K.local_funnel_answer(sc,now=123)
+
     def test_agent_evidence_tool_separate_current_and_legacy(self):
         import tempfile,sqlite3
         with tempfile.TemporaryDirectory() as directory:
