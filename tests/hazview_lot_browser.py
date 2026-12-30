@@ -12,7 +12,7 @@ def run(browser,w,h):
     errors=load(page,configure)
     if w<600:click_menu(page,"Trading coach")
     else:page.evaluate("Coach.open()")
-    expect(page.locator(".cc-tool-card")).to_have_count(6)
+    expect(page.locator(".cc-tool-card")).to_have_count(7)
     page.screenshot(path=f"/tmp/coach-home-{w}.png")
     assert page.locator("#dlg").bounding_box()["width"]<=w
     page.locator("[data-cc-tab=lots]").click()
@@ -61,7 +61,7 @@ def run(browser,w,h):
     assert page.locator("#lotFixedResult").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
     page.screenshot(path=f"/tmp/coach-lots-{w}.png")
     page.locator("[data-cc-tab=home]").click()
-    expect(page.locator(".cc-tool-card")).to_have_count(6)
+    expect(page.locator(".cc-tool-card")).to_have_count(7)
     page.locator("[data-cc-tab=plan]").click()
     page.locator("[name=entry]").fill("2750");page.locator("[name=stop]").fill("2740");page.locator("[name=target]").fill("2770")
     page.locator("#ccPlanLots").click()

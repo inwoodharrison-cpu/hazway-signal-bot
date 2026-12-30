@@ -7,6 +7,7 @@ const Coach = (() => {
  const date=t=>C.finite(t)?new Date(Number(t)*1000).toLocaleString('en-GB',{timeZone:'Europe/London',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'—';
  const id=()=>crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
  const blank=()=>({version:1,entries:[],lessons:{}});
+ let coachStyle='scalp';
  let state=blank(),storageError='',tabName='home',draft=null,drill=null,reviewSource='manual',journalSource='all',lessonIndex=0,reviewId=null;
  try{const raw=JSON.parse(localStorage.getItem(KEY)||'null');if(raw?.version===1&&Array.isArray(raw.entries)&&raw.lessons&&typeof raw.lessons==='object')state=raw;}catch{storageError='Stored journal could not be read. Export any new entries before closing.'}
  function persist(next){
@@ -39,9 +40,27 @@ const Coach = (() => {
  ];
  function homeHtml(){
   const saved=state.entries.length,learned=C.LESSONS.filter(x=>state.lessons[x.id]?.correct).length;
-  return '<div class="cc-home-intro"><div class="cc-kicker">YOUR NEXT SESSION</div><h3>Build a repeatable trading process</h3><p>1. Check the setup and stop. 2. Rehearse the entry. 3. Review the outcome.</p></div><section class="cc-evidence" id="ccTpEvidence"><b>Verified paper TP1 evidence</b><p class="note">Loading recorded Gold Signal Bot evidence…</p></section><div class="cc-tool-grid">'+toolCards.map(([k,title,desc,path])=>'<button type="button" class="cc-tool-card'+(k==='lots'?' cc-highlight':'')+'" data-cc-tab="'+k+'"><span class="cc-tool-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+path+'"/></svg></span><span><b>'+title+'</b><small>'+desc+'</small></span><span class="cc-tool-arrow" aria-hidden="true">›</span></button>').join('')+'</div><div class="cc-home-progress"><span><b>'+saved+'</b> journal records</span><span><b>'+learned+'/'+C.LESSONS.length+'</b> lessons correct</span></div>';
+  return '<div class="cc-home-intro"><div class="cc-kicker">YOUR NEXT SESSION</div><h3>Build a repeatable trading process</h3><p>1. Check the setup and stop. 2. Rehearse the entry. 3. Review the outcome.</p></div><section class="cc-evidence" id="ccPlaybookOverview"><div class="cc-overview-heading"><b>Chart coaching overview</b><label>Style <select id="ccCoachStyle"><option value="scalp">Scalp</option><option value="swing">Swing</option></select></label></div><div id="ccPlaybookReadout"></div><button type="button" class="sec cc-action" id="ccOpenPlaybook">Open this playbook on chart</button></section><section class="cc-evidence" id="ccNextReview"></section><section class="cc-evidence" id="ccTpEvidence"><b>Verified paper TP1 evidence</b><p class="note">Loading recorded Gold Signal Bot evidence…</p></section><div class="cc-tool-grid">'+toolCards.map(([k,title,desc,path])=>'<button type="button" class="cc-tool-card'+(k==='lots'?' cc-highlight':'')+'" data-cc-tab="'+k+'"><span class="cc-tool-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+path+'"/></svg></span><span><b>'+title+'</b><small>'+desc+'</small></span><span class="cc-tool-arrow" aria-hidden="true">›</span></button>').join('')+'</div><div class="cc-home-progress"><span><b>'+saved+'</b> journal records</span><span><b>'+learned+'/'+C.LESSONS.length+'</b> lessons correct</span></div>';
  }
- function bindHome(){loadTpEvidence(q('#ccTpEvidence'));}
+ function bindHome(){
+  loadTpEvidence(q('#ccTpEvidence'));
+  const select=q('#ccCoachStyle'),box=q('#ccPlaybookReadout'),journal=q('#ccNextReview');
+  if(!select||!box)return;
+  const existing=typeof Playbook!=='undefined'?Playbook.mode():'off';if(existing==='scalp'||existing==='swing')coachStyle=existing;
+  select.value=coachStyle;
+  const renderContext=()=>{
+   const x=chart(),zone=window.HzZoneContext?.()||{},now=Math.floor(Date.now()/1000);
+   if(!x||typeof Playbook==='undefined'){box.textContent='Wait for confirmed chart data.';return;}
+   const a=Playbook.observe(x.d,x.tf,{mode:coachStyle,dg:x.dg,sym:x.sym,now,count:x.n,replay:x.replay,through:x.replay?Rep.t+Rep.tf*60:now,zones:zone.zones,zoneCheckedAt:zone.checkedAt});
+   box.replaceChildren();const title=document.createElement('h3'),detail=document.createElement('p'),stamp=document.createElement('small');title.textContent=a.state==='ENTER'?'Playbook checklist passed · review only':a.headline||'Wait for a verified setup';detail.textContent=a.looking||'No entry inferred.';stamp.textContent=(x.replay?'Replay context':'Confirmed chart context')+(a.observedThrough?' · '+date(a.observedThrough)+' UK':'')+' · Separate from Scanner trade authority';box.append(title,detail,stamp);
+   for(const check of (a.checks||[]).slice(0,5)){const line=document.createElement('p');line.className='cc-caption';line.textContent=(check.ok?'Passed: ':'Not yet: ')+String(check.text||'');box.append(line);}
+  };
+  select.onchange=()=>{coachStyle=select.value;renderContext()};renderContext();
+  q('#ccOpenPlaybook').onclick=()=>{if(typeof Playbook==='undefined')return;$('#dlg').close();Playbook.set(coachStyle)};
+  const manual=state.entries.filter(e=>e.source==='manual'),stats=C.summarize(manual),pending=manual.filter(e=>e.status==='planned').length;
+  journal.innerHTML='<b>Your next practice</b><p>'+E(pending?pending+' planned trade'+(pending===1?'':'s')+' to review before adding new plans.':stats.n?'Review your '+stats.n+' closed journal outcomes and practise one repeated mistake.':'Start by rehearsing a confirmed zone reaction and marking the stop before entry.')+'</p><div class="cc-grid"><div><small>Reviewed closed outcomes</small><strong>'+E(stats.n)+'</strong></div><div><small>Journal net R (manual only)</small><strong>'+E(r(stats.total))+'</strong></div></div><button class="sec cc-action" data-cc-tab="'+(pending?'journal':stats.n?'review':'quality')+'">'+(pending?'Review pending plans':stats.n?'Review performance':'Rehearse the next setup')+'</button>';
+  journal.querySelector('button').onclick=e=>{tabName=e.currentTarget.dataset.ccTab;reviewId=null;render();$('#dlg').scrollTop=0};
+ }
  async function loadTpEvidence(box){
   if(!box)return;
   try{

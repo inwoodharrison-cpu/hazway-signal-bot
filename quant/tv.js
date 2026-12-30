@@ -576,6 +576,7 @@ const TV = (() => {
     cells.forEach(c => c.chart.paint());
   }
   window.HzZones = () => SCANNER_ZONES;
+  window.HzZoneContext = () => ({zones:SCANNER_ZONES,checkedAt:ZONES_CHECKED_AT});
   window.HzSimple = { on: () => !!P.simple, params: SIMPLE_PARAMS, toggle: simpleView, state: () => ({ simple: !!P.simple, volume: P.volume }) };
   function quantChat(v) { S.set.nochat = v != null ? !v : !S.set.nochat; document.body.classList.toggle('nochat', !!S.set.nochat); save('set'); if (innerWidth < 861) view(S.set.nochat ? 'chart' : 'chat'); setTimeout(() => cells.forEach(c => c.chart.size()), 50); }
 

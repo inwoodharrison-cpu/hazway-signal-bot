@@ -18,6 +18,11 @@ def run(browser,w,h):
     expect(page.locator("#coach")).to_be_visible()
     expect(page.locator(".cc-tool-card")).to_have_count(7)
     expect(page.locator("#ccTpEvidence")).to_contain_text("70.0% · 7/10")
+    expect(page.locator("#ccPlaybookOverview")).to_be_visible()
+    expect(page.locator("#ccNextReview")).to_contain_text("Your next practice")
+    page.locator("#ccCoachStyle").select_option("swing")
+    assert page.evaluate("Playbook.mode()==='off'") # overview does not change chart mode
+    expect(page.locator("#ccPlaybookReadout")).to_contain_text("WAIT")
     page.locator("[data-cc-tab=quality]").click()
     page.locator("#ccUseSharedZone").click()
     expect(page.locator("[name=qualityDistal]")).to_have_value("2694")
