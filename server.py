@@ -2179,7 +2179,7 @@ def zone_watch_outcomes_api(request: Request):
     return JSONResponse(live_zone_watch.outcome_summary(db), headers={"Cache-Control": "no-store", "Vary": "Cookie"})
 
 @app.get("/api/chart-markers")
-def chart_markers_api(request: Request, sym: str = "XAUUSD", since: float = 0):
+def chart_markers_api(request: Request, sym: str = "XAUUSD", since: float = 0, shared: bool = False):
     """Private historical and forward gold markers; never executes any trades."""
     if not broker_authorized(request):
         return JSONResponse({"detail": "Sign in first"}, status_code=401,
@@ -2190,7 +2190,14 @@ def chart_markers_api(request: Request, sym: str = "XAUUSD", since: float = 0):
                             headers={"Cache-Control": "no-store", "Vary": "Cookie"})
     watch = getattr(getattr(globals().get("SCANNER"),"zone_watch",None),"zone_snapshot",{})
     snapshot = dict(watch) if sym=="XAUUSD" else {}
-    return JSONResponse({"markers": projection(db, since) if sym == "XAUUSD" else [],
+    plan=None
+    if shared and sym=="XAUUSD" and broker_display_enabled():
+        try:
+            from trade_room import shared_snapshot
+            p=shared_snapshot(sys.modules[__name__])["shared_plan"]
+            plan={k:p.get(k) for k in ("snapshot_id","as_of","state","poi","verdict","reaction")}
+        except Exception:pass
+    return JSONResponse({"shared_plan":plan,"markers": projection(db, since) if sym == "XAUUSD" else [],
                          "scanner_zones": snapshot.get("zones",[]),
                          "zones_as_of": snapshot.get("as_of"),
                          "zones_checked_at": snapshot.get("checked_at"),

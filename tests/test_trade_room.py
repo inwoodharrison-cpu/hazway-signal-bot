@@ -107,7 +107,17 @@ class Room(unittest.TestCase):
             with db() as con:con.execute("UPDATE gold_zone_watch SET top=3502")
             self.assertEqual(R.build(S,NOW)["shared_plan"]["reaction"]["state"],"unavailable")
 
-    def test_h1_research_poi_causal_and_invalidated(self):
+    def test_h1_window_ignores_scheduled_partial_but_not_unknown_gap(self):
+        from scanner.shared_trade_plan import _h1_window
+        end=NOW//3600*3600; omitted=end-4*3600
+        rows=[dict(time=end-n*3600,open=100.,high=102.,low=98.,close=100.,complete=True) for n in range(1,32) if end-n*3600!=omitted]
+        snap=dict(source="oanda",sym="XAUUSD",price_basis="mid",observed_at=end,bars={60:rows})
+        with patch("agent_market_data.scheduled_closed",side_effect=lambda x,s: omitted<=x<omitted+300):
+            self.assertEqual(len(_h1_window(snap,end)),30)
+            snap["bars"][60]=[r for r in rows if r["time"]!=end-7*3600]
+            self.assertEqual(_h1_window(snap,end),[])
+    @patch("agent_market_data.scheduled_closed",return_value=False)
+    def test_h1_research_poi_causal_and_invalidated(self,_):
         from scanner.shared_trade_plan import h1_poi
         end=NOW//3600*3600
         rows=[dict(time=end-(30-i)*3600,open=100.,high=102.,low=98.,close=100.,complete=True) for i in range(30)]

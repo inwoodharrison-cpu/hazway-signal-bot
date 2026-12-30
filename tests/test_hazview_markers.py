@@ -66,6 +66,18 @@ class HistoricalMarkers(unittest.TestCase):
             self.assertEqual(c.get('/api/chart-markers?sym=EURUSD').json()['markers'],[])
             self.assertEqual(c.get('/api/chart-markers?since=-1').status_code,400)
 
+    def test_shared_plan_only_for_entitled_gold_chart(self):
+        import server,trade_room
+        fixture={"shared_plan":{"snapshot_id":"abc123","as_of":123.,"state":"observed","poi":{"side":"demand","top":2500.,"bottom":2499.},"verdict":"bullish structure","reaction":{"state":"watching"}}}
+        with patch.object(server,"db",self.db),patch.object(server,"broker_authorized",return_value=True),patch.object(server,"broker_display_enabled",return_value=True),patch.object(trade_room,"shared_snapshot",return_value=fixture) as fn:
+            c=TestClient(server.app)
+            self.assertIsNone(c.get("/api/chart-markers").json()["shared_plan"])
+            self.assertIsNone(c.get("/api/chart-markers?sym=EURUSD&shared=true").json()["shared_plan"])
+            self.assertEqual(c.get("/api/chart-markers?shared=true").json()["shared_plan"]["snapshot_id"],"abc123")
+            self.assertEqual(fn.call_count,1)
+        with patch.object(server,"broker_authorized",return_value=False),patch.object(trade_room,"shared_snapshot",side_effect=AssertionError("private")):
+            self.assertEqual(TestClient(server.app).get("/api/chart-markers?shared=true").status_code,401)
+
     def test_exact_scanner_snapshot_owner_only(self):
         import server
         from types import SimpleNamespace
