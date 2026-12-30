@@ -726,6 +726,7 @@ function renderPnl(s){const r=s.record||{},pa=s.paper;
   const audit=r.modeled_result_audit;
   pBig.textContent="£"+pa.balance.toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2});pBig.style.color=pa.pnl<0?"var(--r)":"var(--g)";
   pSub.innerHTML=`${pa.pnl>=0?"+":""}${gbp(pa.pnl)} (${pa.pct>=0?"+":""}${pa.pct}%) legacy modeled account · ${r.closed||0} status-based closes`;if(audit){const v=audit.modeled_net_R;pSub.textContent+=` · Current stored-plan audit: ${audit.classifiable}/${audit.current_closed} classifiable, ${Number.isFinite(v)?v.toFixed(2)+"R":"R unavailable"}, ${audit.legacy_closed} legacy excluded`;}
+  const hit=r.tp1_audit?.band_100_130;if(hit)pSub.textContent+=' · TP1 100–130p '+(hit.resolved_tp1?hit.hits+'/'+hit.resolved_tp1+' ('+(100*hit.hit_rate).toFixed(1)+'%)':'no verified outcomes')+' · '+hit.pending+' pending';
   const col=v=>`<span class="${v>0?"up":v<0?"dn":""}">${v>0?"+":""}${gbp(v)}</span>`;pToday.innerHTML=col(pa.today);pWeek.innerHTML=col(pa.week);
   pDD.textContent=pa.max_dd_pct+"%";pR.textContent=(r.total_R>0?"+":"")+(r.total_R||0)+"R";
   pCalls.textContent=r.calls||0;pWin.textContent=r.closed?(r.win_rate*100).toFixed(0)+"%":"—";pOpen.textContent=r.open||0;pBest.textContent=(r.by_strategy||[])[0]?(r.by_strategy[0].strategy.slice(0,12)):"—";

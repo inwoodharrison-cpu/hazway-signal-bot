@@ -402,11 +402,38 @@ def sd_zone(c, ztf=60, mode="touch", tf=15, diagnostic=None):
     return out
 
 
+def protective_zone_stop(side, wick, distal, atr_value, multiplier=.2):
+    """The stop belongs beyond both the actual zone and rejection wick.
+    Raw detector geometry is not a final risk approval; Trade Quality adds
+    independent liquidity/ATR/spread checks and rejects excessive distance.
+    """
+    if side=="BUY":return min(wick,distal)-multiplier*atr_value
+    if side=="SELL":return max(wick,distal)+multiplier*atr_value
+    raise ValueError("invalid side")
+
+
+def _matching_sweep_zones(zones, higher, side, at, extreme):
+    """Only zones known before the rejection, not already closed through."""
+    kind="D" if side=="BUY" else "S"
+    matches=[]
+    for z in zones:
+        if z["type"]!=kind or z["known"]>=at:continue
+        if side=="BUY":
+            if not z["bot"]-.2*z["a"]<=extreme<=z["top"]:continue
+            broken=any(z["known"]<r["time"]<=at and r["close"]<z["bot"] for r in higher)
+        else:
+            if not z["bot"]<=extreme<=z["top"]+.2*z["a"]:continue
+            broken=any(z["known"]<r["time"]<=at and r["close"]>z["top"] for r in higher)
+        if not broken:matches.append(z)
+    return matches
+
+
 def swing_sweep(c, look=40, zone_tf=None, tf=15):
     """Liquidity sweep: price runs a recent swing low/high (where stops sit) and closes back inside, then we trade the reversal.
     zone_tf: only take sweeps that happen inside a higher-timeframe supply/demand zone."""
     d = frame(c); a = atr(d).values; H, L, C, T = d.high.values, d.low.values, d.close.values, d.time.values
-    zs = _sd_zones(_bars_up(c, tf, zone_tf)) if zone_tf else None
+    higher = _bars_up(c, tf, zone_tf) if zone_tf else []
+    zs = _sd_zones(higher) if zone_tf else None
     piv_h = [i for i in range(2, len(d) - 2) if H[i] >= H[i - 2:i + 3].max()]; piv_l = [i for i in range(2, len(d) - 2) if L[i] <= L[i - 2:i + 3].min()]
     sig = []; ph = {}; pl = {}
     for i in range(5, len(d)):
@@ -416,14 +443,18 @@ def swing_sweep(c, look=40, zone_tf=None, tf=15):
             if i - p > look: pl.pop(p); continue
             if L[i] < lv:
                 pl.pop(p)
-                if C[i] > lv and (zs is None or any(z["type"] == "D" and z["known"] < T[i] and z["bot"] - 0.2 * z["a"] <= L[i] <= z["top"] for z in zs)):
-                    sig.append(make(T[i], "BUY", C[i], L[i] - 0.2 * a[i]))
+                match=_matching_sweep_zones(zs,higher,"BUY",T[i],L[i]) if zs is not None else []
+                if C[i] > lv and (zs is None or match):
+                    distal=min((z["bot"] for z in match),default=L[i])
+                    sig.append(make(T[i], "BUY", C[i], protective_zone_stop("BUY",L[i],distal,a[i])))
         for p, lv in list(ph.items()):
             if i - p > look: ph.pop(p); continue
             if H[i] > lv:
                 ph.pop(p)
-                if C[i] < lv and (zs is None or any(z["type"] == "S" and z["known"] < T[i] and z["bot"] <= H[i] <= z["top"] + 0.2 * z["a"] for z in zs)):
-                    sig.append(make(T[i], "SELL", C[i], H[i] + 0.2 * a[i]))
+                match=_matching_sweep_zones(zs,higher,"SELL",T[i],H[i]) if zs is not None else []
+                if C[i] < lv and (zs is None or match):
+                    distal=max((z["top"] for z in match),default=H[i])
+                    sig.append(make(T[i], "SELL", C[i], protective_zone_stop("SELL",H[i],distal,a[i])))
     return spaced([s for s in sig if s], gap=8 * 300)
 
 def key_zone(c, tf=15):
@@ -633,7 +664,7 @@ def reaction_zone(c, tf=15, ztf=60, touches=0):
     body over 1.2 ATR; the last opposite-colour candle before it (within 6 bars, range under 3 ATR) is the zone.
     It dies when a zone-timeframe candle closes through it, after its second visit, or when 3 newer zones of the
     same side exist. Trade: a bar enters the zone from outside and closes back out the right way (a reaction
-    candle), stop beyond that candle (60 to 100 pips: 1H zones are often wider than the bot's stop limit). touches=0 trades only the first visit (fresh); touches=1 also trades the second."""
+    candle), stop beyond both that candle and the distal zone edge (60 to 100 pips; reject wider unsafe zones). touches=0 trades only the first visit (fresh); touches=1 also trades the second."""
     b = _bars_up(c, tf, ztf) if ztf > tf else c
     if len(b) < 30: return []
     hb = frame(b); ha = atr(hb).values
@@ -663,12 +694,12 @@ def reaction_zone(c, tf=15, ztf=60, touches=0):
             if T[i] > end: break
             if z["dem"] and L[i] <= z["top"] and L[i - 1] > z["top"]:
                 if visits <= touches and C[i] > z["bot"] and C[i] > O[i] and not np.isnan(a[i]):
-                    sl = min(C[i] - 60 * PIP, L[i] - 0.2 * a[i])          # candle stop, never closer than 60 pips
+                    sl = min(C[i] - 60 * PIP, protective_zone_stop("BUY",L[i],z["bot"],a[i]))
                     if (C[i] - sl) / PIP <= 100: sig.append(make(T[i], "BUY", C[i], sl))
                 visits += 1
             elif not z["dem"] and H[i] >= z["bot"] and H[i - 1] < z["bot"]:
                 if visits <= touches and C[i] < z["top"] and C[i] < O[i] and not np.isnan(a[i]):
-                    sl = max(C[i] + 60 * PIP, H[i] + 0.2 * a[i])
+                    sl = max(C[i] + 60 * PIP, protective_zone_stop("SELL",H[i],z["top"],a[i]))
                     if (sl - C[i]) / PIP <= 100: sig.append(make(T[i], "SELL", C[i], sl))
                 visits += 1
             if visits >= 2: break
@@ -842,11 +873,11 @@ def fvg_retest(c, disp=1.0, wait=12, trend=50):
             entered = (L[i] <= top) if up else (H[i] >= bot)
             if entered:
                 if up and C[i] > top and C[i] > O[i]:
-                    x = make(T[i], "BUY", C[i], bot - 0.2 * a[i])
+                    x = make(T[i], "BUY", C[i], protective_zone_stop("BUY",L[i],bot,a[i]))
                     if x: out.append(x)
                     continue
                 if (not up) and C[i] < bot and C[i] < O[i]:
-                    x = make(T[i], "SELL", C[i], top + 0.2 * a[i])
+                    x = make(T[i], "SELL", C[i], protective_zone_stop("SELL",H[i],top,a[i]))
                     if x: out.append(x)
                     continue
             keep.append(g)

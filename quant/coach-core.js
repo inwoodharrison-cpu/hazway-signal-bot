@@ -56,6 +56,21 @@
   }
   return {ok:true,distance,effective,budget,lossLot,raw,lots,risk:lots*lossLot,riskPct:lots*lossLot/+p.equity*100,minRisk:min*lossLot,minRiskPct:min*lossLot/+p.equity*100,requiredEquity:min*lossLot/(+p.riskPct/100),belowMinimum:lots===0,pipValue:positive(p.pipSize)?+p.pipSize*unit:null};
  }
+ // Gold risk rehearsal, using the same concept as the paper safety planner.
+ // This is educational input-driven math, not a trade decision or an order.
+ function stopRehearsal(p){
+  if(!['BUY','SELL'].includes(p.side)||![p.entry,p.distal,p.wick,p.atr,p.spread,p.slip,p.cap].every(finite))return {ok:false,error:'Enter direction, price, zone edge, wick, ATR and costs.'};
+  const [e,z,w,a,spread,slip,cap]=[p.entry,p.distal,p.wick,p.atr,p.spread,p.slip,p.cap].map(Number),dir=p.side==='BUY'?1:-1;
+  if(Math.min(e,z,w,a)<=0||spread<0||slip<0||![100,150,200].includes(cap)||dir*(e-z)<=0||dir*(e-w)<=0)return {ok:false,error:'The zone edge and protective wick must be on the stop side of entry. Check costs and cap.'};
+  const anchor=dir>0?Math.min(z,w):Math.max(z,w),buffer=Math.max(1,.25*a,2*spread);
+  const distance=Math.ceil(Math.max(6,dir*(e-anchor)+buffer,1.2*a)*100-1e-8)/100,stop=e-dir*distance,cost=spread+slip,netRisk=distance+cost;
+  if(![distance,stop,netRisk].every(Number.isFinite)||stop<=0||netRisk<=0)return {ok:false,error:'Invalid price geometry.'};
+  const tp1Pips=p.tp1Pips??120;
+  if(![100,110,120,130,200].includes(Number(tp1Pips)))return {ok:false,error:'Choose a supported TP1 research distance.'};
+  const firstDistance=Number(tp1Pips)/10,tp1=e+dir*firstDistance,tp2=e+dir*30,be=e+dir*cost,firstR=(firstDistance-cost)/netRisk,runnerR=(30-cost)/netRisk;
+  if(Math.min(tp1,tp2,be)<=0||firstR<=0)return {ok:false,error:'Target or costs outside supported range.'};
+  return {ok:true,anchor,buffer,stop,pips:distance/.1,withinCap:distance/.1<=cap+1e-6,cap,netRisk,tp1,tp2,be,firstR,bankedR:.4*firstR,fullR:.4*firstR+.6*runnerR,researchCap:cap>100};
+ }
  function rows(d,n){
   if(!d||!Array.isArray(d.t)||!Array.isArray(d.complete))return [];
   const r=[];
@@ -137,5 +152,5 @@
   {id:'discipline',title:'Process vs profit',q:'You ignore your entry rule and the trade wins. How should you journal it?',a:['A winning outcome and a rule violation','A perfect trade because it won','Delete it'],correct:0,why:'Outcome and decision quality are different. A winning rule breach can reinforce a bad habit. Keep the evidence and work on repeatable decisions.'},
   {id:'risk',title:'Capital protection',q:'A stop is set at a particular price. Can a loss exceed the planned amount?',a:['No, a stop guarantees exact execution','Yes, gaps and slippage can worsen fills','No if I use leverage'],correct:1,why:'Ordinary stops are not guarantees of execution price. Leverage magnifies risk. Practise with simulated funds and check costs and broker terms.'}
  ];
- return {CHECKS,MISTAKES,SETUPS,LESSONS,finite,plan,lotSize,rows,decisionRows,samePlanContext,scenario,lock,advance,entryOffset,summarize};
+ return {CHECKS,MISTAKES,SETUPS,LESSONS,finite,plan,lotSize,stopRehearsal,rows,decisionRows,samePlanContext,scenario,lock,advance,entryOffset,summarize};
 });

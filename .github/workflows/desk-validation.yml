@@ -34,7 +34,7 @@ jobs:
           PY
           for f in /tmp/city-*.mjs; do node --check "$f"; done
 
-      - run: python -m unittest tests.test_trade_room tests.test_trade_room_intel
+      - run: python -m unittest tests.test_trade_room tests.test_trade_room_intel tests.test_zone_protective_stop tests.test_tp1_research
 
       - name: Check BMW engine audio control
         run: node test_city_engine.mjs
@@ -79,6 +79,7 @@ jobs:
       - run: node tests/scanner_paper_unknown.js
       - run: node tests/paper_display.js
       - run: node tests/hazview_coach_core.js
+      - run: node tests/hazview_playbook_closed.js
       - run: node tests/hazview_lot_calc.js
       - run: node tests/hazview_gbp_display.js
       - run: python -m pip install playwright

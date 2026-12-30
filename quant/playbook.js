@@ -137,6 +137,27 @@ const Playbook = (() => {
 
   // ---------- on-chart assistant ----------
   const K = 'hzPlaybook', hidden = new Set(); let mode = 'off', open = false, lastState = null, el = null, timer = 0, restoreFull = false, last = null;
+  // One closed-bar adapter for both the chart assistant and Coach. A live
+  // forming bar, future replay suffix or today's zones cannot trigger a drill.
+  function observe(d,tf,o={}){
+    tf=Number(tf);const wait=(headline,looking)=>({state:'WAIT',headline,looking,checks:[],levels:[],emas:[],plan:null,observedThrough:null});
+    if(!Number.isFinite(tf)||tf<=0||!Array.isArray(d?.complete))return wait('WAIT: confirmed candles unavailable','Wait for provider-confirmed data.');
+    const now=Number.isFinite(o.now)?o.now:Math.floor(Date.now()/1000),through=Number.isFinite(o.through)?Math.min(o.through,now):now;
+    const n=Math.min(Number.isFinite(o.count)?o.count:d.t?.length||0,d.t?.length||0),clean={t:[],o:[],h:[],l:[],c:[],v:[]};
+    for(let i=0;i<n;i++){
+      if(d.complete[i]!==true)continue;
+      const v=[d.t[i],d.o?.[i],d.h?.[i],d.l?.[i],d.c?.[i]];
+      if(!v.every(Number.isFinite)||v[0]+tf*60>through||v[3]<=0||v[3]>Math.min(v[1],v[4])||v[2]<Math.max(v[1],v[4])||(clean.t.length&&v[0]<=clean.t.at(-1)))continue;
+      ['t','o','h','l','c'].forEach((k,j)=>clean[k].push(v[j]));clean.v.push(Number.isFinite(d.v?.[i])?d.v[i]:0);
+    }
+    if(clean.t.length<60)return wait('WAIT: not enough confirmed candles','Load more completed chart history or a shorter timeframe.');
+    const closedAt=clean.t.at(-1)+tf*60,replay=!!o.replay;
+    const zones=!replay&&o.sym==='XAUUSD'&&Array.isArray(o.zones)&&Number.isFinite(o.zoneCheckedAt)&&o.zoneCheckedAt<=now&&now-o.zoneCheckedAt<=30?o.zones.filter(z=>Number.isFinite(z.born)&&z.born<=closedAt):[];
+    const a=analyse(clean,tf,{...o,now:replay?closedAt:now,zones});
+    a.observedThrough=closedAt;a.replay=replay;a.context='confirmed chart bars';
+    if(!replay&&now-closedAt>Math.max(tf*120,120)){a.state='WAIT';a.plan=null;a.headline='WAIT: latest confirmed chart bar is stale';a.looking='Historical levels are visible but no current setup is inferred from stale data.';}
+    return a;
+  }
   const esc = s => String(s).replace(/[&<>"']/g, x => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[x]));
   try { mode = localStorage.getItem(K) || 'off'; if (!PROF[mode]) mode = 'off'; } catch { }
   function hideOthers() { try { for (const sc of S.scripts) if (!sc.hide && allCells().some(c => c.scripts.includes(sc.id))) { sc.hide = true; hidden.add(sc.id); } } catch { } allCells().forEach(c => c.chart.paint()); }
@@ -185,13 +206,14 @@ const Playbook = (() => {
     ui(); const cs = allCells(), c = cs[0]?.chart;
     if (mode === 'off' || !c?.d) { last = null; draw(); return; }
     try {
-      const a = analyse(c.d, c.tf, { mode, zones: window.HzZones ? window.HzZones() : [], dg: c.dg, sym: cs[0].sym, now: Math.floor(Date.now() / 1000) }); a.dg = c.dg; last = a; if (a.state === 'ENTER' && lastState !== 'ENTER') open = true; lastState = a.state;
+      const replay=typeof Rep!=='undefined'&&Rep.on, zone=window.HzZoneContext?.()||{}, now=Math.floor(Date.now()/1000);
+      const a = observe(c.d, c.tf, { mode, zones:zone.zones||[], zoneCheckedAt:zone.checkedAt, dg:c.dg,sym:cs[0].sym,now,replay,through:replay?Rep.t+Rep.tf*60:now,count:c.n }); a.dg = c.dg; last = a; if (a.state === 'ENTER' && lastState !== 'ENTER') open = true; lastState = a.state;
       c.playbook = { levels: a.levels, emas: a.emas, state: a.state }; c.paint();
     } catch (e) { console.error(e); }
     draw();
   }
   function start() { if (typeof document === 'undefined' || timer) return; timer = setInterval(() => { if (!document.hidden) tick(); }, 1500); addEventListener('resize', () => place()); setTimeout(() => { if (mode !== 'off') hideOthers(); tick(); }, 900); }
   if (typeof document !== 'undefined') (document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', start) : start());
-  return { analyse, set: setMode, mode: () => mode, state: () => last, tick, PROF };
+  return { analyse, observe, set: setMode, mode: () => mode, state: () => last, tick, PROF };
 })();
 if (typeof module !== 'undefined') module.exports = Playbook;

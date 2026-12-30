@@ -38,12 +38,15 @@ def reprice(sig, distance):
                 tp2=round(e+sign*r2*distance,2),risk_pips=round(distance/PIP,2))
 
 def boundary(sig):
+    return _boundary(sig,MAX_PIPS)
+
+def _boundary(sig,max_pips):
     try:
         e,sl,t1,t2=(float(sig[k]) for k in ("entry","sl","tp1","tp2"))
         sign=1 if sig["side"]=="BUY" else -1
         p=round(sign*(e-sl)/PIP,6)
         if sig["side"] not in ("BUY","SELL") or not all(math.isfinite(x) and x>0 for x in (e,sl,t1,t2)) or not 0<sign*(t1-e)<sign*(t2-e): return "invalid trade geometry"
-        if not MIN_PIPS<=p<=MAX_PIPS: return f"stop outside universal {MIN_PIPS}–{MAX_PIPS} pip band"
+        if not MIN_PIPS<=p<=max_pips: return f"stop outside universal {MIN_PIPS}–{max_pips} pip band"
         if abs(p-float(sig["risk_pips"]))>.051: return "stop distance mismatch"
     except (KeyError,TypeError,ValueError,OverflowError): return "invalid trade geometry"
     return None
@@ -90,8 +93,17 @@ def nearby_liquidity(minutes, cutoff, setup_tf, sign, entry, buffer):
     return levels
 
 def plan(sig, minutes, quote=None, pip=PIP):
+    return _plan(sig,minutes,quote,pip,MAX_PIPS,False)
+
+def research_plan(sig, minutes, quote=None, *, max_pips=200):
+    """No call path from publication; alternate cap is for historical replay only."""
+    if max_pips not in (100,150,200):raise ValueError("unsupported research stop cap")
+    return _plan(sig,minutes,quote,PIP,max_pips,True)
+
+def _plan(sig, minutes, quote, pip, max_pips, research):
     proof={"version":VERSION,"confirmed_at":confirmed_at(sig),"state":"rejected",
            "original":{k:sig.get(k) for k in ("entry","sl","tp1","tp2","risk_pips")}}
+    if research:proof.update(research_only=True,research_max_pips=max_pips)
     def fail(reason):
         proof["reason"]=reason
         return None,proof
@@ -127,7 +139,7 @@ def plan(sig, minutes, quote=None, pip=PIP):
         # an ATR-scaled search limited to its vicinity. Never clamp an unsafe
         # stop to the cap. Recheck if extending exposes another nearby level.
         search=max(clearance,.5*atr)
-        while required <= MAX_PIPS*PIP:
+        while required <= max_pips*PIP:
             near=[p for p in levels
                   if required-clearance+1e-8 < sign*(e-p["price"]) <= required+search+1e-8]
             if not near:
@@ -145,18 +157,18 @@ def plan(sig, minutes, quote=None, pip=PIP):
                      protective_buffer=round(clearance,6),liquidity_search_distance=round(search,6),spread=spread,spread_source=source,
                      initial_required_pips=round(first_required/PIP,3),
                      nearby_liquidity_protected=protected,required_pips=round(required/PIP,3))
-        if dist>MAX_PIPS*PIP: return fail(f"buffered structural/liquidity stop requires more than {MAX_PIPS} pips")
+        if dist>max_pips*PIP: return fail(f"buffered structural/liquidity stop requires more than {max_pips} pips")
         revised=reprice(sig,dist)
         actual_clearance=sign*(reaction-revised["sl"])
         proof["actual_clearance_pips"]=round(actual_clearance/PIP,4)
         if actual_clearance+1e-8 < clearance:
             return fail("rounded stop has insufficient protective clearance")
-        reason=boundary(revised)
+        reason=_boundary(revised,max_pips)
         if reason: return fail(reason)
         risk_pct=float(sig.get("risk_pct") or 1)
         if not math.isfinite(risk_pct) or not 0<risk_pct<=1: return fail("invalid paper monetary risk")
         revised["risk_pct"]=risk_pct
-        proof.update(state="passed",reason=f"{actual_clearance/PIP:.1f}p beyond protective {'low' if sign==1 else 'high'} {reaction:.3f}; wick/liquidity clearance verified; 60–100 pip band",
+        proof.update(state="passed",reason=f"{actual_clearance/PIP:.1f}p beyond protective {'low' if sign==1 else 'high'} {reaction:.3f}; wick/liquidity clearance verified; 60–{max_pips} pip band",
                      risk_pips=revised["risk_pips"],rr1=round(sign*(revised["tp1"]-e)/dist,4),
                      rr2=round(sign*(revised["tp2"]-e)/dist,4),risk_pct=risk_pct,
                      ounces_per_usd_risk=1/dist, lots_per_usd_risk=1/(dist*100))
