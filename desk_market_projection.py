@@ -223,7 +223,7 @@ def _public_gate(out):
 def _public_precision(out, *, report=False):
     if not isinstance(out,dict): return out
     if report:
-        result=_only(out,("version","candidates","minute_integrity","execution_counts","paired","regimes","strategy_regimes","holdout","scope"))
+        result=_only(out,("version","candidates","minute_integrity","execution_counts","paired","regimes","strategy_regimes","holdout","scope","receipt_epoch_coverage"))
         if "current" in out:result["current"]=_public_precision(out["current"])
         result["recent"]=[]
         for row in _items(out.get("recent")):
