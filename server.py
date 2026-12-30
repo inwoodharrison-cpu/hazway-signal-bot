@@ -2574,6 +2574,8 @@ import group_board
 group_board.install(sys.modules[__name__])
 import trade_room
 trade_room.install(sys.modules[__name__])
+import workspace_manifest
+workspace_manifest.install(sys.modules[__name__])
 
 def _owner_prices(request):
     if not (broker_display_enabled() and broker_authorized(request)):

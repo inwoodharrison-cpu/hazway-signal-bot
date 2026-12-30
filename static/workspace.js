@@ -1,0 +1,115 @@
+/* One Scanner shell, one catalogue; no duplicated trade controls or providers. */
+(function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.HazwayWorkspace=api})(typeof self!=='undefined'?self:this,function(){
+'use strict';
+const ID=/^[a-z][a-z0-9-]{0,40}$/;
+const localRoute=/^\/(?!\/)[A-Za-z0-9/_-]*(?:#[A-Za-z0-9_-]+)?$/;
+const programPaths=new Set(['/gold','/command','/os','/training','/competition','/skipped','/review','/groups','/research/external','/quant','/city']);
+function validate(data){
+ if(!data||data.version!=='hazway-workspace-v1'||!Array.isArray(data.modules)||data.modules.length>60)return [];
+ const seen=new Set(),out=[];
+ for(const m of data.modules){
+  if(!m||!ID.test(m.id)||seen.has(m.id)||typeof m.title!=='string'||typeof m.group!=='string'||typeof m.description!=='string'||typeof m.href!=='string'||!localRoute.test(m.href)||typeof m.native!=='boolean'||typeof m.owner!=='boolean')continue;
+  if(m.native!==m.href.startsWith('/scanner#')||(!m.native&&!programPaths.has(m.href.split('#')[0])))continue;
+  if(m.look!==null&&!['overview','new','old'].includes(m.look))continue;
+  seen.add(m.id);out.push({...m,title:m.title.slice(0,80),group:m.group.slice(0,40),description:m.description.slice(0,120)});
+ }
+ return out;
+}
+function frameURL(href,origin){
+ if(typeof href!=='string'||!localRoute.test(href)||!programPaths.has(href.split('#')[0]))return null;
+ const url=new URL(href,origin);if(url.origin!==origin)return null;
+ url.searchParams.set('workspace','scanner');return url.pathname+url.search+url.hash;
+}
+function routeID(hash){const m=String(hash||'').replace(/^#/,'');return m==='workspace'?'':m.startsWith('workspace-')&&ID.test(m.slice(10))?m.slice(10):null;}
+function mount(section,options){
+ const q=id=>section.querySelector('#'+id),frame=q('workspaceFrame'),menu=q('workspaceMenu'),select=q('workspaceSelect'),hint=q('workspaceHint'),title=q('workspaceTitle'),full=q('workspaceFull'),ownerNotice=q('workspaceOwner');
+ let catalogue=[],loading=null,selected='',loaded='',visible=false,lastOwner=null;
+ const e=(tag,text,cls)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;if(cls)el.className=cls;return el};
+ const theme=[
+ "@font-face{font-family:Geist;src:url(/scanner-file/geist.woff2) format('woff2');font-weight:100 900;font-display:swap}",
+ ":root.hazway-shell:not([data-specialized]){--bg:#09090a;--panel:#101012;--line:#232326;--ink:#f6f5f2;--mute:#bdbcb8;--up:#27e58d;--dn:#ff4d6a;--am:#f2c462;--pu:#b98cff}",
+ ".hazway-shell body{font-family:Geist,system-ui,sans-serif!important;font-variant-numeric:tabular-nums}",
+ ".hazway-shell:not([data-specialized]) body{background:#09090a;color:#f6f5f2}",
+ ".hazway-shell:not([data-specialized]) .box,.hazway-shell:not([data-specialized]) .card{border-radius:8px;box-shadow:none}",
+ ".hazway-shell:not([data-specialized]) button,.hazway-shell:not([data-specialized]) select{font-family:inherit}"
+ ].join("");
+ function attachTheme(){
+  try{const d=frame.contentDocument;if(!d||!d.documentElement||frame.contentWindow.location.origin!==location.origin)return;
+   const pathname=frame.contentWindow.location.pathname;
+   // Specialist charts, 3D scenes and camera controls retain their own visuals.
+   const special=/^\/(quant|city(?:-v\d+)?|command|dappa)(?:\/|$)/.test(pathname);
+   d.documentElement.classList.add('hazway-shell');if(special)d.documentElement.dataset.specialized='1';
+   if(!d.getElementById('hazway-shell-design')){const s=d.createElement('style');s.id='hazway-shell-design';s.textContent=theme;d.head?.appendChild(s)}
+   // Known internal app destinations stay inside the workspace; no nested scanner.
+   d.addEventListener('click',evt=>{
+     if(evt.defaultPrevented||evt.button!==0||evt.ctrlKey||evt.metaKey||evt.shiftKey||evt.altKey)return;
+     const a=evt.target?.closest?.('a[href]');if(!a||a.hasAttribute('download')||a.target==='_blank')return;
+     let target;try{target=new URL(a.href,location.origin)}catch{return}
+     if(target.origin!==location.origin)return;
+     const relative=target.pathname+target.hash;
+     if(target.pathname==='/broker-access'){evt.preventDefault();location.href='/broker-access?next=scanner';return}
+     if(target.pathname==='/'||target.pathname==='/scanner'||target.pathname==='/scanner/'){
+       evt.preventDefault();options.native(target.hash.replace(/^#/,'')||'live',null);return;
+     }
+     const m=catalogue.find(x=>!x.native&&x.href===relative);
+     if(m&&m.id!==selected){evt.preventDefault();options.navigate(m.id);}
+   });
+  }catch{/* No cross-origin DOM access. */}
+ }
+ frame.addEventListener('load',attachTheme);
+ function drawMenu(){
+  menu.replaceChildren();select.replaceChildren(e('option','Choose a program'));select.firstChild.value='';
+  for(const group of [...new Set(catalogue.map(m=>m.group))]){
+   const heading=e('h3',group),grid=e('div',null,'ws-grid');menu.append(heading,grid);
+   for(const m of catalogue.filter(m=>m.group===group)){
+    const a=e('a',null,'ws-card');a.href=m.native?m.href:'/scanner#workspace-'+m.id;
+    a.append(e('b',m.title),e('small',m.description));a.addEventListener('click',ev=>{if(ev.button!==0||ev.ctrlKey||ev.metaKey)return;ev.preventDefault();if(m.native)options.native(m.href.split('#')[1],m.look);else options.navigate(m.id);});grid.append(a);
+    const opt=e('option',group+' · '+m.title);opt.value=m.id;select.append(opt);
+   }
+  }
+ }
+ function ensure(){
+  if(catalogue.length)return Promise.resolve(catalogue);
+  if(loading)return loading;
+  hint.textContent='Loading the existing programs…';
+  loading=fetch('/api/workspace/modules',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.json()}).then(raw=>{
+   const rows=validate(raw);if(!rows.length)throw Error();catalogue=rows;drawMenu();return catalogue;
+  }).catch(()=>{hint.textContent='Workspace catalogue unavailable. Existing scanner tabs remain usable.';return []}).finally(()=>{loading=null});
+  return loading;
+ }
+ function stop(){frame.hidden=true;ownerNotice.hidden=true;if(loaded){loaded='';frame.src='about:blank';}}
+ function measure(){
+  if(!visible||frame.hidden)return;
+  const bottom=innerWidth<=900?(document.querySelector('nav.tabs')?.getBoundingClientRect().height||60):12;
+  const top=Math.max(document.querySelector('header')?.getBoundingClientRect().height||0,frame.getBoundingClientRect().top);
+  frame.style.height=Math.max(360,Math.floor((window.visualViewport?.height||innerHeight)-top-bottom-8))+'px';
+ }
+ function update(){
+  if(!visible)return;
+  const m=catalogue.find(x=>x.id===selected);select.value=m?.id||'';
+  if(!m){stop();title.textContent='Workspace';hint.textContent=catalogue.length?'All your existing Hazway tools in one place.':'Loading the existing programs…';full.hidden=true;menu.hidden=false;return;}
+  if(m.native){options.native(m.href.split('#')[1],m.look);return;}
+  title.textContent=m.title;hint.textContent=m.description;full.href=m.href;full.hidden=false;menu.hidden=true;
+  if(m.owner&&!options.owner()){
+   stop();ownerNotice.hidden=false;return;
+  }
+  ownerNotice.hidden=true;
+  if(options.replay()){stop();hint.textContent='This module uses real data; exit replay or open its direct page.';return;}
+  const url=frameURL(m.href,location.origin);if(!url){stop();hint.textContent='Program unavailable.';return;}
+  frame.hidden=false;
+  if(loaded!==m.id){loaded=m.id;frame.src=url;}
+  measure();
+ }
+ function show(id){
+  visible=true;selected=id||'';const token=selected;
+  section.hidden=false;ensure().then(()=>{if(visible&&selected===token)update()});
+ }
+ function hide(){visible=false;section.hidden=true;stop();}
+ function refresh(){if(visible&&catalogue.length){const owner=options.owner();if(lastOwner!==owner||options.replay()){lastOwner=owner;update();}}}
+ select.addEventListener('change',()=>options.navigate(select.value));
+ q('workspaceAll').addEventListener('click',()=>options.navigate(''));
+ addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure);
+ return {show,hide,refresh,measure};
+}
+return {validate,frameURL,routeID,mount};
+});

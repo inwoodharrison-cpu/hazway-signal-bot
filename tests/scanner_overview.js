@@ -21,3 +21,4 @@ assert(html.includes('Held') && html.includes('Rank 87') && html.includes('not a
 assert(!html.includes('<script>') && html.includes('&lt;script&gt;'));
 assert(html.includes('href="/quant"') && !html.includes('data-bot=') && !html.includes('data-alert='));
 console.log('Scanner overview: status, evidence, execution permissions, encoding, read-only actions passed');
+require('./workspace_core.js');
