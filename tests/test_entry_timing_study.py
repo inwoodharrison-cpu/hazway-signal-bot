@@ -41,6 +41,9 @@ class EntryTimingStudy(unittest.TestCase):
         self.assertEqual(r["paired_known"],1)
         self.assertEqual(r["retest_resolved_when_next_open_no_entry"],1)
         self.assertGreater(r["paired_delta_R"],0)
+        self.assertEqual(r["paired_delta_attribution"]["retest_only"]["known_pairs"],1)
+        self.assertEqual(r["paired_delta_attribution"]["retest_only"]["stressed_delta_R"],r["paired_stressed_delta_R"])
+        self.assertIsNone(r["paired_delta_attribution"]["both_entered"]["stressed_delta_R"])
         self.assertEqual(r["paired_observed_utc_days"],1)
         self.assertLess(r["paired_stressed_delta_R"],r["paired_delta_R"])
         self.assertFalse(r["activation"])
@@ -51,9 +54,23 @@ class EntryTimingStudy(unittest.TestCase):
         s=self.step([a],t+60)
         self.assertEqual(s["retest"]["reason"],"protective level touched before entry")
         self.assertEqual(E.paths(s)[1][:2],("no_entry",0.))
+        r=E.report(self.con,t+60)
+        self.assertEqual(r["paired_delta_attribution"]["next_open_only"]["known_pairs"],1)
+        self.assertGreater(r["paired_delta_attribution"]["next_open_only"]["stressed_delta_R"],0)
+        self.assertIsNone(r["paired_delta_attribution"]["both_entered"]["stressed_delta_R"])
         b=bar(t+60,3499,3501,3498,3500.5)
         s=self.step([a,b],t+120)
         self.assertEqual(s["retest"]["phase"],"finished")
+    def test_both_entered_delta_is_separate_from_skipped_trades(self):
+        t=self.t
+        a=bar(t,3499.9,3501,3499,3500.5)
+        b=bar(t+60,3500.3,3512,3499.5,3510)
+        s=self.step([a,b],t+120)
+        self.assertEqual([p[0] for p in E.paths(s)],["resolved","resolved"])
+        r=E.report(self.con,t+120)
+        self.assertEqual(r["paired_delta_attribution"]["both_entered"]["known_pairs"],1)
+        self.assertEqual(r["paired_delta_attribution"]["both_entered"]["stressed_delta_R"],r["paired_stressed_delta_R"])
+        self.assertEqual(r["paired_delta_attribution"]["next_open_only"]["known_pairs"],0)
     def test_gap_is_unknown_not_avoided_loss(self):
         t=self.t
         s=self.step([bar(t+60)],t+120)
@@ -65,7 +82,9 @@ class EntryTimingStudy(unittest.TestCase):
         rows=[bar(t+60*i,3504,3505,3503,3504) for i in range(5)]
         s=self.step(rows,t+300)
         self.assertEqual(s["retest"]["reason"],"no confirmation within five minutes")
-        self.assertEqual(E.report(self.con,t+300)["paired_delta_R"],0.)
+        r=E.report(self.con,t+300)
+        self.assertEqual(r["paired_delta_R"],0.)
+        self.assertEqual(r["paired_delta_attribution"]["neither_entered"]["stressed_delta_R"],0.)
     def test_sell_confirmation_is_mirrored_and_entry_not_chased(self):
         con=sqlite3.connect(":memory:")
         sell={**self.source,"side":"SELL","stop":3508.}

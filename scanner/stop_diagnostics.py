@@ -3,7 +3,8 @@
 Only a newly instrumented 100p, standard-cap paper model with an exact
 recorded stop minute is eligible. Look at the following 60 complete minutes,
 strictly AFTER the stop minute, never credit same-minute ambiguous extremes.
-No retroactive repair or hypothetical widened stop/fill claim.
+Retry only previously recorded exact stop evidence; no inferred legacy stop
+minute or hypothetical widened stop/fill claim.
 """
 import json,hashlib,re
 from collections import Counter,defaultdict
@@ -18,6 +19,33 @@ def schema(con):
         id TEXT PRIMARY KEY, observed REAL NOT NULL, state TEXT NOT NULL,
         done INTEGER NOT NULL, updated REAL NOT NULL)""")
     con.execute("CREATE INDEX IF NOT EXISTS prospective_stop_active ON prospective_stop_paths(done,updated)")
+    con.execute("""CREATE TABLE IF NOT EXISTS prospective_stop_handoffs(
+        target_id TEXT PRIMARY KEY, observed REAL NOT NULL)""")
+    con.execute("CREATE INDEX IF NOT EXISTS prospective_stop_handoff_time ON prospective_stop_handoffs(observed)")
+
+# CASE protects json_extract from malformed legacy rows. Receipts are per
+# source case; the evidence key remains alias-deduplicated in capture().
+_PENDING = """FROM prospective_target_cases c
+    LEFT JOIN prospective_stop_handoffs h ON h.target_id=c.id
+    WHERE h.target_id IS NULL AND c.version=? AND c.observed BETWEEN ? AND ?
+    AND CASE WHEN json_valid(c.state) THEN
+        json_extract(c.state,'$.stop_diagnostic_version')=?
+        AND json_extract(c.state,'$.cap_pips')=100
+        AND json_extract(c.state,'$.variants."100".status') IN ('SL','SL_or_gap')
+        AND json_type(c.state,'$.variants."100".stop_evidence')='object'
+    ELSE 0 END"""
+
+def reconcile(con,now,limit):
+    """Retry exact captured evidence even when the main target case is done."""
+    from .target_study import VERSION as TARGET_VERSION
+    schema(con)
+    for ident,observed,raw in con.execute(
+        "SELECT c.id,c.observed,c.state "+_PENDING+" ORDER BY c.observed,c.id LIMIT ?",
+        (TARGET_VERSION,now-RETENTION,now,VERSION,limit)).fetchall():
+        capture(con,ident,json.loads(raw),now)
+        con.execute("INSERT OR IGNORE INTO prospective_stop_handoffs VALUES(?,?)",(ident,observed))
+    con.execute("DELETE FROM prospective_stop_handoffs WHERE observed<?",(now-RETENTION,))
+
 
 def capture(con,ident,s,now):
     if s.get("stop_diagnostic_version")!=VERSION or s.get("cap_pips")!=100:return
@@ -86,7 +114,7 @@ def _summary(rows):
 
 def report(con,now):
     out={"version":VERSION,"state":"not_initialized","activation":False,"horizon_minutes":60,
-         "scope":"New prospective standard-cap 100p modeled stop events only. Subsequent complete M1 bars strictly after stop candle; target contact does not prove safe wider stop or a trade outcome. Same-minute target contact excluded (OHLC stop ordering can be unknown), gaps indeterminate; no historical backfill or raw prices. Modeled cost, not actual broker fill."}
+         "scope":"New prospective standard-cap 100p modeled stop events only. Subsequent complete M1 bars strictly after stop candle; target contact does not prove safe wider stop or a trade outcome. Same-minute target contact excluded (OHLC stop ordering can be unknown), gaps indeterminate. Exact recorded stop evidence can be retried; no inferred legacy stop or raw prices. Modeled cost, not actual broker fill."}
     if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='prospective_stop_paths'").fetchone():return out
     rows=[];groups=defaultdict(list);bad=0
     for raw, in con.execute("SELECT state FROM prospective_stop_paths WHERE observed>=? AND observed<=?",(now-RETENTION,now)):
@@ -95,5 +123,9 @@ def report(con,now):
             if s.get("version")!=VERSION or s["phase"] not in ("pending","complete","unknown_gap"):raise ValueError("invalid state")
             key=(s["session"],s["strategy"]);groups[key].append(s);rows.append(s)
         except (TypeError,ValueError,KeyError,AttributeError):bad+=1
+    if con.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('prospective_stop_handoffs','prospective_target_cases')").fetchone()[0]==2:
+        from .target_study import VERSION as TARGET_VERSION
+        out["pending_handoff_source_cases_before_alias_dedup"]=con.execute(
+            "SELECT count(*) "+_PENDING,(TARGET_VERSION,now-RETENTION,now,VERSION)).fetchone()[0]
     out.update(state="recorded",**_summary(rows),unknown_records=bad,groups=[{"session":k[0],"strategy":k[1],**_summary(rs)} for k,rs in sorted(groups.items())])
     return out
