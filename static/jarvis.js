@@ -544,14 +544,14 @@
       const finish = () => {
         if (id !== n) return;
         clearTimeout(speakT);
-        echoUntil = Date.now() + 1200;
+        echoUntil = loud && text ? Date.now() + 1200 : 0;
         mode = armed ? (Date.now() < activeUntil ? "active" : "listen") : "standby";
         paint();
         if (armed) setTimeout(() => { if (armed && mode !== "speak") listen(); }, 350);
         if (done) done();
       };
       lastSpeak = clean(text);
-      echoUntil = Date.now() + 1200;
+      echoUntil = loud && text ? Date.now() + 1200 : 0;
       if (!loud || !text) { mode = armed ? (Date.now() < activeUntil ? "active" : "listen") : "standby"; paint(); return setTimeout(finish, 40); }
       mode = "speak"; paint();
       stopRec();
@@ -709,7 +709,7 @@
       if (!armed) return;
       const q = clean(phrase);
       if (mode === "speak") return;
-      if (Date.now() < echoUntil && (echoHit(q, lastSpeak) || q === "welcome haz listening")) return;
+      if (loud && Date.now() < echoUntil && (echoHit(q, lastSpeak) || q === "welcome haz listening")) return;
       const scanned = cursor.ingest(phrase, resultIndex == null ? 0 : resultIndex, isFinal, symbols());
       pending = scanned.tail || q;
       if (scanned.commands.length) {
