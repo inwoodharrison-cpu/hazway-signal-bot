@@ -97,12 +97,15 @@ def run():
 
                 assert page.locator("#scanner-evidence").get_by_text("Waiting for confirmation",exact=True).is_visible()
                 assert page.locator("#scanner-evidence").get_by_text("No armed strategies",exact=True).is_visible()
-                assert page.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(8, 21, 37)"
+                assert page.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(48, 72, 59)"
                 page.evaluate("document.fonts.ready")
                 assert page.evaluate("Array.from(document.fonts).some(f=>f.family==='Plex'&&f.status==='loaded')&&getComputedStyle(document.body).fontFamily.startsWith('Plex')")
-                page.locator("#terminalTheme").select_option("violet")
-                assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--neon').trim()")=="#c399ff"
-                page.locator("#terminalTheme").select_option("emerald")
+                for accent,neon in (("blue","#6cb4ff"),("violet","#c399ff"),("crimson","#ff8ca4"),("emerald","#43e5bc")):
+                    page.locator("#terminalTheme").select_option(accent)
+                    assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--neon').trim()")==neon
+                    expect(page.locator("body")).to_have_css("background-color","rgb(48, 72, 59)")
+                    expect(page.locator("body")).to_have_css("background-image","none")
+                    assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--panel').trim()")=="#385244"
                 page.locator("#workspace-toggle").click()
                 assert page.locator("#workspace-tools").is_visible()
                 for dest in ["live","auto","results","lab","bots","markets","settings"]:
