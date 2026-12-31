@@ -47,7 +47,8 @@ function mount(section,options){
  let catalogue=[],loading=null,selected='',loaded='',visible=false,lastOwner=null,focused=false;
  const e=(tag,text,cls)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;if(cls)el.className=cls;return el};
  const theme=[
- ":root.hazway-shell{--workspace-neon:#ffad71}",
+ ":root.hazway-shell{--workspace-neon:#79e7ef}",
+ ":root.hazway-shell[data-terminal-accent='ember']{--workspace-neon:#ffad71}",
  ":root.hazway-shell[data-terminal-accent='emerald']{--workspace-neon:#43e5bc}",
  ":root.hazway-shell[data-terminal-accent='blue']{--workspace-neon:#6cb4ff}",
  ":root.hazway-shell[data-terminal-accent='violet']{--workspace-neon:#c399ff}",
@@ -55,30 +56,30 @@ function mount(section,options){
  "@font-face{font-family:Plex;src:url(/scanner-file/plexregular.woff2) format('woff2');font-weight:400;font-display:swap}",
  "@font-face{font-family:Plex;src:url(/scanner-file/plexmedium.woff2) format('woff2');font-weight:500;font-display:swap}",
  "@font-face{font-family:Plex;src:url(/scanner-file/plexsemibold.woff2) format('woff2');font-weight:600 900;font-display:swap}",
- ":root.hazway-shell:not([data-specialized]){color-scheme:dark;--bg:#1c100d;--panel:#291d15;--card:#291d15;--line:#684c3b;--ink:#faf0e9;--text:#faf0e9;--mute:#d0beb2;--muted:#d0beb2;--up:#3be5b0;--green:#3be5b0;--dn:#ff708c;--red:#ff708c;--am:var(--workspace-neon);--gold:var(--workspace-neon);--pu:#b98cff}",
+ ":root.hazway-shell:not([data-specialized]){color-scheme:dark;--bg:#242426;--panel:#2d2f31;--card:#2d2f31;--line:#526166;--ink:#f0f5f5;--text:#f0f5f5;--mute:#bdcacc;--muted:#bdcacc;--up:#3be5b0;--green:#3be5b0;--dn:#ff708c;--red:#ff708c;--am:var(--workspace-neon);--gold:var(--workspace-neon);--pu:#b98cff}",
  ".hazway-shell:not([data-specialized]) body{font-family:Plex,system-ui,sans-serif!important;font-variant-numeric:tabular-nums}",
- ".hazway-shell:not([data-specialized]) body{background:#1c100d;color:#faf0e9}",
+ ".hazway-shell:not([data-specialized]) body{background:#242426;color:#f0f5f5}",
  ".hazway-shell:not([data-specialized]) :is(.box,.card,.section,.kpi,.rules,.controls,details){border-radius:5px;box-shadow:none}",
  ".hazway-shell:not([data-specialized]) :is(button,select,input){font-family:inherit}",
  ".hazway-shell:not([data-specialized]) :is(h1,h2,h3){font-weight:600;letter-spacing:-.015em}",
  ".hazway-shell:not([data-specialized]) :is(a,button,select,input):focus-visible{outline:2px solid var(--workspace-neon);outline-offset:2px}",
  // Keep the existing OS/Gold bias hues and scene canvases. Only neutral UI surfaces are harmonized.
- ".hazway-shell body.hz{--hz-bg:#1c100d;--hz-pn:#291d15;--hz-l:#684c3b;--hz-l2:#785947;--hz-d:#d0beb2;--hz-dd:#bfa89a;background:#1c100d!important;transition:none!important}",
- ".hazway-shell body.hz :is(.hzbar,.top,.hdr){background:#291d15!important;border-color:#684c3b;box-shadow:none;transition:none!important}",
+ ".hazway-shell body.hz{--hz-bg:#242426;--hz-pn:#2d2f31;--hz-l:#526166;--hz-l2:#53696d;--hz-d:#bdcacc;--hz-dd:#b0c4c7;background:#242426!important;transition:none!important}",
+ ".hazway-shell body.hz :is(.hzbar,.top,.hdr){background:#2d2f31!important;border-color:#526166;box-shadow:none;transition:none!important}",
  ".hazway-shell body.hz :is(.hzlogo,.hznav a,.hznav a small,.hzp,.hzclk,.hzwhy){font-family:Plex,system-ui,sans-serif}",
  ".hazway-shell body.hz.os{--mono:Plex,system-ui,sans-serif}",
  ".hazway-shell body.hz.os:after{display:none}",
  ".hazway-shell body.hz :is(.pn,.pill,.btn,.hznav,.hzp){border-radius:5px;box-shadow:none}",
- ".hazway-shell body.hz .pn{background:#291d15!important;transition:none!important}",
+ ".hazway-shell body.hz .pn{background:#2d2f31!important;transition:none!important}",
  ".hazway-shell body.hz .pn:before,.hazway-shell body.hz .pn:after{display:none}",
  ".hazway-shell body.hz.os .phase .tag{box-shadow:none;text-shadow:none;border-radius:5px}",
- ".hazway-shell[data-program='training'] :is(header,.section){background:#291d15;border-color:#684c3b;color:#faf0e9}",
- ".hazway-shell[data-program='training'] :is(a,button,select){background:#39241a;color:#faf0e9;border:1px solid #785947;border-radius:5px}",
- ".hazway-shell[data-program='training'] button.active{color:#20130d;background:var(--workspace-neon);border-color:var(--workspace-neon)}",
- ".hazway-shell[data-program='training'] :is(.muted,.row span){color:#d0beb2}",
- ".hazway-shell[data-program='training'] :is(.row,td,th){border-color:#684c3b}",
+ ".hazway-shell[data-program='training'] :is(header,.section){background:#2d2f31;border-color:#526166;color:#f0f5f5}",
+ ".hazway-shell[data-program='training'] :is(a,button,select){background:#393d40;color:#f0f5f5;border:1px solid #53696d;border-radius:5px}",
+ ".hazway-shell[data-program='training'] button.active{color:#16272a;background:var(--workspace-neon);border-color:var(--workspace-neon)}",
+ ".hazway-shell[data-program='training'] :is(.muted,.row span){color:#bdcacc}",
+ ".hazway-shell[data-program='training'] :is(.row,td,th){border-color:#526166}",
  ".hazway-shell:is([data-program='review'],[data-program='competition'],[data-program='skipped'],[data-program='research-external']) :is(a,h2,.pos){color:var(--workspace-neon)}",
- ".hazway-shell:is([data-program='review'],[data-program='competition'],[data-program='skipped']) :is(.meta,p.sub,.best){color:#d0beb2}"
+ ".hazway-shell:is([data-program='review'],[data-program='competition'],[data-program='skipped']) :is(.meta,p.sub,.best){color:#bdcacc}"
  ].join("");
  function attachTheme(){
   try{const d=frame.contentDocument;if(!d||!d.documentElement||frame.contentWindow.location.origin!==location.origin)return;
@@ -90,7 +91,7 @@ function mount(section,options){
    }
    // Specialist charts, 3D scenes and camera controls retain their own visuals.
    const special=/^\/(quant|gold|city(?:-v\d+)?|command|dappa)(?:\/|$)/.test(pathname);
-   d.documentElement.classList.add('hazway-shell');d.documentElement.dataset.terminalAccent=document.documentElement.dataset.terminalAccent||'ember';d.documentElement.dataset.program=pathname.replace(/^\//,'').replaceAll('/','-');if(special)d.documentElement.dataset.specialized='1';
+   d.documentElement.classList.add('hazway-shell');d.documentElement.dataset.terminalAccent=document.documentElement.dataset.terminalAccent||'ice';d.documentElement.dataset.program=pathname.replace(/^\//,'').replaceAll('/','-');if(special)d.documentElement.dataset.specialized='1';
    if(!d.getElementById('hazway-shell-design')){const s=d.createElement('style');s.id='hazway-shell-design';s.textContent=theme;d.head?.appendChild(s)}
    // Known internal app destinations stay inside the workspace; no nested scanner.
    d.addEventListener('click',evt=>{
