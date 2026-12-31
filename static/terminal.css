@@ -1,18 +1,25 @@
-/* Hazway Terminal — restrained instrument-panel identity.
+/* Hazway Terminal — night desk, selectable neon accents.
    This stylesheet only styles UI chrome, not signal/indicator geometry. */
 @font-face{font-family:Plex;src:url(/scanner-file/plexregular.woff2) format("woff2");font-weight:400;font-display:swap}
 @font-face{font-family:Plex;src:url(/scanner-file/plexmedium.woff2) format("woff2");font-weight:500;font-display:swap}
 @font-face{font-family:Plex;src:url(/scanner-file/plexsemibold.woff2) format("woff2");font-weight:600 900;font-display:swap}
+@font-face{font-family:PlexMono;src:url(/scanner-file/plexmono.woff2) format("woff2");font-weight:500;font-display:swap}
 :root,html[data-view=overview]{
+  --neon:#43e5bc;--neon-dim:#228d80;--neon-second:#6cb4ff;--neon-ink:#071a25;--neon-glow:#43e5bc38;
+
   color-scheme:dark;
-  --bg:#171916;--panel:#20231f;--panel2:#292c26;--line:#383d34;--border:#383d34;
-  --ink:#e4e0d5;--mute:#a7ab9e;--muted:#a7ab9e;--accent:#c6a277;--am:#c6a277;
-  --violet:#c6a277;--violet2:#a48363;--up:#88b39c;--dn:#dd8d81;--down:#dd8d81;
+  --bg:#081525;--panel:#102436;--panel2:#19364a;--line:#25465a;--border:#25465a;
+  --ink:#e6f4f8;--mute:#9eb8c9;--muted:#9eb8c9;--accent:var(--neon);--am:var(--neon);
+  --violet:var(--neon);--violet2:var(--neon-dim);--up:#3be5b0;--dn:#ff708c;--down:#ff708c;
   --sans:Plex,system-ui,-apple-system,"Segoe UI",sans-serif;
-  --mono:Plex,system-ui,-apple-system,"Segoe UI",sans-serif;
-  --terminal-raised:#292c26;--terminal-subtle:#1b1e19;--terminal-line:#383d34;
+  --mono:PlexMono,"SFMono-Regular",Consolas,monospace;
+  --terminal-raised:#19364a;--terminal-subtle:#0a1c2b;--terminal-line:#25465a;
 }
+html[data-terminal-accent=blue]{--neon:#6cb4ff;--neon-dim:#397fce;--neon-second:#43e5bc;--neon-glow:#6cb4ff36}
+html[data-terminal-accent=violet]{--neon:#c399ff;--neon-dim:#825ab9;--neon-second:#74bfff;--neon-glow:#c399ff35}
+html[data-terminal-accent=crimson]{--neon:#ff8ca4;--neon-dim:#c04f73;--neon-second:#9bb8ff;--neon-glow:#ff8ca435}
 html,body,[data-view=overview] body{background:var(--bg);color:var(--ink)}
+body,[data-view=overview] body{background:radial-gradient(ellipse 980px 460px at 78% -130px,color-mix(in srgb,var(--neon) 13%,#081525),var(--bg) 72%),var(--bg)}
 body{font:14px/1.45 var(--sans);font-variant-numeric:tabular-nums;letter-spacing:0}
 button,input,select,textarea{font-family:inherit}
 h1,h2,h3,.ovHero h1,.ovTitle h2,main>section>h1,.card h2{font-family:var(--sans);font-weight:600;letter-spacing:-.015em}
@@ -22,15 +29,15 @@ nav.tabs button[aria-selected=true],.nav button[aria-selected=true]{color:var(--
 .brand,.brand img,.brand span+span{border-radius:4px;box-shadow:none}
 .brand{border-color:var(--line);color:var(--ink);font-size:16px;font-weight:600;letter-spacing:.01em}
 .brand:after{display:none;animation:none}
-.brand span+span{background:var(--accent);color:#171916}
+.brand span+span{background:var(--accent);color:#081525}
 .brand small{letter-spacing:.025em;color:var(--mute);font-size:10px}
 .brand b{font-weight:600;font-size:17px;letter-spacing:.015em}
 button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .box,.card,.glow,.inner,.accordion,.chartwrap,.news-card,.session>div,.ws-card,
 [data-view=overview] #overview .box,[data-view=overview] .ovHero,.ovHero,.ovKpis>div{
-  border-radius:5px;background:var(--panel);border-color:var(--line);box-shadow:none
+  border-radius:9px;background:linear-gradient(160deg,#132c3f,var(--panel) 65%);border-color:var(--line);box-shadow:0 3px 12px #02070d33
 }
-.glow,.card.glow{border-color:var(--line)}
+.glow,.card.glow{border-color:color-mix(in srgb,var(--neon) 45%,var(--line));box-shadow:inset 0 0 16px color-mix(in srgb,var(--neon) 6%,transparent)}
 .inner,.macro-grid .inner,.bias-strip .inner{background:var(--terminal-subtle);border-color:var(--line)}
 .btn,button.btn,a.linkbtn,.workspace-toggle,.field input,.field select,
 input.search,.search,.ws-controls select{background:var(--terminal-raised);border-color:var(--line);border-radius:5px;color:var(--ink);font-weight:500}
@@ -40,25 +47,25 @@ button.btn:hover,a.linkbtn:hover{border-color:var(--accent)}
 .tf button[aria-pressed=true],.nav button[aria-selected=true]{background:var(--terminal-raised);color:var(--accent);border-color:var(--accent);box-shadow:none}
 a,.accent,.label,.kicker,.accordion summary,.workspace-toggle,.ovText,.ovEyebrow,
 [data-view=overview] .ovEyebrow,[data-view=overview] .ovText{color:var(--accent)}
-.ovEyebrow,.label,.kicker{font-size:11px;letter-spacing:.035em;font-weight:500}
+.ovEyebrow,.label,.kicker{font-family:var(--mono);font-size:11px;letter-spacing:.095em;font-weight:500;text-transform:uppercase}
 .ovHero{padding:15px}
-.ovHero h1{font-size:clamp(20px,2.5vw,26px);line-height:1.2;margin:3px 0 6px}
+.ovHero h1{font-size:clamp(23px,3vw,31px);line-height:1.08;margin:4px 0 8px;letter-spacing:-.035em}.ovHero{border-color:color-mix(in srgb,var(--neon) 40%,var(--line));background:linear-gradient(120deg,#173b4a,#102436 55%)}
 .ovHero p,.ovNote,.ovMeta small{font-size:13px;color:var(--mute);line-height:1.46}
 .ovTitle h2,.box h2,.card h2{font-size:16px}
 .ovTitle>span,.ovTitle small{font-size:12px;font-weight:400}
-.ovKpis b,.metric-strong,.chartprice{font-weight:600;letter-spacing:-.02em}
+.ovKpis b,.metric-strong,.chartprice,.metric{font-family:var(--mono);font-weight:500;letter-spacing:-.04em}.chartprice{color:var(--neon);text-shadow:0 0 11px var(--neon-glow)}
 .ovKpis b{font-size:clamp(19px,2.2vw,24px)}
 [data-view=overview] .ovPrimary,.homeCall button,.room-banner .roomCall,#hTalk:not(.hTalk),
-.roomCall{background:var(--accent);color:#171916;border-color:var(--accent);box-shadow:none;font-weight:600;border-radius:5px}
+.roomCall{background:var(--accent);color:var(--neon-ink);border-color:var(--accent);box-shadow:0 0 16px var(--neon-glow);font-weight:600;border-radius:8px}
 .hTalk,.hTalk i{background:var(--terminal-raised);border-color:var(--line);box-shadow:none}
 .hTalk i{background:var(--accent);box-shadow:none;border-radius:3px;width:12px;height:12px}
 .hTalk[data-s=active] i,.hTalk[data-s=listen] i{background:var(--up);box-shadow:none}
 .hTalk[data-s=speak] i{background:var(--accent);box-shadow:none}
-#talk{background:var(--panel);border-color:var(--line);border-radius:7px;box-shadow:0 6px 16px #0004}
+#talk{background:#102436;border-color:color-mix(in srgb,var(--neon) 50%,var(--line));border-radius:11px;box-shadow:0 5px 18px #0008,0 0 14px var(--neon-glow)}
 #talk .tkT b{font-family:var(--sans);color:var(--ink);font-weight:500}
 #talk .tkT button{color:var(--mute);border-radius:4px}
 #talk .tkT button:focus-visible{outline-color:var(--accent)}
-#talk #tkEnd{background:#342824;color:#edab9e;border-color:#6a4a42}
+#talk #tkEnd{background:#411d30;color:#ffacba;border-color:#7c334b}
 #talk .tkWave i,#talk[data-s=think] .tkWave i{background:var(--accent)}
 #talk[data-s=listen] .tkWave i{background:var(--up)}
 #tkDetails,#tkDetails #tkMute{border-color:var(--line)}
@@ -89,3 +96,40 @@ a,.accent,.label,.kicker,.accordion summary,.workspace-toggle,.ovText,.ovEyebrow
   .tkDetailHead{font-size:12px}
 }
 @media(prefers-reduced-motion:reduce){.brand:after,.hTalk i{animation:none!important}}
+
+/* Accent chooser is a single control, not another screen. */
+.accent-select{display:inline-flex;min-width:0;align-items:center;gap:7px;color:var(--mute);font:500 11px/1.2 var(--sans)}
+.accent-select select{min-height:40px;max-width:125px;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--terminal-raised);color:var(--neon);font:500 13px var(--sans)}
+#desk .accent-select{float:right}
+body.embedded .accent-select{display:none}
+.homeCall .accent-select{margin-left:auto}
+.ovKpis small,.macro-grid .inner small,.chart-status,.tiny{font-variant-numeric:tabular-nums}
+.ovTitle h2,.card h2,.box h2{font-weight:600}
+.card.glow .metric-strong,.target-grid .inner b{color:var(--neon)}
+.amdtrack .phase.on{color:var(--neon);box-shadow:0 0 8px var(--neon-glow)}
+.ws-card:hover,.box:focus-within{border-color:color-mix(in srgb,var(--neon) 55%,var(--line))}
+@media(max-width:380px){.homeCall{gap:6px}.homeCall button{padding:8px 10px}.accent-select{gap:4px}.accent-select select{max-width:108px;font-size:12px}}
+
+/* Dimensional readouts: the change class is applied only to real data updates. */
+.terminalTelemetry{margin:10px 0 14px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--neon) 25%,var(--line));border-radius:10px;background:linear-gradient(125deg,#173648,#0c1f30 65%);perspective:700px;box-shadow:0 5px 0 #06101d,0 9px 18px #0004}
+.terminalTelemetryHead{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:11px}
+.terminalTelemetryHead h2{font-weight:650;font-size:19px;margin:2px 0;color:var(--ink)}
+.terminalEyebrow{font:500 10px var(--mono);letter-spacing:.13em;color:var(--neon)}
+.terminalTelemetryGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.pulseCell{min-width:0;border:1px solid #31576a;border-radius:8px;background:linear-gradient(150deg,#17394c,#112638 66%);padding:9px 10px;box-shadow:0 3px 0 #071322,0 5px 8px #0004;transform-style:preserve-3d;position:relative}
+.pulseCell span,.marketTape small{font:500 10px var(--mono);letter-spacing:.025em;text-transform:uppercase;color:var(--mute);display:block}
+.pulseCell strong,.marketTape strong{font:500 23px/1.25 var(--mono);letter-spacing:-.06em;color:var(--neon);display:block;overflow-wrap:anywhere}
+.pulseCell small{font-size:11px;color:var(--mute);display:block;min-height:29px;line-height:1.25}
+.pulseMeter{height:3px;margin-top:5px;background:#28495a;border-radius:3px;overflow:hidden}
+.pulseMeter i{display:block;height:100%;width:0;background:var(--neon);transition:width .45s ease}
+.marketTape{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;min-height:54px;color:var(--neon);border-bottom:1px solid #28495a}
+.marketTape strong{font-size:24px}.marketTape svg{width:35%;height:33px;max-width:140px;flex:none}
+.marketTape[data-move=up],#price[data-move=up]{color:var(--up)}.marketTape[data-move=down],#price[data-move=down]{color:var(--down)}.marketTape[data-move] strong{color:inherit}
+.pulseChanged{animation:measuredPulse .42s ease-out}
+@keyframes measuredPulse{0%{filter:brightness(1.32);transform:translate3d(0,-1px,0)}100%{filter:brightness(1);transform:none}}
+/* Decorative dimensional header ribs, isolated from content and controls. */
+.ovHero{position:relative;isolation:isolate;overflow:hidden;box-shadow:0 4px 0 #06101d,0 10px 18px #0003}
+.ovHero::after{content:"";position:absolute;z-index:-1;right:-25px;top:-65px;width:175px;height:175px;border:1px solid color-mix(in srgb,var(--neon) 23%,transparent);border-radius:24px;transform:perspective(330px) rotateX(45deg) rotateZ(24deg);box-shadow:inset 0 0 22px var(--neon-glow),0 8px 0 #0b1c2b,0 9px 0 #23465a;pointer-events:none}
+#quote-badge[data-live=true]{color:var(--neon);box-shadow:0 0 9px var(--neon-glow)}
+@media(max-width:600px){.terminalTelemetry{padding:10px 8px}.terminalTelemetryGrid{gap:5px}.pulseCell{padding:8px 6px}.pulseCell strong{font-size:18px}.pulseCell small{font-size:10px;min-height:35px}.terminalTelemetryHead h2{font-size:17px}.marketTape strong{font-size:21px}}
+@media(prefers-reduced-motion:reduce){.pulseChanged,.pulseMeter i{animation:none!important;transition:none!important}}

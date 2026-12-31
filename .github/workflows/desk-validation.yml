@@ -74,6 +74,7 @@ jobs:
       - run: node tests/gold_desk_provenance.js
       - run: node tests/hazview_price_efficiency.js
       - run: node tests/scanner_overview.js
+      - run: node tests/terminal_telemetry.js
       - run: node test_live_desk.mjs
       - run: node tests/workspace_core.js
       - run: node tests/scanner_paper_unknown.js

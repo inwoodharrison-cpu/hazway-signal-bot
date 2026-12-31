@@ -24,64 +24,91 @@ function frameURL(href,origin){
  const url=new URL(href,origin);if(url.origin!==origin)return null;
  url.searchParams.set('workspace','scanner');return url.pathname+url.search+url.hash;
 }
+function internalDestination(href,origin,rows){
+ let u;try{u=new URL(href,origin)}catch{return null}
+ if(u.origin!==origin||u.username||u.password)return null;
+ for(const [k,v] of u.searchParams){if(!((k==='workspace'||k==='embed')&&v==='scanner'))return null;}
+ let path=u.pathname.replace(/\/$/,'')||'/',hash=u.hash.slice(1);
+ if(path==='/'||path==='/scanner'){
+  const id=routeID(hash);
+  if(id!==null){if(!id||rows.some(m=>m.id===id))return {kind:'workspace',id};return null;}
+  if(['live','brain','flow','auto','results','lab','bots','markets','settings','trade-room'].includes(hash||'live'))return {kind:'native',route:hash||'live'};
+  return null;
+ }
+ if(path==='/trade-room'&&!hash)return {kind:'native',route:'trade-room'};
+ if(/^\/city-v(?:[89]|10)$/.test(path))path='/city';
+ const relative=path+(hash?'#'+hash:'');
+ const m=rows.find(x=>!x.native&&x.href===relative);
+ return m?{kind:'workspace',id:m.id}:null;
+}
 function routeID(hash){const m=String(hash||'').replace(/^#/,'');return m==='workspace'?'':m.startsWith('workspace-')&&ID.test(m.slice(10))?m.slice(10):null;}
 function mount(section,options){
  const q=id=>section.querySelector('#'+id),frame=q('workspaceFrame'),menu=q('workspaceMenu'),select=q('workspaceSelect'),hint=q('workspaceHint'),title=q('workspaceTitle'),full=q('workspaceFull'),ownerNotice=q('workspaceOwner'),search=q('workspaceSearch'),searchBar=q('workspaceSearchBar'),count=q('workspaceResultCount');
- let catalogue=[],loading=null,selected='',loaded='',visible=false,lastOwner=null;
+ let catalogue=[],loading=null,selected='',loaded='',visible=false,lastOwner=null,focused=false;
  const e=(tag,text,cls)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;if(cls)el.className=cls;return el};
  const theme=[
+ ":root.hazway-shell{--workspace-neon:#43e5bc}",
+ ":root.hazway-shell[data-terminal-accent='blue']{--workspace-neon:#6cb4ff}",
+ ":root.hazway-shell[data-terminal-accent='violet']{--workspace-neon:#c399ff}",
+ ":root.hazway-shell[data-terminal-accent='crimson']{--workspace-neon:#ff8ca4}",
  "@font-face{font-family:Plex;src:url(/scanner-file/plexregular.woff2) format('woff2');font-weight:400;font-display:swap}",
  "@font-face{font-family:Plex;src:url(/scanner-file/plexmedium.woff2) format('woff2');font-weight:500;font-display:swap}",
  "@font-face{font-family:Plex;src:url(/scanner-file/plexsemibold.woff2) format('woff2');font-weight:600 900;font-display:swap}",
- ":root.hazway-shell:not([data-specialized]){color-scheme:dark;--bg:#171916;--panel:#20231f;--card:#20231f;--line:#383d34;--ink:#e4e0d5;--text:#e4e0d5;--mute:#a7ab9e;--muted:#a7ab9e;--up:#88b39c;--green:#88b39c;--dn:#dd8d81;--red:#dd8d81;--am:#c6a277;--gold:#c6a277;--pu:#b98cff}",
+ ":root.hazway-shell:not([data-specialized]){color-scheme:dark;--bg:#081525;--panel:#102436;--card:#102436;--line:#25465a;--ink:#e6f4f8;--text:#e6f4f8;--mute:#9eb8c9;--muted:#9eb8c9;--up:#3be5b0;--green:#3be5b0;--dn:#ff708c;--red:#ff708c;--am:var(--workspace-neon);--gold:var(--workspace-neon);--pu:#b98cff}",
  ".hazway-shell:not([data-specialized]) body{font-family:Plex,system-ui,sans-serif!important;font-variant-numeric:tabular-nums}",
- ".hazway-shell:not([data-specialized]) body{background:#171916;color:#e4e0d5}",
+ ".hazway-shell:not([data-specialized]) body{background:#081525;color:#e6f4f8}",
  ".hazway-shell:not([data-specialized]) :is(.box,.card,.section,.kpi,.rules,.controls,details){border-radius:5px;box-shadow:none}",
  ".hazway-shell:not([data-specialized]) :is(button,select,input){font-family:inherit}",
  ".hazway-shell:not([data-specialized]) :is(h1,h2,h3){font-weight:600;letter-spacing:-.015em}",
- ".hazway-shell:not([data-specialized]) :is(a,button,select,input):focus-visible{outline:2px solid #c6a277;outline-offset:2px}",
+ ".hazway-shell:not([data-specialized]) :is(a,button,select,input):focus-visible{outline:2px solid var(--workspace-neon);outline-offset:2px}",
  // Keep the existing OS/Gold bias hues and scene canvases. Only neutral UI surfaces are harmonized.
- ".hazway-shell body.hz{--hz-bg:#171916;--hz-pn:#20231f;--hz-l:#383d34;--hz-l2:#43483d;--hz-d:#a7ab9e;--hz-dd:#8b9384;background:#171916!important;transition:none!important}",
- ".hazway-shell body.hz :is(.hzbar,.top,.hdr){background:#20231f!important;border-color:#383d34;box-shadow:none;transition:none!important}",
+ ".hazway-shell body.hz{--hz-bg:#081525;--hz-pn:#102436;--hz-l:#25465a;--hz-l2:#335468;--hz-d:#9eb8c9;--hz-dd:#7e9fb6;background:#081525!important;transition:none!important}",
+ ".hazway-shell body.hz :is(.hzbar,.top,.hdr){background:#102436!important;border-color:#25465a;box-shadow:none;transition:none!important}",
  ".hazway-shell body.hz :is(.hzlogo,.hznav a,.hznav a small,.hzp,.hzclk,.hzwhy){font-family:Plex,system-ui,sans-serif}",
  ".hazway-shell body.hz.os{--mono:Plex,system-ui,sans-serif}",
  ".hazway-shell body.hz.os:after{display:none}",
  ".hazway-shell body.hz :is(.pn,.pill,.btn,.hznav,.hzp){border-radius:5px;box-shadow:none}",
- ".hazway-shell body.hz .pn{background:#20231f!important;transition:none!important}",
+ ".hazway-shell body.hz .pn{background:#102436!important;transition:none!important}",
  ".hazway-shell body.hz .pn:before,.hazway-shell body.hz .pn:after{display:none}",
  ".hazway-shell body.hz.os .phase .tag{box-shadow:none;text-shadow:none;border-radius:5px}",
- ".hazway-shell[data-program='training'] :is(header,.section){background:#20231f;border-color:#383d34;color:#e4e0d5}",
- ".hazway-shell[data-program='training'] :is(a,button,select){background:#292c26;color:#e4e0d5;border:1px solid #43483d;border-radius:5px}",
- ".hazway-shell[data-program='training'] button.active{color:#171916;background:#c6a277;border-color:#c6a277}",
- ".hazway-shell[data-program='training'] :is(.muted,.row span){color:#a7ab9e}",
- ".hazway-shell[data-program='training'] :is(.row,td,th){border-color:#383d34}",
- ".hazway-shell:is([data-program='review'],[data-program='competition'],[data-program='skipped'],[data-program='research-external']) :is(a,h2,.pos){color:#c6a277}",
- ".hazway-shell:is([data-program='review'],[data-program='competition'],[data-program='skipped']) :is(.meta,p.sub,.best){color:#a7ab9e}"
+ ".hazway-shell[data-program='training'] :is(header,.section){background:#102436;border-color:#25465a;color:#e6f4f8}",
+ ".hazway-shell[data-program='training'] :is(a,button,select){background:#19364a;color:#e6f4f8;border:1px solid #335468;border-radius:5px}",
+ ".hazway-shell[data-program='training'] button.active{color:#081525;background:var(--workspace-neon);border-color:var(--workspace-neon)}",
+ ".hazway-shell[data-program='training'] :is(.muted,.row span){color:#9eb8c9}",
+ ".hazway-shell[data-program='training'] :is(.row,td,th){border-color:#25465a}",
+ ".hazway-shell:is([data-program='review'],[data-program='competition'],[data-program='skipped'],[data-program='research-external']) :is(a,h2,.pos){color:var(--workspace-neon)}",
+ ".hazway-shell:is([data-program='review'],[data-program='competition'],[data-program='skipped']) :is(.meta,p.sub,.best){color:#9eb8c9}"
  ].join("");
  function attachTheme(){
   try{const d=frame.contentDocument;if(!d||!d.documentElement||frame.contentWindow.location.origin!==location.origin)return;
-   const pathname=frame.contentWindow.location.pathname;
+   const loc=frame.contentWindow.location,pathname=loc.pathname;
+   if(visible&&frame.contentWindow.location.origin===location.origin){
+     const actual=internalDestination(pathname+loc.hash,location.origin,catalogue);
+     if(actual?.kind==='native'){options.native(actual.route,null);return;}
+     if(actual?.kind==='workspace'&&actual.id&&actual.id!==selected){selected=actual.id;loaded=actual.id;options.navigate(actual.id);}
+   }
    // Specialist charts, 3D scenes and camera controls retain their own visuals.
    const special=/^\/(quant|gold|city(?:-v\d+)?|command|dappa)(?:\/|$)/.test(pathname);
-   d.documentElement.classList.add('hazway-shell');d.documentElement.dataset.program=pathname.replace(/^\//,'').replaceAll('/','-');if(special)d.documentElement.dataset.specialized='1';
+   d.documentElement.classList.add('hazway-shell');d.documentElement.dataset.terminalAccent=document.documentElement.dataset.terminalAccent||'emerald';d.documentElement.dataset.program=pathname.replace(/^\//,'').replaceAll('/','-');if(special)d.documentElement.dataset.specialized='1';
    if(!d.getElementById('hazway-shell-design')){const s=d.createElement('style');s.id='hazway-shell-design';s.textContent=theme;d.head?.appendChild(s)}
    // Known internal app destinations stay inside the workspace; no nested scanner.
    d.addEventListener('click',evt=>{
      if(evt.defaultPrevented||evt.button!==0||evt.ctrlKey||evt.metaKey||evt.shiftKey||evt.altKey)return;
-     const a=evt.target?.closest?.('a[href]');if(!a||a.hasAttribute('download')||a.target==='_blank')return;
+     const a=evt.target?.closest?.('a[href]');if(!a||a.hasAttribute('download'))return;
      let target;try{target=new URL(a.href,location.origin)}catch{return}
      if(target.origin!==location.origin)return;
-     const relative=target.pathname+target.hash;
      if(target.pathname==='/broker-access'){evt.preventDefault();location.href='/broker-access?next=scanner';return}
-     if(target.pathname==='/'||target.pathname==='/scanner'||target.pathname==='/scanner/'){
-       evt.preventDefault();options.native(target.hash.replace(/^#/,'')||'live',null);return;
-     }
-     const m=catalogue.find(x=>!x.native&&x.href===relative);
-     if(m){evt.preventDefault();if(m.id!==selected)options.navigate(m.id);}
+     const dest=internalDestination(target.href,location.origin,catalogue);
+     if(dest){evt.preventDefault();if(dest.kind==='native')options.native(dest.route,null);else if(dest.id!==selected)options.navigate(dest.id);return;}
+     // A known module with a meaningful query stays in the current frame,
+     // never discard filters or open a second window. Downloads remain native.
+     if(programPaths.has(target.pathname.replace(/\/$/,''))&&['_blank','_top'].includes(a.target)){a.target='_self';}
+
    });
   }catch{/* No cross-origin DOM access. */}
  }
  frame.addEventListener('load',attachTheme);
+ addEventListener('hazway-accent-change',e=>{try{if(frame.contentWindow.location.origin===location.origin)frame.contentDocument.documentElement.dataset.terminalAccent=e.detail}catch{}});
  function drawMenu(){
   menu.replaceChildren();select.replaceChildren(e('option','Choose a program'));select.firstChild.value='';
   const rows=filterModules(catalogue,search.value);count.textContent=rows.length+' of '+catalogue.length+' programs';
@@ -89,7 +116,7 @@ function mount(section,options){
   for(const group of [...new Set(rows.map(m=>m.group))]){
    const heading=e('h3',group),grid=e('div',null,'ws-grid');menu.append(heading,grid);
    for(const m of rows.filter(m=>m.group===group)){
-    const a=e('a',null,'ws-card');a.href=m.native?m.href:'/scanner#workspace-'+m.id;
+    const a=e('a',null,'ws-card');a.href=m.native?(m.id==='brain'||m.id==='flow'?'/scanner#'+m.id:m.href):'/scanner#workspace-'+m.id;
     a.append(e('b',m.title),e('small',m.description));a.addEventListener('click',ev=>{if(ev.button!==0||ev.ctrlKey||ev.metaKey)return;ev.preventDefault();if(m.native)options.native(m.href.split('#')[1],m.look);else options.navigate(m.id);});grid.append(a);
    }
   }
@@ -112,35 +139,42 @@ function mount(section,options){
   const mobile=matchMedia('(max-width:900px),(pointer:coarse) and (orientation:landscape) and (max-height:480px)').matches,bottom=mobile?(document.querySelector('nav.tabs')?.getBoundingClientRect().height||60):12;
   const viewport=window.visualViewport,top=Math.max(0,frame.getBoundingClientRect().top-(viewport?.offsetTop||0));
   frame.style.height=Math.max(mobile?160:360,Math.floor((viewport?.height||innerHeight)-top-bottom-6))+'px';
-  full.target=matchMedia('(max-width:900px),(pointer:coarse) and (orientation:landscape) and (max-height:480px)').matches?'_self':'_blank';
+
  }
  function update(){
   if(!visible)return;
   const m=catalogue.find(x=>x.id===selected);select.value=m?.id||'';
-  if(!m){stop();searchBar.hidden=false;title.textContent='Workspace';hint.textContent=catalogue.length?'All your existing Hazway tools in one place.':'Loading the existing programs…';full.hidden=true;menu.hidden=false;return;}
+  if(!m){setFocus(false);stop();searchBar.hidden=false;title.textContent='Workspace';hint.textContent=catalogue.length?'All your existing Hazway tools in one place.':'Loading the existing programs…';full.hidden=true;menu.hidden=false;return;}
   if(m.native){options.native(m.href.split('#')[1],m.look);return;}
-  searchBar.hidden=true;title.textContent=m.title;hint.textContent=m.description;full.href=m.href;full.target=matchMedia('(max-width:900px),(pointer:coarse) and (orientation:landscape) and (max-height:480px)').matches?'_self':'_blank';full.hidden=false;menu.hidden=true;
+  searchBar.hidden=true;title.textContent=m.title;hint.textContent=m.description;full.hidden=false;menu.hidden=true;
   if(m.owner&&!options.owner()){
-   stop();ownerNotice.hidden=false;return;
+   setFocus(false);full.hidden=true;stop();ownerNotice.hidden=false;return;
   }
   ownerNotice.hidden=true;
-  if(options.replay()){stop();hint.textContent='This module uses real data; exit replay or open its direct page.';return;}
+  if(options.replay()){setFocus(false);full.hidden=true;stop();hint.textContent='Exit replay to use this live workspace tool.';return;}
   const url=frameURL(m.href,location.origin);if(!url){stop();hint.textContent='Program unavailable.';return;}
   frame.hidden=false;
   if(loaded!==m.id){loaded=m.id;navigateFrame(url);}
   measure();
  }
  function show(id){
-  visible=true;selected=id||'';const token=selected;
+  visible=true;if(selected!==(id||''))setFocus(false);selected=id||'';const token=selected;
   section.hidden=false;ensure().then(()=>{if(visible&&selected===token)update()});
  }
- function hide(){visible=false;section.hidden=true;stop();}
+ function hide(){visible=false;setFocus(false);section.hidden=true;stop();}
  function refresh(){if(visible&&catalogue.length){const owner=options.owner();if(lastOwner!==owner||options.replay()){lastOwner=owner;update();}}}
+ function setFocus(on){
+  focused=!!on;section.classList.toggle('workspace-focused',focused);
+  full.setAttribute('aria-pressed',String(focused));full.textContent=focused?'Exit focus':'Focus';
+  measure();
+ }
+ full.addEventListener('click',()=>{if(visible&&!frame.hidden)setFocus(!focused)});
+ addEventListener('keydown',e=>{if(e.key==='Escape'&&focused)setFocus(false)});
  select.addEventListener('change',()=>options.navigate(select.value));
  q('workspaceAll').addEventListener('click',()=>{search.value='';drawMenu();options.navigate('')});
  search.addEventListener('input',drawMenu);
  addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure);
  return {show,hide,refresh,measure};
 }
-return {validate,filterModules,frameURL,routeID,mount};
+return {validate,filterModules,frameURL,routeID,internalDestination,mount};
 });

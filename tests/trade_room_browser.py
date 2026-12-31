@@ -21,6 +21,14 @@ FIXTURE["poi"]["state"]="observed"
 FIXTURE["shared_plan"]={"version":"shared-trade-plan-v1","as_of":NOW,"state":"observed","snapshot_id":"fixture","verdict":"mixed","fundamental_bias":"insufficient data","amd":FIXTURE["analysis"]["amd"],"scanner_context":FIXTURE["scanner_context"],"poi":{**FIXTURE["poi"]["zones"][0],"provenance":"canonical scanner zone","alignment":"mixed"},"research_poi":None,"targets":[],"draws":[],"coach":"Wait for a completed M1 reclaim; no trade inferred."}
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path.startswith('/api/live-stream') and 'view=home' in self.path and "test-owner=1" in self.headers.get("Cookie",""):
+            self.send_response(200);self.send_header("Content-Type","text/event-stream");self.end_headers()
+            try:
+                for n in range(3):
+                    self.wfile.write(("data: "+json.dumps({"source":"OANDA","sym":"XAUUSD","price":3500.1+.1*n,"timestamp":time.time()})+"\n\n").encode());self.wfile.flush();time.sleep(.18)
+                time.sleep(3)
+            except (BrokenPipeError,ConnectionResetError):pass
+            return
         if self.path.startswith('/api/live-stream'):
             body=b': test stream\n\n';ty='text/event-stream'
         elif self.path.startswith('/api/desk/shared-plan'):
@@ -52,7 +60,7 @@ class Handler(BaseHTTPRequestHandler):
             # Fixture program document only: real route and shell navigation tested,
             # no simulated market data added to production.
             path=urlsplit(self.path).path
-            body=('<!doctype html><html><head><title>Test '+path+'</title></head><body><h1 id="fixtureProgram">'+path+'</h1><a href="/os" id="goOS">Open OS</a></body></html>').encode();ty="text/html"
+            body=('<!doctype html><html><head><title>Test '+path+'</title></head><body><h1 id="fixtureProgram">'+path+'</h1><a href="/os" id="goOS" target="_blank">Open OS</a></body></html>').encode();ty="text/html"
         elif self.path.startswith("/scanner-file/"):
             name=urlsplit(self.path).path.split("/")[-1]
             q=ROOT/"static"/name
@@ -89,9 +97,12 @@ def run():
 
                 assert page.locator("#scanner-evidence").get_by_text("Waiting for confirmation",exact=True).is_visible()
                 assert page.locator("#scanner-evidence").get_by_text("No armed strategies",exact=True).is_visible()
-                assert page.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(23, 25, 22)"
+                assert page.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(8, 21, 37)"
                 page.evaluate("document.fonts.ready")
                 assert page.evaluate("Array.from(document.fonts).some(f=>f.family==='Plex'&&f.status==='loaded')&&getComputedStyle(document.body).fontFamily.startsWith('Plex')")
+                page.locator("#terminalTheme").select_option("violet")
+                assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--neon').trim()")=="#c399ff"
+                page.locator("#terminalTheme").select_option("emerald")
                 page.locator("#workspace-toggle").click()
                 assert page.locator("#workspace-tools").is_visible()
                 for dest in ["live","auto","results","lab","bots","markets","settings"]:
@@ -163,6 +174,10 @@ def run():
                 assert page.locator("#overview #quickPrograms").is_visible()
                 assert page.locator("#homeChart[data-chart-engine=hazview] canvas").count()==2
                 assert "15m scanner candles" in page.locator("#homeChartStatus").inner_text()
+                expect(page.locator("#homeTickPrice")).to_have_text("3,500.30",timeout=5000)
+                expect(page.locator("#homeTickStatus")).to_contain_text("Live midpoint")
+                assert page.locator("#homeTickPath").get_attribute("d")
+                assert page.locator("#terminalTheme").is_visible()
                 assert "Planned 100–130-pip TP1" in page.locator("#homeEvidenceRows > div").first.inner_text()
                 assert "1 / 1 hit (100%)" in page.locator("#homeEvidenceRows > div").first.inner_text()
                 assert "12 observed · 4 modeled entries · 2 pending" in page.locator("#homeTargetStudy").inner_text()
@@ -177,6 +192,8 @@ def run():
                 assert page.locator("#sharedPlan").is_hidden()
                 assert page.locator("#sharedPlanGrid").inner_text()==""
                 assert page.locator("#homeChart canvas").count()==0
+                assert page.locator("#homeTickPrice").inner_text()=="—"
+                assert page.locator("#homeTickPath").get_attribute("d")==""
                 assert page.locator("#homeEvidenceRows").inner_text()==""
                 assert page.locator("#homeEvidence").is_hidden()
                 page.close()
@@ -231,10 +248,17 @@ def run():
                 frame=page.frame_locator("#workspaceFrame")
                 frame.locator("#fixtureProgram").wait_for()
                 assert frame.locator("#fixtureProgram").inner_text()=="/command"
+                url_before=page.url
+                page.locator("#workspaceFull").click()
+                assert page.locator("#workspace").evaluate("e=>e.classList.contains('workspace-focused')")
+                assert page.url==url_before
+                page.locator("#workspaceFull").click()
+                assert not page.locator("#workspace").evaluate("e=>e.classList.contains('workspace-focused')")
                 assert page.url.endswith("#workspace-command")
                 frame.locator("html.hazway-shell").wait_for()
                 frame.locator("#goOS").click()
                 page.wait_for_function("location.hash==='#workspace-os'")
+                assert len(page.context.pages)==1
                 frame.locator("#fixtureProgram").wait_for()
                 assert frame.locator("#fixtureProgram").inner_text()=="/os"
                 page.go_back();page.wait_for_function("location.hash==='#workspace-command'")
@@ -296,6 +320,7 @@ def run():
                 if mobile:page.get_by_role("tab",name="Live",exact=True).click()
                 nav.get_by_role("link",name="Brain",exact=True).click()
                 page.wait_for_function("document.documentElement.dataset.look==='new'")
+                assert page.evaluate("location.hash")=="#brain"
                 assert page.locator('#quickPrograms a[data-tab=workspace-brain]').get_attribute("aria-current")=="page"
                 page.get_by_role("tab",name="Trade Room",exact=True).click()
                 assert nav.is_hidden() if mobile else nav.get_by_role("link",name="Replay",exact=True).is_visible()
@@ -402,14 +427,14 @@ def run():
                 page.goto(base+"/scanner#workspace-os")
                 f=page.frame_locator("#workspaceFrame")
                 f.locator("html.hazway-shell[data-program=os]").wait_for()
-                expect(f.locator("body")).to_have_css("background-color","rgb(23, 25, 22)",timeout=4000)
+                expect(f.locator("body")).to_have_css("background-color","rgb(8, 21, 37)",timeout=4000)
                 f.locator("#nav button[data-i='4']").click()
                 assert f.locator("#s4").is_visible()
                 page.locator("#workspaceSelect").select_option("training")
                 f.locator("html.hazway-shell[data-program=training]").wait_for()
                 f.locator("#status").wait_for()
                 f.get_by_role("button",name="Performance",exact=True).click()
-                assert f.get_by_role("button",name="Performance",exact=True).evaluate("el=>getComputedStyle(el).backgroundColor")=="rgb(198, 162, 119)"
+                assert f.get_by_role("button",name="Performance",exact=True).evaluate("el=>getComputedStyle(el).backgroundColor")=="rgb(67, 229, 188)"
                 f.get_by_text("Recorded candidate performance",exact=True).wait_for(state="visible")
                 page.locator("#workspaceSelect").select_option("os")
                 f.locator("#s4").wait_for(state="visible")

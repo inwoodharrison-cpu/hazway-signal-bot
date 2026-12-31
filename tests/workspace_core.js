@@ -15,3 +15,13 @@ assert.equal(W.filterModules([m], 'existing chart').length,1);
 assert.equal(W.filterModules([m], 'CHART tools').length,1);
 assert.equal(W.filterModules([m], 'does not exist').length,0);
 assert.equal(W.filterModules([m], '').length,1);
+
+const links=[m,{id:'city',native:false,href:'/city'},{id:'coach',native:false,href:'/quant#coach'},{id:'skipped',native:false,href:'/skipped'}], origin='https://hazway.test';
+assert.deepEqual(W.internalDestination('/trade-room',origin,links),{kind:'native',route:'trade-room'});
+assert.deepEqual(W.internalDestination('/city-v10',origin,links),{kind:'workspace',id:'city'});
+assert.deepEqual(W.internalDestination('/quant/#coach',origin,links),{kind:'workspace',id:'coach'});
+assert.deepEqual(W.internalDestination('/scanner#brain',origin,links),{kind:'native',route:'brain'});
+assert.deepEqual(W.internalDestination('/scanner#workspace-chart',origin,links),{kind:'workspace',id:'chart'});
+assert.equal(W.internalDestination('/skipped?book=gold',origin,links),null); // don't drop filters
+assert.equal(W.internalDestination('https://outside.example/quant',origin,links),null);
+assert.equal(W.internalDestination('/api/orders',origin,links),null);

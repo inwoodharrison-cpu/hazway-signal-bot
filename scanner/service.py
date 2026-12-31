@@ -87,7 +87,7 @@ def _ts(v):
     except (TypeError, ValueError): return None
 
 
-PAGE_FILES = {"call.css":"text/css","terminal.css":"text/css","plexregular.woff2":"font/woff2","plexmedium.woff2":"font/woff2","plexsemibold.woff2":"font/woff2","workspace.js": "application/javascript","gbp.js": "text/javascript", "overview.js": "text/javascript", "brain.js": "text/javascript", "board.js": "text/javascript", "jarvis.js": "text/javascript", "live.js": "text/javascript", "geist.woff2": "font/woff2"}
+PAGE_FILES = {"call.css":"text/css","terminal.css":"text/css","appearance.js":"application/javascript","telemetry.js":"application/javascript","plexmono.woff2":"font/woff2","plexregular.woff2":"font/woff2","plexmedium.woff2":"font/woff2","plexsemibold.woff2":"font/woff2","workspace.js": "application/javascript","gbp.js": "text/javascript", "overview.js": "text/javascript", "brain.js": "text/javascript", "board.js": "text/javascript", "jarvis.js": "text/javascript", "live.js": "text/javascript", "geist.woff2": "font/woff2"}
 
 
 @lru_cache(maxsize=32)

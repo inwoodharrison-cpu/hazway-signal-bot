@@ -9,3 +9,26 @@ WOFF2 from the official IBM Plex repository commit 63f350c122ddcf6d36be39d1a363b
 The bundled static/LICENSE-plex contains its SIL OFL 1.1 license.
 Source: https://github.com/IBM/plex/tree/63f350c122ddcf6d36be39d1a363bb623e45533a/packages/plex-sans
 No external font requests or paid dependencies at runtime.
+
+## Neon revision, requested after the graphite release
+
+The user preferred HayZ-inspired dimensional neon styling. The shared
+terminal now uses midnight blue and selectable Ion Green, Electric Blue,
+Ultraviolet and Crimson accents; the same one-page navigation persists.
+An unmodified IBM Plex Mono Medium WOFF2 from the same official IBM commit
+adds technical readouts; bundled static/LICENSE-plex-mono is the OFL text.
+
+Home's compact dimensional telemetry shows actual completed scan counts,
+reported running worker loops, paper open counts, and an owner-only tape of
+the last 24 observed native OANDA quotes. The chart's live midpoint line
+is distinct from confirmed candles; no forming OHLC is invented. Browser
+stream closes when the private Home is no longer visible. Decorative
+header geometry conveys no data; data flashes occur on actual change.
+Reduced-motion preferences are honored. The existing Brain/City scenes and
+market indicator semantics are unchanged. No new upstream feed or cost.
+
+The workspace's same-origin resolver now keeps known internal links, even
+old target-blank links, in the one shell; meaningful query filters are not
+discarded. Focus mode enlarges the selected program within that shell.
+Brain and Flow have stable native routes; no new app instances or duplicated
+trade controllers.
