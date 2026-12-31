@@ -87,10 +87,10 @@ def _ts(v):
     except (TypeError, ValueError): return None
 
 
-PAGE_FILES = {"call.css":"text/css","workspace.js": "application/javascript","gbp.js": "text/javascript", "overview.js": "text/javascript", "brain.js": "text/javascript", "board.js": "text/javascript", "jarvis.js": "text/javascript", "live.js": "text/javascript", "geist.woff2": "font/woff2"}
+PAGE_FILES = {"call.css":"text/css","terminal.css":"text/css","plexregular.woff2":"font/woff2","plexmedium.woff2":"font/woff2","plexsemibold.woff2":"font/woff2","workspace.js": "application/javascript","gbp.js": "text/javascript", "overview.js": "text/javascript", "brain.js": "text/javascript", "board.js": "text/javascript", "jarvis.js": "text/javascript", "live.js": "text/javascript", "geist.woff2": "font/woff2"}
 
 
-@lru_cache(maxsize=10)
+@lru_cache(maxsize=32)
 def page_file(here, name):
     """One of the page's own files: its bytes, a short fingerprint for the address, and a zipped copy for browsers that take it."""
     data = (here / "static" / name).read_bytes()

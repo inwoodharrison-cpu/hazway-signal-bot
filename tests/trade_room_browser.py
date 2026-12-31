@@ -89,7 +89,9 @@ def run():
 
                 assert page.locator("#scanner-evidence").get_by_text("Waiting for confirmation",exact=True).is_visible()
                 assert page.locator("#scanner-evidence").get_by_text("No armed strategies",exact=True).is_visible()
-                assert page.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(11, 17, 24)"
+                assert page.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(23, 25, 22)"
+                page.evaluate("document.fonts.ready")
+                assert page.evaluate("Array.from(document.fonts).some(f=>f.family==='Plex'&&f.status==='loaded')&&getComputedStyle(document.body).fontFamily.startsWith('Plex')")
                 page.locator("#workspace-toggle").click()
                 assert page.locator("#workspace-tools").is_visible()
                 for dest in ["live","auto","results","lab","bots","markets","settings"]:
@@ -400,14 +402,14 @@ def run():
                 page.goto(base+"/scanner#workspace-os")
                 f=page.frame_locator("#workspaceFrame")
                 f.locator("html.hazway-shell[data-program=os]").wait_for()
-                expect(f.locator("body")).to_have_css("background-color","rgb(9, 9, 10)",timeout=4000)
+                expect(f.locator("body")).to_have_css("background-color","rgb(23, 25, 22)",timeout=4000)
                 f.locator("#nav button[data-i='4']").click()
                 assert f.locator("#s4").is_visible()
                 page.locator("#workspaceSelect").select_option("training")
                 f.locator("html.hazway-shell[data-program=training]").wait_for()
                 f.locator("#status").wait_for()
                 f.get_by_role("button",name="Performance",exact=True).click()
-                assert f.get_by_role("button",name="Performance",exact=True).evaluate("el=>getComputedStyle(el).backgroundColor")=="rgb(242, 196, 98)"
+                assert f.get_by_role("button",name="Performance",exact=True).evaluate("el=>getComputedStyle(el).backgroundColor")=="rgb(198, 162, 119)"
                 f.get_by_text("Recorded candidate performance",exact=True).wait_for(state="visible")
                 page.locator("#workspaceSelect").select_option("os")
                 f.locator("#s4").wait_for(state="visible")

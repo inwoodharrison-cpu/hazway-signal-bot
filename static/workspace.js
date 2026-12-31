@@ -30,31 +30,33 @@ function mount(section,options){
  let catalogue=[],loading=null,selected='',loaded='',visible=false,lastOwner=null;
  const e=(tag,text,cls)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;if(cls)el.className=cls;return el};
  const theme=[
- "@font-face{font-family:Geist;src:url(/scanner-file/geist.woff2) format('woff2');font-weight:100 900;font-display:swap}",
- ":root.hazway-shell:not([data-specialized]){color-scheme:dark;--bg:#09090a;--panel:#101012;--card:#101012;--line:#232326;--ink:#f6f5f2;--text:#f6f5f2;--mute:#bdbcb8;--muted:#bdbcb8;--up:#27e58d;--green:#27e58d;--dn:#ff4d6a;--red:#ff4d6a;--am:#f2c462;--gold:#f2c462;--pu:#b98cff}",
- ".hazway-shell body{font-family:Geist,system-ui,sans-serif!important;font-variant-numeric:tabular-nums}",
- ".hazway-shell:not([data-specialized]) body{background:#09090a;color:#f6f5f2}",
- ".hazway-shell:not([data-specialized]) :is(.box,.card,.section,.kpi,.rules,.controls,details){border-radius:8px;box-shadow:none}",
+ "@font-face{font-family:Plex;src:url(/scanner-file/plexregular.woff2) format('woff2');font-weight:400;font-display:swap}",
+ "@font-face{font-family:Plex;src:url(/scanner-file/plexmedium.woff2) format('woff2');font-weight:500;font-display:swap}",
+ "@font-face{font-family:Plex;src:url(/scanner-file/plexsemibold.woff2) format('woff2');font-weight:600 900;font-display:swap}",
+ ":root.hazway-shell:not([data-specialized]){color-scheme:dark;--bg:#171916;--panel:#20231f;--card:#20231f;--line:#383d34;--ink:#e4e0d5;--text:#e4e0d5;--mute:#a7ab9e;--muted:#a7ab9e;--up:#88b39c;--green:#88b39c;--dn:#dd8d81;--red:#dd8d81;--am:#c6a277;--gold:#c6a277;--pu:#b98cff}",
+ ".hazway-shell:not([data-specialized]) body{font-family:Plex,system-ui,sans-serif!important;font-variant-numeric:tabular-nums}",
+ ".hazway-shell:not([data-specialized]) body{background:#171916;color:#e4e0d5}",
+ ".hazway-shell:not([data-specialized]) :is(.box,.card,.section,.kpi,.rules,.controls,details){border-radius:5px;box-shadow:none}",
  ".hazway-shell:not([data-specialized]) :is(button,select,input){font-family:inherit}",
  ".hazway-shell:not([data-specialized]) :is(h1,h2,h3){font-weight:600;letter-spacing:-.015em}",
- ".hazway-shell:not([data-specialized]) :is(a,button,select,input):focus-visible{outline:2px solid #f2c462;outline-offset:2px}",
+ ".hazway-shell:not([data-specialized]) :is(a,button,select,input):focus-visible{outline:2px solid #c6a277;outline-offset:2px}",
  // Keep the existing OS/Gold bias hues and scene canvases. Only neutral UI surfaces are harmonized.
- ".hazway-shell body.hz{--hz-bg:#09090a;--hz-pn:#101012;--hz-l:#232326;--hz-l2:#38383b;--hz-d:#bdbcb8;--hz-dd:#92918d;background:#09090a!important;transition:none!important}",
- ".hazway-shell body.hz :is(.hzbar,.top,.hdr){background:#101012!important;border-color:#232326;box-shadow:none;transition:none!important}",
- ".hazway-shell body.hz :is(.hzlogo,.hznav a,.hznav a small,.hzp,.hzclk,.hzwhy){font-family:Geist,system-ui,sans-serif}",
- ".hazway-shell body.hz.os{--mono:Geist,system-ui,sans-serif}",
+ ".hazway-shell body.hz{--hz-bg:#171916;--hz-pn:#20231f;--hz-l:#383d34;--hz-l2:#43483d;--hz-d:#a7ab9e;--hz-dd:#8b9384;background:#171916!important;transition:none!important}",
+ ".hazway-shell body.hz :is(.hzbar,.top,.hdr){background:#20231f!important;border-color:#383d34;box-shadow:none;transition:none!important}",
+ ".hazway-shell body.hz :is(.hzlogo,.hznav a,.hznav a small,.hzp,.hzclk,.hzwhy){font-family:Plex,system-ui,sans-serif}",
+ ".hazway-shell body.hz.os{--mono:Plex,system-ui,sans-serif}",
  ".hazway-shell body.hz.os:after{display:none}",
- ".hazway-shell body.hz :is(.pn,.pill,.btn,.hznav,.hzp){border-radius:8px;box-shadow:none}",
- ".hazway-shell body.hz .pn{background:#101012!important;transition:none!important}",
+ ".hazway-shell body.hz :is(.pn,.pill,.btn,.hznav,.hzp){border-radius:5px;box-shadow:none}",
+ ".hazway-shell body.hz .pn{background:#20231f!important;transition:none!important}",
  ".hazway-shell body.hz .pn:before,.hazway-shell body.hz .pn:after{display:none}",
- ".hazway-shell body.hz.os .phase .tag{box-shadow:none;text-shadow:none;border-radius:8px}",
- ".hazway-shell[data-program='training'] :is(header,.section){background:#101012;border-color:#232326;color:#f6f5f2}",
- ".hazway-shell[data-program='training'] :is(a,button,select){background:#1c1c1e;color:#f6f5f2;border:1px solid #38383b;border-radius:8px}",
- ".hazway-shell[data-program='training'] button.active{color:#09090a;background:#f2c462;border-color:#f2c462}",
- ".hazway-shell[data-program='training'] :is(.muted,.row span){color:#bdbcb8}",
- ".hazway-shell[data-program='training'] :is(.row,td,th){border-color:#232326}",
- ".hazway-shell:is([data-program='review'],[data-program='competition'],[data-program='skipped'],[data-program='research-external']) :is(a,h2,.pos){color:#f2c462}",
- ".hazway-shell:is([data-program='review'],[data-program='competition'],[data-program='skipped']) :is(.meta,p.sub,.best){color:#bdbcb8}"
+ ".hazway-shell body.hz.os .phase .tag{box-shadow:none;text-shadow:none;border-radius:5px}",
+ ".hazway-shell[data-program='training'] :is(header,.section){background:#20231f;border-color:#383d34;color:#e4e0d5}",
+ ".hazway-shell[data-program='training'] :is(a,button,select){background:#292c26;color:#e4e0d5;border:1px solid #43483d;border-radius:5px}",
+ ".hazway-shell[data-program='training'] button.active{color:#171916;background:#c6a277;border-color:#c6a277}",
+ ".hazway-shell[data-program='training'] :is(.muted,.row span){color:#a7ab9e}",
+ ".hazway-shell[data-program='training'] :is(.row,td,th){border-color:#383d34}",
+ ".hazway-shell:is([data-program='review'],[data-program='competition'],[data-program='skipped'],[data-program='research-external']) :is(a,h2,.pos){color:#c6a277}",
+ ".hazway-shell:is([data-program='review'],[data-program='competition'],[data-program='skipped']) :is(.meta,p.sub,.best){color:#a7ab9e}"
  ].join("");
  function attachTheme(){
   try{const d=frame.contentDocument;if(!d||!d.documentElement||frame.contentWindow.location.origin!==location.origin)return;
