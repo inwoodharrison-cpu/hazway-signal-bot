@@ -1230,7 +1230,7 @@ const TV = (() => {
     }else{if(hash==='results'&&['all','today','open'].includes(tradeBook))try{sessionStorage.setItem('hazwayJarvisTradeBook',tradeBook)}catch{}location.assign('/scanner#'+hash);}
   }
   function workspaceAction(q){
-    const target=q.replace(/^(?:(?:open|show|view|go to|switch to|take me to|bring up|pull up) (?:the |my )?)/,'');
+    const target=q.replace(/[’']/g,'').replace(/^(?:(?:open|show|view|go to|switch to|take me to|bring up|pull up) (?:the |my )?)/,'');
     if(/^(?:our |my |all |the )?(?:paper |recent |previous |past |closed |todays? |open )?(?:paper )?(?:trades|trade history|trade book|trade log)(?: (?:weve|we ve|we have|we) (?:made|taken|opened|closed)| today| so far)?$/.test(target)&&!/^open trade$/.test(q)){
       const scope=/\btoday/.test(target)?'today':/\bopen /.test(target)?'open':'all';return()=>openHazwayWorkspace('results',scope);
     }
@@ -1277,6 +1277,19 @@ const TV = (() => {
       [/^(?:command centre|command center|core)$/,()=>openHazwayWorkspace('workspace-command')],
       [/^(?:strategy os|hazway os)$/,()=>openHazwayWorkspace('workspace-os')],
       [/^(?:hazway city|city)$/,()=>openHazwayWorkspace('workspace-city')],
+      [/^(?:scanner desk|scanner home)$/,()=>openHazwayWorkspace('live')],
+      [/^(?:scanner flow)$/,()=>openHazwayWorkspace('flow')],
+      [/^(?:3d brain|scanner brain)$/,()=>openHazwayWorkspace('brain')],
+      [/^(?:gold signal bot|published signal calls)$/,()=>openHazwayWorkspace('workspace-gold')],
+      [/^(?:strategy league|strategy competition)$/,()=>openHazwayWorkspace('workspace-competition')],
+      [/^(?:missed opportunities|missed setups|skipped trades)$/,()=>openHazwayWorkspace('workspace-skipped')],
+      [/^(?:weekly review)$/,()=>openHazwayWorkspace('workspace-review')],
+      [/^(?:external signal research|external research)$/,()=>openHazwayWorkspace('workspace-external')],
+      [/^(?:hazview screener|market screener)$/,()=>openHazwayWorkspace('workspace-screener')],
+      [/^(?:bots and agents|all agents)$/,()=>openHazwayWorkspace('bots')],
+      [/^(?:risk settings)$/,()=>openHazwayWorkspace('settings')],
+      [/^(?:training centre|training center)$/,()=>openHazwayWorkspace('workspace-training')],
+      [/^(?:trading groups)$/,()=>openHazwayWorkspace('workspace-groups')],
     ];
     // Only explicit navigation phrases or unambiguous exact panel names.
     for(const [re,fn] of views)if(re.test(target)&&!/^show (?:the )?(?:research labels|research markers)$/.test(q))return fn;

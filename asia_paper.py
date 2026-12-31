@@ -206,7 +206,11 @@ async def loop(S):
                                 scan["hayz_entry_study"]={"state":hayz_state,"candidates":len(extra)}
                                 decision_quote=S.shared_quote(include_spread=True)
                                 decision=time.time()
-                                target_prepared=await asyncio.to_thread(T.prepare,extra+hits,rows,decision_quote,decision,native,armed)
+                                from scanner.gold_candidate_registry import watch as candidate_watch
+                                candidate_hits,candidate_scan=await asyncio.to_thread(candidate_watch,S.db,rows,checkpoint,trial_attempts)
+                                scan["candidate_watch"]=candidate_scan
+                                decision=time.time();decision_quote=S.shared_quote(include_spread=True)
+                                target_prepared=await asyncio.to_thread(T.prepare,candidate_hits+extra+hits,rows,decision_quote,decision,native,armed)
                             except Exception as exc:
                                 print("TARGET_STUDY_PREP_ERROR",type(exc).__name__,flush=True)
                         try:

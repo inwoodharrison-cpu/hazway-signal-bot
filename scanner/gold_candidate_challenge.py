@@ -205,16 +205,17 @@ def compute(raw,decl):
             raw_sigs,error=detect(mid,five,name,tf,fn,params)
             catalog.append({"name":name,"source":"OANDA native price rules","rules":fn+" "+json.dumps(params,sort_keys=True),"signals":raw_sigs,"error":error})
         except Exception as e:catalog.append({"name":name,"source":"OANDA native price rules","rules":fn+" "+json.dumps(params,sort_keys=True),"signals":[],"error":type(e).__name__})
-    if decl.get("version")!="binance-xauusdt-5m-candidates-v1" or decl.get("source_rows")!=5472:raise ValueError("wrong order-flow declaration")
-    for id,name in FLOW_LABELS.items():
-        ev=[e for e in decl.get("events",[]) if e.get("id")==id]
-        held=collections.Counter();sigs=[]
-        for e in ev:
-            s,reason=flow_geometry(e,rows,idx,mid)
-            if reason:held[reason]+=1
-            else:sigs.append(s)
-        catalog.append({"name":name,"source":"Binance XAUUSDT aggregate executed volume → native OANDA XAUUSD research","rules":decl["rules"][id],
-                        "signals":sigs,"raw":len(ev),"held":held,"error":None})
+    if decl is not None:
+        if decl.get("version")!="binance-xauusdt-5m-candidates-v1" or decl.get("source_rows")!=5472:raise ValueError("wrong order-flow declaration")
+        for id,name in FLOW_LABELS.items():
+            ev=[e for e in decl.get("events",[]) if e.get("id")==id]
+            held=collections.Counter();sigs=[]
+            for e in ev:
+                s,reason=flow_geometry(e,rows,idx,mid)
+                if reason:held[reason]+=1
+                else:sigs.append(s)
+            catalog.append({"name":name,"source":"Binance XAUUSDT aggregate executed volume → native OANDA XAUUSD research","rules":decl["rules"][id],
+                            "signals":sigs,"raw":len(ev),"held":held,"error":None})
     output=[]
     for c in catalog:
         holds=collections.Counter(c.get("held") or {});models=[];wide=[]
@@ -230,6 +231,7 @@ def compute(raw,decl):
             profiles += [profile(rows,wide,v,"aligned wider structural 100–200p") for v in TARGETS]
         output.append({"name":c["name"],"source":c["source"],"rules":c["rules"],"raw_setups":c.get("raw",len(c["signals"])),
              "eligible_100":len(models),"eligible_aligned_wider":len(wide),"holds":dict(holds),"error":c["error"],"profiles":profiles})
+    decl=decl or {"source":None,"events":[],"source_rows":0}
     shortlist=[]
     for c in output:
         for p in c["profiles"]:

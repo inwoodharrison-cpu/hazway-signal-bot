@@ -56,6 +56,7 @@ MODULES = {
     "go_live.py": "Readiness and safety gates.",
     ".agents/skills/quant-trader/SKILL.md": "Native Quant Trader research protocol; current methods are implemented in existing evidence tools, no order permission.",
     "scanner/quant_readiness.py": "Quantitative TP1 research evidence, cost-stress and actual broker parity scorecard; operational health is not real-money clearance.",
+    "scanner/gold_candidate_registry.py": "Shared historically positive candidate review and exact-rule forward scanner watch, no publication permission.",
     "scanner/target_study.py": "Paired prospective 100–130-pip first target research, conservative fills and versioned outcome metrics.",
     "scanner/hayz_forward.py": "Shared H1 FVG/swing POI entry-model comparison; only prospective research." ,
     "server.py": "Application routes and integration of Hazway services.",
@@ -100,7 +101,8 @@ def strategy(v, name):
     return {"source": "strategy lab historical and separate forward paper evidence",
             "matches": len(selected), "trials": (v.get("lab") or {}).get("trials"),
             "strategies": [{k:r.get(k) for k in ("name","group","tf","exit","status","about","held","train","unseen","paper","edge","beats","passed","proven")} for r in selected[:4]],
-            "note": "Backtest and unseen history are simulations; paper evidence is not live profit."}
+            "candidate_registry": (v.get("candidate_registry") or {}).get("candidates",[])[:8],
+            "note": "Backtest and unseen history are simulations; paper evidence is not live profit. Candidates require forward evidence and owner review."}
 
 def gold_research(sc, a, v):
     scope = a.get("topic") or "overview"
@@ -128,7 +130,7 @@ def gold_research(sc, a, v):
         rows.sort(key=lambda r:(-r["closed"],-r["observed"],r["variant_stop_target"]))
         return {"source":data["mode"],"observed_variants":len(rows),"variants":rows[:8],"note":"Sorted by closed sample size, not winner selection; overlapping candidates are not account P&L."}
     g=v.get("gold") or {}
-    return {"source":"scanner gold rules and paper statistics","core": (g.get("core") or [])[:6],"entry_research":g.get("entry_research"),"score_research":g.get("score_research"),"market_closed":g.get("shut")}
+    return {"source":"scanner gold rules and paper statistics","core": (g.get("core") or [])[:6],"entry_research":g.get("entry_research"),"score_research":g.get("score_research"),"candidate_registry":v.get("candidate_registry"),"market_closed":g.get("shut")}
 
 def technical(sc, a, now=None):
     now = now or time.time()
