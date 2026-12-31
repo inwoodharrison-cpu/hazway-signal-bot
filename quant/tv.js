@@ -1227,12 +1227,15 @@ const TV = (() => {
     // Only fixed navigational destinations, never an order or settings change.
     if(window.parent!==window&&new URLSearchParams(location.search).get('workspace')==='scanner'){
       window.parent.postMessage({type:'hazway-workspace-nav',target:hash,tradeBook},location.origin);
-    }else{if(hash==='results'&&['all','today','open'].includes(tradeBook))try{sessionStorage.setItem('hazwayJarvisTradeBook',tradeBook)}catch{}location.assign('/scanner#'+hash);}
+    }else{if(hash==='results'&&typeof tradeBook==='string'&&/^(?:gold-)?(?:all|open|closed|today|today-open|today-closed)$/.test(tradeBook))try{sessionStorage.setItem('hazwayJarvisTradeBook',tradeBook)}catch{}location.assign('/scanner#'+hash);}
   }
   function workspaceAction(q){
     const target=q.replace(/[’']/g,'').replace(/^(?:(?:open|show|view|go to|switch to|take me to|bring up|pull up) (?:the |my )?)/,'');
-    if(/^(?:our |my |all |the )?(?:paper |recent |previous |past |closed |todays? |open )?(?:paper )?(?:trades|trade history|trade book|trade log)(?: (?:weve|we ve|we have|we) (?:made|taken|opened|closed)| today| so far)?$/.test(target)&&!/^open trade$/.test(q)){
-      const scope=/\btoday/.test(target)?'today':/\bopen /.test(target)?'open':'all';return()=>openHazwayWorkspace('results',scope);
+    if(/^(?:our |my |all |the )?(?:(?:paper|recent|previous|past|closed|todays?|open|gold|xauusd) ){0,4}(?:trades|trade history|trade book|trade log|positions)(?: (?:weve|we ve|we have|we) (?:made|taken|opened|closed)| today| so far)?$/.test(target)){
+      const qualifiers=target.split(/\b(?:trades|trade history|trade book|trade log|positions)\b/)[0];
+      const day=/\btoday/.test(target),closed=/\bclosed\b/.test(qualifiers),opened=/\bopen\b/.test(qualifiers)||/^open (?:paper )?(?:positions|trades)$/.test(q),gold=/\b(?:gold|xauusd)\b/.test(qualifiers);
+      const scope=(gold?'gold-':'')+(day?(closed?'today-closed':opened?'today-open':'today'):closed?'closed':opened?'open':'all');
+      return()=>openHazwayWorkspace('results',scope);
     }
     const views=[
       [/^(?:chart|main chart|candlestick chart)$/,()=>{view('chart');openTray(false)}],

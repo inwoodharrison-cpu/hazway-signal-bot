@@ -1188,8 +1188,9 @@ $('ask').addEventListener('click',e=>{if(e.target===$('ask'))return $('ask').clo
 return{ask,answer,think,open:openA}})();
 
 /* Explicit show requests use the authenticated canonical paper ledger, never a count-only snapshot. */
+const validJarvisTradeScope=s=>typeof s==='string'&&/^(?:gold-)?(?:all|open|closed|today|today-open|today-closed)$/.test(s);
 async function openJarvisTrades(scope='all',valid=()=>true){
- const v=$('jarvisTradeEvidence');scope=['today','open'].includes(scope)?scope:'all';
+ const v=$('jarvisTradeEvidence');scope=validJarvisTradeScope(scope)?scope:'all';const gold=scope.startsWith('gold-'),day=scope.includes('today'),closedOnly=scope.endsWith('closed'),openOnly=scope.endsWith('open');
  RS.src='paper';RS.seen=1;RS.alt=0;RS.per='day';RS.date=dk(Date.now()/1000);show('results');
  v.hidden=false;v.innerHTML='<h2>Paper trade records</h2><p class="empty">Checking the recorded paper ledger…</p>';
  const fail=msg=>{if(valid()&&tab==='results'&&RS.src==='paper'){v.textContent=msg;v.hidden=false}return msg};
@@ -1201,13 +1202,14 @@ async function openJarvisTrades(scope='all',valid=()=>true){
  let closed=0,opened=0,shown=0;
  const sections=[];
  for(const book of [x,x.alt].filter(Boolean)){
-   const T=book.T.filter(t=>scope!=='open'&&(scope!=='today'||t.k===today)),O=book.O.filter(t=>scope!=='today'||(t.o!=null&&dk(t.o)===today));
+   const symbol=t=>!gold||String(t.s).replace(/[^a-z0-9]/gi,'').toUpperCase()==='XAUUSD';
+   const T=book.T.filter(t=>!openOnly&&symbol(t)&&(!day||t.k===today)),O=book.O.filter(t=>!closedOnly&&symbol(t)&&(!day||(t.o!=null&&dk(t.o)===today)));
    closed+=T.length;opened+=O.length;
    const t=T.slice(-50),o=O.slice(-50),dates=[...new Set(t.map(a=>a.k).concat(o.filter(a=>a.o!=null).map(a=>dk(a.o))))].sort().reverse();
    const list={...book,T:t,O:o};shown+=t.length+o.length;
    for(const k of dates){const rows=dayList(list,k);if(rows)sections.push('<h3>'+E(nice(k))+'</h3><div class="scroll">'+rows+'</div>')}
  }
- const title=scope==='today'?"Today's paper trades":scope==='open'?"Open paper trades":"Recorded paper trades";
+ const title=(day?"Today's ":closedOnly?"Closed ":openOnly?"Open ":"Recorded ")+(day&&closedOnly?"closed ":day&&openOnly?"open ":"")+(gold?"Gold ":"")+"paper trades";
  const counts=closed+' closed · '+opened+' open';
  v.innerHTML='<h2>'+E(title)+'</h2><p class="mute">'+E(counts)+' · paper only; auto and tests kept separate. '+(shown<closed+opened?'Most recent records shown.':'All matching records shown.')+'</p>'+(sections.join('')||'<p class="empty">No matching recorded paper trades.</p>');
  v.classList.add('tkHi');v.scrollIntoView({block:'start',behavior:'smooth'});setTimeout(()=>v.classList.remove('tkHi'),3200);
@@ -1216,7 +1218,7 @@ async function openJarvisTrades(scope='all',valid=()=>true){
 function consumeJarvisTradeBook(){
  if(!D?.ready||!D?.private||RP||SNAP)return;
  let scope;try{scope=sessionStorage.getItem('hazwayJarvisTradeBook');if(scope)sessionStorage.removeItem('hazwayJarvisTradeBook')}catch{}
- if(['all','today','open'].includes(scope))openJarvisTrades(scope).catch(()=>{});
+ if(validJarvisTradeScope(scope))openJarvisTrades(scope).catch(()=>{});
 }
 /* ═══ Talk to Hazway / Jarvis: wake word, live screen actions, spoken replies. Read only. ═══ */
 const TK=(()=>{
@@ -1267,7 +1269,7 @@ window.addEventListener('message',e=>{
  if(e.origin===location.origin&&tab==='workspace'&&e.source===$('workspaceFrame')?.contentWindow&&e.data?.type==='hazway-voice-start'){window.TK?.disarm?.();return;}
  if(e.origin!==location.origin||!((tab==='workspace'&&e.source===$('workspaceFrame')?.contentWindow)||(tab==='trade-room'&&e.source===$('tradeRoomFrame')?.contentWindow))||e.data?.type!=='hazway-workspace-nav')return;
  const t=e.data.target;
- if(t==='results'&&['all','today','open'].includes(e.data.tradeBook)){openJarvisTrades(e.data.tradeBook).catch(()=>{});return}
+ if(t==='results'&&validJarvisTradeScope(e.data.tradeBook)){openJarvisTrades(e.data.tradeBook).catch(()=>{});return}
  if(typeof t==='string'&&(TABS.some(x=>x[0]===t)||['settings','brain','flow'].includes(t)||HazwayWorkspace.routeID(t)!==null))show(t);
 });
 document.fonts?.ready.then(()=>{still.key=''});document.addEventListener('DOMContentLoaded',()=>{if(!D?.ready)return;viewV();headAuto();if(BD&&boardOn()){BD.data(D);BD.show(tab==='live')}});if(window.HazwayLive)LIVE=HazwayLive.mount(document.getElementById('liveDesk'),{snap:!!SNAP,replay:()=>!!RP,owner:()=>!!D?.private,openChart:s=>CH.openTrade?CH.openTrade(s):CH.open(s)});show(location.hash.slice(1)||'live',false);load();if(SNAP?.autoplay&&SNAP.replays?.[SNAP.autoplay])rpStart(SNAP.replays[SNAP.autoplay]);if(!SNAP){setInterval(()=>{if(!document.hidden)load()},10000);setInterval(()=>{if(!document.hidden&&tab==='results'&&RS.src!=='backtest')getH(RS.src,true)},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()})}requestAnimationFrame(frame);
