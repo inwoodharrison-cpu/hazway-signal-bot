@@ -48,3 +48,14 @@ rounded, layered cards, glowing active navigation, letter-spaced title and
 radial dark tinted canvas with an amber hue shift only. Current unified layout,
 owner data gates, live freshness, Jarvis and chart market semantics remain.
 The main workspace uses the same ember tones rather than a full green wash.
+
+## Ice-blue reference gradient, 31 December
+Re-inspected the actual 62-second HayZ walkthrough in the authorized Telegram
+group. Its design has a dark tinted canvas, restrained normal cards, a top-left
+glow fading diagonally inside emphasis cards, luminous phase indicators, and
+curved header highlights. No source URL was posted; the app was described as
+in development. The source used here is our own approved violet reference
+implementation (7299134 / f49255d). The original surface hues were rotated
+70 degrees toward ice blue, preserving HLS lightness and saturation and the
+original 90%/2% radial canvas stops and 125-degree panel geometry. The existing
+cyan core, actual data, chart semantics and all current navigation are retained.
