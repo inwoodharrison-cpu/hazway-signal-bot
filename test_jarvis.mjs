@@ -98,6 +98,12 @@ assert.equal(J.parse("open bitcoin").sym, "BTCUSD");
 assert.equal(J.parse("open euro").sym, "EURUSD");
 assert.equal(J.parse("open news").do, "news");
 assert.equal(J.parse("open trades").do, "trades");
+assert.equal(J.parse("Can you show me the trades we've made?").visual,true);
+assert.equal(J.parse("Show me today's trades").scope,"today");
+assert.equal(J.parse("Show open positions").scope,"open");
+assert.equal(J.parse("Have we made any trades?").do,"ask");
+assert.equal(J.parse("open trade").do,"block");
+
 assert.equal(J.parse("open auto").go, "auto");
 assert.equal(J.parse("open markets").go, "markets");
 assert.equal(J.parse("open settings").go, "settings");

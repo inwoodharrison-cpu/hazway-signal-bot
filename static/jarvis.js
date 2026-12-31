@@ -77,6 +77,8 @@
     if (heard.only) return Object.assign(out, { do: "greet", say: "Welcome, Haz. Listening." });
     if (!q) return Object.assign(out, { do: "unknown", say: "I didn't catch that." });
     if (LIVE_BLOCK.test(q)) return Object.assign(out, { do: "block", say: "Real-money trading stays locked." });
+    const visualTrades=q.match(/^(?:(?:please|can you|could you|would you|will you) )?(?:show(?: me)?|display|open(?: up)?|pull up|bring up|take me to|go to|view) (?:the |my |our |all (?:the )?)?(?:(today s|todays|today|past|previous|recent|closed|open|paper|gold|xauusd) )?(?:paper )?(?:trades|trade history|trade book|trade log|positions)(?: (?:weve|we ve|we have|we) (?:made|taken|opened|closed)| (?:today|so far))?(?: please)?$/);
+    if(visualTrades){const scope=/\b(?:today|todays)\b|today s/.test(q)?"today":/\bopen positions|open (?:paper )?trades/.test(q)?"open":"all";return Object.assign(out,{do:"trades",visual:true,scope,go:"results",say:"Showing paper trade records."});}
     const workspaceMatch=q.match(/^(?:(?:please|can you|could you|would you) )?(?:open(?: up)?|show(?: me)?|go to|take me to|switch to|pull up|bring up) (?:the )?(?:hazway )?(trade room|gold trade room|workspace|all apps|core|command cent(?:re|er)|strategy os|os|hazview|order flow|market replay|trading coach|lot calculator|training centre|trading groups)(?: please)?$/);
     if(workspaceMatch){
       const map={"trade room":"trade-room","gold trade room":"trade-room","workspace":"workspace","all apps":"workspace","core":"workspace-command","command centre":"workspace-command","command center":"workspace-command","strategy os":"workspace-os","os":"workspace-os","hazview":"workspace-chart","order flow":"workspace-orderflow","market replay":"workspace-replay","trading coach":"workspace-coach","lot calculator":"workspace-lots","training centre":"workspace-training","trading groups":"workspace-groups"};
@@ -251,7 +253,7 @@
     if (!intent) return { ran, say: "" };
     if (intent.do === "chart") go("chart", () => h.openChart && h.openChart(intent.sym, intent.tf));
     else if (intent.do === "news") go("news", () => h.openNews && h.openNews());
-    else if (intent.do === "trades") go("trades", () => h.openTrades && h.openTrades());
+    else if (intent.do === "trades") go("trades", () => h.openTrades && h.openTrades(intent));
     else if (intent.do === "timeframe") go("timeframe", () => h.openChart && h.openChart(null, intent.tf));
     else if (intent.do === "city") go("city", () => h.openCity && h.openCity());
     else if (intent.do === "nav" || intent.do === "status" || intent.do === "pause" || intent.do === "resume") go(intent.do, () => h.show && h.show(intent.go || "live"));
@@ -624,6 +626,14 @@
         speak(handled); return;
       }
       if (handled === false) intent.do = "ask";
+      if(intent.do==="trades" && intent.visual && host.openTrades){
+        mode="think";paint();
+        let shown;
+        try{shown=await host.openTrades(intent,()=>id===n);}catch{shown="I could not load the paper trade records.";}
+        if(id!==n)return;
+        if(capA)capA.textContent=shown||"Trade records are unavailable.";
+        activeUntil=Infinity;speak(shown||"Trade records are unavailable.");return;
+      }
       let say = "";
       if (intent.do === "draw") {
         const chart = host.chart && host.chart();
