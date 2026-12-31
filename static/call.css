@@ -1,0 +1,27 @@
+/* Shared compact desk call bar. A status animation is not a measured audio level. */
+#talk{padding:5px 7px;background:#121c27;border:1px solid #39556c;border-radius:12px;box-shadow:0 10px 30px #0007;max-width:425px}
+#talk .tkT{display:grid;grid-template-columns:34px minmax(0,1fr) 44px 44px auto;align-items:center;gap:3px;min-height:44px}
+#talk .tkT b{font:650 14px/1.15 Geist,system-ui,sans-serif;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#edf6ff}
+#talk .tkT button{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;height:44px;padding:0 5px;background:transparent;border:1px solid transparent;border-radius:8px;color:#a9c6de;font-weight:650;font-size:12px}
+#talk .tkT button:focus-visible{outline:2px solid #83caff;outline-offset:1px}
+#talk .tkT button svg{width:21px;height:21px}
+#talk #tkEnd{color:#ffa4b4;gap:3px;background:#38202b;border-color:#643547;padding:0 8px}
+#talk #tkEnd svg{width:19px;height:19px}
+#talk[data-expanded=true] #tkToggle svg{transform:rotate(180deg)}
+#talk .tkWave{display:flex;justify-content:center;align-items:center;gap:3px;height:26px;overflow:hidden}
+#talk .tkWave i{display:block;width:3px;height:7px;background:#83caff;border-radius:3px;box-shadow:none;animation:none;flex:none;transform:none}
+#talk .tkWave i:nth-child(2),#talk .tkWave i:nth-child(4){height:13px}
+#talk .tkWave i:nth-child(3){height:20px}
+#talk[data-s=listen][data-speech=true] .tkWave i,#talk[data-s=speak] .tkWave i{animation:callWave .78s ease-in-out infinite alternate;transform-origin:center}
+#talk[data-s=listen] .tkWave i{background:#65d9b3}
+#talk[data-s=think] .tkWave i{background:#83caff;opacity:.65;animation:callWave 1.2s ease-in-out infinite alternate}
+#talk[data-s=error] .tkWave i{background:#ff879e}
+#talk .tkWave i:nth-child(2){animation-delay:-.2s}#talk .tkWave i:nth-child(3){animation-delay:-.4s}#talk .tkWave i:nth-child(4){animation-delay:-.1s}#talk .tkWave i:nth-child(5){animation-delay:-.3s}
+@keyframes callWave{from{transform:scaleY(.45)}to{transform:scaleY(1.25)}}
+#tkDetails{border-top:1px solid #2a3b4d;margin-top:4px;padding:8px 6px 3px}
+#tkDetails[hidden]{display:none!important}
+#tkDetails .tkDetailHead{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#b9cee0;font-size:12px}
+#tkDetails #tkMute{min-height:44px;background:#203246;border:1px solid #39556c;border-radius:8px;padding:7px 10px;color:#dfedfa}
+#tkDetails #tkA,#tkDetails #tkQ{max-height:90px;overflow:auto;white-space:normal;overflow-wrap:anywhere;font-size:13px}
+@media(max-width:380px){#talk .tkT{grid-template-columns:26px minmax(0,1fr) 40px 40px auto;gap:2px}#talk .tkWave{gap:2px}#talk .tkT b{font-size:12px}#talk #tkEnd{padding:0 5px}}
+@media(prefers-reduced-motion:reduce){#talk .tkWave i{animation:none!important}}
