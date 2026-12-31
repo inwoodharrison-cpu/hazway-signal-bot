@@ -2,6 +2,19 @@ import unittest
 from paper_lineup import expand, PRIORITY, COMMON, TARGET
 
 class PaperLineupTest(unittest.TestCase):
+    def test_focus_override_explained_without_promoting(self):
+        import strategies
+        from paper_lineup import focus,effective_armed,CORE
+        from unittest.mock import patch
+        base=expand({"by_session":{}},strategies.LINEUP,"paper")
+        with patch.dict("os.environ",{"HAZWAY_FOCUS":"1","HAZWAY_CORE":"1"}):
+            effective=focus(base,strategies,"paper")
+        armed=effective_armed(effective,strategies.LINEUP)
+        self.assertEqual(armed["ASIA"],[])
+        self.assertGreater(effective["paper_policy_receipt"]["sessions"]["ASIA"]["research_only"],0)
+        self.assertEqual(effective["paper_policy_receipt"]["policy"],"validated_core")
+        self.assertIn("no strategy",effective["paper_policy_receipt"]["sessions"]["ASIA"]["reason"])
+        self.assertEqual(set(armed["LONDON"]),{n for n,ss in CORE.items() if "LONDON" in ss})
     def test_expansion_preserves_original_and_excludes_benched_fib(self):
         base={"by_session":{"ASIA":["original"]},"entry_mode":{"Liquidity sweep 5m":"fib5"},"dropped":{"Key zone bounce 5m":"blocked"}}
         names={n:None for n in ["original",*COMMON,*[x for v in PRIORITY.values() for x in v]]}

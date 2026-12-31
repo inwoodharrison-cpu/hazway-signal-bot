@@ -28,7 +28,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(401);self.end_headers();return
             body=json.dumps({**FIXTURE["shared_plan"],"as_of":time.time()}).encode();ty="application/json"
         elif self.path.startswith('/api/desk/tracking'):
-            body=json.dumps({"tp1_audit":{"target_pips":200,"band_100_130":{"hits":1,"resolved_tp1":1,"pending":1,"unverified":0},"all_planned":{"hits":2,"resolved_tp1":3,"pending":1,"unverified":2},"exact_200":{"hits":1,"resolved_tp1":2,"pending":1,"unverified":0},"strategies":[]}}).encode();ty="application/json"
+            body=json.dumps({"prospective_target_study":{"state":"recorded","candidates":12,"entered":4,"pending":2},"tp1_audit":{"target_pips":200,"band_100_130":{"hits":1,"resolved_tp1":1,"pending":1,"unverified":0},"all_planned":{"hits":2,"resolved_tp1":3,"pending":1,"unverified":2},"exact_200":{"hits":1,"resolved_tp1":2,"pending":1,"unverified":0},"strategies":[]}}).encode();ty="application/json"
         elif self.path.startswith('/api/desk/trade-room'):
             body=json.dumps({**FIXTURE,"as_of":time.time(),"quote":{**FIXTURE["quote"],"at":time.time()-1}}).encode();ty="application/json"
         elif urlsplit(self.path).path in ("/quant/coach-core.js","/quant/coach-lots.js","/quant/preview-chart.js","/quant/chart.js","/quant/engine.js"):
@@ -157,6 +157,7 @@ def run():
                 assert "15m scanner candles" in page.locator("#homeChartStatus").inner_text()
                 assert "Planned 100–130-pip TP1" in page.locator("#homeEvidenceRows > div").first.inner_text()
                 assert "1 / 1 hit (100%)" in page.locator("#homeEvidenceRows > div").first.inner_text()
+                assert "12 observed · 4 modeled entries · 2 pending" in page.locator("#homeTargetStudy").inner_text()
                 assert "2 / 3 hit (67%)" in page.locator("#homeEvidenceRows").inner_text()
                 assert "1 / 2 hit (50%)" in page.locator("#homeEvidenceRows").inner_text()
                 assert page.locator("#overview iframe").count()==0

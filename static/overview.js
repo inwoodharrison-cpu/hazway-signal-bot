@@ -38,7 +38,7 @@
        !Number.isFinite(c.sampled_at) || now-c.sampled_at<0 || now-c.sampled_at>180 ||
        !Number.isInteger(c.armed) || c.armed<0 || !Number.isInteger(c.detected) || c.detected<0 ||
        !['ASIA','LONDON','OVERLAP','NEW YORK'].includes(c.session)) return 'Signal Bot coverage not currently measured';
-    if(c.armed===0) return 'Signal Bot · '+c.session+' · no armed strategies; Gold Auto is separate';
+    if(c.armed===0) return 'Signal Bot · '+c.session+' · no armed strategies; Gold Auto is separate'+(c.policy?.reason?' · '+c.policy.reason:'')+' · All-session research continues independently';
     return 'Signal Bot · '+c.session+' · '+c.armed+' armed · '+c.detected+' detected; Gold Auto is separate';
   }
   function renderParts(d, now, offline) {

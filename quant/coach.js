@@ -65,9 +65,23 @@ const Coach = (() => {
   if(!box)return;
   try{
    const res=await fetch('/api/desk/tracking',{cache:'no-store',credentials:'same-origin'});if(!res.ok)throw Error();
-   const e=(await res.json()).tp1_audit;if(!e||!box.isConnected)throw Error();
+   const data=await res.json(),e=data.tp1_audit;if(!e||!box.isConnected)throw Error();
    const a=e.all_planned||{},b=e.band_100_130||{},fmt=x=>Number.isInteger(x.resolved_tp1)&&x.resolved_tp1>0&&Number.isFinite(x.hit_rate)?number(100*x.hit_rate,1)+'% · '+x.hits+'/'+x.resolved_tp1:'Not enough verified outcomes';
    box.innerHTML='<b>Verified paper TP1 evidence</b><div class="cc-grid"><div><small>All planned first targets</small><strong>'+E(fmt(a))+'</strong></div><div><small>TP1 · 100–130 pips</small><strong>'+E(fmt(b))+'</strong></div></div><p class="cc-caption">Pending '+E(a.pending??'—')+' · unverified '+E(a.unverified??'—')+' · 75–80% is a research goal, not a forecast. Targets vary by strategy; no legacy or broker-fill claims.</p>';
+   const study=data.prospective_target_study;
+   if(study?.state==='recorded'&&Number.isInteger(study.candidates)&&Number.isInteger(study.entered)){
+    const p=document.createElement('p');p.className='cc-caption';p.textContent='Forward research only: '+study.candidates+' observed candidates, '+study.entered+' modeled entries, '+(study.pending||0)+' pending. Kept separate from published TP1 evidence.';box.append(p);
+    if(tabName==='quality'){
+     for(const v of (study.overview||[])){
+      if(!Number.isInteger(v.entered)||v.entered<1||!Number.isInteger(v.tp1_hits))continue;
+      const row=document.createElement('div');row.className='cc-line';
+      const name=document.createElement('span'),metric=document.createElement('b');
+      name.textContent=(v.variant==='baseline'?'Original R-based':v.variant+'-pip TP1')+' · '+v.cap_pips+'p cap';
+      metric.textContent=v.tp1_hits+'/'+v.entered+' observed hits · '+v.known_outcomes+' resolved';
+      row.append(name,metric);box.append(row);
+     }
+    }
+   }
    if(tabName==='quality'){
     for(const v of (e.strategies||[]).slice(0,12)){
      const row=document.createElement('div');row.className='cc-line';const name=document.createElement('span'),metric=document.createElement('b');name.textContent=v.strategy;metric.textContent=fmt(v.all_planned||{});row.append(name,metric);box.append(row);
