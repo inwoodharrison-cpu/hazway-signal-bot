@@ -213,6 +213,9 @@ def tracking_api():
             result["prospective_target_study"]={k:v for k,v in research.items() if k!="groups"}
         except Exception:
             result["prospective_target_study"]={"state":"unavailable","activation":False}
+    from scanner.gold_candidate_challenge import report as candidate_report
+    challenge=candidate_report(db)
+    result["candidate_challenge"]={k:v for k,v in challenge.items() if k!="strategies"}
     result["telegram_connection"]=dict(TG_HEALTH)
     return JSONResponse(result,headers={"Cache-Control":"no-store"})
 
@@ -1762,6 +1765,10 @@ async def _start():
     app.state.news_briefing_task=asyncio.create_task(NB.loop(sys.modules[__name__]))
     import go_live
     app.state.watch_task=asyncio.create_task(go_live.watch_loop(sys.modules[__name__]))
+    # One bounded native historical Gold candidate challenge (no publication).
+    if SIGNAL_MODE=="paper":
+        from scanner.gold_candidate_challenge import run_once as gold_candidate_once
+        app.state.gold_candidate_challenge_task=asyncio.create_task(gold_candidate_once(db))
     # Opt-in, one bounded public-data diagnostic; never a persistent collector.
     if os.getenv("HAZWAY_ORDERFLOW_PROBE_RUN") and SIGNAL_MODE == "paper":
         try:
@@ -3000,6 +3007,7 @@ def lab_api():
     auto_policy={"profile":B.GOLD_PARTIAL_PROFILE,"targets_r":[1,2,3,4],
                  "fractions":list(B.PARTIAL_FRACTIONS),"be_after_tp1":True,
                  "scope":"New Gold-origin Auto paper positions; existing overrides and grandfathered runners retain stored plans"}
+    from scanner.gold_candidate_challenge import report as candidate_report
     review={}
     for row in lb.get("rows") or []:
         if not isinstance(row,dict): continue
@@ -3017,6 +3025,7 @@ def lab_api():
             "research_source":source,"research_scope":lb.get("scope") or "Historical research only; not independent validation",
             "research_by_session":lb.get("by_session") or {}, "rule_review":review,
             "gold_rule_discovery":SCANNER.lab.gold_writing() if callable(getattr(getattr(SCANNER,"lab",None),"gold_writing",None)) else {"state":"unavailable","activation":False},
+            "candidate_challenge":candidate_report(db),
             "vault": {n: {k: x.get(k) for k in ("trades", "total_R", "avg_R", "years_up", "years_active", "pass", "years", "sessions")} for n, x in v.items()},
             "vault_meta": agents.VAULT.get("meta"), "lineup": {n: SG.tf_of(n) for n in SG.LINEUP}, "by_session": armed,"paper_lineup":st.get("paper_lineup"),"signal_mode":SIGNAL_MODE,
             "session": SG.session_of(time.time()), "sessions": list(SG.SESSIONS), "entry_mode": st.get("entry_mode") or {},
