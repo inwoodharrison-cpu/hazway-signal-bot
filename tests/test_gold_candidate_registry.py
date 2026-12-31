@@ -1,4 +1,4 @@
-import contextlib, sqlite3, unittest
+import contextlib, json, sqlite3, unittest
 from unittest.mock import patch
 from scanner import gold_candidate_registry as R
 from scanner import gold_candidate_coverage as E
@@ -22,4 +22,13 @@ class Registry(unittest.TestCase):
             g=R.catalog(self.db)
             self.assertEqual(g["candidates"][0]["review"],"approved for paper forward review")
             self.assertFalse(g["candidates"][0]["activation"])
+            self.con.execute("CREATE TABLE all_session_scan_audit(checkpoint INTEGER PRIMARY KEY,evidence TEXT NOT NULL)")
+            first,second=[c["id"] for c in g["candidates"]]
+            for at,ids,due in [(300,[first,second],2),(360,[],0)]:
+                self.con.execute("INSERT INTO all_session_scan_audit VALUES(?,?)",(at,json.dumps({"provider":"oanda","candidate_watch":{"available":2,"due":due,"checked":len(ids),"errors":0,"detections":0,"checked_ids":ids,"detected_ids":[]}})))
+            g=R.catalog(self.db)
+            self.assertEqual(g["watch_receipt"]["due"],0)
+            self.assertEqual(g["last_due_receipt"]["checked"],2)
+            self.assertTrue(all(c["last_check"]=={"at":300,"detected":False} for c in g["candidates"]))
+
 if __name__=="__main__":unittest.main()

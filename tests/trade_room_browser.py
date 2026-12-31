@@ -249,8 +249,44 @@ def run():
                 page.evaluate("D.candidate_registry.watch_receipt.checkpoint-=300;labV()")
                 expect(page.locator("#labGoldWatch .candidate-watch")).to_have_count(0)
                 assert "awaiting fresh scan" in page.locator("#labGoldWatch").inner_text()
+                # Harrison's actual Auto > Gold list, not just Lab.
+                page.evaluate("""()=>{D.candidate_registry.watch_receipt.checkpoint=Date.now()/1000;D.candidate_registry.last_due_receipt={checkpoint:Date.now()/1000,checked:5,due:5,errors:0,detections:0};for(const c of D.candidate_registry.candidates)c.last_check={at:Date.now()/1000,detected:false};D.gold={core:[],daily:{open:[],rules:0,n:0},needs:[]};document.querySelector('#autoV').innerHTML=goldBox();document.querySelector('#lab').hidden=true;document.querySelector('#auto').hidden=false;}""")
+                expect(page.locator("#autoV [data-auto-gold-candidate]")).to_have_count(5)
+                assert "5/5 checks" in page.locator("#autoV .autoGoldWatch").inner_text()
+                assert "No setup" in page.locator("#autoV .autoGoldWatch").inner_text()
                 assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
                 page.close()
+            # Owner's actual app UI, simulated browser permission/subscription and server receipt.
+            page=browser.new_page(viewport={"width":390,"height":844})
+            page.context.add_cookies([{"name":"test-owner","value":"1","url":base}])
+            page.add_init_script("""window.__scope=null;window.__permission=0;let subscription=null;const reg={scope:location.origin+'/',pushManager:{getSubscription:async()=>subscription,subscribe:async opts=>{if(!opts.userVisibleOnly)throw Error('Subscription must be visible');subscription={toJSON:()=>({endpoint:'fixture',keys:{}}),unsubscribe:async()=>{subscription=null;return true}};return subscription}}};Object.defineProperty(navigator,'serviceWorker',{value:{register:async(url,opts)=>{window.__scope=[url,opts.scope];return reg},ready:Promise.resolve(reg),getRegistration:async()=>reg}});Object.defineProperty(window,'Notification',{value:{permission:'default',requestPermission:async()=>{window.__permission++;Notification.permission='granted';return 'granted'}}});window.PushManager=function(){};""")
+            dev="a"*64; received=[];status={"registered":False,"last_test":None}
+            def phone_route(r):
+                path=urlsplit(r.request.url).path
+                if path.endswith("/key"):r.fulfill(json={"public_key":"AQID"});return
+                if path.endswith("/subscribe"):status["registered"]=True;received.append("subscribe");r.fulfill(json={"device":dev});return
+                if path.endswith("/test"):received.append("test");status["last_test"]={"event":"test:fixture","state":"device receipt"};r.fulfill(json={"event":"test:fixture","results":["push service accepted"]});return
+                if path.endswith("/unsubscribe"):received.append("unsubscribe");status["registered"]=False;r.fulfill(json={"ok":True});return
+                if path.endswith("/device-status"):r.fulfill(json=status);return
+                r.fulfill(status=404)
+            page.route("**/notifications/**",phone_route)
+            page.goto(base+"/scanner#settings")
+            page.wait_for_function("D&&D.private===true")
+            page.evaluate("D.ready=true;document.querySelector('#app').hidden=false;show('settings')")
+            expect(page.locator("#pushSettings")).to_be_visible()
+            expect(page.locator("#phonePushEnable")).to_be_enabled()
+            page.locator("#phonePushEnable").click()
+            expect(page.locator("#phonePushStatus")).to_contain_text("Enabled.")
+            assert page.evaluate("window.__scope")==["/hazway-sw.js","/"]
+            assert page.evaluate("window.__permission")==1
+            page.locator("#phonePushTest").click()
+            expect(page.locator("#phonePushStatus")).to_have_text("Test displayed on this device.")
+            page.locator("#phonePushDisable").click()
+            expect(page.locator("#phonePushStatus")).to_have_text("Notifications disabled for this device.")
+            assert received==["subscribe","test","unsubscribe"]
+            page.evaluate("D.private=false;setV()")
+            expect(page.locator("#pushSettings")).to_be_hidden()
+            page.close()
             # Native Scanner navigation: a real isolated room, no duplicate scanner pages/data.
             for width in (390,1366):
                 page=browser.new_page(viewport={"width":width,"height":844})

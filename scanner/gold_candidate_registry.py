@@ -28,7 +28,7 @@ def catalog(db):
                 # Prefer extended evidence, then larger resolved sample; not arbitrary parameter count.
                 rank=(report["version"]==extended.VERSION,p["tp1_goal_screen"],p["stressed_R_known"]/max(1,p["entered"]),p["known"])
                 if family not in picks or rank>picks[family][0]:picks[family]=(rank,entry)
-    reviews={};watch_receipt=None
+    reviews={};watch_receipt=None;last_due_receipt=None;last_checked={}
     try:
         with db() as con:
             r=con.execute("SELECT v FROM settings WHERE k='gold_candidate_owner_reviews_v1'").fetchone()
@@ -36,17 +36,26 @@ def catalog(db):
     except Exception:pass
     try:
         with db() as con:
-            recent=con.execute("SELECT checkpoint,evidence FROM all_session_scan_audit ORDER BY checkpoint DESC LIMIT 1").fetchone()
-        if recent:
-            observed=json.loads(recent[1]).get("candidate_watch")
-            if isinstance(observed,dict):watch_receipt={"checkpoint":recent[0],**observed}
+            recent=con.execute("SELECT checkpoint,evidence FROM all_session_scan_audit ORDER BY checkpoint DESC LIMIT 30").fetchall()
+        ids={item["id"] for _,item in picks.values()}
+        for checkpoint,raw in recent:
+            evidence=json.loads(raw)
+            observed=evidence.get("candidate_watch")
+            if evidence.get("provider")!="oanda" or not isinstance(observed,dict):continue
+            receipt={"checkpoint":checkpoint,**observed}
+            if watch_receipt is None:watch_receipt=receipt
+            if observed.get("due",0)>0 and last_due_receipt is None:last_due_receipt=receipt
+            for ident in observed.get("checked_ids",[]):
+                if ident in ids and ident not in last_checked:
+                    last_checked[ident]={"at":checkpoint,"detected":ident in observed.get("detected_ids",[])}
     except Exception:pass
     entries=[]
     for _,item in sorted(picks.values(),key=lambda x:x[0],reverse=True):
         item["review"]="approved for paper forward review" if item["id"] in reviews else "awaiting owner review"
+        item["last_check"]=last_checked.get(item["id"])
         entries.append(item)
     return {"version":"gold-candidate-registry-v1","state":"available" if entries else "awaiting positive evidence",
-            "count":len(entries),"candidates":entries,"publication":False,"activation":False,"watch_receipt":watch_receipt,
+            "count":len(entries),"candidates":entries,"publication":False,"activation":False,"watch_receipt":watch_receipt,"last_due_receipt":last_due_receipt,
             "initial_state":reports[0].get("state"),"extended_state":reports[1].get("state"),
             "scope":"Distinct positive historical models, not independent proof. Scanner watches exact rule in the existing all-session forward study. Approval records owner review only; no order or automatic paper-signal promotion."}
 
@@ -70,5 +79,7 @@ def watch(db,rows,checkpoint,attempted):
         b=minutes if tf==1 else SG.resample(fives,tf)
         return fn(b,**params)
     hits,checked,errors,due=detect(rows,checkpoint,rules,raw,budget=2,attempted_at=attempted)
+    ids={x["forward_name"]:x["id"] for x in c}
     return hits,{"available":len(rules),"due":due,"checked":len(checked),"errors":len(errors),"detections":len(hits),
+                 "checked_ids":[ids[n] for n in checked],"detected_ids":sorted({ids[s["strat"]] for s in hits}),
                  "scope":"Forward research only; no publication or account changes."}

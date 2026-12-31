@@ -284,21 +284,28 @@ async def emit(S, ev):
     kind = ev.get("kind") or "trade"
     if kind == "trade" and os.getenv("SCANNER_TRADE_ALERTS", "1") == "0":
         return
-    chat, send = getattr(S, "TG_CHAT", None), getattr(S, "tg_send", None)
-    if send and chat:
-        try:
-            receipt = await send(chat, f"<b>{html.escape(title)}</b>\n{html.escape(body)}")
-            if "XAUUSD" in title:
-                print("HAZWAY_GOLD_TELEGRAM", "accepted" if receipt else "unconfirmed", flush=True)
-        except Exception as exc:
-            print("HAZWAY_TRADE_ALERT", type(exc).__name__, flush=True)
-    if kind == "trade" or kind in ("kill", "resume", "health"):
-        try:
-            import hazway_push as P
-            P.init(S.db)
-            await P.publish(S.db, ev.get("tag") or secrets.token_hex(8), title, body, ttl=3600)
-        except Exception as exc:
-            print("HAZWAY_TRADE_PUSH", type(exc).__name__, flush=True)
+    async def telegram():
+        chat, send = getattr(S, "TG_CHAT", None), getattr(S, "tg_send", None)
+        if send and chat:
+            try:
+                receipt = await send(chat, f"<b>{html.escape(title)}</b>\n{html.escape(body)}")
+                if "XAUUSD" in title:
+                    print("HAZWAY_GOLD_TELEGRAM", "accepted" if receipt else "unconfirmed", flush=True)
+            except Exception as exc:
+                print("HAZWAY_TRADE_ALERT", type(exc).__name__, flush=True)
+    async def phone():
+        if kind == "trade" or kind in ("kill", "resume", "health"):
+            try:
+                import hazway_push as P
+                # Regenerate nothing: persistent schema/key initialization is idempotent.
+                P.init(S.db)
+                # Entry notices are time-sensitive. Old queued opens must never masquerade as new entries.
+                limit=60 if title.startswith("Paper OPEN ") else 300 if kind=="trade" else 900
+                ttl=int(limit-max(0,time.time()-ev.get("t",time.time())))
+                if ttl>0:await P.publish(S.db, ev.get("tag") or secrets.token_hex(8), title, body, ttl=ttl)
+            except Exception as exc:
+                print("HAZWAY_TRADE_PUSH", type(exc).__name__, flush=True)
+    await asyncio.gather(telegram(),phone())
 
 
 async def flush(S):
