@@ -39,3 +39,12 @@ Harrison rejected both navy and a black background; the main workspace now uses
 flat muted forest green, layered sage-green panels and warm off-white type.
 The base does not change with the neon accent. Existing market colours,
 interactive chart settings, telemetry, motion and 3D scenes are preserved.
+
+## Reference restoration — Ember
+
+Reopened the HayZ 62-second walkthrough and recovered Hazway’s exact approved
+19:24 purple Trade Room stylesheet from f49255d. Restored its original compact
+rounded, layered cards, glowing active navigation, letter-spaced title and
+radial dark tinted canvas with an amber hue shift only. Current unified layout,
+owner data gates, live freshness, Jarvis and chart market semantics remain.
+The main workspace uses the same ember tones rather than a full green wash.
