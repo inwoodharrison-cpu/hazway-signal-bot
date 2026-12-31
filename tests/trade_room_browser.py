@@ -430,7 +430,7 @@ def run():
                 page.goto(base+"/scanner#workspace-os")
                 f=page.frame_locator("#workspaceFrame")
                 f.locator("html.hazway-shell[data-program=os]").wait_for()
-                expect(f.locator("body")).to_have_css("background-color","rgb(8, 21, 37)",timeout=4000)
+                expect(f.locator("body")).to_have_css("background-color","rgb(48, 72, 59)",timeout=4000)
                 f.locator("#nav button[data-i='4']").click()
                 assert f.locator("#s4").is_visible()
                 page.locator("#workspaceSelect").select_option("training")
