@@ -43,6 +43,15 @@ def status(db):
         count=con.execute("SELECT count(*) FROM hazway_push_devices").fetchone()[0]
         rows=con.execute("SELECT state,count(*) FROM hazway_push_delivery WHERE created>? GROUP BY state",(time.time()-86400,)).fetchall()
     return {"subscribed_devices":count,"delivery_last_24h":dict(rows),"scope":"accepted by push service is not proof of phone display; device receipt indicates service worker displayed notification"}
+def device_status(db,device):
+    """Owner UI can verify this device, never expose the subscription endpoint or keys."""
+    if not isinstance(device,str) or len(device)!=64 or any(c not in "0123456789abcdef" for c in device):
+        return {"registered":False,"last_test":None}
+    with db() as con:
+        registered=bool(con.execute("SELECT 1 FROM hazway_push_devices WHERE id=?",(device,)).fetchone())
+        row=con.execute("SELECT event,state,updated FROM hazway_push_delivery WHERE device=? AND event LIKE 'test:%' ORDER BY created DESC LIMIT 1",(device,)).fetchone()
+    return {"registered":registered,"last_test":{"event":row[0],"state":row[1],"updated":row[2]} if row else None}
+
 def receipt(db,token):
     if not isinstance(token,str) or len(token)!=43: return False
     with db() as con:

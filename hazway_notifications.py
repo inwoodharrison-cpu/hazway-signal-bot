@@ -17,6 +17,13 @@ document.querySelector('#test').onclick=()=>run(async()=>{const device=localStor
 document.querySelector('#disable').onclick=()=>run(async()=>{const device=localStorage.getItem('hazwayDevice');if(device)await api('unsubscribe',{device});const r=await reg(),s=await r.pushManager.getSubscription();if(s)await s.unsubscribe();localStorage.removeItem('hazwayDevice');tell('Notifications disabled for this device.')});
 </script></body></html>"""
 SW="""self.addEventListener('push',e=>{e.waitUntil((async()=>{let d;try{d=e.data.json()}catch(_){return}const expired=Date.now()/1000>d.expires;await self.registration.showNotification(expired?'Hazway: delayed alert':d.title,{body:expired?'This alert expired. Open Hazway to review; do not use it as a new entry.':d.body,tag:d.tag,data:{url:'/notifications/'},icon:'/brand/alerts/192.png?v=3'});if(d.receipt){try{await fetch('/notifications/receipt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({receipt:d.receipt})})}catch(_){}}})())});self.addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil(clients.openWindow('/notifications/'))});"""
+# The main installed Hazway app keeps its own root-scope subscription.
+# No fetch interception, caching or registration of additional workers.
+MAIN_SW="""self.addEventListener('install',e=>e.waitUntil(self.skipWaiting()));
+self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
+function route(tag){return typeof tag==='string'&&tag.startsWith('signal:')?'/scanner#workspace-gold':typeof tag==='string'&&tag.startsWith('test:')?'/scanner#settings':'/scanner#auto'}
+self.addEventListener('push',e=>{e.waitUntil((async()=>{let d;try{d=e.data.json()}catch(_){return}const expired=Date.now()/1000>d.expires;await self.registration.showNotification(expired?'Hazway: delayed alert':d.title,{body:expired?'This alert expired. Open Hazway to review; do not use it as a new entry.':d.body,tag:d.tag,data:{url:route(d.tag)},icon:'/brand/scanner/192.png?v=4'});if(d.receipt){try{await fetch('/notifications/receipt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({receipt:d.receipt})})}catch(_){}}})())});
+self.addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil((async()=>{const allowed=['/scanner#auto','/scanner#workspace-gold','/scanner#settings'],path=allowed.includes(e.notification.data?.url)?e.notification.data.url:'/scanner#auto',windows=await clients.matchAll({type:'window',includeUncontrolled:true});for(const c of windows){const u=new URL(c.url);if(u.origin===self.location.origin&&u.pathname==='/scanner'){try{await c.navigate(path);return await c.focus()}catch(_){}}}return clients.openWindow(path)})())});"""
 def icon():
     # Small original dark-and-gold PNG, no external asset dependency.
     n=192
@@ -60,6 +67,12 @@ def install(S):
     async def png(): return Response(Brand.png("alerts",192),media_type="image/png",headers={"Cache-Control":"no-cache"})
     @app.get("/notifications/sw.js")
     async def sw(): return Response(SW,media_type="application/javascript",headers={"Cache-Control":"no-cache"})
+    @app.get("/hazway-sw.js")
+    async def main_sw(): return Response(MAIN_SW,media_type="application/javascript",headers={"Cache-Control":"no-cache","Service-Worker-Allowed":"/","X-Content-Type-Options":"nosniff"})
+    @app.post("/notifications/device-status")
+    async def device_status(req:Request):
+        j=await data(req)
+        return JSONResponse(P.device_status(S.db,j.get("device")),headers={"Cache-Control":"no-store"})
     @app.get("/notifications/key")
     async def key(req:Request):
         auth(req); return JSONResponse({"public_key":P.keys(S.db)[1]},headers={"Cache-Control":"no-store"})

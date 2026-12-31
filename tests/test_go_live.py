@@ -158,6 +158,25 @@ class GoLive(unittest.TestCase):
         self.assertEqual(self.H.sent[0][0], "42")
         self.assertIn("Paper OPEN", self.H.sent[0][1])
 
+    def test_direct_push_does_not_wait_for_telegram(self):
+        import hazway_push
+        async def scenario():
+            pushed=asyncio.Event()
+            async def telegram(*args,**kwargs):
+                await asyncio.wait_for(pushed.wait(),.5)
+                self.H.sent.append(("42","delivered"))
+            async def push(*args,**kwargs):
+                self.assertGreater(kwargs["ttl"],0)
+                self.assertLessEqual(kwargs["ttl"],60)
+                pushed.set()
+            self.H.tg_send=telegram
+            go_live.note_trade("Paper OPEN XAUUSD BUY","Entry 3500 | SL 3494 | TP 3510","trade")
+            with mock.patch.object(hazway_push,"publish",side_effect=push):
+                await asyncio.wait_for(go_live.flush(self.H),1)
+            self.assertTrue(pushed.is_set())
+            self.assertEqual(self.H.sent,[("42","delivered")])
+        asyncio.run(scenario())
+
     def test_missing_token_locks_the_url(self):
         with mock.patch.dict(os.environ, {"HAZWAY_KILL_TOKEN": "", "HAZWAY_ADMIN_KEY": ""}):
             self.assertEqual(self.client().get("/kill", params={"token": TOKEN}).status_code, 503)

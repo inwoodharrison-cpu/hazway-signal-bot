@@ -24,6 +24,36 @@ class PushTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(P.receipt(self.db,receipt))
         self.assertFalse(P.receipt(self.db,"x"*43))
         self.assertEqual(P.status(self.db)["delivery_last_24h"],{"device receipt":1})
+    async def test_device_scoped_receipt_and_main_worker(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        import hazway_notifications as N
+        from types import SimpleNamespace
+        device=P.register(self.db,self.sub)
+        host=SimpleNamespace(app=FastAPI(),db=self.db,broker_authorized=lambda req:req.headers.get("test-owner")=="1")
+        N.install(host)
+        client=TestClient(host.app)
+        sw=client.get("/hazway-sw.js")
+        self.assertEqual(sw.status_code,200)
+        self.assertEqual(sw.headers["Service-Worker-Allowed"],"/")
+        self.assertIn("/scanner#workspace-gold",sw.text)
+        self.assertIn("/scanner#auto",sw.text)
+        self.assertNotIn("addEventListener('fetch'",sw.text)
+        self.assertEqual(client.post("/notifications/device-status",json={"device":device}).status_code,401)
+        headers={"test-owner":"1","X-Hazway-Request":"1"}
+        result=client.post("/notifications/device-status",json={"device":device},headers=headers).json()
+        self.assertEqual(result,{"registered":True,"last_test":None})
+        with patch("pywebpush.webpush"):
+            await P.publish(self.db,"test:abc","Hazway test","TEST ONLY",device=device)
+        state=client.post("/notifications/device-status",json={"device":device},headers=headers).json()
+        self.assertEqual(state["last_test"]["state"],"push service accepted")
+        self.assertNotIn(self.sub["endpoint"],str(state))
+        with self.db() as con:
+            tok=con.execute("SELECT receipt FROM hazway_push_delivery WHERE event='test:abc'").fetchone()[0]
+        self.assertTrue(P.receipt(self.db,tok))
+        self.assertEqual(P.device_status(self.db,device)["last_test"]["state"],"device receipt")
+        self.assertEqual(P.device_status(self.db,"x"*64),{"registered":False,"last_test":None})
+
     async def test_entry_gate(self):
         P.register(self.db,self.sub)
         def block(): raise RuntimeError("stale")
