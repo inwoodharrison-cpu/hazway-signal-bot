@@ -40,3 +40,14 @@ The workspace catalogue has 27 modules. Fourteen unique HTML paths (including th
 3. Quantify 25 role contributions (source, decision timestamp, actual recommendation, outcome attribution) rather than adding more agent names. Test with existing decision IDs.
 4. Secure source/venue capability check for genuine executed order flow if a free authorized source is available, and preserve separate venue basis. Never manufacture missing data.
 5. Verify real iPhone push receipt and voice interruption/recognition; owner demo MT5 after actual terminal is available. No paid provider, no broker orders.
+
+## Second corrective batch
+- Gold Auto paper settlement now waits for contiguous complete OANDA M15 inputs during open sessions; a missing interval cannot silently skip a stop or partial. Fully scheduled market closures are distinguished from missing data. No historical ledger is rewritten.
+- Auto entry notifications now use the actual committed paper-book row and its stored targets/runner/BE management. Gold Signal Bot entry-delivery checks use the committed open ledger plan and actual confirmed fill minute, not the expired original pending setup; false equal-TP rejection is corrected only for explicit single/EOD exit plans. Telegram, app push and admin copy describe the actual exit plan and enabled BE rule. Original entry safety remains unchanged.
+- Weekly reset uses UK calendar Monday across daylight-saving changes.
+- Scanner and Jarvis share exact 30-minute candle completion. HazView's intraday aggregates no longer mark a bucket complete if a constituent is missing or forming; H4 and longer schedule-aware aggregate behavior remains unchanged.
+- Auto, Strategies, OS, Command and Desk share per-strategy fresh-check evidence. A registered watch or empty due-check receipt alone cannot show an active strategy.
+- Cross-market inputs (OANDA gold quote activity, silver and computed DXY) use closed, aligned bars only. Missing quote activity cannot be copied from an earlier interval; download timeout retains explicitly missing columns rather than silently weakening the rule. Cache is aligned to settled M5 closes, without increasing successful fetch frequency.
+- Added reusable GET-only deployment smoke audit of public module pages, operational APIs and anonymous privacy gates. It separately reports operational integrity, warming/closed/unknown data and limitations. It neither changes trading settings nor counts unavailable owner/broker/device evidence as verified.
+
+59 targeted Python regressions and both relevant JavaScript suites passed locally. Hosted CI and the exact production deployment check remain required before declaring the batch released. A full-site audit cannot prove profitability, owner-specific UI behavior, physical device notification receipt, executed venue data or terminal fill parity.

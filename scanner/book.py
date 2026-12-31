@@ -71,7 +71,7 @@ def week_start(now):
 
 def next_monday(now):
     """The coming Monday 00:00 Europe/London. A weekly latch set during the week expires then."""
-    return week_start(now) + 7 * 86400
+    return (london(week_start(now)) + dt.timedelta(days=7)).timestamp()
 
 
 def friday_flatten_at(now):
@@ -227,7 +227,7 @@ def paper_entry_block(con, sym, now):
     return None
 
 
-def open_paper(db, card, now):
+def open_paper(db, card, now, *, return_record=False):
     """Record a checked OANDA paper entry, only while the shared risk and exposure gates are clear."""
     if card.get("source") != "oanda": return False
     p = card.get("plan") or {}
@@ -251,6 +251,9 @@ def open_paper(db, card, now):
         if cur.rowcount == 1 and card["sym"]=="XAUUSD" and card["origin"]=="gold":
             con.execute("UPDATE scanner_paper SET partial_at=?,partial_tiers=0,partial_realized=0,partial_be=1,partial_profile=?,manual_at=? WHERE id=?",(now,GOLD_PARTIAL_PROFILE,now,cur.lastrowid))
             con.execute("INSERT INTO scanner_paper_manual(trade_id,at,action,price) VALUES(?,?,?,?)",(cur.lastrowid,now,"gold_default_partials_be",entry))
+        if cur.rowcount == 1 and return_record:
+            stored = con.execute("SELECT * FROM scanner_paper WHERE id=?", (cur.lastrowid,))
+            return dict(zip([d[0] for d in stored.description], stored.fetchone()))
         return cur.rowcount == 1
 
 
@@ -322,6 +325,25 @@ def exit_plan(t):
             "close_by": t.get("close_by") or t["opened"] + PAPER_MAX_AGE,
             "profit_lock": t.get("lock") or None, "manual": t.get("manual_at") is not None,
             "partial": {**partial_info(t),"be_after_tp1":bool(t.get("partial_be")),"profile":t.get("partial_profile") or "owner-override"} if t.get("partial_at") is not None else None}
+
+
+def paper_entry_alert(t, digits):
+    """Describe the exit contract that was actually committed, not the candidate."""
+    plan = exit_plan(t)
+    fmt = lambda x: f"{x:.{digits}f}"
+    partial = plan["partial"]
+    if partial:
+        targets = [f"TP{i} {fmt(q['price'])} ({q['fraction']:.0%})" for i, q in enumerate(partial["targets"], 1)]
+        if partial["be_after_tp1"]: targets.append("BE after TP1")
+        if plan["trail_distance"]: targets.append(f"Trail {fmt(plan['trail_distance'])}")
+        target = " | ".join(targets)
+    elif plan["mode"]=="fixed":
+        target = f"TP {fmt(target_now(t))}"
+    elif plan["mode"]=="trailing":
+        target = f"No fixed TP; trailing exit {fmt(plan['trail_distance'])}"
+    else:
+        target = "No fixed TP; time or rule exit"
+    return f"{t['setup']} | Entry {fmt(t['entry'])} | SL {fmt(t['stop'])} | {target}"
 
 
 TRAIL100_KEY = "gold_open_trail_100pips_20261229"
@@ -399,7 +421,20 @@ def paper_quote(t, q, now, rest_age=300, future=QUOTE_FUTURE):
         return False
 
 
-def paper_step(t, bars15, quote, now, *, bar_seconds=900, executable_bars=False):
+def _gold_gap(expected, upto, span):
+    """First absent bucket containing any scheduled trading minute.
+
+    A native M15 bucket can straddle opening or closing; require evidence if
+    even one constituent minute was open. Stop at the first unknown bucket.
+    """
+    from agent_market_data import scheduled_closed
+    for at in range(expected, upto, span):
+        if any(not scheduled_closed(m, "oanda") for m in range(at, at+span, 60)):
+            return at
+    return None
+
+
+def paper_step(t, bars15, quote, now, *, bar_seconds=900, executable_bars=False, require_contiguous=False):
     """Advance one open paper trade. Returns (status, exit, r, last_bar, live_r).
 
     Candles are mid prices, so half the entry spread is charged on the way out. If one candle touches both the stop and the
@@ -412,6 +447,14 @@ def paper_step(t, bars15, quote, now, *, bar_seconds=900, executable_bars=False)
     deadline = t.get("close_by") or t["opened"] + PAPER_MAX_AGE
     last = t["last_bar"] or int(t["opened"])
     stop = stop_now(t)
+    expected = int(math.ceil(max(last, t["opened"]) / bar_seconds) * bar_seconds)
+    t.pop("paper_gap_at", None)
+
+    def hold(at):
+        t["paper_gap_at"] = at
+        # Keep the last confirmed cursor, mark and trailing state. A later
+        # quote cannot prove which stop or target the missing candle hit first.
+        return "OPEN", None, None, last, t["live_r"]
 
     def follow(price):                                             # moves t["best"]; track_paper saves it
         nonlocal stop
@@ -423,6 +466,9 @@ def paper_step(t, bars15, quote, now, *, bar_seconds=900, executable_bars=False)
         target = target_now(t) if t.get("manual_at") is None or b[0] >= t["manual_at"] else t["target"]
         if t.get("partial_at") is not None and b[0]>=t["partial_at"]: target=s*math.inf
         if b[0] < last or b[0] < t["opened"] or b[0]+bar_seconds>now: continue
+        if require_contiguous:
+            gap = _gold_gap(expected, int(b[0]), bar_seconds)
+            if gap is not None: return hold(gap)
         t["mark_at"] = max(t.get("mark_at") or t["opened"], b[0] + bar_seconds)
         o, worst, best = b[1] - s * half, (b[3] if s > 0 else b[2]) - s * half, (b[2] if s > 0 else b[3]) - s * half
         if b[0] >= deadline:
@@ -437,6 +483,12 @@ def paper_step(t, bars15, quote, now, *, bar_seconds=900, executable_bars=False)
             return "STOP", px, r_at(px), b[0] + bar_seconds, r_at(px)
         if s * (best - target) >= 0: return "TARGET", target, r_at(target), b[0] + bar_seconds, r_at(target)
         follow(best); last = b[0] + bar_seconds
+        expected = int(last)
+    if require_contiguous:
+        # REST refresh can legitimately lag a close by SETTLE seconds.
+        from .sources import SETTLE
+        gap = _gold_gap(expected, int((now-SETTLE)//bar_seconds)*bar_seconds, bar_seconds)
+        if gap is not None: return hold(gap)
     live = t["live_r"]
     if paper_quote(t, quote, now):
         t["mark_at"] = quote["ts"]
@@ -454,7 +506,8 @@ def paper_market_step(t,m,quote,now):
     sides=getattr(m,"replay_bars",None)
     if sides is not None:
         return paper_step(t,sides.get(t["side"],[]),quote,now,bar_seconds=m.replay_step,executable_bars=True)
-    return paper_step(t,m.bars.get(15) or [],quote,now)
+    return paper_step(t,m.bars.get(15) or [],quote,now,
+                      require_contiguous=t.get("sym")=="XAUUSD" and m.source=="oanda")
 
 
 def track_paper(db, markets, now):
@@ -472,7 +525,7 @@ def track_paper(db, markets, now):
             else:
                 con.execute("UPDATE scanner_paper SET status=?,exit=?,r=?,closed=?,last_bar=?,live_r=?,mark_at=? WHERE id=? AND status='OPEN'", (st, px, r, now, last, r, t.get("mark_at"), t["id"]))
                 closed.append({**t, "status": st, "r": r})
-        if st=="OPEN" and is_current_gold_paper(t):
+        if st=="OPEN" and t.get("paper_gap_at") is None and is_current_gold_paper(t):
             # User explicitly authorized this exact current paper trade. Retry
             # on a fresh mark if the feed is unavailable; never backfill tiers.
             try: manual_paper(db, markets, now, t["id"], "partials_be_migration")
@@ -506,7 +559,7 @@ def track_partial(db, trade_id, market, now):
             return {**t,"status":st,"r":total}
         s=1 if t["side"]=="BUY" else -1
         risk=abs(t["entry"]-t["stop"])
-        if qok and paper_quote(trial,q,now,15,2) and risk>0:
+        if qok and trial.get("paper_gap_at") is None and paper_quote(trial,q,now,15,2) and risk>0:
             price=q["bid"] if s>0 else q["ask"]
             while count<n_tiers(t) and s*(price-t["entry"])/risk>=count+1:
                 tier=count+1

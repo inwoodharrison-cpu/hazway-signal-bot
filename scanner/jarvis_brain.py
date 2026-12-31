@@ -422,8 +422,11 @@ def _positive(v):
 
 def _exact_bars(m,tf,now):
     # A 30-minute candle is valid only if both exact 15m constituents exist.
-    native=15 if tf==30 else tf;step=native*60
-    rows=(getattr(m,"bars",None) or {}).get(native) or []
+    if tf==30:
+        from .sources import strict_30m
+        return [row[:5] for row in strict_30m((getattr(m,"bars",None) or {}).get(15) or [],now)]
+    step=tf*60
+    rows=(getattr(m,"bars",None) or {}).get(tf) or []
     out={}; conflicts=set()
     for row in rows:
         try:
@@ -434,13 +437,8 @@ def _exact_bars(m,tf,now):
             out[int(t)]=normalized
         except (TypeError,ValueError,IndexError):continue
     for t in conflicts:out.pop(t,None)
-    if tf!=30:return [out[t] for t in sorted(out)]
-    result=[]
-    for t in sorted(out):
-        if t%1800 or t+1800>now or t+900 not in out:continue
-        a,b=out[t],out[t+900]
-        result.append((t,a[1],max(a[2],b[2]),min(a[3],b[3]),b[4]))
-    return result
+    return [out[t] for t in sorted(out)]
+
 
 def _recent_contiguous(rows,tf,symbol):
     # Restrict indicator context to the most recent uninterrupted open-market

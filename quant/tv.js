@@ -40,16 +40,25 @@ const HZFeed = (() => {
     return d;
   }
   function aggregate(d, tf, name, base) {
-    const r=empty(); let j=-1, previous=null;
+    const r=empty(); let j=-1, previous=null, count=0;
+    // Sub-H4 bars must contain every aligned constituent. H4 and calendar
+    // periods can legitimately span scheduled closures; preserve their
+    // existing policy until a session-aware completeness rule is available.
+    const strict=tf<240 && tf%base===0;
+    const finish=()=>{if(strict&&j>=0&&count!==tf/base)r.complete[j]=false;};
     for(let i=0;i<d.t.length;i++){
       const t=bucket(d.t[i],tf,name);
       if(t!==previous) {
+        finish(); count=0;
         j++; F.forEach(k=>r[k].push(k==='t'?t:k==='complete'?d.complete[i]===true:d[k][i])); previous=t;
       } else {
         r.h[j]=Math.max(r.h[j],d.h[i]); r.l[j]=Math.min(r.l[j],d.l[i]); r.c[j]=d.c[i];
         r.v[j]+=d.v[i]||0; r.complete[j]=r.complete[j] && d.complete[i]===true;
       }
+      if(strict&&d.t[i]!==t+count*base*60)r.complete[j]=false;
+      count++;
     }
+    finish();
     if(j>=0 && d.t.at(-1)+base*60 < end(r.t[j],tf,name))r.complete[j]=false;
     return r;
   }

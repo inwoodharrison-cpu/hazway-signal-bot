@@ -60,6 +60,35 @@ def resample(rows, minutes, now):
     return [b for k, b in sorted(out.items()) if k + span <= now]
 
 
+def strict_30m(rows, now):
+    """A closed M30 requires both exact, closed M15 constituents.
+
+    Shared by scanner display and Jarvis. Don't fabricate a half-candle,
+    repair a conflicting observation, or turn unknown volume into zero.
+    """
+    observed={}; conflicts=set()
+    for row in rows or ():
+        try:
+            t,o,h,l,c=row[:5]
+            nums=(t,o,h,l,c)
+            if (not all(isinstance(x,(int,float)) and not isinstance(x,bool) and math.isfinite(x) for x in nums)
+                or int(t)!=t or t%900 or t+900>now or not 0<l<=min(o,c)<=max(o,c)<=h):
+                continue
+            v=row[5] if len(row)>5 else None
+            if not isinstance(v,(int,float)) or isinstance(v,bool) or not math.isfinite(v) or v<0:v=None
+            row=(int(t),o,h,l,c,v)
+            if t in observed and observed[t]!=row:conflicts.add(t)
+            observed[t]=row
+        except (TypeError,ValueError,IndexError):continue
+    for t in conflicts:observed.pop(t,None)
+    out=[]
+    for t in sorted(observed):
+        if t%1800 or t+1800>now or t+900 not in observed:continue
+        a,b=observed[t],observed[t+900]
+        out.append((t,a[1],max(a[2],b[2]),min(a[3],b[3]),b[4],a[5]+b[5] if a[5] is not None and b[5] is not None else None))
+    return out
+
+
 def parse_oanda_candles(payload):
     out = []
     for x in (payload or {}).get("candles", []):

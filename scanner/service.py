@@ -91,7 +91,7 @@ def _ts(v):
     except (TypeError, ValueError): return None
 
 
-PAGE_FILES = {"phonepush.js":"application/javascript","call.css":"text/css","terminal.css":"text/css","appearance.js":"application/javascript","telemetry.js":"application/javascript","plexmono.woff2":"font/woff2","plexregular.woff2":"font/woff2","plexmedium.woff2":"font/woff2","plexsemibold.woff2":"font/woff2","workspace.js": "application/javascript","gbp.js": "text/javascript", "overview.js": "text/javascript", "brain.js": "text/javascript", "board.js": "text/javascript", "jarvis.js": "text/javascript", "live.js": "text/javascript", "geist.woff2": "font/woff2"}
+PAGE_FILES = {"candidatewatch.js":"application/javascript","phonepush.js":"application/javascript","call.css":"text/css","terminal.css":"text/css","appearance.js":"application/javascript","telemetry.js":"application/javascript","plexmono.woff2":"font/woff2","plexregular.woff2":"font/woff2","plexmedium.woff2":"font/woff2","plexsemibold.woff2":"font/woff2","workspace.js": "application/javascript","gbp.js": "text/javascript", "overview.js": "text/javascript", "brain.js": "text/javascript", "board.js": "text/javascript", "jarvis.js": "text/javascript", "live.js": "text/javascript", "geist.woff2": "font/woff2"}
 
 
 @lru_cache(maxsize=32)
@@ -413,16 +413,14 @@ class Scanner:
             if v.get("pass"):
                 c["plan"]["size"] = min(c["plan"].get("size") or 1, (c.get("size") or {}).get("size") or 1)
             if c.get("checked") and c["origin"] == "lab": self.lab.seen[c["ref"]] = -1               # taken or stopped by a risk cap: do not offer it again
-            if c.get("checked") and c["origin"] != "signal-bot" and B.open_paper(S.db, c, now):
+            opened = B.open_paper(S.db, c, now, return_record=True) if c.get("checked") and c["origin"] != "signal-bot" else None
+            if opened:
                 if gold_only:
                     v["why"] = "gold opened on paper only"
                     self.gold_status["last_action"] = "paper open"
                 ctx["paper_open"].append({"sym": c["sym"], "side": c["side"], "setup": c["plan"].get("tag")})
                 B.note(S.db, "paper", f"{c['sym']} {c['side']} opened on paper: {c['plan']['tag']}" + (f" (strong: {', '.join(c['plan']['confirm'])})" if c["plan"].get("confirm") else ""), now)
-                p=c["plan"]
-                d=self.digits(c["sym"])
-                target="No fixed TP; trailing exit" if B.open_ended(p) else f"TP {p['target']:.{d}f}"
-                events.append((f"Paper OPEN {c['sym']} {c['side']}", f"{p['tag']} | Entry {p['entry']:.{d}f} | SL {p['stop']:.{d}f} | {target}"))
+                events.append((f"Paper OPEN {opened['sym']} {opened['side']}", B.paper_entry_alert(opened, self.digits(opened["sym"]))))
             elif gold_only and c.get("checked"):
                 v["why"] = "paper cooldown or duplicate"
             if not gold_only and v["gate"] == 5 and not any(i["sym"] == c["sym"] and i["state"] == "WAITING" for i in ctx["active"]):
