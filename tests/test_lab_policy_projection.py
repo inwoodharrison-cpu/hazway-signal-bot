@@ -26,4 +26,21 @@ class LabPolicy(unittest.TestCase):
                         latency=TestClient(S.app).get("/api/desk/latency").json()
                     self.assertEqual("Strategy Direct" in latency["publication_policy"],direct)
 
+
+    def test_current_research_rows_replace_stale_legacy_without_arming(self):
+        old={"rows":[{"strategy":"legacy old"}],"at":"2026-12-14"}
+        current={"rows":[{"strategy":"new candidate","qualified":True}],"at":"2026-12-31","scope":"exploratory","by_session":{"ASIA":["new candidate"]}}
+        settings={"leaderboard":old,"research_leaderboard":current,"by_session":{"ASIA":[]}}
+        with patch.object(S,"SIGNAL_MODE","paper"), patch.object(agents,"get_settings",return_value=settings), patch.object(agents,"lab_read",return_value={}), patch.object(agents,"market_status",return_value=(True,"open")):
+            body=TestClient(S.app).get("/api/lab").json()
+            self.assertEqual(body["rows"],current["rows"])
+            self.assertEqual(body["tested_at"],current["at"])
+            self.assertEqual(body["research_source"],"current research")
+            self.assertEqual(body["research_by_session"],current["by_session"])
+            self.assertEqual(body["by_session"]["ASIA"],[])
+        with patch.object(agents,"get_settings",return_value={"leaderboard":old}), patch.object(agents,"lab_read",return_value={}):
+            body=TestClient(S.app).get("/api/lab").json()
+            self.assertEqual(body["rows"],old["rows"])
+            self.assertEqual(body["research_source"],"legacy historical snapshot")
+
 if __name__=="__main__":unittest.main()
