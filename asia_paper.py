@@ -187,16 +187,26 @@ async def loop(S):
                         # Extend the existing worker, not a second strategy scanner.
                         # Freeze the actual latest quote, current arming and completed history before modeling.
                         target_prepared=[]
-                        if hits and getattr(S,"SIGNAL_MODE",None)=="paper":
+                        if getattr(S,"SIGNAL_MODE",None)=="paper":
                             try:
                                 from scanner import target_study as T
                                 from paper_lineup import effective_armed
                                 settings=S.agents.get_settings(S)
                                 armed=effective_armed(settings,lineup).get(session,[])
                                 native={tf:list(S.BROKER.history.get(tf) or []) for tf in (60,240)}
+                                from scanner.hayz_forward import candidates as hayz_candidates
+                                from trade_room import native_snapshot
+                                # Research only: never add to the registered or published signal roster.
+                                decision=time.time()
+                                try:
+                                    snapshot,_=native_snapshot(S.BROKER,decision)
+                                    extra,hayz_state=await asyncio.to_thread(hayz_candidates,snapshot,rows,checkpoint)
+                                except Exception:
+                                    extra,hayz_state=[],"H1 research observation unavailable"
+                                scan["hayz_entry_study"]={"state":hayz_state,"candidates":len(extra)}
                                 decision_quote=S.shared_quote(include_spread=True)
                                 decision=time.time()
-                                target_prepared=await asyncio.to_thread(T.prepare,hits,rows,decision_quote,decision,native,armed)
+                                target_prepared=await asyncio.to_thread(T.prepare,extra+hits,rows,decision_quote,decision,native,armed)
                             except Exception as exc:
                                 print("TARGET_STUDY_PREP_ERROR",type(exc).__name__,flush=True)
                         try:

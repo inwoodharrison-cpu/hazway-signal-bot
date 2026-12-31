@@ -37,7 +37,7 @@ def prepare(hits,minutes,quote,observed,history=None,armed=(),budget_s=2):
     """Capture actual decisions only, including holds. Never calls a provider."""
     from strategies import session_of
     from timeframe_review import review
-    q=quote or {}; start=time.monotonic();out=[]
+    q=quote or {}; start=time.monotonic();out=[]; regimes={}
     quote_ok=q.get("provider")=="oanda" and q.get("streaming") is True and all(number(q.get(k)) for k in ("timestamp","bid","ask")) and 0<=observed-q["timestamp"]<=15 and 0<q["bid"]<=q["ask"]
     for sig in hits:
         try:
@@ -74,7 +74,10 @@ def prepare(hits,minutes,quote,observed,history=None,armed=(),budget_s=2):
             if not d>0:held("invalid protective stop");continue
             rrs=[sign*(plan[k]-plan["entry"])/d for k in ("tp1","tp2")]
             if not 0<rrs[0]<rrs[1]:held("invalid target geometry");continue
-            data={**base,"phase":"awaiting_entry","cap_pips":cap,"alignment":alignment,
+            if at not in regimes:
+                from precision_engine import regime
+                regimes[at]=regime(minutes,at).get("state","unavailable")
+            data={**base,"phase":"awaiting_entry","cap_pips":cap,"alignment":alignment,"regime":regimes[at],
                   "first":(int(observed)//60+1)*60,"stop":plan["sl"],"reference":mid,"raw_entry":e,
                   "raw_risk":raw_risk,"spread":q["ask"]-q["bid"],"spread_at":q["timestamp"],
                   "rrs":rrs,"horizon":Q.HORIZONS.get(tf,6*3600),"proof":proof}
@@ -163,7 +166,7 @@ def advance(con,minutes,now):
 def report(con,now=None):
     """Public-safe counts and R only; no private prices, raw plans, or case IDs."""
     now=time.time() if now is None else now
-    scope="Prospective OANDA confirmed MID only; observed spread at decision plus fixed 0.05 adverse slippage per side, next-open approximation; 40% partial, cost-adjusted BE, 300p runner. Baseline uses stored raw R ratio on the identical modeled fill and stop, not actual publication. Stop first, gaps unknown; overlapping variants not independent or broker fills. No automatic promotion."
+    scope="Prospective OANDA confirmed MID only; observed spread at decision plus fixed 0.05 adverse slippage per side, next-open approximation; 40% partial, cost-adjusted BE, 300p runner. Baseline uses stored raw R ratio on the identical modeled fill and stop, not actual publication. Stop first, gaps unknown; overlapping variants not independent or broker fills. No automatic promotion. Cost haircut is an extra modeled 0.10 + half observed spread per closed case; not a new fill path or portfolio return."
     out={"version":VERSION,"scope":scope,"state":"not_initialized","activation":False,"window_days":35,
          "candidates":0,"entered":0,"holds":{},"groups":[],"pending":0,
          "target_pips":list(TARGETS)}
@@ -179,7 +182,7 @@ def report(con,now=None):
         out["entered"]+=1
         k=(s["session"],s["strategy"],s["cap_pips"])
         for v,detail in (s.get("variants") or {}).items():
-            groups[k][v].append(detail)
+            groups[k][v].append({**detail,"observed_day":int(s["observed"])//86400,"risk":s.get("risk"),"spread":s.get("spread"),"regime":s.get("regime","unavailable")})
     out["holds"]=dict(holds)
     combined=defaultdict(list)
     for (session,strategy,cap),variants in sorted(groups.items()):
@@ -187,7 +190,23 @@ def report(con,now=None):
         for variant,rows in sorted(variants.items()):
             combined[(cap,variant)].extend(rows)
             eligible=len(rows);hits=sum(r.get("tp1_hit") is True for r in rows);known=[r["net_R"] for r in rows if number(r.get("net_R"))]
-            row["variants"][variant]={"entered":eligible,"tp1_hits":hits,"tp1_lower_bound":round(hits/eligible,4),"wilson_lower_95":wilson_lower(hits,eligible),
+            # A cost haircut tests economic sensitivity only, not a changed
+            # fill/stop path. It is deliberately not a profit prediction.
+            stress=[r["net_R"]-(.1+.5*r["spread"])/r["risk"] for r in rows if number(r.get("net_R")) and number(r.get("risk")) and r["risk"]>0 and number(r.get("spread")) and r["spread"]>=0]
+            gains=sum(x for x in known if x>0);losses=-sum(x for x in known if x<0)
+            days=len({r["observed_day"] for r in rows})
+            screen=(eligible>=30 and len(known)>=30 and days>=10 and hits/eligible>=.75 and len(known)/eligible>=.8 and len(stress)==len(known) and sum(stress)>0)
+            regime_rows=[]
+            for label in sorted({r["regime"] for r in rows}):
+                subset=[r for r in rows if r["regime"]==label]
+                resolved=[r["net_R"] for r in subset if number(r.get("net_R"))]
+                regime_rows.append({"regime":label,"entered":len(subset),"tp1_hits":sum(r.get("tp1_hit") is True for r in subset),
+                                   "resolved":len(resolved),"known_R":round(sum(resolved),4) if resolved else None})
+            row["variants"][variant]={"regimes":regime_rows,"entered":eligible,"tp1_hits":hits,"tp1_lower_bound":round(hits/eligible,4),"wilson_lower_95":wilson_lower(hits,eligible),
+               "observed_utc_days":days,"known_expectancy_R":round(sum(known)/len(known),4) if known else None,
+               "known_profit_factor":round(gains/losses,4) if losses else None,
+               "cost_haircut_R":round(sum(stress),4) if stress and len(stress)==len(known) else None,
+               "research_screen":bool(screen),
                "known_R":round(sum(known),4) if known else None,"known_outcomes":len(known),"unknown_or_open":eligible-len(known),
                "statuses":dict(Counter(r.get("status","unknown") for r in rows))}
         row["qualification"]="research only; independent later sample and cost stress required"

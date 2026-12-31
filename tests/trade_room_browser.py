@@ -27,6 +27,8 @@ class Handler(BaseHTTPRequestHandler):
             if "test-owner=1" not in self.headers.get("Cookie",""):
                 self.send_response(401);self.end_headers();return
             body=json.dumps({**FIXTURE["shared_plan"],"as_of":time.time()}).encode();ty="application/json"
+        elif self.path.startswith('/api/desk/readiness'):
+            body=json.dumps({"ready":True,"quant_readiness":{"version":"quant-readiness-v1","live_ready":False,"checks":[{"name":"Broker specifications verified","ok":False}]}}).encode();ty="application/json"
         elif self.path.startswith('/api/desk/tracking'):
             body=json.dumps({"prospective_target_study":{"state":"recorded","candidates":12,"entered":4,"pending":2},"tp1_audit":{"target_pips":200,"band_100_130":{"hits":1,"resolved_tp1":1,"pending":1,"unverified":0},"all_planned":{"hits":2,"resolved_tp1":3,"pending":1,"unverified":2},"exact_200":{"hits":1,"resolved_tp1":2,"pending":1,"unverified":0},"strategies":[]}}).encode();ty="application/json"
         elif self.path.startswith('/api/desk/trade-room'):
@@ -87,16 +89,20 @@ def run():
 
                 assert page.locator("#scanner-evidence").get_by_text("Waiting for confirmation",exact=True).is_visible()
                 assert page.locator("#scanner-evidence").get_by_text("No armed strategies",exact=True).is_visible()
-                assert page.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(9, 9, 10)"
+                assert page.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(11, 17, 24)"
                 page.locator("#workspace-toggle").click()
                 assert page.locator("#workspace-tools").is_visible()
                 for dest in ["live","auto","results","lab","bots","markets","settings"]:
                     assert page.locator(f'#workspace-tools a[href="/scanner#{dest}"]').count()==1
                 page.get_by_role("button",name="Close workspace tools").click()
                 assert not page.locator("#workspace-tools").is_visible()
-                page.get_by_role("button",name="15m",exact=True).click()
+                page.locator("#tf").get_by_role("button",name="15m",exact=True).click()
                 page.wait_for_function("document.querySelector('#chart-status').textContent.includes('15m')")
                 page.get_by_role("button",name="Analysis",exact=True).click()
+                assert page.locator("#desk").is_visible() and page.locator("#analysis").is_visible() and page.locator("#news").is_visible() and page.locator("#lots").is_visible()
+                assert page.locator("#zones").is_visible()
+                page.get_by_text("C · Key liquidity zones",exact=True).click()
+                assert page.locator("#zones").is_hidden()
                 page.get_by_text("C · Key liquidity zones",exact=True).click()
                 assert page.locator("#zones").is_visible() and "M5 supply/demand · demand" in page.locator("#zones").inner_text()
                 assert page.locator("#analysis-chart").is_visible()
@@ -134,7 +140,7 @@ def run():
                 page.get_by_role("button",name="Desk",exact=True).click()
                 page.wait_for_function("document.querySelector('#price').textContent === '$3500.00'")
                 assert not errors,errors
-                print(f"Trade room {width}px: tabs, chart, scenario lab, lot link, pause/resume passed")
+                print(f"Trade room {width}px: one-page anchors, chart, scenario lab, lot link, pause/resume passed")
                 page.close()
             # Owner-only single-page context; synthetic readiness is isolated
             # to this fixture. It still exercises the actual JS, endpoint and controls.
@@ -158,6 +164,8 @@ def run():
                 assert "Planned 100–130-pip TP1" in page.locator("#homeEvidenceRows > div").first.inner_text()
                 assert "1 / 1 hit (100%)" in page.locator("#homeEvidenceRows > div").first.inner_text()
                 assert "12 observed · 4 modeled entries · 2 pending" in page.locator("#homeTargetStudy").inner_text()
+                assert "Real money: NOT CLEARED" in page.locator("#homeQuantReadiness").inner_text()
+                assert "Broker specifications verified" in page.locator("#homeQuantReadiness").inner_text()
                 assert "2 / 3 hit (67%)" in page.locator("#homeEvidenceRows").inner_text()
                 assert "1 / 2 hit (50%)" in page.locator("#homeEvidenceRows").inner_text()
                 assert page.locator("#overview iframe").count()==0
