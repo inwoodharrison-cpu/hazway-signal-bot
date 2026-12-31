@@ -142,3 +142,6 @@ nav.tabs,.workspace-tools,.ws-toolbar,.ws-controls,.nav,.impact,.forecast-table 
 
 /* Soft curved header light from the approved reference, never data. */
 header{background-image:radial-gradient(ellipse 340px 95px at 14% -26px,#99572d35,transparent 72%),radial-gradient(ellipse 370px 100px at 87% -64px,#be7b4a3a,transparent 75%),linear-gradient(120deg,#3a2417f8,#23160ff7)}
+
+/* iOS fixed workspace tabs must be relative to the viewport, not a filtered header. */
+header{backdrop-filter:none}
