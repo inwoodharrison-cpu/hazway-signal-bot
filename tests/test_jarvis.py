@@ -211,7 +211,9 @@ class Brain(unittest.TestCase):
         self.assertIn("city_desk.py", B.answer_local("what does city_desk.py do", ctx)["answer"])
         vague = B.answer_local("tell me something interesting", ctx)["answer"]
         self.assertNotIn("Auto is", vague)
-        self.assertIn("what would you like me to check", vague.lower())
+        self.assertIn("couldn't retrieve a verified answer", vague.lower())
+        self.assertNotIn("I caught", vague)
+        self.assertNotIn("tell me something interesting", vague.lower())
         self.assertIn("MT5 connected", B.answer_local("is MT5 connected", ctx)["answer"])
 
     def test_ask_endpoint_and_llm_mock(self):
