@@ -87,7 +87,7 @@ def _ts(v):
     except (TypeError, ValueError): return None
 
 
-PAGE_FILES = {"workspace.js": "application/javascript","gbp.js": "text/javascript", "overview.js": "text/javascript", "brain.js": "text/javascript", "board.js": "text/javascript", "jarvis.js": "text/javascript", "live.js": "text/javascript", "geist.woff2": "font/woff2"}
+PAGE_FILES = {"call.css":"text/css","workspace.js": "application/javascript","gbp.js": "text/javascript", "overview.js": "text/javascript", "brain.js": "text/javascript", "board.js": "text/javascript", "jarvis.js": "text/javascript", "live.js": "text/javascript", "geist.woff2": "font/woff2"}
 
 
 @lru_cache(maxsize=10)

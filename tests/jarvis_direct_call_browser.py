@@ -1,5 +1,5 @@
 """Actual desktop/mobile call controls, with synthetic speech recognition only."""
-import os, threading
+import os, threading, json
 from http.server import ThreadingHTTPServer
 from playwright.sync_api import sync_playwright, expect
 from trade_room_browser import Handler
@@ -23,6 +23,11 @@ def run():
                 page=browser.new_page(viewport={"width":width,"height":height})
                 errors=[];page.on("pageerror",lambda exc:errors.append(str(exc)))
                 page.add_init_script(MOCK)
+                asked=[]
+                def answer_route(route):
+                    asked.append(route.request.post_data_json["question"])
+                    route.fulfill(json={"ok":True,"answer":"Gold Signal Bot: 2 published paper calls; Gold Auto: 1 paper trade opened.","action":None})
+                page.route("**/api/scanner/jarvis/ask",answer_route)
                 page.goto(base+"/trade-room")
                 expect(page.locator("#price")).to_have_text("$3500.00")
                 assert page.evaluate("__micStarts") == 0
@@ -31,7 +36,16 @@ def run():
                 expect(page.locator("#tkS")).to_have_text("Listening")
                 expect(page.locator("#tkA")).to_contain_text("No wake word needed")
                 assert page.evaluate("__micStarts")==1
+                expect(page.locator("#tkDetails")).to_be_hidden()
+                assert page.locator("#talk").bounding_box()["height"]<=64
+                assert page.locator("#talk .tkWave i").count()==5
+                page.locator("#tkToggle").click()
+                expect(page.locator("#tkDetails")).to_be_visible()
                 page.locator("#tkMute").click()
+                page.evaluate("__say('have we made any trades?')")
+                expect(page.locator("#tkA")).to_contain_text("2 published paper calls")
+                assert asked==["have we made any trades?"] or asked==["have we made any trades"]
+                page.wait_for_timeout(400)
                 page.evaluate("__say('show news')")
                 expect(page.locator("#tkA")).to_have_text("Showing the news and calendar.")
                 expect(page.locator("[data-tab=news]")).to_have_attribute("aria-selected","true")
@@ -42,6 +56,7 @@ def run():
                 page.locator("#hTalk").click()
                 page.evaluate("__mic.onerror({error:'not-allowed'})")
                 expect(page.locator("#talk")).to_be_visible()
+                expect(page.locator("#tkDetails")).to_be_visible()
                 expect(page.locator("#tkS")).to_have_text("Microphone unavailable")
                 expect(page.locator("#tkA")).to_contain_text("Allow microphone access")
                 assert page.evaluate("__mic===null")
@@ -58,6 +73,10 @@ def run():
                 page.locator("#homeCallJarvis").click()
                 expect(page.locator("#talk")).to_be_visible()
                 expect(page.locator("#tkA")).to_contain_text("No wake word needed")
+                expect(page.locator("#tkDetails")).to_be_hidden()
+                page.locator("#tkToggle").click()
+                page.evaluate("__say('have we made any trades?')")
+                expect(page.locator("#tkA")).to_contain_text("2 published paper calls")
                 page.locator("#tkEnd").click()
                 expect(page.locator("#talk")).to_be_hidden()
                 page.get_by_role("tab",name="Trade Room").click()

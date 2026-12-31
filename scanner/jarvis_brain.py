@@ -245,10 +245,7 @@ def answer_local(question, ctx, headlines=None):
         more = f" Also: {headlines[1]}." if len(headlines) > 1 else ""
         return {"answer": f"{lead}.{more}", "action": None}
 
-    snippet = str(question or "").strip()[:80]
-    if snippet:
-        return {"answer": f"I caught '{snippet}'. What would you like me to check?", "action": None}
-    return {"answer": "I didn't catch that. What would you like me to check?", "action": None}
+    return {"answer": "I couldn't retrieve a verified answer to that question. Try asking about a specific market, strategy, trade or period.", "action": None}
 
 
 async def ask(sc, role, question, past=None, active_view=None, active_symbol=None, active_timeframe=None):
@@ -256,9 +253,29 @@ async def ask(sc, role, question, past=None, active_view=None, active_symbol=Non
     if not question:
         return {"answer": "I didn't catch the question.", "action": None}
     # Same deterministic Quant Trader readiness as HazView, no model call.
-    from . import ask_knowledge
+    from . import ask_knowledge, trade_questions
+    activity=trade_questions.classify(question)
+    if activity:
+        import asyncio
+        return {"answer":await asyncio.to_thread(trade_questions.answer,sc,activity,role),"action":None}
     if ask_knowledge.local_quant_readiness_question(question):
         return {"answer": ask_knowledge.local_quant_readiness_answer(sc), "action": None}
+    # Signed-in desk questions reuse the exact HazView Asker, tools, model
+    # routing and free quota. No second model/provider call when that fails.
+    # Keep explicit chart drawing in the existing safe controller.
+    shared=getattr(sc,"asker",None)
+    shared_attempted=False
+    if role=="owner" and shared and not J.draw_intent(J.clean(question)):
+        shared_attempted=True
+        try:
+            sym=re.sub(r"[^A-Z0-9]","",str(active_symbol or _guess_symbol(question,active_symbol) or "").upper())[:12]
+            tf=str(active_timeframe or "")[:12]
+            display={"market":sym,"timeframe":tf,"replay":False} if sym and tf else None
+            response=await shared.ask(question,past,chart=display,voice=True)
+            if response.get("ok") is True and str(response.get("text") or "").strip():
+                return {"answer":response["text"],"action":None}
+        except Exception:
+            pass
     ctx = build_context(sc, role, active_view, active_symbol or _guess_symbol(question, active_symbol), active_timeframe)
     # No fallback to the raw provider data for a public/collab request.
     # build_context already resolves the requested or inferred symbol.
@@ -280,6 +297,8 @@ async def ask(sc, role, question, past=None, active_view=None, active_symbol=Non
     # An unauthorized request for exact prices or account figures needs an
     # honest access message, not a model improvising unavailable values.
     if role != "owner" and (local.get("answer") or "").startswith("Sign in"):
+        return local
+    if shared_attempted:
         return local
     llm = await _llm(question, ctx, past or [], headlines)
     if llm:

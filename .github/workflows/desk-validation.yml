@@ -34,7 +34,7 @@ jobs:
           PY
           for f in /tmp/city-*.mjs; do node --check "$f"; done
 
-      - run: python -m unittest tests.test_trade_room tests.test_trade_room_intel tests.test_zone_protective_stop tests.test_tp1_research tests.test_prospective_targets tests.test_oanda_sample_shadow tests.test_hayz_forward tests.test_quant_readiness
+      - run: python -m unittest tests.test_trade_room tests.test_trade_room_intel tests.test_zone_protective_stop tests.test_tp1_research tests.test_prospective_targets tests.test_oanda_sample_shadow tests.test_hayz_forward tests.test_quant_readiness tests.test_trade_questions
 
       - name: Check BMW engine audio control
         run: node test_city_engine.mjs

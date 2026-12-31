@@ -254,6 +254,11 @@ class Asker:
         """{"ok": True, "text", "check": [figures to double-check]} or {"ok": False, "why": off, busy, key, full or broken}."""
         import asyncio
         question = str(question or "").strip()[:1200]
+        from . import trade_questions
+        activity=trade_questions.classify(question,now)
+        if activity:
+            return {"ok":True,"text":await asyncio.to_thread(trade_questions.answer,self.sc,activity,"owner",now),
+                    "check":[],"model":"local-read-only"}
         if ask_knowledge.local_quant_readiness_question(question):
             return {"ok":True,"text":await asyncio.to_thread(ask_knowledge.local_quant_readiness_answer,self.sc),
                     "check":[],"model":"local-read-only"}

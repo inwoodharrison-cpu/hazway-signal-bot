@@ -58,7 +58,7 @@ class Handler(BaseHTTPRequestHandler):
             q=ROOT/"static"/name
             if not q.is_file():
                 self.send_response(404);self.end_headers();return
-            body=q.read_bytes();ty="application/javascript" if name.endswith(".js") else "font/woff2"
+            body=q.read_bytes();ty="application/javascript" if name.endswith(".js") else "text/css" if name.endswith(".css") else "font/woff2"
         elif urlsplit(self.path).path in ("/scanner","/"):
             body=(ROOT/"scanner.html").read_bytes();ty="text/html"
         elif urlsplit(self.path).path=="/trade-room":

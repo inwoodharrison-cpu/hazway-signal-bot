@@ -439,8 +439,14 @@
     const raws = new Map();
 
     const hud = $("hTalk"), panel = $("talk"), capQ = $("tkQ"), capA = $("tkA"), stateEl = $("tkS"), muteBtn = $("tkMute");
-    const label = () => mode === "standby" ? "Standby" : mode === "listen" ? 'Listening for "Jarvis"' : mode === "active" ? "Listening" : mode === "speak" ? "Speaking" : mode === "error" ? "Microphone unavailable" : "Standby";
+    const label = () => mode === "standby" ? "Standby" : mode === "listen" ? 'Listening for "Jarvis"' : mode === "active" ? "Listening" : mode === "speak" ? "Replying" : mode === "think" ? "Thinking" : mode === "error" ? "Microphone unavailable" : "Standby";
 
+    function callDetails(open) {
+      const detail=$("tkDetails"),toggle=$("tkToggle");
+      if(detail)detail.hidden=!open;
+      if(panel)panel.dataset.expanded=String(!!open);
+      if(toggle){toggle.setAttribute("aria-expanded",String(!!open));toggle.setAttribute("aria-label",open?"Hide call details":"Show call details");}
+    }
     function paint() {
       if (hud) {
         hud.setAttribute("aria-pressed", armed ? "true" : "false");
@@ -451,10 +457,11 @@
       }
       if (panel) {
         panel.hidden = !armed && mode === "standby";
-        panel.dataset.s = mode === "listen" || mode === "active" ? "listen" : mode === "speak" ? "speak" : "idle";
+        panel.dataset.s = mode === "listen" || mode === "active" ? "listen" : mode === "speak" ? "speak" : mode === "think" ? "think" : mode === "error" ? "error" : "idle";
+        if(mode==="error")callDetails(true);
       }
       if (stateEl) stateEl.textContent = label();
-      const retry = $("tkTap"); if (retry) retry.textContent = mode === "error" ? "Retry" : "Interrupt";
+      const retry = $("tkTap"); if (retry){const title=mode==="error"?"Retry microphone":"Interrupt reply or action";retry.setAttribute("aria-label",title);retry.title=title;}
       if (muteBtn) {
         muteBtn.textContent = loud ? "Sound on" : "Sound off";
         muteBtn.setAttribute("aria-pressed", loud ? "true" : "false");
@@ -629,6 +636,7 @@
       else if (intent.do !== "ask") dispatch(intent, host);
       if (intent.do !== "draw") say = replyFor(intent);
       if (intent.do === "ask") {
+        mode="think";paint();
         try {
           const chart = host.chart && host.chart();
           const local = chart && chart.bars && chart.bars.length >= 20 ? analyzeBars(chart.bars, chart.price) : null;
@@ -648,7 +656,7 @@
             if (a && a.h) { const box = document.createElement("div"); box.innerHTML = a.h; say = String(box.textContent || "").split(/(?<=\.)\s/)[0] || box.textContent; }
           }
         } catch (e) { say = say || ""; }
-        if (!say) say = "I caught '" + String(intent.q || lastHeard).slice(0, 80) + "'. What would you like me to check?";
+        if (!say) say = "I couldn’t retrieve the trading data for that question. Please try again.";
         past.push({ role: "user", text: intent.q || lastHeard });
         if (say) past.push({ role: "assistant", text: say });
         while (past.length > 8) past.shift();
@@ -661,8 +669,9 @@
 
     function stopRec() {
       const r = rec; rec = null;
+      if(panel)panel.dataset.speech="false";
       if (!r) return;
-      try { r.onresult = r.onerror = r.onend = null; r.abort(); } catch (e) {}
+      try { r.onresult = r.onerror = r.onend = r.onspeechstart = r.onspeechend = null; r.abort(); } catch (e) {}
     }
 
     function resetRecognizer(restart) {
@@ -743,6 +752,8 @@
       if (rec) return;
       const myGen = gen, r = (rec = new SR());
       r.lang = "en-GB"; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1;
+      r.onspeechstart=()=>{if(rec===r&&panel)panel.dataset.speech="true";};
+      r.onspeechend=()=>{if(rec===r&&panel)panel.dataset.speech="false";};
       r.onresult = (e) => {
         if (myGen !== gen || rec !== r) return;
         const heard = currentUtterance(e.results, e.resultIndex);
@@ -778,7 +789,7 @@
       host.beforeCall?.();
       armed = true; persist();
       if (fromTap) unlockAudio();
-      activeUntil = Infinity; mode = "active"; paint();
+      activeUntil = Infinity; mode = "active"; callDetails(false); paint();
       if (panel) panel.hidden = false;
       if (capA) capA.textContent = "Speak now. No wake word needed.";
       listen();
@@ -786,7 +797,7 @@
 
     function disarm() {
       armed = false; persist(); n++; cursor.reset(); resetRecognizer(false); stopAudio();
-      mode = "standby"; activeUntil = 0; paint();
+      mode = "standby"; activeUntil = 0; callDetails(false); paint();
       if (panel) panel.hidden = true;
     }
 
@@ -800,6 +811,7 @@
     }
 
     if (hud) hud.onclick = tap;
+    const toggle=$("tkToggle");if(toggle)toggle.onclick=()=>callDetails(panel?.dataset.expanded!=="true");
     const endBtn = $("tkEnd"), tapBtn = $("tkTap");
     if (endBtn) endBtn.onclick = disarm;
     if (tapBtn) tapBtn.onclick = tap;
