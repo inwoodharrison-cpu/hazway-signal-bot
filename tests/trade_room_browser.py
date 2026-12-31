@@ -240,11 +240,12 @@ def run():
                 assert page.locator("#homeEvidenceRows").inner_text()==""
                 assert page.locator("#homeEvidence").is_hidden()
                 # Actual Strategies card, separate from validated/armed rows.
-                reg={"count":5,"candidates":[{"id":f"{i:020x}","name":f"Fixture watch {i}","rules":"fixture only","tf":5,"last_check":{"at":time.time(),"detected":False},"watch_eligible":True,"review":"awaiting owner review","profile":{"known":13,"entered":16,"tp1_lower_bound":.375,"stressed_R_known":1.887}} for i in range(5)],"watch_receipt":{"available":5,"checkpoint":time.time(),"due":5,"checked":5,"errors":0}}
+                reg={"count":5,"candidates":[{"id":f"{i:020x}","name":f"Fixture watch {i}","rules":"fixture only","tf":5,"last_check":{"at":time.time(),"detected":False},"watch_eligible":True,"review":"awaiting owner review","profile":{"known":13,"entered":16,"tp1_lower_bound":.375,"stressed_R_known":1.887},"forward":{"state":"recorded","target_pips":130,"observed":4,"entered":3,"resolved":2,"tp1_hits":1,"stressed_R":-.25,"resolved_utc_days":1}} for i in range(5)],"watch_receipt":{"available":5,"checkpoint":time.time(),"due":5,"checked":5,"errors":0}}
                 page.evaluate("(g)=>{D.ready=true;D.candidate_registry=g;show('lab')}",reg)
                 expect(page.locator("#labGoldWatch tbody tr")).to_have_count(5)
                 expect(page.locator("#labGoldWatch .candidate-watch")).to_have_count(5)
                 assert "13/16" in page.locator("#labGoldWatch").inner_text()
+                assert "Forward 130p: 2/3 resolved · TP1 1/3 · -0.25R stressed" in page.locator("#labGoldWatch").inner_text()
                 expect(page.locator("#labGoldWatch button[data-candidate-review]")).to_have_count(0)
                 page.evaluate("D.private=true;labV()")
                 expect(page.locator("#labGoldWatch button[data-candidate-review]")).to_have_count(5)
@@ -266,6 +267,7 @@ def run():
                 page.evaluate("""()=>{D.candidate_registry.watch_receipt.checkpoint=Date.now()/1000;D.candidate_registry.last_due_receipt={checkpoint:Date.now()/1000,checked:5,due:5,errors:0,detections:0};for(const c of D.candidate_registry.candidates)c.last_check={at:Date.now()/1000,detected:false};D.gold={core:[],daily:{open:[],rules:0,n:0},needs:[]};document.querySelector('#autoV').innerHTML=goldBox();document.querySelector('#lab').hidden=true;document.querySelector('#auto').hidden=false;}""")
                 expect(page.locator("#autoV [data-auto-gold-candidate]")).to_have_count(5)
                 assert "5/5 checks" in page.locator("#autoV .autoGoldWatch").inner_text()
+                assert "Forward 130p: 2/3 resolved" in page.locator("#autoV .autoGoldWatch").inner_text()
                 assert "No setup" in page.locator("#autoV .autoGoldWatch").inner_text()
                 assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
                 page.close()

@@ -1,0 +1,9 @@
+# Exact Gold strategy forward evidence
+
+The 13:39 production registry has five historically positive watches. Their selected fixed TP1 targets are Donchian 120p, VWAP 130p, RSI divergence 120p, liquidity sweep 130p and EMA pullback 100p. The target study previously showed separate candidate identities and generic detector rows, but the strategy lists only showed historical rankings. It is not valid to compare each candidate's best newly observed target with its previously selected target or to count the generic detector copy again.
+
+The registry now reads the existing versioned forward target ledger for **only the exact candidate ID and selected target/cap**, separately by session and overall. Counts distinguish observed, held/unfilled, pending entries, entered, resolved, unknown/open, TP1 hits, known R and extra cost-stressed R. Conservative TP1 bound includes unresolved entries, and reporting includes distinct resolved UTC days. No new provider, scanner worker, order, or promotion. The exact profile-matched result is a modeled next-open paper result, not necessarily the same historical fill model, not a signal-bot or Auto book trade, and not independent evidence. The existing historically positive candidates remain research watches.
+
+Scanner Home, Strategies, Auto, Gold Desk, OS and Command share a compact forward status using the same data, explicitly separate from the historical columns. Jarvis's candidate profit/forward answer reads the same actual aggregate. Existing design and entry rules stay unchanged. The paired retest comparison also reports observed UTC days for completed pairs and the paired extra cost-haircut R difference; unknown and pending remain excluded. This supports the later evidence review without implying the present tiny sample proves a better rule.
+
+No automatic promotion even if a modeled screen passes. Current forward and later independent sample, costs, operational readiness and owner approval remain necessary.

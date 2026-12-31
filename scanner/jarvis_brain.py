@@ -173,7 +173,8 @@ def build_context(sc, role, active_view=None, active_symbol=None, active_timefra
         "gold_mode": view.get("gold_mode") is True,
         "signal_coverage": view.get("signal_coverage") or {},
         "candidate_registry": {**{k:(view.get("candidate_registry") or {}).get(k) for k in ("count","state","last_due_receipt","activation")},
-                               "names":[x.get("name") for x in ((view.get("candidate_registry") or {}).get("candidates") or [])[:5]]},
+                               "names":[x.get("name") for x in ((view.get("candidate_registry") or {}).get("candidates") or [])[:5]],
+                               "forward":[{"name":x.get("name"),**{k:(x.get("forward") or {}).get(k) for k in ("state","target_pips","entered","resolved","tp1_hits","stressed_R","resolved_utc_days","research_screen")}} for x in ((view.get("candidate_registry") or {}).get("candidates") or [])[:5]]},
         "gold_auto":[{k:x.get(k) for k in ("name","wait","n","total")} for x in ((view.get("gold") or {}).get("core") or [])[:6]],
         "role": role,
         "view": active_view,
@@ -542,6 +543,16 @@ def _strategies(ctx,question=""):
     if re.search(r"\bauto\b",question) and ctx.get("gold_mode"):
         plans=ctx.get("gold_auto") or []
         return "Gold Auto has separate rules: "+", ".join(str(x.get("name") or "Unnamed rule") for x in plans)+". These are configured rule records, not proof of a current qualifying signal." if plans else "Current Gold Auto rule records are unavailable."
+    registry=ctx.get("candidate_registry") or {}
+    forward=registry.get("forward") or []
+    if ctx.get("gold_mode") and forward and re.search(r"\b(?:forward|profitable|profitability|profitable strategies|research candidates|research strategies|best candidate)\b",question,re.I):
+        recorded=[r for r in forward if r.get("state")=="recorded"]
+        if not recorded:return "Forward candidate evidence is not recorded yet. Historical results are not current profitability proof."
+        lines=[]
+        for r in recorded:
+            n=r.get("entered") or 0;known=r.get("resolved") or 0;hits=r.get("tp1_hits") or 0;stress=r.get("stressed_R")
+            lines.append(f"{r.get('name')}: {known}/{n} resolved, {hits}/{n} reached {r.get('target_pips')}p TP1"+(f", {stress:+.2f}R stressed" if isinstance(stress,(int,float)) and not isinstance(stress,bool) else ", R unknown"))
+        return "Current paper-forward models, not published trade results: "+"; ".join(lines)+". No automatic promotion or profitability guarantee."
     coverage=ctx.get("signal_coverage") or {}
     if ctx.get("gold_mode") and coverage and not re.search(r"\b(?:lab|best|worst|pruned)\b",question):
         names=coverage.get("strategies") or []

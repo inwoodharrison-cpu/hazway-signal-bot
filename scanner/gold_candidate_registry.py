@@ -6,7 +6,7 @@ from . import gold_candidate_coverage as extended
 def _identity(version,name,mode,target):
     return hashlib.sha256(json.dumps([version,name,mode,target],separators=(",",":")).encode()).hexdigest()[:20]
 
-def catalog(db):
+def catalog(db,include_forward=True):
     # Verify exact registered detector specification from a fixed code catalogue.
     specs={n:(tf,fn,p) for n,tf,fn,p in initial.PRICE+extended.PRICE}
     reports=[initial.report(db),extended.report(db)]
@@ -54,13 +54,17 @@ def catalog(db):
         item["review"]="approved for paper forward review" if item["id"] in reviews else "awaiting owner review"
         item["last_check"]=last_checked.get(item["id"])
         entries.append(item)
+    if include_forward:
+        from .candidate_forward import summary
+        evidence=summary(db,entries)
+        for item in entries:item["forward"]=evidence[item["id"]]
     return {"version":"gold-candidate-registry-v1","state":"available" if entries else "awaiting positive evidence",
             "count":len(entries),"candidates":entries,"publication":False,"activation":False,"watch_receipt":watch_receipt,"last_due_receipt":last_due_receipt,
             "initial_state":reports[0].get("state"),"extended_state":reports[1].get("state"),
             "scope":"Distinct positive historical models, not independent proof. Scanner watches exact rule in the existing all-session forward study. Approval records owner review only; no order or automatic paper-signal promotion."}
 
 def approve(db,ident):
-    if not isinstance(ident,str) or len(ident)!=20 or not any(x["id"]==ident for x in catalog(db)["candidates"]):return False
+    if not isinstance(ident,str) or len(ident)!=20 or not any(x["id"]==ident for x in catalog(db,include_forward=False)["candidates"]):return False
     with db() as con:
         r=con.execute("SELECT v FROM settings WHERE k='gold_candidate_owner_reviews_v1'").fetchone()
         current=json.loads(r[0]) if r else {}
@@ -72,7 +76,7 @@ def watch(db,rows,checkpoint,attempted):
     """Piggyback actual scanner's guarded fresh-confirmation detector; no separate order route."""
     from asia_paper import detect
     import strategies as SG
-    c=catalog(db)["candidates"]
+    c=catalog(db,include_forward=False)["candidates"]
     rules={x["forward_name"]:(getattr(SG,x["detector"]),x["parameters"],x["tf"]) for x in c}
     def raw(name,fives,entry,minutes):
         fn,params,tf=rules[name]
