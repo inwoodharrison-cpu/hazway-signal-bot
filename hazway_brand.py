@@ -81,10 +81,12 @@ def png(app,n):
 def manifest(app):
     name,short,url,_=spec(app)
     # Keep the existing Alerts installation ID/scope and push registration.
-    return {"name":name,"short_name":"Hazway" if app=="alerts" else "Hazway "+short,"id":url,"start_url":url,"scope":"/notifications/" if app=="alerts" else "/","display":"standalone","background_color":BG,"theme_color":BG,"icons":[{"src":f"/brand/{app}/{n}.png?v={VERSION}","sizes":f"{n}x{n}","type":"image/png","purpose":"any"} for n in (192,512)]}
+    chrome = "#202c3b" if app=="scanner" else BG
+    return {"name":name,"short_name":"Hazway" if app=="alerts" else "Hazway "+short,"id":url,"start_url":url,"scope":"/notifications/" if app=="alerts" else "/","display":"standalone","background_color":chrome,"theme_color":chrome,"icons":[{"src":f"/brand/{app}/{n}.png?v={VERSION}","sizes":f"{n}x{n}","type":"image/png","purpose":"any"} for n in (192,512)]}
 def tags(app,include_manifest=True):
     name=spec(app)[0]
-    return f'<meta name="apple-mobile-web-app-title" content="{name}"><link rel="icon" type="image/svg+xml" href="/brand/{app}/icon.svg?v={VERSION}"><link rel="apple-touch-icon" sizes="180x180" href="/brand/{app}/180.png?v={VERSION}">'+(f'<link rel="manifest" href="/brand/{app}/manifest.json?v={VERSION}">' if include_manifest else "")
+    theme = '<meta name="theme-color" content="#202c3b">' if app=="scanner" else ""
+    return theme+f'<meta name="apple-mobile-web-app-title" content="{name}"><link rel="icon" type="image/svg+xml" href="/brand/{app}/icon.svg?v={VERSION}"><link rel="apple-touch-icon" sizes="180x180" href="/brand/{app}/180.png?v={VERSION}">'+(f'<link rel="manifest" href="/brand/{app}/manifest.json?v={VERSION}">' if include_manifest else "")
 
 def rejected_rows(con):
     import json
