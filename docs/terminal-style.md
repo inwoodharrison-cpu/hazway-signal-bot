@@ -32,3 +32,10 @@ old target-blank links, in the one shell; meaningful query filters are not
 discarded. Focus mode enlarges the selected program within that shell.
 Brain and Flow have stable native routes; no new app instances or duplicated
 trade controllers.
+
+## Forest revision
+
+Harrison rejected both navy and a black background; the main workspace now uses
+flat muted forest green, layered sage-green panels and warm off-white type.
+The base does not change with the neon accent. Existing market colours,
+interactive chart settings, telemetry, motion and 3D scenes are preserved.
