@@ -20,3 +20,7 @@ ctx.D.paused=true;assert.equal(ctx.registryWatchStatus(g,now),'paused');
 console.log('PASS: candidate activity requires fresh per-ID checks, not registration or idle receipt');
 
 for (const f of ['scanner.html','desk.html','os.html','command.html']) { const page=fs.readFileSync(path.join(__dirname,'../'+f),'utf8'); assert.ok(page.includes('/scanner-file/candidatewatch.js')); assert.ok(page.includes('HazwayCandidateWatch')); }
+const cw=ctx.HazwayCandidateWatch;
+assert.equal(cw.forwardLabel({forward:{state:'recorded',target_pips:130,entered:4,resolved:2,tp1_hits:1,stressed_R:-.6625,resolved_utc_days:2}}),'Forward 130p: 2/4 resolved · TP1 1/4 · -0.66R stressed · 2 resolved days');
+assert.equal(cw.forwardLabel({forward:{state:'recorded',target_pips:120,entered:0,observed:3}}),'Forward 120p: 0 entries · 3 observations');
+assert.equal(cw.forwardLabel({}), 'Forward evidence awaiting recorded data');

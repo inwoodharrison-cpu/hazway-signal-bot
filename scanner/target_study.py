@@ -29,6 +29,7 @@ def schema(con):
         session TEXT NOT NULL, state TEXT NOT NULL, done INTEGER NOT NULL, updated REAL NOT NULL)""")
     con.execute("CREATE INDEX IF NOT EXISTS prospective_target_active ON prospective_target_cases(done,updated)")
     con.execute("CREATE INDEX IF NOT EXISTS prospective_target_time ON prospective_target_cases(observed)")
+    con.execute("CREATE INDEX IF NOT EXISTS prospective_target_identity ON prospective_target_cases(version,strategy,observed)")
 
 def case_id(sig):
     return hashlib.sha256(json.dumps([VERSION,sig["strat"],sig["side"],int(sig["time"])],separators=(",",":")).encode()).hexdigest()

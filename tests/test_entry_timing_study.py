@@ -41,6 +41,8 @@ class EntryTimingStudy(unittest.TestCase):
         self.assertEqual(r["paired_known"],1)
         self.assertEqual(r["retest_resolved_when_next_open_no_entry"],1)
         self.assertGreater(r["paired_delta_R"],0)
+        self.assertEqual(r["paired_observed_utc_days"],1)
+        self.assertLess(r["paired_stressed_delta_R"],r["paired_delta_R"])
         self.assertFalse(r["activation"])
         self.assertNotIn("raw_entry",json.dumps(r))
     def test_stop_touch_before_retest_cancels_without_hindsight(self):

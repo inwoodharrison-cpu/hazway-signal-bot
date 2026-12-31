@@ -132,7 +132,7 @@ def advance(con,minutes,now):
 def _aggregate(rows):
     paths_by_name={name:Counter() for name in ORDER}
     gains={name:[] for name in ORDER}
-    paired=[];rescued=avoided=0
+    paired=[];stressed=[];paired_days=set();rescued=avoided=0
     for s in rows:
         base,retest=paths(s)
         for name,(state,r,entered,hit),plan in zip(ORDER,(base,retest),(s["baseline"],s["retest"]["plan"])):
@@ -141,24 +141,32 @@ def _aggregate(rows):
             c["tp1_hits"]+=int(hit)
             if state=="resolved":gains[name].append(r)
         if base[1] is not None and retest[1] is not None:
-            paired.append(retest[1]-base[1])
+            paired.append(retest[1]-base[1]);paired_days.add(int(s["observed"])//86400)
+            def haircut(path,plan):
+                if path[0]=="no_entry":return 0.
+                risk,spread=plan.get("risk"),plan.get("spread")
+                if T.number(risk) and risk>0 and T.number(spread) and spread>=0:return path[1]-(.1+.5*spread)/risk
+                return None
+            a=haircut(base,s["baseline"]);b=haircut(retest,s["retest"]["plan"])
+            if a is not None and b is not None:stressed.append(b-a)
             rescued+=int(base[0]=="no_entry" and retest[0]=="resolved")
             avoided+=int(base[0]=="resolved" and retest[0]=="no_entry")
     return {"opportunities":len(rows),"paths":{name:{**{k:paths_by_name[name][k] for k in ("pending","no_entry","unknown","resolved","entered","tp1_hits")},
              "resolved_R":round(sum(gains[name]),4) if gains[name] else None} for name in ORDER},
-            "paired_known":len(paired),"paired_delta_R":round(sum(paired),4) if paired else None,
+            "paired_known":len(paired),"paired_observed_utc_days":len(paired_days),"paired_delta_R":round(sum(paired),4) if paired else None,
+            "paired_stressed_delta_R":round(sum(stressed),4) if paired and len(stressed)==len(paired) else None,
             "retest_resolved_when_next_open_no_entry":rescued,"retest_no_entry_when_next_open_resolved":avoided}
 
 def report(con,now):
     out={"version":VERSION,"state":"not_initialized","activation":False,"target_pips":100,"retest_window_minutes":5,
-         "scope":"Unique newly captured opportunities; same frozen stop and decision spread, modeled adverse slippage and 100p TP1/300p runner. Next-open versus first directional M1 candle touching original entry and closing in both frozen entry bands, followed by next open. No entry=0 only when known; gaps unknown. TP1 counts on completed paths; paired R only for both known paths; not account returns, independent proof or broker fills."}
+         "scope":"Unique newly captured opportunities; same frozen stop and decision spread, modeled adverse slippage and 100p TP1/300p runner. Next-open versus first directional M1 candle touching original entry and closing in both frozen entry bands, followed by next open. No entry=0 only when known; gaps unknown. TP1 counts on completed paths; paired R only for both known paths; additional cost haircut uses 0.10 + half decision spread per resolved entry; not account returns, independent proof or broker fills."}
     if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='prospective_entry_timing'").fetchone():return out
     rows=[];bad=0;groups=defaultdict(list)
     for raw, in con.execute("SELECT state FROM prospective_entry_timing WHERE observed>=? AND observed<=?",(now-T.RETENTION,now)):
         try:
             s=json.loads(raw);paths(s)
             if s["version"]!=VERSION:raise ValueError("incorrect version")
-            rows.append(s);groups[(s["session"],s["strategy"])].append(s)
+            key=(s["session"],s["strategy"]);groups[key].append(s);rows.append(s)
         except (TypeError,ValueError,KeyError,OverflowError):bad+=1
     out.update(state="recorded",**_aggregate(rows),unknown_records=bad,
                groups=[{"session":session,"strategy":strategy,**_aggregate(rs)} for (session,strategy),rs in sorted(groups.items())])
