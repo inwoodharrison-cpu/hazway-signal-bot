@@ -6,7 +6,7 @@
 <title>Hazway Trading Bot</title>
 <style>
 @font-face{font-family:Geist;src:url(/scanner-file/geist.woff2) format('woff2');font-weight:100 900;font-display:swap}
-:root{--bg:#171916;--panel:#20231f;--line:#383d34;--ink:#e4e0d5;--mute:#a7ab9e;--up:#88b39c;--dn:#dd8d81;--cy:#4da3ff;--bl:#4da3ff;--am:#c6a277;--pu:#b98cff;--mono:Plex,system-ui,sans-serif;--sans:Plex,system-ui,-apple-system,"Segoe UI",sans-serif;color-scheme:dark}
+:root{--bg:#081525;--panel:#102436;--line:#25465a;--ink:#e6f4f8;--mute:#9eb8c9;--up:#3be5b0;--dn:#ff708c;--cy:#4da3ff;--bl:#4da3ff;--am:#43e5bc;--pu:#b98cff;--mono:Plex,system-ui,sans-serif;--sans:Plex,system-ui,-apple-system,"Segoe UI",sans-serif;color-scheme:dark}
 *{box-sizing:border-box;min-width:0}html{background:var(--bg)}
 body{margin:0;background:radial-gradient(1100px 520px at 50% -120px,#161618 0,transparent 70%),var(--bg);color:var(--ink);font:15px/1.45 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:clip;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 button,input{font:inherit;color:inherit}button{cursor:pointer}[hidden]{display:none!important}:focus-visible{outline:2px solid var(--cy);outline-offset:3px}
@@ -338,23 +338,29 @@ nav.tabs .mobile-only,#quickPrograms .mobile-native{display:none}
  #workspace.page,#trade-room.page{padding-top:3px}
 }
 /* One-page gold desk chrome; indicator/strategy colors remain semantic. */
-html[data-view=overview]{--bg:#171916;--panel:#20231f;--line:#383d34;--ink:#e4e0d5;--mute:#a7ab9e}
+html[data-view=overview]{--bg:#081525;--panel:#102436;--line:#25465a;--ink:#e6f4f8;--mute:#9eb8c9}
 [data-view=overview] body{background:var(--bg)}
 [data-view=overview] #overview .box,[data-view=overview] .ovHero{border-radius:9px;background:var(--panel)}
-[data-view=overview] .ovEyebrow,[data-view=overview] .ovText{color:#c6a277}
-[data-view=overview] .ovPrimary{background:#c6a277;color:#171916;border-color:#c6a277}
-[data-view=overview] #homeChart{background:#1b1e19}
+[data-view=overview] .ovEyebrow,[data-view=overview] .ovText{color:#43e5bc}
+[data-view=overview] .ovPrimary{background:#43e5bc;color:#081525;border-color:#43e5bc}
+[data-view=overview] #homeChart{background:#0a1c2b}
 [data-view=overview] #homeChartMessage{background:var(--panel)}
 /* Primary one-tap voice entry keeps the home layout intact. */
 .homeCall{display:flex;align-items:center;gap:12px;margin:8px 0 12px;color:var(--mute)}
-.homeCall button{display:inline-flex;align-items:center;gap:9px;min-height:44px;padding:8px 16px;background:#c6a277;color:#171916;border:0;border-radius:8px;font-weight:700}
+.homeCall button{display:inline-flex;align-items:center;gap:9px;min-height:44px;padding:8px 16px;background:#43e5bc;color:#081525;border:0;border-radius:8px;font-weight:700}
 .homeCall svg{width:18px;height:18px}
-.room-banner>.row{display:flex;gap:4px;align-items:center;flex:none}.room-banner .roomCall{min-height:44px;background:#c6a277;color:#171916;border-color:#c6a277}
+.room-banner>.row{display:flex;gap:4px;align-items:center;flex:none}.room-banner .roomCall{min-height:44px;background:#43e5bc;color:#081525;border-color:#43e5bc}
 #talk .tkT{flex-wrap:wrap;gap:6px}#talk .tkT .btn{min-height:44px;padding:8px 10px}
 #talk{max-height:min(44dvh,290px);overflow:auto;background:#121c27;border-color:#39556c}
 @media(max-width:900px){#talk{bottom:calc(76px + env(safe-area-inset-bottom));max-height:min(42dvh,245px)}.homeCall{gap:8px}.homeCall small{font-size:11px}}
 @media(max-width:760px){header #hTalk{min-height:44px;min-width:44px}}
-</style><link rel="stylesheet" href="/scanner-file/call.css"><link rel="stylesheet" href="/scanner-file/terminal.css"><link rel="preload" as="font" type="font/woff2" crossorigin href="/scanner-file/plexregular.woff2"></head>
+/* Focus is still the same workspace, not a new tab or website. */
+.wrap:has(.workspace-focused){max-width:none;padding-left:max(5px,env(safe-area-inset-left));padding-right:max(5px,env(safe-area-inset-right))}
+.workspace-focused .ws-toolbar{padding:4px 0;gap:5px}.workspace-focused .ws-toolbar h1{font-size:15px}
+.workspace-focused #workspaceHint,.workspace-focused #workspaceSelect,.workspace-focused #workspaceAll{display:none}
+.workspace-focused .room-banner small{display:none}
+.workspace-focused #workspaceFrame,.workspace-focused #tradeRoomFrame{border-radius:0}
+</style><link rel="stylesheet" href="/scanner-file/call.css"><link rel="stylesheet" href="/scanner-file/terminal.css"><script defer src="/scanner-file/appearance.js"></script><script src="/scanner-file/telemetry.js"></script><link rel="preload" as="font" type="font/woff2" crossorigin href="/scanner-file/plexregular.woff2"></head>
 <body>
 <header><a class="brand" href="#live" aria-label="Hazway auto trader"><svg viewBox="0 0 36 30" aria-hidden="true"><path fill="currentColor" d="M8 2h8l-3 10h8L24 2h8l-8 26h-8l3-10h-8L8 28H0z"/></svg><span>Hazway Auto</span></a>
 <nav class="tabs" id="tabs" role="tablist" aria-label="Sections"></nav>
@@ -370,10 +376,15 @@ html[data-view=overview]{--bg:#171916;--panel:#20231f;--line:#383d34;--ink:#e4e0
 <div id="liveDesk" hidden aria-live="polite"></div>
 <section id="live" class="live" role="tabpanel" aria-label="Live">
 <div id="viewModes" role="group" aria-label="Optional scanner visualisation"><button data-lookmode="overview" type="button">Home</button><button data-lookmode="new" type="button">Brain</button><button data-lookmode="old" type="button">Flow</button></div><section id="overview" aria-label="Trading desk">
-<div id="overviewSummary"></div><div class="homeCall"><button type="button" id="homeCallJarvis" aria-label="Call Jarvis from Home"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Call Jarvis</span></button><small>Speak directly. No wake word.</small></div>
-<div id="homeMarketGrid">
+<div id="overviewSummary"></div><div class="homeCall"><button type="button" id="homeCallJarvis" aria-label="Call Jarvis from Home"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Call Jarvis</span></button><label class="accent-select">Accent <select id="terminalTheme" aria-label="Accent palette"><option value="emerald">Ion Green</option><option value="blue">Electric Blue</option><option value="violet">Ultraviolet</option><option value="crimson">Crimson</option></select></label></div>
+<section class="terminalTelemetry" aria-label="Recorded desk activity"><div class="terminalTelemetryHead"><div><small class="terminalEyebrow">HAZWAY // LIVE SYSTEM</small><h2>Market pulse</h2></div><a href="#brain" data-tab="brain" class="ovText">3D Brain ↗</a></div><div class="terminalTelemetryGrid">
+<div class="pulseCell" id="scanPulse"><span>Scanner</span><strong id="pulseScanned">—</strong><small id="pulseScanText">Awaiting confirmed scan</small><div class="pulseMeter"><i id="pulseScanMeter"></i></div></div>
+<div class="pulseCell" id="workerPulse"><span>Workers</span><strong id="pulseWorkers">—</strong><small id="pulseWorkersText">Awaiting worker status</small><div class="pulseMeter"><i id="pulseWorkerMeter"></i></div></div>
+<div class="pulseCell" id="paperPulse"><span>Paper book</span><strong id="pulsePaper">—</strong><small id="pulsePaperText">Open paper positions</small><div class="pulseMeter"><i id="pulsePaperMeter"></i></div></div>
+</div></section><div id="homeMarketGrid">
 <section class="box" id="homeChartCard" aria-label="Gold chart">
 <div class="ovTitle"><div><small class="ovEyebrow">XAUUSD</small><h2>Gold chart</h2></div><a class="ovText" href="#workspace-chart" data-tab="workspace-chart">Open chart →</a></div>
+<div id="homeTape" class="marketTape" aria-label="Live OANDA Gold midpoint"><div><small>OANDA MID · USD</small><strong id="homeTickPrice">—</strong><small id="homeTickStatus">Waiting for a verified price</small></div><svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><path id="homeTickPath" fill="none" stroke="currentColor" stroke-width="1.35" vector-effect="non-scaling-stroke"/></svg></div>
 <div id="homeChart"><div id="homeChartMessage" role="status">Sign in to see private market prices.</div></div>
 <p class="ovNote" id="homeChartStatus">Scanner candles · HazView chart engine</p>
 </section>
@@ -410,12 +421,12 @@ html[data-view=overview]{--bg:#171916;--panel:#20231f;--line:#383d34;--ink:#e4e0
 </div></div></section>
 </main>
 <section id="trade-room" class="page" role="tabpanel" aria-label="Trade Room" hidden>
-<div class="room-banner"><div><b>Gold Trade Room</b><small>Desk · Analysis · News · Lots — same Hazway platform</small></div><div class="row"><button class="btn roomCall" type="button" id="roomCallJarvis">Call Jarvis</button><a class="btn" href="/trade-room">Full screen ↗</a></div></div>
+<div class="room-banner"><div><b>Gold Trade Room</b><small>Gold · Analysis · News · Risk</small></div><div class="row"><button class="btn roomCall" type="button" id="roomCallJarvis">Call Jarvis</button><button class="btn" id="roomFocus" type="button" aria-pressed="false">Focus</button></div></div>
 <p id="roomReplayNote" class="box" hidden>Trade Room uses real live data, not the replay/snapshot. <a href="/trade-room">Open the separate live view ↗</a>.</p>
 <iframe id="tradeRoomFrame" title="Hazway Gold Trade Room" hidden referrerpolicy="same-origin"></iframe>
 </section>
 <section id="workspace" class="page" role="tabpanel" aria-label="Hazway Workspace" hidden>
-<div class="ws-toolbar"><div><h1 id="workspaceTitle">Workspace</h1><small id="workspaceHint">All existing Hazway tools in one place.</small></div><div class="ws-controls"><button class="btn" id="workspaceAll" type="button">All apps</button><select id="workspaceSelect" aria-label="Choose workspace program"></select><a class="btn" id="workspaceFull" href="#" target="_blank" rel="noopener" hidden>Full screen ↗</a></div></div>
+<div class="ws-toolbar"><div><h1 id="workspaceTitle">Workspace</h1><small id="workspaceHint">All existing Hazway tools in one place.</small></div><div class="ws-controls"><button class="btn" id="workspaceAll" type="button">All apps</button><select id="workspaceSelect" aria-label="Choose workspace program"></select><button class="btn" id="workspaceFull" type="button" aria-pressed="false" hidden>Focus</button></div></div>
 <div class="box" id="workspaceOwner" hidden><h2>Sign in to access this tool</h2><p>Private native prices, account details and chart tools require the existing Hazway owner session.</p><a class="btn" href="/broker-access?next=scanner">Sign in</a></div>
 <div id="workspaceSearchBar" class="ws-search"><input id="workspaceSearch" type="search" aria-label="Find a Hazway program" placeholder="Find a program…"><small id="workspaceResultCount" aria-live="polite"></small></div>
 <div id="workspaceMenu"></div>
@@ -610,19 +621,22 @@ $('tabs').innerHTML=TABS.map(([i,n,k])=>`<button role="tab" class="${['lab','bot
 $('steps').innerHTML='<button class="ar" data-go="-1" aria-label="Previous step">←</button>'+Array.from({length:7},(_,i)=>`<button data-slide="${i}" aria-label="${i?'Step '+i:'Live overview'}"></button>`).join('')+'<button class="ar" data-go="1" aria-label="Next step">→</button>';
 let roomLoaded=false,roomVisible=false;
 function roomNotify(){const f=$('tradeRoomFrame');if(!roomLoaded||!f?.contentWindow)return;f.contentWindow.postMessage({type:'hazway-room-visibility',visible:roomVisible},location.origin);}
+function roomFocus(on){$('trade-room').classList.toggle('workspace-focused',!!on);$('roomFocus').setAttribute('aria-pressed',String(!!on));$('roomFocus').textContent=on?'Exit focus':'Focus';roomMeasure()}
+$('roomFocus').onclick=()=>{if(!$('tradeRoomFrame').hidden)roomFocus(!$('trade-room').classList.contains('workspace-focused'))};
+addEventListener('keydown',e=>{if(e.key==='Escape'&&$('trade-room').classList.contains('workspace-focused'))roomFocus(false)});
 function roomSync(){
  const f=$('tradeRoomFrame'),message=$('roomReplayNote');if(!f||!message)return;
  const enabled=tab==='trade-room'&&!RP&&!SNAP;message.hidden=!(tab==='trade-room'&&(RP||SNAP));
- roomVisible=enabled&&!document.hidden;f.hidden=!enabled;
+ roomVisible=enabled&&!document.hidden;f.hidden=!enabled;if(!enabled)roomFocus(false);
  if(enabled&&!roomLoaded){roomLoaded=true;f.src='/trade-room?embed=scanner';}
  roomNotify();if(enabled)roomMeasure();
 }
 function roomMeasure(){if(tab!=='trade-room')return;const f=$('tradeRoomFrame');if(f.hidden)return;const mobile=matchMedia('(max-width:900px),(pointer:coarse) and (orientation:landscape) and (max-height:480px)').matches,bottom=mobile?($('tabs').getBoundingClientRect().height||58):12;const viewport=window.visualViewport,top=Math.max(0,f.getBoundingClientRect().top-(viewport?.offsetTop||0));f.style.height=Math.max(mobile?160:350,Math.floor((viewport?.height||innerHeight)-top-bottom-6))+'px';}
 $('tradeRoomFrame').addEventListener('load',roomNotify);
 addEventListener('resize',roomMeasure);window.visualViewport?.addEventListener('resize',roomMeasure);document.addEventListener('visibilitychange',roomSync);
-const WORK=HazwayWorkspace.mount($('workspace'),{owner:()=>!!D?.private,replay:()=>!!RP||!!SNAP,navigate:id=>show(id?'workspace-'+id:'workspace'),native:(id,mode)=>{show(id);if(id==='live'&&mode){setLook(mode);if(D?.ready){viewV();if(!overviewOn()){railV();phoneV();go(0)}}}}});
+const WORK=HazwayWorkspace.mount($('workspace'),{owner:()=>!!D?.private,replay:()=>!!RP||!!SNAP,navigate:id=>show(id?'workspace-'+id:'workspace'),native:(id,mode)=>{if(id==='live'&&mode==='new')show('brain');else if(id==='live'&&mode==='old')show('flow');else if(id==='live'&&mode==='overview'){setLook('overview');show('live')}else show(id)}});
 function syncProgramNav(){const nav=$('quickPrograms'),home=$('homeTools'),target=D?.ready&&tab==='live'&&look==='overview'&&!RP&&!SNAP?home:document.querySelector('header');if(nav.parentElement!==target)target.append(nav);const mobileChart=$('tabs').querySelector('[data-tab=workspace-chart]'),mobileTools=$('tabs').querySelector('[data-tab=workspace]'),r=document.documentElement.dataset.programRoute||'';const chart=['workspace-chart','workspace-orderflow','workspace-replay','workspace-coach','workspace-lots','workspace-screener','workspace-jarvis'].includes(r);mobileChart?.setAttribute('aria-selected',chart);mobileTools?.setAttribute('aria-selected',(tab==='workspace'&&!chart)||['lab','bots','markets','settings'].includes(tab));const route=tab==='live'&&look==='new'?'workspace-brain':document.documentElement.dataset.programRoute;for(const a of $('quickPrograms').querySelectorAll('a')){a.removeAttribute('aria-selected');if(a.dataset.tab===route)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}}
-function show(t,push=true){const workID=HazwayWorkspace.routeID(t);const isWork=workID!==null;const requested=t;if(isWork)t='workspace';else if(t!=='settings'&&!TABS.some(x=>x[0]===t))t='live';$('settings').hidden=t!=='settings';tab=t;document.documentElement.dataset.section=t;document.documentElement.dataset.programRoute=isWork?requested:t;TABS.forEach(([i])=>$(i).hidden=i!==t);document.querySelectorAll('[data-tab]').forEach(b=>{if(!b.closest('#quickPrograms'))b.setAttribute('aria-selected',b.dataset.tab===t)});syncProgramNav();if(push){scrollTo(0,0);try{const hash='#'+(isWork?requested:t);if(location.hash!==hash)history.pushState(null,'',hash)}catch{}}if(D?.ready){viewV();if(!RP&&overviewOn())views();else{sharedPlanRefresh();homeRefresh()}}if(D?.ready&&t==='live'&&!overviewOn())size();if(LIVE)LIVE.paint();if(t==='results')openResults();else if(RP&&t!=='live')views();roomSync();if(isWork)WORK.show(workID);else WORK.hide()}
+function show(t,push=true){const workID=HazwayWorkspace.routeID(t);const isWork=workID!==null;const requested=t;const nativeLook=t==='brain'?'new':t==='flow'?'old':null;if(nativeLook){setLook(nativeLook);t='live'}if(isWork)t='workspace';else if(t!=='settings'&&!TABS.some(x=>x[0]===t))t='live';$('settings').hidden=t!=='settings';tab=t;document.documentElement.dataset.section=t;document.documentElement.dataset.programRoute=isWork||nativeLook?requested:t;TABS.forEach(([i])=>$(i).hidden=i!==t);document.querySelectorAll('[data-tab]').forEach(b=>{if(!b.closest('#quickPrograms'))b.setAttribute('aria-selected',b.dataset.tab===t)});syncProgramNav();if(push){scrollTo(0,0);try{const hash='#'+(isWork||nativeLook?requested:t);if(location.hash!==hash)history.pushState(null,'',hash)}catch{}}if(D?.ready){viewV();if(!RP&&overviewOn())views();else{sharedPlanRefresh();homeRefresh()}}if(D?.ready&&t==='live'&&!overviewOn())size();if(LIVE)LIVE.paint();if(t==='results')openResults();else if(RP&&t!=='live')views();roomSync();if(isWork)WORK.show(workID);else WORK.hide()}
 const autoBox=()=>{const m=D.mt5,on=D.auto&&!D.paused,sub=D.paused?'Everything is paused.':!D.auto?'Ideas wait for your yes.':m&&!m.live?'On, but MT5 has dropped out.':m?(m.demo?'Trading your demo account by itself.':D.rules.live&&D.auto_live?'Trading your real account by itself.':'On. Your real account is locked, so it only trades on paper.'):D.private?'On. It starts trading once MT5 is connected.':'Trades by itself, inside the risk limits.';
  return `<div class="box auto" style="--c:${on?UP:'#5d6b75'}"><div class="sw"><div><strong>Auto is ${D.paused?'paused':D.auto?'<span class="up">on</span>':'off'}</strong><span class="mute">${sub}</span></div>${D.private?`<button class="btn" data-tab="settings">Change</button>`:''}</div></div>`};
 function goldBox(wide){const G=D.gold;if(!G)return'';const rec=x=>x.open.length?x.open.map(o=>`<b class="${o.side==='BUY'?'up':'dn'}">${o.side==='BUY'?'Buying':'Selling'} ${Rr(o.r)}</b>`).join(' '):x.n?`<b class="${sg(x.total)}">${Rr(x.total)}</b> <small>${x.n} closed</small>`:'<small>No trades yet</small>';
@@ -908,9 +922,68 @@ document.addEventListener('visibilitychange',sharedPlanRefresh);
 // Stable in-page read-only chart: the same authorized Scanner candle endpoint and
 // HazView renderer as the existing chart dialog. No new upstream data request.
 let homeChartApi=null,homeEpoch=0,homeBusy=false,homeChartAt=0,homeEvidenceAt=0;
+let homeStream=null,homeTick=null,homeTicks=[],homeQuoteLine=null,homeTapeTimer=null,homePaintedTick=null,lastScanPulse=null;
+function setPulse(id,val,note,ratio){
+ const box=$(id+'Pulse'),value=$(id==='scan'?'pulseScanned':id==='worker'?'pulseWorkers':'pulsePaper');
+ const label=$(id==='scan'?'pulseScanText':id==='worker'?'pulseWorkersText':'pulsePaperText'),meter=$(id==='scan'?'pulseScanMeter':id==='worker'?'pulseWorkerMeter':'pulsePaperMeter');
+ if(value.textContent!==String(val)){value.textContent=val;box.classList.remove('pulseChanged');void box.offsetWidth;box.classList.add('pulseChanged')}
+ label.textContent=note;meter.style.width=(Number.isFinite(ratio)?ratio:0)+'%';
+}
+function updateScanPulse(){
+ if(!homeAllowed()){setPulse('scan','—','Awaiting confirmed scan',0);setPulse('paper','—','Paper book unavailable',0);return}
+ const total=D.count?.total,scored=D.count?.scored;
+ const valid=Number.isInteger(scored)&&scored>=0&&Number.isInteger(total)&&total>=scored&&Number.isFinite(D.ts)&&Date.now()/1000-D.ts<=Math.max(90,2*(Number(D.every)||60)+15);
+ const passed=Array.isArray(D.verdicts)?D.verdicts.filter(x=>x.pass===true).length:null;
+ setPulse('scan',valid?scored+'/'+total:'—',valid?('Completed scan · '+(passed==null?'gates unknown':passed+' cleared checks')):'Scan evidence unavailable',valid?HazwayTelemetry.fraction(scored,total):0);
+ if(valid&&lastScanPulse!==D.ts){lastScanPulse=D.ts;$('scanPulse').classList.remove('pulseChanged');void $('scanPulse').offsetWidth;$('scanPulse').classList.add('pulseChanged')}
+ const n=Array.isArray(D.paper_open)?D.paper_open.length:null;
+ setPulse('paper',n==null?'—':n,'Auto open · simulated',0);
+}
+function updateWorkerPulse(roles){
+ if(!roles||typeof roles!=='object'){setPulse('worker','—','Worker evidence unavailable',0);return}
+ const values=Object.values(roles),known=values.filter(x=>['running','stopped'].includes(x?.worker_state)),running=known.filter(x=>x.worker_state==='running').length;
+ setPulse('worker',known.length?running+'/'+known.length:'—',known.length?'Roles report running workers':'Worker evidence unavailable',HazwayTelemetry.fraction(running,known.length));
+}
+function clearHomeQuote(){
+ homeTick=null;homeTicks=[];homePaintedTick=null;
+ $('homeTickPrice').textContent='—';$('homeTickStatus').textContent='Awaiting a fresh OANDA quote';$('homeTickPath').setAttribute('d','');
+ $('homeTape').dataset.move='flat';
+ if(homeQuoteLine&&homeChartApi){homeChartApi.series.removePriceLine(homeQuoteLine)}homeQuoteLine=null;
+}
+function closeHomeStream(){
+ if(homeStream){homeStream.close();homeStream=null}
+ clearTimeout(homeTapeTimer);homeTapeTimer=null;clearHomeQuote();
+}
+function paintHomeQuote(){
+ homeTapeTimer=null;
+ if(!homeAllowed()||!HazwayTelemetry.fresh(homeTick,Date.now()/1000)){if(homeTick)clearHomeQuote();return}
+ const q=homeTick,previous=homePaintedTick?.price;homePaintedTick=q;
+ $('homeTickPrice').textContent=q.price.toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2});
+ $('homeTickStatus').textContent='Live midpoint · '+new Date(q.timestamp*1000).toLocaleTimeString('en-GB',{timeZone:'Europe/London',hour12:false})+' UK';
+ $('homeTickPath').setAttribute('d',HazwayTelemetry.path(homeTicks));
+ if(Number.isFinite(previous)&&q.price!==previous){$('homeTape').dataset.move=q.price>previous?'up':'down';$('homeTape').classList.remove('pulseChanged');void $('homeTape').offsetWidth;$('homeTape').classList.add('pulseChanged')}
+ if(homeChartApi){
+  if(!homeQuoteLine)homeQuoteLine=homeChartApi.series.createPriceLine({price:q.price,color:'#43e5bc',title:'Live OANDA midpoint',lineStyle:2,autoscale:true});
+  else if(homeQuoteLine.price!==q.price){homeQuoteLine.price=q.price;homeChartApi.chart.paint()}
+ }
+}
+function startHomeStream(){
+ if(homeStream||!homeAllowed()||!window.EventSource)return;
+ const stream=homeStream=new EventSource('/api/live-stream?syms=XAUUSD&view=home');
+ stream.onmessage=e=>{
+  if(stream!==homeStream||!homeAllowed())return;
+  try{const q=JSON.parse(e.data);if(!HazwayTelemetry.accept(q,Date.now()/1000,homeTick))return;
+   homeTick=q;homeTicks.push(q);if(homeTicks.length>24)homeTicks.shift();
+   if(!homeTapeTimer)homeTapeTimer=setTimeout(paintHomeQuote,120);
+  }catch{}
+ };
+ stream.onerror=()=>{if(stream===homeStream)clearHomeQuote()};
+}
+setInterval(()=>{if(homeTick&&!HazwayTelemetry.fresh(homeTick,Date.now()/1000))clearHomeQuote()},1000);
+
 const homeAllowed=()=>!!D?.ready&&D.private&&!RP&&!SNAP&&!deskOffline&&!document.hidden&&tab==='live'&&overviewOn();
 function homeClear(message){
- homeEpoch++;homeChartAt=homeEvidenceAt=0;
+ homeEpoch++;homeChartAt=homeEvidenceAt=0;closeHomeStream();updateWorkerPulse(null);updateScanPulse();
  if(homeChartApi){homeChartApi.remove();homeChartApi=null}
  const msg=$('homeChartMessage');msg.hidden=false;msg.textContent=message;
  $('homeChartStatus').textContent='Scanner candles · HazView chart engine';$('homeEvidence').hidden=true;$('homeEvidenceRows').replaceChildren();$('homeEvidenceStatus').textContent='Not enough verified TP1 evidence.';$('homeTargetStudy').textContent='Forward target research is separate from published calls.';$('homeQuantReadiness').textContent='Real-money readiness: not assessed.';
@@ -929,10 +1002,10 @@ function showTp1(a){
 }
 async function homeRefresh(){
  if(!homeAllowed()){
-  if(homeChartApi||homeBusy||!$('homeEvidence').hidden)homeClear(!D?.private?'Sign in to see private market prices.':'Gold chart unavailable.');
+  if(homeChartApi||homeStream||homeBusy||!$('homeEvidence').hidden)homeClear(!D?.private?'Sign in to see private market prices.':'Gold chart unavailable.');
   return;
  }
- $('homeEvidence').hidden=false;if(homeBusy)return;const now=Date.now(),chartDue=now-homeChartAt>=20000,evidenceDue=now-homeEvidenceAt>=60000;
+ updateScanPulse();startHomeStream();$('homeEvidence').hidden=false;if(homeBusy)return;const now=Date.now(),chartDue=now-homeChartAt>=20000,evidenceDue=now-homeEvidenceAt>=60000;
  if(!chartDue&&!evidenceDue)return;homeBusy=true;const epoch=++homeEpoch,valid=()=>epoch===homeEpoch&&homeAllowed();
  const chart=async()=>{
   if(!chartDue)return;homeChartAt=now;const msg=$('homeChartMessage');if(!homeChartApi){msg.hidden=false;msg.textContent='Loading scanner candles…'}
@@ -941,17 +1014,17 @@ async function homeRefresh(){
   if(data.sym!=='XAUUSD'||data.tf!==15||!Array.isArray(data.bars))throw Error();
   const candles=renderer.candleData(data.bars),last=candles.t.at(-1);if(!Number.isFinite(last))throw Error();
   if(!homeChartApi)homeChartApi=renderer.createChart($('homeChart'),{symbol:'XAUUSD',timeframe:15,digits:2,touchAction:'pan-y'});
-  homeChartApi.setData(data.bars);msg.hidden=true;
+  homeChartApi.setData(data.bars);msg.hidden=true;paintHomeQuote();
   $('homeChartStatus').textContent='HazView · 15m scanner candles · Last bar '+new Date(last*1000).toLocaleString('en-GB',{timeZone:'Europe/London'})+' UK'+(data.live===false?' · Market closed':'');
   // Drawn prices retain their source timestamps; no claim of streamed tick freshness.
-  }catch{if(valid()){if(homeChartApi){homeChartApi.remove();homeChartApi=null}msg.hidden=false;msg.textContent='Gold chart unavailable.';$('homeChartStatus').textContent='Scanner candles · HazView chart engine'}}
+  }catch{if(valid()){if(homeChartApi){homeChartApi.remove();homeChartApi=null;homeQuoteLine=null}msg.hidden=false;msg.textContent='Gold chart unavailable.';$('homeChartStatus').textContent='Scanner candles · HazView chart engine'}}
  };
  const evidence=async()=>{
   if(!evidenceDue)return;homeEvidenceAt=now;
   try{const r=await fetch('/api/desk/tracking',{cache:'no-store',credentials:'same-origin'});if(!r.ok)throw Error();const j=await r.json();if(valid()){showTp1(j.tp1_audit);const t=j.prospective_target_study,n=t?.state==='recorded'&&Number.isInteger(t.candidates)&&Number.isInteger(t.entered);$('homeTargetStudy').textContent=n?'Separate prospective target study · '+t.candidates+' observed · '+t.entered+' modeled entries · '+(t.pending||0)+' pending. No automatic promotion.':'Forward target research awaiting versioned observations; no trade results inferred.'}}
   catch{if(valid()){showTp1(null);$('homeTargetStudy').textContent='Forward target evidence unavailable.'}}
-  try{const r=await fetch('/api/desk/readiness',{cache:'no-store',credentials:'same-origin'});if(!r.ok)throw Error();const j=await r.json(),q=j.quant_readiness;if(valid()){$('homeQuantReadiness').textContent=q?.version==='quant-readiness-v1'?'Real money: NOT CLEARED · '+q.checks.filter(x=>x.ok!==true).map(x=>x.name).join(' · '):'Real-money readiness evidence unavailable.'}}
-  catch{if(valid())$('homeQuantReadiness').textContent='Real-money readiness evidence unavailable.';}
+  try{const r=await fetch('/api/desk/readiness',{cache:'no-store',credentials:'same-origin'});if(!r.ok)throw Error();const j=await r.json(),q=j.quant_readiness;if(valid()){updateWorkerPulse(j.roles);$('homeQuantReadiness').textContent=q?.version==='quant-readiness-v1'?'Real money: NOT CLEARED · '+q.checks.filter(x=>x.ok!==true).map(x=>x.name).join(' · '):'Real-money readiness evidence unavailable.'}}
+  catch{if(valid()){updateWorkerPulse(null);$('homeQuantReadiness').textContent='Real-money readiness evidence unavailable.';}}
  };
  try{await Promise.all([chart(),evidence()])}finally{homeBusy=false}
 }
@@ -1138,7 +1211,7 @@ window.addEventListener('message',e=>{
  if(e.origin===location.origin&&tab==='workspace'&&e.source===$('workspaceFrame')?.contentWindow&&e.data?.type==='hazway-voice-start'){window.TK?.disarm?.();return;}
  if(e.origin!==location.origin||!((tab==='workspace'&&e.source===$('workspaceFrame')?.contentWindow)||(tab==='trade-room'&&e.source===$('tradeRoomFrame')?.contentWindow))||e.data?.type!=='hazway-workspace-nav')return;
  const t=e.data.target;
- if(typeof t==='string'&&(TABS.some(x=>x[0]===t)||t==='settings'||HazwayWorkspace.routeID(t)!==null))show(t);
+ if(typeof t==='string'&&(TABS.some(x=>x[0]===t)||['settings','brain','flow'].includes(t)||HazwayWorkspace.routeID(t)!==null))show(t);
 });
 document.fonts?.ready.then(()=>{still.key=''});document.addEventListener('DOMContentLoaded',()=>{if(!D?.ready)return;viewV();headAuto();if(BD&&boardOn()){BD.data(D);BD.show(tab==='live')}});if(window.HazwayLive)LIVE=HazwayLive.mount(document.getElementById('liveDesk'),{snap:!!SNAP,replay:()=>!!RP,owner:()=>!!D?.private,openChart:s=>CH.openTrade?CH.openTrade(s):CH.open(s)});show(location.hash.slice(1)||'live',false);load();if(SNAP?.autoplay&&SNAP.replays?.[SNAP.autoplay])rpStart(SNAP.replays[SNAP.autoplay]);if(!SNAP){setInterval(()=>{if(!document.hidden)load()},10000);setInterval(()=>{if(!document.hidden&&tab==='results'&&RS.src!=='backtest')getH(RS.src,true)},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()})}requestAnimationFrame(frame);
 </script>

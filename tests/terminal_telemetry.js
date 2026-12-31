@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict'),T=require('../static/telemetry.js');
+const a={source:'OANDA',sym:'XAUUSD',timestamp:100,price:3500};
+assert(T.accept(a,100,null));
+assert(!T.accept(a,116,null));
+assert(!T.accept({...a,source:'BINANCE'},100,null));
+assert(!T.accept({...a,price:NaN},100,null));
+assert(!T.accept(a,100,a));
+assert(!T.accept({...a,timestamp:99},100,a));
+assert(T.accept({...a,timestamp:101,price:3501},101,a));
+assert.equal(T.path([a]),'');
+assert.equal(T.path([a,{...a,price:3501}]),'M0.00,25.00 L100.00,3.00');
+assert.equal(T.path([a,a]),'M0.00,14.00 L100.00,14.00');
+assert.equal(T.fraction(3,6),50);
+assert.equal(T.fraction(0,0),0);
+console.log('Terminal telemetry: confirmed OANDA timestamps, no stale or replay ticks, real sample tape scaling');
