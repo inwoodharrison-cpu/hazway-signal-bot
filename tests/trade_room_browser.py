@@ -97,17 +97,18 @@ def run():
 
                 assert page.locator("#scanner-evidence").get_by_text("Waiting for confirmation",exact=True).is_visible()
                 assert page.locator("#scanner-evidence").get_by_text("No armed strategies",exact=True).is_visible()
-                assert page.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(28, 16, 13)"
+                assert page.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(36, 36, 38)"
+                assert page.evaluate("document.documentElement.dataset.terminalAccent")== "ice"
                 page.evaluate("document.fonts.ready")
                 assert page.evaluate("getComputedStyle(document.body).fontFamily.startsWith('system-ui')")
                 assert "linear-gradient" in page.locator("#desk .card.glow").evaluate("el=>getComputedStyle(el).backgroundImage")
                 assert page.locator("#desk .card.glow").evaluate("el=>parseFloat(getComputedStyle(el).borderRadius)")>=17
-                for accent,neon in (("ember","#ffad71"),("blue","#6cb4ff"),("violet","#c399ff"),("crimson","#ff8ca4"),("emerald","#43e5bc")):
+                for accent,neon in (("ice","#79e7ef"),("ember","#ffad71"),("blue","#6cb4ff"),("violet","#c399ff"),("crimson","#ff8ca4"),("emerald","#43e5bc")):
                     page.locator("#terminalTheme").select_option(accent)
                     assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--neon').trim()")==neon
-                    expect(page.locator("body")).to_have_css("background-color","rgb(28, 16, 13)")
+                    expect(page.locator("body")).to_have_css("background-color","rgb(36, 36, 38)")
                     assert "radial-gradient" in page.evaluate("getComputedStyle(document.body).backgroundImage")
-                    assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--panel').trim()")=="#291d15"
+                    assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--panel').trim()")=="#2d2f31"
                 page.locator("#workspace-toggle").click()
                 assert page.locator("#workspace-tools").is_visible()
                 for dest in ["live","auto","results","lab","bots","markets","settings"]:
@@ -452,14 +453,14 @@ def run():
                 page.goto(base+"/scanner#workspace-os")
                 f=page.frame_locator("#workspaceFrame")
                 f.locator("html.hazway-shell[data-program=os]").wait_for()
-                expect(f.locator("body")).to_have_css("background-color","rgb(28, 16, 13)",timeout=4000)
+                expect(f.locator("body")).to_have_css("background-color","rgb(36, 36, 38)",timeout=4000)
                 f.locator("#nav button[data-i='4']").click()
                 assert f.locator("#s4").is_visible()
                 page.locator("#workspaceSelect").select_option("training")
                 f.locator("html.hazway-shell[data-program=training]").wait_for()
                 f.locator("#status").wait_for()
                 f.get_by_role("button",name="Performance",exact=True).click()
-                assert f.get_by_role("button",name="Performance",exact=True).evaluate("el=>getComputedStyle(el).backgroundColor")=="rgb(255, 173, 113)"
+                assert f.get_by_role("button",name="Performance",exact=True).evaluate("el=>getComputedStyle(el).backgroundColor")=="rgb(121, 231, 239)"
                 f.get_by_text("Recorded candidate performance",exact=True).wait_for(state="visible")
                 page.locator("#workspaceSelect").select_option("os")
                 f.locator("#s4").wait_for(state="visible")
