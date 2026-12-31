@@ -191,10 +191,12 @@ async def dispatch(S, clock=time.time):
         print("HAZWAY_NEWS_BRIEFING_FAILED "+type(exc).__name__,flush=True)
         return "failed or uncertain"
 
+def should_schedule(mode, now):
+    """This expired one-off is not an ongoing worker or a retryable task."""
+    return mode=="paper" and now<DEADLINE
+
 async def loop(S):
-    if S.SIGNAL_MODE != "paper":
-        return
-    if time.time() >= DEADLINE:
+    if not should_schedule(S.SIGNAL_MODE,time.time()):
         return
     print("HAZWAY_NEWS_BRIEFING_ARMED "+KEY+" 13:15 Europe/London",flush=True)
     while time.time() < SEND_AT:

@@ -1813,7 +1813,10 @@ async def _start():
     app.state.verification_task=asyncio.create_task(deploy_verification())
     app.state.notification_test_task=asyncio.create_task(group_notification_test())
     import news_briefing as NB
-    continuous_start(S_,"news_briefing_task",lambda:NB.loop(S_))
+    # One event-specific briefing from December 16, never supervise/retry it
+    # as a continuous worker. The recurring Herald/news jobs stay registered.
+    if NB.should_schedule(S_.SIGNAL_MODE,_time.time()):
+        app.state.news_briefing_task=asyncio.create_task(NB.loop(S_))
     import go_live
     continuous_start(S_,"watch_task",lambda:go_live.watch_loop(S_))
     # One bounded native historical Gold candidate challenge (no publication).

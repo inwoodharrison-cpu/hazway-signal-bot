@@ -37,3 +37,11 @@ class ContinuousWorkers(unittest.IsolatedAsyncioTestCase):
         enabled[0]=True;del state.scan
         self.assertEqual(W.status(S)["workers"]["scan"]["state"],"missing")
         self.assertEqual(W.recover(S,1000),[])
+
+class OneShotClassification(unittest.TestCase):
+    def test_old_news_delivery_never_scheduled_or_restarted(self):
+        import news_briefing as N
+        self.assertTrue(N.should_schedule("paper",N.SEND_AT))
+        self.assertFalse(N.should_schedule("paper",N.DEADLINE))
+        self.assertFalse(N.should_schedule("paper",N.DEADLINE+86400))
+        self.assertFalse(N.should_schedule("live",N.SEND_AT))
