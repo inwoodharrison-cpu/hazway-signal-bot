@@ -1010,6 +1010,15 @@ function showGoldChallenge(g){
  msg.textContent=g.possible_strategies+' potential strategies ('+g.possible_profiles+' profiles) · '+g.goal_screen_profiles+' initial TP1 target screens · '+g.native_bars+' native M1 bars. Research only; not approved paper signals.';
  const best=new Set();for(const p of g.shortlist||[]){if(best.has(p.name))continue;best.add(p.name);const row=document.createElement('div'),title=document.createElement('b'),detail=document.createElement('p');title.textContent=p.name;detail.className='ovNote';detail.textContent=p.tp1_pips+'p TP1 · '+p.entered+' entries · '+(100*(p.tp1_lower_bound||0)).toFixed(1)+'% observed TP1 · '+p.stressed_R_known+'R stressed';row.append(title,detail);box.append(row);if(best.size>=3)break;}
 }
+function showCandidateRegistry(g){
+ const box=$('homeGoldChallengeRows'),msg=$('homeGoldChallengeStatus');if(!box||!msg||!g?.candidates?.length)return;
+ box.replaceChildren();msg.textContent=g.count+' distinct historically positive candidates · '+g.extended_state+' extended study. Forward watch only; approval does not enable trading.';
+ for(const c of g.candidates){const p=c.profile,row=document.createElement('div'),title=document.createElement('b'),detail=document.createElement('p'),btn=document.createElement('button');
+ title.textContent=c.name;detail.className='ovNote';detail.textContent=p.entered+' modeled entries · TP1 '+(100*p.tp1_lower_bound).toFixed(1)+'% · '+p.stressed_R_known+'R after stress · '+c.review;
+ const rules=document.createElement('small');rules.textContent=c.rules+' · '+p.mode+' · TP1 '+p.tp1_pips+'p';row.append(title,detail,rules);
+ if(D?.private&&c.review==='awaiting owner review'){btn.className='btn';btn.textContent='Review for paper forward test';btn.onclick=async()=>{if(!confirm('Approve '+c.name+' for paper forward evaluation only? This does not place trades.'))return;btn.disabled=true;try{const r=await fetch('/api/desk/candidates/review',{method:'POST',headers:{'Content-Type':'application/json','X-Hazway-Request':'1'},body:JSON.stringify({id:c.id,confirm:'paper-forward-review'})});if(!r.ok)throw Error();showCandidateRegistry(await deskGetJSON('/api/desk/candidates'))}catch{btn.disabled=false;toast('Candidate review could not be saved.')}};row.append(btn)}
+ box.append(row);}
+}
 async function homeRefresh(){
  if(!homeAllowed()){
   if(homeChartApi||homeStream||homeBusy||!$('homeEvidence').hidden)homeClear(!D?.private?'Sign in to see private market prices.':'Gold chart unavailable.');
@@ -1030,7 +1039,7 @@ async function homeRefresh(){
  };
  const evidence=async()=>{
   if(!evidenceDue)return;homeEvidenceAt=now;
-  try{const j=await deskGetJSON('/api/desk/tracking');if(valid()){showTp1(j.tp1_audit);showGoldChallenge(j.candidate_challenge);const t=j.prospective_target_study,n=t?.state==='recorded'&&Number.isInteger(t.candidates)&&Number.isInteger(t.entered);$('homeTargetStudy').textContent=n?'Separate prospective target study · '+t.candidates+' observed · '+t.entered+' modeled entries · '+(t.pending||0)+' pending. No automatic promotion.':'Forward target research awaiting versioned observations; no trade results inferred.'}}
+  try{const j=await deskGetJSON('/api/desk/tracking');if(valid()){showTp1(j.tp1_audit);showGoldChallenge(j.candidate_challenge);showCandidateRegistry(j.candidate_registry);const t=j.prospective_target_study,n=t?.state==='recorded'&&Number.isInteger(t.candidates)&&Number.isInteger(t.entered);$('homeTargetStudy').textContent=n?'Separate prospective target study · '+t.candidates+' observed · '+t.entered+' modeled entries · '+(t.pending||0)+' pending. No automatic promotion.':'Forward target research awaiting versioned observations; no trade results inferred.'}}
   catch{if(valid()){showTp1(null);showGoldChallenge(null);$('homeTargetStudy').textContent='Forward target evidence unavailable.'}}
   try{const j=await deskGetJSON('/api/desk/readiness'),q=j.quant_readiness;if(valid()){updateWorkerPulse(j.roles);$('homeQuantReadiness').textContent=q?.version==='quant-readiness-v1'?'Real money: NOT CLEARED · '+q.checks.filter(x=>x.ok!==true).map(x=>x.name).join(' · '):'Real-money readiness evidence unavailable.'}}
   catch{if(valid()){updateWorkerPulse(null);$('homeQuantReadiness').textContent='Real-money readiness evidence unavailable.';}}

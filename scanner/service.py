@@ -1014,6 +1014,8 @@ class Scanner:
         base["gold_mode"] = self.gold_mode
         from .signal_coverage import current as signal_coverage
         base["signal_coverage"] = signal_coverage(self.S,now)
+        from .gold_candidate_registry import catalog as candidate_catalog
+        base["candidate_registry"]=candidate_catalog(self.S.db)
         if self.gold_mode and s: s = gold_state(s)
         base["sources"] = {"mode": self.src.mode, **self.src.status}
         base["styles"] = desk.styles(self.S.db)

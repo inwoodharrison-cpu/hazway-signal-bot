@@ -270,7 +270,11 @@ function renderGoldChallenge(){
  (g.shortlist||[]).map(p=>'<div style="padding:10px 0;border-top:1px solid var(--line,#644735)"><b>'+esc(p.name)+'</b><small class="dim"> · '+esc(p.mode)+' · TP1 '+esc(p.tp1_pips)+'p · '+esc(p.entered)+' modeled entries</small><div>TP1 '+(p.tp1_lower_bound==null?'—':(100*p.tp1_lower_bound).toFixed(1)+'%')+' · net '+sgn(p.net_R_known)+'R · stressed '+sgn(p.stressed_R_known)+'R · '+esc(p.known)+' resolved</div><div class="dim">'+esc(p.rules)+' · '+esc(p.source)+' · '+(p.tp1_goal_screen?'Initial target screen passed; independent forward required':'Positive diagnostic; TP1 goal not established')+'</div></div>').join("")+
  '<details><summary>All tested strategies and rejected entries</summary>'+ (g.strategies||[]).map(r=>'<p><b>'+esc(r.name)+'</b> · '+esc(r.raw_setups)+' detected · '+esc(r.eligible_100)+' standard eligible · '+esc(r.eligible_aligned_wider)+' aligned wider · '+esc(r.error||Object.entries(r.holds||{}).map(([k,v])=>k+" "+v).join("; ")||"No holds")+'</p>').join("")+'</details>';
 }
-function renderP2(){renderGoldWriter();renderGoldChallenge();const cl=L.cloud;cloudPts=cl?cl.points:[];
+function renderCandidateRegistry(){
+ const box=document.getElementById("goldCandidateChallenge"),g=L.candidate_registry;if(!box||!g?.candidates?.length)return;
+ box.innerHTML='<b>'+esc(g.count)+' distinct positive historical candidates · '+esc(g.extended_state)+' extended study</b><p class="dim">'+esc(g.scope)+'</p>'+g.candidates.map(c=>{const p=c.profile;return '<div style="padding:10px 0;border-top:1px solid var(--line)"><b>'+esc(c.name)+'</b><p>'+esc(p.entered)+' modeled entries · TP1 '+(100*p.tp1_lower_bound).toFixed(1)+'% · stressed '+sgn(p.stressed_R_known)+'R</p><small>'+esc(c.rules)+' · '+esc(c.review)+' · forward watch only</small></div>'}).join('')+'<a href="/scanner#live">Review in Scanner</a>';
+}
+function renderP2(){renderGoldWriter();renderGoldChallenge();renderCandidateRegistry();const cl=L.cloud;cloudPts=cl?cl.points:[];
   cloudInfo.textContent=cl?`${fmt(cl.tried)} COMBOS · ${cloudPts.filter(p=>p[2]>0&&p[3]>0&&p[4]>=10).length} SURVIVED BOTH HALVES · ${ago(cl.at).toUpperCase()}`:"NO SWEEP YET";
   famLeg.innerHTML=Object.keys(FAMC).map(f=>`<span><i style="border-color:${FAMC[f]};background:${FAMC[f]}"></i>${FAMN[f]}</span>`).join("")+`<span class="dim">· bright = survived (profit in both halves, 10+ trades)</span>`;
   const rs=rowsSorted();if(!sel||!rs.find(r=>r.strategy===sel))sel=(rs[0]||{}).strategy;

@@ -216,8 +216,29 @@ def tracking_api():
     from scanner.gold_candidate_challenge import report as candidate_report
     challenge=candidate_report(db)
     result["candidate_challenge"]={k:v for k,v in challenge.items() if k!="strategies"}
+    from scanner.gold_candidate_coverage import report as coverage_report
+    result["candidate_coverage"]={k:v for k,v in coverage_report(db).items() if k!="strategies"}
+    from scanner.gold_candidate_registry import catalog as candidate_catalog
+    result["candidate_registry"]=candidate_catalog(db)
     result["telegram_connection"]=dict(TG_HEALTH)
     return JSONResponse(result,headers={"Cache-Control":"no-store"})
+
+@app.get("/api/desk/candidates")
+def candidate_registry_api():
+    from scanner.gold_candidate_registry import catalog
+    return JSONResponse(catalog(db),headers={"Cache-Control":"no-store"})
+
+@app.post("/api/desk/candidates/review")
+async def candidate_registry_review(request: Request):
+    from broker_access import valid_origin
+    from scanner.gold_candidate_registry import approve
+    if not broker_authorized(request):raise HTTPException(401,"Sign in as owner")
+    origin=request.headers.get("origin")
+    if (origin and origin!="null" and not valid_origin(origin)) or request.headers.get("x-hazway-request")!="1" or request.headers.get("sec-fetch-site") in ("cross-site","same-site"):raise HTTPException(403,"Open Hazway directly")
+    if SIGNAL_MODE!="paper":raise HTTPException(403,"Paper review only")
+    data=await request.json()
+    if not isinstance(data,dict) or data.get("confirm")!="paper-forward-review" or not approve(db,data.get("id")):raise HTTPException(400,"Exact current candidate and explicit review required")
+    return {"ok":True,"activation":False,"scope":"Owner approved for paper forward review only"}
 
 @app.get("/api/desk/target-study")
 def target_study_api():
@@ -1769,6 +1790,8 @@ async def _start():
     if SIGNAL_MODE=="paper":
         from scanner.gold_candidate_challenge import run_once as gold_candidate_once
         app.state.gold_candidate_challenge_task=asyncio.create_task(gold_candidate_once(db))
+        from scanner.gold_candidate_coverage import run_once as coverage_once
+        app.state.gold_candidate_coverage_task=asyncio.create_task(coverage_once(db))
     # Opt-in, one bounded public-data diagnostic; never a persistent collector.
     if os.getenv("HAZWAY_ORDERFLOW_PROBE_RUN") and SIGNAL_MODE == "paper":
         try:
@@ -3026,6 +3049,8 @@ def lab_api():
             "research_by_session":lb.get("by_session") or {}, "rule_review":review,
             "gold_rule_discovery":SCANNER.lab.gold_writing() if callable(getattr(getattr(SCANNER,"lab",None),"gold_writing",None)) else {"state":"unavailable","activation":False},
             "candidate_challenge":candidate_report(db),
+            "candidate_coverage":__import__("scanner.gold_candidate_coverage",fromlist=["report"]).report(db),
+            "candidate_registry":__import__("scanner.gold_candidate_registry",fromlist=["catalog"]).catalog(db),
             "vault": {n: {k: x.get(k) for k in ("trades", "total_R", "avg_R", "years_up", "years_active", "pass", "years", "sessions")} for n, x in v.items()},
             "vault_meta": agents.VAULT.get("meta"), "lineup": {n: SG.tf_of(n) for n in SG.LINEUP}, "by_session": armed,"paper_lineup":st.get("paper_lineup"),"signal_mode":SIGNAL_MODE,
             "session": SG.session_of(time.time()), "sessions": list(SG.SESSIONS), "entry_mode": st.get("entry_mode") or {},
