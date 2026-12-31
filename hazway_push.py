@@ -42,7 +42,7 @@ def status(db):
     with db() as con:
         count=con.execute("SELECT count(*) FROM hazway_push_devices").fetchone()[0]
         rows=con.execute("SELECT state,count(*) FROM hazway_push_delivery WHERE created>? GROUP BY state",(time.time()-86400,)).fetchall()
-    return {"subscribed_devices":count,"delivery_last_24h":dict(rows),"scope":"accepted by push service is not proof of phone display; device receipt indicates service worker displayed notification"}
+    return {"subscribed_devices":count,"delivery_last_24h":dict(rows),"scope":"accepted by push service is not proof of phone display; device receipt reports service-worker display and whether alert was delayed; older clients may not report timing"}
 def device_status(db,device):
     """Owner UI can verify this device, never expose the subscription endpoint or keys."""
     if not isinstance(device,str) or len(device)!=64 or any(c not in "0123456789abcdef" for c in device):
@@ -52,10 +52,17 @@ def device_status(db,device):
         row=con.execute("SELECT event,state,updated FROM hazway_push_delivery WHERE device=? AND event LIKE 'test:%' ORDER BY created DESC LIMIT 1",(device,)).fetchone()
     return {"registered":registered,"last_test":{"event":row[0],"state":row[1],"updated":row[2]} if row else None}
 
-def receipt(db,token):
-    if not isinstance(token,str) or len(token)!=43: return False
+def receipt(db,token,expired=None):
+    if not isinstance(token,str) or len(token)!=43:return False
+    stamp=time.time()
+    state=("device receipt: delayed" if expired is True else "device receipt" if expired is False else "device receipt: timing unverified")
     with db() as con:
-        return bool(con.execute("UPDATE hazway_push_delivery SET state='device receipt',updated=? WHERE receipt=? AND created>?",(time.time(),token,time.time()-86400)).rowcount)
+        # First device receipt is idempotent; repeated receipts do not rewrite
+        # the timing or convert a delayed alert into a fresh notification.
+        row=con.execute("SELECT state FROM hazway_push_delivery WHERE receipt=? AND created>?",(token,stamp-86400)).fetchone()
+        if not row:return False
+        if str(row[0]).startswith("device receipt"):return True
+        return bool(con.execute("UPDATE hazway_push_delivery SET state=?,updated=? WHERE receipt=? AND created>? AND state NOT LIKE 'device receipt%'",(state,stamp,token,stamp-86400)).rowcount)
 async def publish(db,event,title,body,preflight=None,device=None,ttl=60):
     from pywebpush import webpush,WebPushException
     import requests
@@ -67,18 +74,32 @@ async def publish(db,event,title,body,preflight=None,device=None,ttl=60):
         with db() as con:
             claimed=con.execute("INSERT OR IGNORE INTO hazway_push_delivery VALUES(?,?,?,?,?,?)",(event,did,token,"sending",stamp,stamp)).rowcount
         if not claimed: return "duplicate prevented"
-        payload=json.dumps({"title":title,"body":body,"tag":event,"receipt":token,"expires":int(stamp+ttl)})
+        deadline=stamp+ttl
+        payload=json.dumps({"title":title,"body":body,"tag":event,"receipt":token,"expires":int(deadline)})
+        class EntryHeld(Exception):pass
+        class DeliveryExpired(Exception):pass
+        def transport():
+            # Execution here, not before thread scheduling. A busy executor
+            # cannot send a now-invalid paper call or restart its original TTL.
+            remaining=deadline-time.time()
+            if remaining<=0:raise DeliveryExpired()
+            try:
+                if preflight:preflight()
+            except Exception as exc:raise EntryHeld() from exc
+            remaining=deadline-time.time()
+            if remaining<=0:raise DeliveryExpired()
+            return webpush(subscription_info=json.loads(sub),data=payload,
+                vapid_private_key=key,vapid_claims={"sub":"https://hazway-signal-bot-production.up.railway.app"},
+                ttl=max(1,int(remaining)),headers={"Urgency":"high"},timeout=min(5,max(.1,remaining)))
         state="failed or uncertain"
         for attempt in range(3):
             try:
-                if preflight: preflight()
-            except Exception:
-                state="held: entry no longer valid"; break
-            try:
-                await asyncio.to_thread(webpush,subscription_info=json.loads(sub),data=payload,
-                    vapid_private_key=key,vapid_claims={"sub":"https://hazway-signal-bot-production.up.railway.app"},
-                    ttl=ttl,headers={"Urgency":"high"},timeout=5)
-                state="push service accepted"; break
+                await asyncio.to_thread(transport)
+                state="push service accepted";break
+            except EntryHeld:
+                state="held: entry no longer valid";break
+            except DeliveryExpired:
+                state="expired before delivery";break
             except WebPushException as exc:
                 code=getattr(exc.response,"status_code",None)
                 if code in (404,410):
@@ -92,7 +113,7 @@ async def publish(db,event,title,body,preflight=None,device=None,ttl=60):
             except Exception as exc:
                 state="failed or uncertain: "+type(exc).__name__; break
         with db() as con:
-            con.execute("UPDATE hazway_push_delivery SET state=?,updated=? WHERE event=? AND device=? AND state!='device receipt'",(state,time.time(),event,did))
+            con.execute("UPDATE hazway_push_delivery SET state=?,updated=? WHERE event=? AND device=? AND state NOT LIKE 'device receipt%'",(state,time.time(),event,did))
         return state
     results=await asyncio.gather(*(send(row) for row in rows))
     summary={"event":event,"devices":len(rows),"results":results}

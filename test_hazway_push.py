@@ -21,7 +21,7 @@ class PushTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(send.call_count,1)
         with self.db() as con:
             receipt=con.execute("SELECT receipt FROM hazway_push_delivery").fetchone()[0]
-        self.assertTrue(P.receipt(self.db,receipt))
+        self.assertTrue(P.receipt(self.db,receipt,False))
         self.assertFalse(P.receipt(self.db,"x"*43))
         self.assertEqual(P.status(self.db)["delivery_last_24h"],{"device receipt":1})
     async def test_device_scoped_receipt_and_main_worker(self):
@@ -50,10 +50,48 @@ class PushTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(self.sub["endpoint"],str(state))
         with self.db() as con:
             tok=con.execute("SELECT receipt FROM hazway_push_delivery WHERE event='test:abc'").fetchone()[0]
-        self.assertTrue(P.receipt(self.db,tok))
+        self.assertTrue(P.receipt(self.db,tok,False))
         self.assertEqual(P.device_status(self.db,device)["last_test"]["state"],"device receipt")
         self.assertEqual(P.device_status(self.db,"x"*64),{"registered":False,"last_test":None})
 
+    async def test_delayed_and_legacy_receipts_distinguished_idempotent(self):
+        device=P.register(self.db,self.sub)
+        with patch("pywebpush.webpush"):
+            await P.publish(self.db,"test:late","Test","TEST",device=device)
+            await P.publish(self.db,"test:legacy","Test","TEST",device=device)
+        with self.db() as con:tokens=dict(con.execute("SELECT event,receipt FROM hazway_push_delivery"))
+        self.assertTrue(P.receipt(self.db,tokens["test:late"],True))
+        self.assertTrue(P.receipt(self.db,tokens["test:late"],False))
+        self.assertTrue(P.receipt(self.db,tokens["test:legacy"]))
+        self.assertEqual(P.status(self.db)["delivery_last_24h"],{"device receipt: delayed":1,"device receipt: timing unverified":1})
+    async def test_queue_delay_expires_without_sending(self):
+        P.register(self.db,self.sub)
+        with patch("pywebpush.webpush") as send:
+            result=await P.publish(self.db,"test:expired","Test","TEST",ttl=0)
+        self.assertEqual(result["results"],["expired before delivery"])
+        send.assert_not_called()
+    async def test_delayed_thread_cannot_send_unusable_entry(self):
+        import asyncio
+        P.register(self.db,self.sub);clock=[time.time()]
+        async def queued(fn):
+            clock[0]+=31
+            return fn()
+        with patch.object(P.time,"time",side_effect=lambda:clock[0]),patch.object(asyncio,"to_thread",side_effect=queued),patch("pywebpush.webpush") as send:
+            result=await P.publish(self.db,"signal:queued","PAPER","Test",ttl=30)
+        self.assertEqual(result["results"],["expired before delivery"])
+        send.assert_not_called()
+    async def test_transport_rechecks_after_queue_delay(self):
+        import asyncio
+        P.register(self.db,self.sub)
+        calls=[]
+        async def queued(fn):
+            calls.append("queued")
+            return fn()
+        def check():self.assertEqual(calls,["queued"])
+        with patch.object(asyncio,"to_thread",side_effect=queued),patch("pywebpush.webpush") as send:
+            result=await P.publish(self.db,"test:queued","Test","TEST",preflight=check,ttl=30)
+        self.assertEqual(result["results"],["push service accepted"])
+        self.assertLessEqual(send.call_args.kwargs["ttl"],30)
     async def test_entry_gate(self):
         P.register(self.db,self.sub)
         def block(): raise RuntimeError("stale")

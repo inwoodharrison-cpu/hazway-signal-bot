@@ -23,7 +23,7 @@
     return reg;
   }
   async function status(id){return api('device-status',{device:id})}
-  const displayState=s=>s==='device receipt'?'Test displayed on this device.':s==='push service accepted'?'Test accepted by the push service; check your iPhone notification centre.':s?'Test delivery: '+s+'.':'No test received yet.';
+  const displayState=s=>s==='device receipt'?'Test displayed on this device.':s==='device receipt: delayed'?'Test displayed late; notification arrived after expiry.':s==='device receipt: timing unverified'?'Test displayed; older app did not report timing.':s==='push service accepted'?'Test accepted by the push service; check your iPhone notification centre.':s?'Test delivery: '+s+'.':'No test received yet.';
   async function refresh(isOwner){
     if(owner!==isOwner){owner=isOwner;generation++;registered=false;lastRefresh=0;}
     buttons();if(!owner||busy)return;
