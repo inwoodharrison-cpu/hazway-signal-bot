@@ -878,7 +878,13 @@ class Service(Base):
         self.assertEqual({x["s"] for x in v["verdicts"] if x["origin"] == "scanner"}, set(self.sc.src.markets)); self.assertNotIn("daily stop", json.dumps(v)); self.assertNotIn("activity", v); self.assertIn("lab", v)
     def test_lab_signal_runs_the_whole_way(self):
         from scanner import lab as L
-        m = self.sc.src.markets["EURUSD"]; m.bars[60] = walk(5, 60, end=NOW); self.sc.lab.data = {"picks": [{"id": "FX MAJORS|Breakout|20|60|swing|both", "n": 100, "avg": .1, "t": 3.2}], "log": []}
+        m = self.sc.src.markets["EURUSD"]; m.bars[60] = walk(5, 60, end=NOW)
+        # Scan at the first H1 minute with an actual quote at that decision clock.
+        # The default fixture's NOW quote was 60s in the future.
+        scan_at=int(NOW // 3600)*3600+60
+        for market in self.sc.src.markets.values():
+            if market.quote:market.quote={**market.quote,"ts":scan_at}
+        self.sc.lab.data = {"picks": [{"id": "FX MAJORS|Breakout|20|60|swing|both", "n": 100, "avg": .1, "t": 3.2}], "log": []}
         with __import__("unittest").mock.patch.object(L, "live_signal", lambda b, s: {"side": "BUY", "risk": 1.0, "rr": 2.0, "hold": 3600, "bar": 1}):
             fresh, _ = self.sc.compute(int(NOW // 3600) * 3600 + 60, self.news)
         got = [i for i in B.ideas(self.db) if i["origin"] == "lab"]; self.assertTrue(got and got[0]["kind"] == "demo"); self.assertAlmostEqual(got[0]["plan"]["target"] - got[0]["plan"]["entry"], 2, places=6)

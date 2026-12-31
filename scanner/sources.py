@@ -171,20 +171,19 @@ def quote_live(q, now, rest_age=300):
     prices already held (see confirm), so a streamed quote is live when the stream spoke for it within 15 s and the price itself
     is inside the same window a polled one gets. If the stream goes quiet, its quotes stop being live 15 s later.
     """
-    if not q or not q.get("tradeable") or not q.get("bid"):
-        return False
+    if not isinstance(q,dict) or q.get("tradeable") is not True:return False
     try:
-        ts = float(q["ts"])
-    except (KeyError, TypeError, ValueError):
-        return False
-    if q.get("streaming"):
-        try:
-            rec = float(q["received_at"])
-        except (KeyError, TypeError, ValueError):
-            return False
-        # received_at can land a moment after the scan clock: compute() runs in a thread while the stream keeps ticking.
-        return -QUOTE_FUTURE <= now - ts <= rest_age and -QUOTE_FUTURE <= now - rec <= QUOTE_STALE
-    return now - ts <= rest_age
+        raw=(q["ts"],q["bid"],q["ask"],now,rest_age)
+        if any(isinstance(v,bool) for v in raw):return False
+        ts,bid,ask,clock,age=map(float,raw)
+        if not all(math.isfinite(x) for x in (ts,bid,ask,clock,age)) or not 0<bid<=ask or age<0:return False
+        if not -QUOTE_FUTURE<=clock-ts<=age:return False
+        if q.get("streaming"):
+            if isinstance(q["received_at"],bool):return False
+            rec=float(q["received_at"])
+            return math.isfinite(rec) and -QUOTE_FUTURE<=clock-rec<=QUOTE_STALE
+        return True
+    except (KeyError,TypeError,ValueError,OverflowError):return False
 
 
 def parse_kraken_ticker(msg, now=None):
