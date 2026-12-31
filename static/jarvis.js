@@ -439,21 +439,22 @@
     const raws = new Map();
 
     const hud = $("hTalk"), panel = $("talk"), capQ = $("tkQ"), capA = $("tkA"), stateEl = $("tkS"), muteBtn = $("tkMute");
-    const label = () => mode === "standby" ? "Standby" : mode === "listen" ? 'Listening for "Jarvis"' : mode === "active" ? "Active" : mode === "speak" ? "Speaking" : "Standby";
+    const label = () => mode === "standby" ? "Standby" : mode === "listen" ? 'Listening for "Jarvis"' : mode === "active" ? "Listening" : mode === "speak" ? "Speaking" : mode === "error" ? "Microphone unavailable" : "Standby";
 
     function paint() {
       if (hud) {
         hud.setAttribute("aria-pressed", armed ? "true" : "false");
         hud.dataset.s = mode;
         const span = hud.querySelector("span");
-        if (span) span.textContent = armed ? (mode === "listen" ? "Listening" : mode === "active" ? "Active" : mode === "speak" ? "Speaking" : "Jarvis") : "Jarvis";
-        hud.setAttribute("aria-label", armed ? "Jarvis, " + label() : "Arm Jarvis");
+        if (span) span.textContent = armed ? (mode === "listen" ? "Listening" : mode === "active" ? "Listening" : mode === "speak" ? "Speaking" : "Jarvis") : "Call Jarvis";
+        hud.setAttribute("aria-label", armed ? "Jarvis, " + label() : "Call Jarvis");
       }
       if (panel) {
         panel.hidden = !armed && mode === "standby";
         panel.dataset.s = mode === "listen" || mode === "active" ? "listen" : mode === "speak" ? "speak" : "idle";
       }
       if (stateEl) stateEl.textContent = label();
+      const retry = $("tkTap"); if (retry) retry.textContent = mode === "error" ? "Retry" : "Interrupt";
       if (muteBtn) {
         muteBtn.textContent = loud ? "Sound on" : "Sound off";
         muteBtn.setAttribute("aria-pressed", loud ? "true" : "false");
@@ -600,16 +601,22 @@
       const intent = parse(lastHeard, symbols());
       stopAudio();
       if (intent.do === "chart") chartSym = intent.sym;
-      if (intent.do === "timeframe" && host.openChart) host.openChart(chartSym, intent.tf);
       if (intent.wake_only || (fromWake && intent.do === "greet")) {
-        activeUntil = Date.now() + 12000;
+        activeUntil = Infinity;
         mode = "active"; paint();
         if (capA) capA.textContent = "Welcome, Haz. Listening.";
         speak("Welcome, Haz. Listening.");
         return;
       }
-      if (intent.do === "standby") { activeUntil = 0; if (capA) capA.textContent = "Standing by."; speak("Standing by."); return; }
+      if (intent.do === "standby") { disarm(); return; }
+      if (intent.do === "mute") { loud=!loud; try { localStorage.setItem(MUTE,loud?"on":"off"); } catch {} if(!loud)stopAudio();paint();return; }
       mode = "active"; paint();
+      const handled = host.handleIntent && host.handleIntent(intent);
+      if (typeof handled === "string") {
+        if (capA) capA.textContent = handled;
+        speak(handled); return;
+      }
+      if (handled === false) intent.do = "ask";
       let say = "";
       if (intent.do === "draw") {
         const chart = host.chart && host.chart();
@@ -618,7 +625,8 @@
         const drawn = host.drawLevels && host.drawLevels(intent.mode);
         const analysis = (drawn && drawn.analysis) || analyzeBars(chart && chart.bars, chart && chart.price);
         say = intent.mode === "clear" ? "Cleared the levels." : (analysis ? ("Drawn " + ((drawn && drawn.marks) || levelMarks(analysis, intent.mode)).map((m) => m.title + " " + Number(m.price).toFixed(2)).join(", ") + ".") : intent.say);
-      } else if (intent.do !== "ask" && intent.do !== "timeframe") dispatch(intent, host);
+      } else if (intent.do === "timeframe" && host.openChart) host.openChart(chartSym,intent.tf);
+      else if (intent.do !== "ask") dispatch(intent, host);
       if (intent.do !== "draw") say = replyFor(intent);
       if (intent.do === "ask") {
         try {
@@ -632,7 +640,9 @@
           if (r.ok) {
             const a = await r.json();
             if (a && a.answer) say = a.answer;
-            applyAction(a && a.action);
+            if (a && a.action && host.handleAction) {
+              if (host.handleAction(a.action) === false) say = "That screen action needs the full HazView or Scanner. Ask me a question here or use the full chart.";
+            } else applyAction(a && a.action);
           } else if (!say && host.answer) {
             const a = await host.answer(intent.q || lastHeard);
             if (a && a.h) { const box = document.createElement("div"); box.innerHTML = a.h; say = String(box.textContent || "").split(/(?<=\.)\s/)[0] || box.textContent; }
@@ -645,7 +655,7 @@
       }
       if (id !== n) return;
       if (capA) capA.textContent = say || "";
-      activeUntil = Date.now() + 12000;
+      activeUntil = Infinity;
       speak(say || "Done.");
     }
 
@@ -666,6 +676,7 @@
     }
 
     function consider(phrase, isFinal, resultIndex) {
+      if (!armed) return;
       const q = clean(phrase);
       if (mode === "speak") return;
       if (Date.now() < echoUntil && (echoHit(q, lastSpeak) || q === "welcome haz listening")) return;
@@ -728,7 +739,7 @@
       if (!armed) { mode = "standby"; paint(); return; }
       if (document.hidden) { if (mode !== "speak") mode = "listen"; paint(); return; }
       if (mode !== "speak") { mode = Date.now() < activeUntil ? "active" : "listen"; paint(); }
-      if (!SR) { if (capA) capA.textContent = "This browser has no speech recognition. Tap Jarvis or press J."; return; }
+      if (!SR) { microphoneError("Speech recognition is unavailable in this browser. Use full HazView's call or try a supported browser."); return; }
       if (rec) return;
       const myGen = gen, r = (rec = new SR());
       r.lang = "en-GB"; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1;
@@ -740,7 +751,7 @@
       };
       r.onerror = (e) => {
         if (myGen !== gen) return;
-        if (e.error === "not-allowed") { armed = false; persist(); mode = "standby"; paint(); if (capA) capA.textContent = "Allow the microphone, then tap Jarvis."; }
+        if (e.error === "not-allowed" || e.error === "service-not-allowed" || e.error === "audio-capture") microphoneError("Allow microphone access, then tap Call Jarvis again.");
       };
       r.onend = () => {
         if (rec !== r || myGen !== gen) return;
@@ -756,14 +767,20 @@
       PREWARM.forEach((line) => { neural(line).catch(() => {}); });
     }
 
+    function microphoneError(message) {
+      armed = false; persist(); n++; resetRecognizer(false); stopAudio();
+      mode = "error"; activeUntil = 0; paint();
+      if (capA) capA.textContent = message;
+    }
+
     function arm(fromTap) {
-      if (!host.ready || !host.ready()) { if (host.toast) host.toast("Jarvis is waiting for the first scan."); return; }
+      if (!host.ready || !host.ready()) { if (host.toast) host.toast("Jarvis is waiting for the first scan or sign-in."); return; }
+      host.beforeCall?.();
       armed = true; persist();
       if (fromTap) unlockAudio();
-      mode = "listen"; paint();
+      activeUntil = Infinity; mode = "active"; paint();
       if (panel) panel.hidden = false;
-      if (capA) capA.textContent = 'Say "Jarvis" or "Hazway", then your command.';
-      prewarm();
+      if (capA) capA.textContent = "Speak now. No wake word needed.";
       listen();
     }
 
@@ -777,7 +794,7 @@
       unlockAudio();
       if (!armed) return arm(true);
       if (mode === "speak") { stopAudio(); n++; }
-      activeUntil = Date.now() + 12000; mode = "active"; paint();
+      activeUntil = Infinity; mode = "active"; paint();
       if (capA) capA.textContent = "Listening.";
       listen();
     }
@@ -794,6 +811,7 @@
       e.preventDefault(); tap();
     });
     document.addEventListener("visibilitychange", () => { if (armed && document.hidden) disarm(); });   // leaving the page ends it
+    window.addEventListener("pagehide", () => { if (armed) disarm(); });
 
     paint();
 

@@ -29,6 +29,13 @@ body.embedded main{padding:8px 12px 24px}
  body.embedded main{padding:8px 8px 24px}main .chartbox{height:280px}main .analysis-chart{height:245px}
  main>section>h1{font-size:21px}main>section{scroll-margin-top:85px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+/* Compact direct call shortcut, using the existing Hazway voice runtime. */
+#hTalk{position:fixed;z-index:12;right:max(12px,env(safe-area-inset-right));bottom:calc(76px + env(safe-area-inset-bottom));display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:9px 14px;border-radius:24px;background:#83caff;color:#0b1118;border:1px solid #9bd4ff;font-weight:750;box-shadow:0 6px 18px #0005}
+#hTalk svg{width:20px;height:20px;flex:none}#hTalk[aria-pressed=true]{background:#20384f;color:#dcefff}
+body.embedded #hTalk,body.embedded #talk{display:none!important}
+#talk{position:fixed;z-index:13;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom));width:min(560px,calc(100vw - 24px));max-height:min(42dvh,260px);overflow:auto;border:1px solid #39556c;border-radius:12px;background:#121c27;box-shadow:0 10px 30px #0008;padding:10px}
+#talk .tkT{display:flex;align-items:center;gap:8px;flex-wrap:wrap}#talk .tkT b{flex:1;min-width:100px;color:#83caff}#talk button{min-height:44px;padding:6px 10px}#tkQ,#tkA{overflow-wrap:anywhere;margin:6px 0;color:var(--ink)}#tkQ{color:var(--muted);font-size:12px}
+@media(max-width:380px){#talk .tkT{gap:4px}#talk button{padding:6px;font-size:12px}}
 </style></head><body>
 <header><div class="shell"><a class="brand" href="/scanner" aria-label="Hazway scanner"><img src="/brand/scanner/192.png?v=4" alt="Hazway H"><span><b>HAZWAY</b><small>TRADE ROOM</small></span></a><div class="row" style="gap:6px"><span class="badge">XAUUSD</span><button class="workspace-toggle" id="workspace-toggle" aria-expanded="false" aria-controls="workspace-tools">Scanner ▾</button></div></div></header>
 <div class="workspace-tools" id="workspace-tools" hidden><div class="between"><b>Hazway workspace</b><button id="workspace-close" aria-label="Close workspace tools" style="min-height:30px;padding:4px 8px">×</button></div>
@@ -84,7 +91,9 @@ body.embedded main{padding:8px 12px 24px}
 <button data-tab="analysis" aria-selected="false"><svg viewBox="0 0 24 24"><path d="m3 18 6-6 4 4 8-10M15 6h6v6"/></svg>Analysis</button>
 <button data-tab="news" aria-selected="false"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>News</button>
 <button data-tab="lots" aria-selected="false"><svg viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg>Lots</button></div></nav>
-<script src="/quant/coach-core.js"></script><script src="/quant/coach-lots.js"></script>
+<button type="button" id="hTalk" aria-label="Call Jarvis" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Call Jarvis</span></button>
+<section id="talk" aria-label="Jarvis call" hidden><div class="tkT"><b id="tkS" role="status">Standby</b><button type="button" id="tkMute" aria-pressed="true">Sound on</button><button type="button" id="tkTap">Interrupt</button><button type="button" id="tkEnd">End call</button></div><p id="tkQ"></p><p id="tkA" aria-live="polite"></p><a href="/scanner#workspace-chart">Full HazView ↗</a></section>
+<script src="/scanner-file/jarvis.js"></script><script src="/quant/coach-core.js"></script><script src="/quant/coach-lots.js"></script>
 <script>
 const $=id=>document.getElementById(id),make=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;},fmt=n=>typeof n==='number'&&Number.isFinite(n)?n.toFixed(2):'—',money=n=>typeof n==='number'&&Number.isFinite(n)?'£'+n.toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2}):'—',tfName=t=>t>=1440?'D':t>=60?t/60+'h':t+'m',date=t=>t?new Date(t*1000).toLocaleString('en-GB',{timeZone:'Europe/London',dateStyle:'short',timeStyle:'medium'}):'—',ny=t=>new Date(t*1000).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hour12:false}),day=t=>new Intl.DateTimeFormat('en-GB',{timeZone:'America/New_York',year:'numeric',month:'numeric',day:'numeric'}).format(new Date(t*1000));
 const line=(box,label,value,sub,cls)=>{const e=make('div',null,'line'),l=make('span',label);if(sub)l.append(make('small',sub));e.append(l,make('b',value,cls));box.append(e)},empty=(box,message)=>box.append(make('p',message));
@@ -99,6 +108,36 @@ function tab(name){if(!['desk','analysis','news','lots'].includes(name))return;a
 document.querySelectorAll('[data-tab],[data-go]').forEach(b=>b.onclick=()=>tab(b.dataset.tab||b.dataset.go));
 $('coach-toggle').onclick=()=>{const open=$('coach-detail').hidden;$('coach-detail').hidden=!open;$('coach-toggle').setAttribute('aria-expanded',open);$('coach-toggle').textContent=open?'⌄':'›';};
 for(const t of [1,5,15,30,60,120,240,1440]){const b=make('button',tfName(t));b.dataset.tf=t;b.setAttribute('aria-pressed',t===tf);b.onclick=()=>{tf=t;for(const x of $('tf').children)x.setAttribute('aria-pressed',+x.dataset.tf===tf);draw()};$('tf').append(b);const rt=make('button',tfName(t));rt.dataset.rating=t;rt.setAttribute('aria-pressed',t===rating);rt.onclick=()=>{rating=t;for(const x of $('rating-tf').children)x.setAttribute('aria-pressed',+x.dataset.rating===rating);renderRating()};$('rating-tf').append(rt);}
+let roomJarvis=null;
+const roomTargets={"trade-room":"desk","live":"desk","workspace-lots":"lots","markets":"news"};
+function jarvisRoomChart(sym,period){
+ if(sym&&sym!=="XAUUSD")return false;
+ if(period!=null&&!state?.charts?.[period])return false;
+ if(period!=null){tf=period;for(const b of $('tf').children)b.setAttribute('aria-pressed',+b.dataset.tf===tf);}
+ tab('desk');return true;
+}
+function roomAction(a){
+ if(a.type==="chart")return jarvisRoomChart(a.sym,a.tf);
+ if(a.type==="news"){tab('news');return true;}
+ const target=roomTargets[a.go||a.type];if(target){tab(target);return true;}
+ return false;
+}
+function roomIntent(intent){
+ if(intent.do==="chart"||intent.do==="timeframe")return jarvisRoomChart(intent.sym,intent.tf)?"Showing the Gold chart.":"This market or timeframe needs full HazView.";
+ if(intent.do==="news"){tab('news');return "Showing the news and calendar.";}
+ if(intent.do==="nav"){const target=roomTargets[intent.go];if(target){tab(target);return "Showing "+target+".";}return "Open the Scanner or full HazView for that screen.";}
+ if(intent.do==="draw")return "Drawing controls are in full HazView; this Trade Room chart is a read-only preview.";
+ if(["kill","pause","resume","city"].includes(intent.do))return "Use the full Scanner for that screen or control. No settings changed.";
+ if(["status","trades"].includes(intent.do))return false;
+}
+function roomCallMessage(text){$('notice').textContent=text;}
+if(!embedded && window.HazwayJarvis){
+ roomJarvis=HazwayJarvis.mount({ready:()=>!!state&&$('signin').hidden&&!document.hidden, data:()=>state?{private:true,markets:[{s:"XAUUSD"}]}:null,toast:roomCallMessage,
+  view:()=>active,chart:()=>{if(!state||stale||paused||Date.now()/1000-state.as_of>75)return null;
+   const bars=(state.charts?.[tf]||[]).map(b=>[b.time,b.open,b.high,b.low,b.close]);
+   return {open:true,sym:"XAUUSD",tf,bars,price:bars.length?bars.at(-1)[4]:null};},
+  handleIntent:roomIntent,handleAction:roomAction});
+}else if(!embedded) $('hTalk').onclick=()=>roomCallMessage("Jarvis is unavailable. Open Scanner to retry.");
 function stopStream(){if(stream){stream.close();stream=null;}liveQuote=null;}
 function currentQuote(){const q=state?.quote;if(!q)return null;const latest=liveQuote&&(!q.at||liveQuote.at>=q.at)?liveQuote:q;const fresh=latest.state==='streaming'&&!stale&&!paused&&Date.now()/1000-latest.at<=15&&Date.now()/1000-latest.at>=-3;return fresh?latest:null;}
 function quoteRender(){const q=currentQuote();$('price').textContent=q?'$'+fmt(q.price):'—';$('source').textContent=q?q.source+' · '+date(q.at):'Price unavailable or paused';$('analysis-price').textContent=q?fmt(q.price):state?.charts?.['15']?.length?fmt(state.charts['15'].at(-1).close)+'*':'—';$('quote-badge').textContent=q?'LIVE PRICE':paused?'PRICE PAUSED':'PRICE UNAVAILABLE';$('analysis-source').textContent=q?q.source+' · '+fmt(q.price)+' midpoint · '+date(q.at)+' UK':paused?'Paused. *Last confirmed candle, not live.':'Live stream unavailable. *Last confirmed candle, not live.';}
@@ -150,7 +189,7 @@ function renderAnalysis(d){const a=d.analysis,plan=d.shared_plan||{},amd=plan.am
 }
 function renderScannerEvidence(box,d){const s=d.scanner_context||{},c=s.signal_coverage||{},now=Date.now()/1000;box.replaceChildren();const coverageFresh=!stale&&!paused&&['armed','unarmed'].includes(c.state)&&Number.isFinite(c.sampled_at)&&now>=c.sampled_at&&now-c.sampled_at<=180&&Number.isInteger(c.armed)&&Number.isInteger(c.detected)&&c.armed>=0&&c.detected>=0;if(coverageFresh)line(box,'Signal Bot · '+c.session,c.armed?c.armed+' armed · '+c.detected+' detected':'No armed strategies','Gold Auto is separate · '+date(c.sampled_at)+' UK',c.armed?'muted':'down');else line(box,'Signal Bot coverage','Not currently measured','Gold Auto is separate');const status=stale||paused||(s.status==='fresh'&&(!Number.isFinite(s.scan_at)||now<s.scan_at||now-s.scan_at>200))?'stale':s.status||'unavailable';line(box,'Gold Auto scanner',status,typeof s.scan_at==='number'?'Scan '+date(s.scan_at)+' UK':'No current scan snapshot',status==='fresh'?'up':'muted');if(status!=='fresh'){empty(box,'Existing scanner decision evidence is not fresh. No inferred trade.');return;}line(box,'Auto mode',s.paused?'Paused':s.auto?'On':'Off',s.gold_mode?'Gold focus':'All-market scanner');if(s.news_ok!==null)line(box,'Existing news gate',s.news_ok?'Verified':'Unverified');for(const c of s.candidates||[]){line(box,c.side+' · '+(c.setup||c.origin||'Scanner'),c.pass===true?'Checks passed':c.pass===false?'Held':'Not determined',c.reason||'No recorded reason',c.pass===true?'up':c.pass===false?'down':'muted')}if(!(s.candidates||[]).length)empty(box,'No current XAUUSD candidate recorded.');}
 function render(){const d=state;quoteRender();$('market').textContent=d.market_open?'MARKET OPEN':'MARKET CLOSED';$('sessions').replaceChildren();for(const s of d.sessions){const b=make('div',null,s.active?'live':'');b.append(make('strong',s.name),make('br'),make('span',s.active?'● Open':'Closed',s.active?'up':'muted'),make('small',new Date(d.as_of*1000).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',timeZone:s.timezone})+' local · '+Math.floor(s.countdown_seconds/3600)+'h '+Math.floor(s.countdown_seconds%3600/60)+'m '+(s.active?'left':'to open')));$('sessions').append(b)}renderDrivers(d.fundamentals);renderAnalysis(d);$('desk-context').replaceChildren();line($('desk-context'),'Structure',d.verdict);line($('desk-context'),'Session window',d.sessions.filter(x=>x.active).map(x=>x.name).join(' / ')||'None open');line($('desk-context'),'AMD',d.analysis.amd.phase);renderScannerEvidence($('scanner-evidence'),d);const intel=$('market-intelligence'),extra=make('div');renderScannerEvidence(extra,d);intel.append(extra);renderNews();draw();}
-async function refresh(force=false){if(!roomVisible||(paused&&!force)||fetching)return;fetching=true;try{const r=await fetch('/api/desk/trade-room',{cache:'no-store'});if(r.status===401){stopStream();state=null;clearPreviewCharts();$('signin').hidden=false;$('notice').textContent='Private price data locked';for(const id of ['desk','analysis','news','lots'])$(id).hidden=id!=='lots';return}if(!r.ok)throw Error();const d=await r.json();if(d.version!=='trade-room-v1')throw Error();if(!roomVisible||(paused&&!force))return;state=d;stale=paused;if(!paused)startStream();$('signin').hidden=true;for(const id of ['desk','analysis','news','lots'])$(id).hidden=false;$('notice').textContent=(paused?'Paused · ':'')+'Observed '+date(d.as_of)+' UK · paper research only';render()}catch{stopStream();stale=true;$('notice').textContent='Data unavailable. Previous observations are stale.';if(state)render()}finally{fetching=false}}
+async function refresh(force=false){if(!roomVisible||(paused&&!force)||fetching)return;fetching=true;try{const r=await fetch('/api/desk/trade-room',{cache:'no-store'});if(r.status===401){roomJarvis?.disarm();stopStream();state=null;clearPreviewCharts();$('signin').hidden=false;$('notice').textContent='Private price data locked';for(const id of ['desk','analysis','news','lots'])$(id).hidden=id!=='lots';return}if(!r.ok)throw Error();const d=await r.json();if(d.version!=='trade-room-v1')throw Error();if(!roomVisible||(paused&&!force))return;state=d;stale=paused;if(!paused)startStream();$('signin').hidden=true;for(const id of ['desk','analysis','news','lots'])$(id).hidden=false;$('notice').textContent=(paused?'Paused · ':'')+'Observed '+date(d.as_of)+' UK · paper research only';render()}catch{stopStream();stale=true;$('notice').textContent='Data unavailable. Previous observations are stale.';if(state)render()}finally{fetching=false}}
 $('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume':'Pause';$('pause').setAttribute('aria-pressed',paused);if(paused){stopStream();stale=true;$('notice').textContent='Paused; displayed observations are not live.';if(state)render()}else refresh()};
 $('refresh').onclick=()=>refresh(true);document.addEventListener('visibilitychange',()=>{if(document.hidden)stopStream();else refresh()});refresh();setInterval(()=>{if(!document.hidden)refresh()},10000);setInterval(()=>{if(!document.hidden&&roomVisible)quoteRender()},1000);
 // Inline presentation over HazView's existing risk calculation and fixed-plan validation.

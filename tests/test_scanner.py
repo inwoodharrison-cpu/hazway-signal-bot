@@ -251,7 +251,7 @@ class Ask(Base):
         self.assertNotIn("localStorage", code)
         self.assertEqual(code.count("fetch("), 2); self.assertIn("fetch('/api/scanner/ask'", code); self.assertIn("fetch('/api/scanner/gold'", code); self.assertIn("E(t).split", code)
         self.assertIn("HazwayJarvis.mount", call); self.assertIn("CH.open", call); self.assertIn("/api/scanner/gold", call)
-        self.assertIn("/scanner-file/jarvis.js", page); self.assertIn('id="hTalk"', page); self.assertIn("Arm Jarvis", page)
+        self.assertIn("/scanner-file/jarvis.js", page); self.assertIn('id="hTalk"', page); self.assertIn("Call Jarvis", page)
 
     def test_live_board_files_and_agents(self):
         import gzip, pathlib, types as ty

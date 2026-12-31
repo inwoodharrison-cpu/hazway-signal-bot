@@ -37,6 +37,13 @@ class JarvisPrivacy(unittest.TestCase):
         ]
         for p in patches:p.start();self.addCleanup(p.stop)
 
+    def test_quant_readiness_uses_same_deterministic_tool(self):
+        with patch("scanner.ask_knowledge.local_quant_readiness_answer",return_value="Not cleared for real money.") as answer, patch.object(J,"_llm",new=AsyncMock()) as llm:
+            r=asyncio.run(J.ask(self.sc,"owner","Are we ready for live trading?"))
+            self.assertEqual(r,{"answer":"Not cleared for real money.","action":None})
+            answer.assert_called_once_with(self.sc)
+            llm.assert_not_awaited()
+
     def test_context_role_and_provider(self):
         async def llm(q,ctx,past,headlines):
             self.assertEqual(ctx["quotes"],[])
