@@ -31,3 +31,20 @@ class OandaSessionAlignment(unittest.TestCase):
     def test_friday_and_holiday_existing_guards_preserved(self):
         for d in (dt.datetime(2026,12,25,12,tzinfo=NY),dt.datetime(2026,12,25,18,5,tzinfo=NY),dt.datetime(2026,12,26,18,5,tzinfo=NY)):
             self.assertFalse(agents.market_status(d)[0])
+
+    def test_announced_holiday_close_and_reopen_boundaries(self):
+        for date,close,reopen in (
+            ((2026,12,24), (13,44), (2026,12,27,18,5)),
+            ((2026,12,31), (16,59), (2027,1,3,18,5)),
+        ):
+            end=dt.datetime(*date,*close,tzinfo=NY)
+            start=dt.datetime(*reopen,tzinfo=NY)
+            for instant,expected in ((end-dt.timedelta(minutes=1),True),(end,False),
+                                     (start-dt.timedelta(minutes=1),False),(start,True)):
+                self.assertEqual(agents.market_status(instant)[0],expected)
+                self.assertEqual(agents.trading_bar(instant.timestamp()),expected)
+                self.assertEqual(AM.scheduled_closed(instant.timestamp(),"OANDA practice"),not expected)
+        early=dt.datetime(2026,12,24,14,tzinfo=NY)
+        self.assertFalse(AM.scheduled_closed(early.timestamp(),"Twelve Data"))
+        ordinary=dt.datetime(2026,12,29,14,tzinfo=NY)
+        self.assertTrue(agents.market_status(ordinary)[0])
