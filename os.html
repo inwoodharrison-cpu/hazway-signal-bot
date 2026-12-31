@@ -232,7 +232,8 @@ document.getElementById("auto").onclick=()=>{auto=!auto;autoB()};
 setInterval(()=>{if(auto)go((cur+1)%4)},14000);
 
 /* data */
-async function loadLab(){try{L=await (await fetch("/api/lab")).json();renderLab()}catch(e){}}
+let labBusy=false;
+async function loadLab(){if(labBusy||document.hidden)return;labBusy=true;const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),10000);try{const r=await fetch("/api/lab",{cache:"no-store",signal:ctl.signal});if(!r.ok)throw Error();const j=await r.json();if(!j||!Array.isArray(j.rows))throw Error();L=j;renderLab()}catch(e){btAt.textContent="RESEARCH REFRESH FAILED · LAST RESULTS ONLY"}finally{clearTimeout(timer);labBusy=false}}
 async function loadState(){try{S=await (await fetch("/api/state")).json();renderLive()}catch(e){}}
 function rowsSorted(){return (L.rows||[]).slice().sort((a,b)=>(b.qualified-a.qualified)||(b.total_R-a.total_R))}
 function armedSet(){return new Set(Object.values(L.by_session||{}).flat())}
@@ -246,10 +247,10 @@ function renderP1(){const lab=L.lab||{},rows=L.rows||[],by={},arm=armedSet();row
       cls=testing.includes(n)?"testing":arm.has(n)?"armed":r&&r.qualified?"q":r?"":"none",w=R==null?0:Math.min(100,Math.abs(R)*3);
       return `<div class="tile ${cls}" data-n="${esc(n)}"><div class="n">${esc(n.replace(/ (1m|5m|15m|1h)\b/,""))}</div>
         <div><div class="s"><span>${tf}</span><span>${r?r.trades+" TRADES":"NOT TESTED"}</span></div><div class="r ${R>=0?"up":"dn"}">${R==null?"—":sgn(R)+"R"}</div><div class="b"><i style="width:${w}%;background:${R>=0?"var(--g)":"var(--neg)"}"></i></div></div></div>`}).join("");
-  p1info.textContent=`${names.length} STRATEGIES · ${rows.filter(r=>r.qualified).length} PASSED · ${arm.size} ARMED`;
+  p1info.textContent=`${names.length} STRATEGIES · ${rows.filter(r=>r.qualified).length} EXPLORATORY PASSES · ${arm.size} PAPER ARMED`;
   countUp(combos,lab.combos||0);
   const ls=lab.last_sweep;combosSub.innerHTML=ls?`${fmt(lab.sweeps)} sweep${lab.sweeps>1?"s":""} so far · last one tested <b>${fmt(ls.tried)}</b> combos in <b>${ls.sec}s</b> (${fmt(Math.round(ls.tried/Math.max(ls.sec,.1)))} a second) and handed <b>${ls.kept}</b> survivors to the Backtester · ${ago(ls.at)}`:"No sweep recorded yet. The Optimizer runs every hour while gold is open.";
-  btAt.textContent=L.tested_at?"UPDATED "+ago(L.tested_at).toUpperCase():"";
+  btAt.textContent=L.tested_at?(L.research_source==="legacy historical snapshot"?"LEGACY · ":"RESEARCH UPDATED ")+ago(L.tested_at).toUpperCase():"NO RESEARCH RECEIPT";
   p1kv.innerHTML=`<div><span class="lbl">Backtests run</span><b>${fmt(lab.backtests||0)}</b></div><div><span class="lbl">Strategy tests</span><b>${fmt(lab.strategy_tests||0)}</b></div>
    <div><span class="lbl">Passed 60 days</span><b class="up">${rows.filter(r=>r.qualified).length}</b></div><div><span class="lbl">Fib beat market</span><b>${rows.filter(r=>r.entry&&r.entry!=="market").length}</b></div>`;
   tiles.onclick=e=>{const t=e.target.closest(".tile");if(t&&by[t.dataset.n]){sel=t.dataset.n;go(1)}}}
@@ -261,7 +262,7 @@ function renderP2(){const cl=L.cloud;cloudPts=cl?cl.points:[];
   fit.innerHTML=rs.length?rs.slice(0,25).map((r,i)=>`<div class="it ${r.strategy===sel?"on":""}" data-n="${esc(r.strategy)}"><div>${String(i+1).padStart(2,"0")} ${esc(r.strategy)}<small>${r.trades} trades · ${Math.round(r.win_rate*100)}% win · ${esc(r.entry_label)}${r.qualified?"":" · ✗ failed"}</small></div><b class="${r.total_R>=0?"up":"dn"}">${sgn(r.total_R)}R</b></div>`).join(""):'<div class="empty">No backtests yet.</div>';
   fit.onclick=e=>{const t=e.target.closest(".it");if(t){sel=t.dataset.n;renderP2();renderP3()}};
   const r=rs.find(x=>x.strategy===sel);selName.innerHTML=r?`${esc(r.strategy)}<span>${r.qualified?'<b class="up">QUALIFIED</b>':'<b class="dn">FAILED</b>'}</span>`:"—";
-  selStats.innerHTML=r?[["Trades (60 days)",r.trades],["Win rate",Math.round(r.win_rate*100)+"%"],["Average per trade",sgn(r.avg_R,2)+"R"],["Total",sgn(r.total_R)+"R"],
+  selStats.innerHTML=r?[["Evidence",L.research_source||"Exploratory historical"],["Approval",L.rule_review?.[r.strategy]?.status||"Research only"],["Detector",L.rule_review?.[r.strategy]?.detector||"Unavailable"],["Parameters",JSON.stringify(L.rule_review?.[r.strategy]?.parameters||{})],["Required conditions",(L.rule_review?.[r.strategy]?.mandatory_conditions||[]).join("; ")||"Detector rules not summarized"],["Independent validation",L.rule_review?.[r.strategy]?.independent_validation||"Not established"],["Trades (60 days)",r.trades],["Win rate",Math.round(r.win_rate*100)+"%"],["Average per trade",sgn(r.avg_R,2)+"R"],["Total",sgn(r.total_R)+"R"],
     ["Best entry",r.entry_label],["+50 pips exit (10% off, stop to entry)",r.be50?`${sgn(r.be50.total_R)}R · ${Math.round((r.be50.win_rate||0)*100)}% win · ${r.be50.better?"BETTER than now":"not better"}`:"testing soon"],["Market entry total",sgn(r.market_R)+"R"],["Historical shuffle DD (95th percentile)",r.mc_evidence?.version==="fixed-outcome-shuffle-baseline-v2"&&r.mc_dd95_R!=null?"−"+Math.abs(r.mc_dd95_R).toFixed(1)+"R":"—"],["Shuffle loss streak (95th percentile)",r.mc_evidence?.version==="fixed-outcome-shuffle-baseline-v2"?(r.mc_streak95??"—"):"—"],["Shuffle scope",r.mc_evidence?.version==="fixed-outcome-shuffle-baseline-v2"?r.mc_evidence.scope:"Legacy/unavailable; awaiting retest"]]
     .map(([k,v])=>`<span>${k}</span><b>${esc(v)}</b>`).join(""):"";
   draw()}
@@ -317,7 +318,7 @@ function drawMC(){const c=document.getElementById("mc");if(!c.offsetParent)retur
   mcInfo.textContent=`60 RESHUFFLES OF ${rs.length} MODELED TRADES`;mcSub.innerHTML=`White = the modeled chronological order. Coloured = the same modeled trades in random orders. Ends at <b class="${real.at(-1)>=0?"up":"dn"}">${sgn(real.at(-1))}R</b> either way; the luck is in the path. Worst drawdown in 95% of orders: <b class="dn">−${dd[Math.floor(dd.length*.95)].toFixed(1)}R</b>.`}
 /* ── PHASE 04 + live ── */
 function renderP4(){const ses=L.sessions||[],now=L.session,hrs={ASIA:"21:00–07:00",LONDON:"07:00–12:00",OVERLAP:"12:00–16:00","NEW YORK":"16:00–21:00"};
-  armed.innerHTML=ses.map(s=>`<div class="${s===now?"on":""}"><h4>${s}<span class="ddim">${hrs[s]||""}</span></h4>${(L.by_session[s]||[]).map(n=>{const r=(L.rows||[]).find(x=>x.strategy===n);return `<p>${esc(n)}<br><span class="dim">${r?`${r.trades} trades · ${sgn(((r.sessions||{})[s]||{}).R)}R in ${s.toLowerCase()} · ${esc(r.entry_label)}`:"backup pick from the 1-year vault"}</span></p>`}).join("")||'<p class="dim">nothing qualifies: no calls this session</p>'}${s===now?'<div class="up" style="font-size:8px;letter-spacing:.16em;margin-top:6px">● ACTIVE NOW</div>':""}</div>`).join("");
+  armed.innerHTML=ses.map(s=>`<div class="${s===now?"on":""}"><h4>${s}<span class="ddim">${hrs[s]||""}</span></h4>${(L.by_session[s]||[]).map(n=>{const r=(L.rows||[]).find(x=>x.strategy===n);return `<p>${esc(n)}<br><span class="dim">${r?`${r.trades} trades · ${sgn(((r.sessions||{})[s]||{}).R)}R in ${s.toLowerCase()} · ${esc(r.entry_label)}`:"Existing paper rule; current research row unavailable"}</span></p>`}).join("")||'<p class="dim">No strategy armed under current paper policy</p>'}${s===now?'<div class="up" style="font-size:8px;letter-spacing:.16em;margin-top:6px">● ACTIVE NOW</div>':""}</div>`).join("");
   const tfs=new Set(Object.values(L.lineup||{}).map(Number)),rl=L.rules||{};
   ctl.innerHTML=`<div><div class="lbl" style="margin-bottom:6px">Timeframes tested</div><div class="chk">${[1,5,15,60,240].map(t=>`<span class="${tfs.has(t)?"on":""}">${TFN[t].toUpperCase()}</span>`).join("")}</div>
     <div class="lbl" style="margin:12px 0 6px">Sessions</div><div class="chk">${ses.map(s=>`<span class="${(L.by_session[s]||[]).length?"on":""}">${s}</span>`).join("")}</div>
@@ -385,7 +386,7 @@ function renderLab(){if(!L)return;renderP1();renderP2();renderP3();renderP4();re
 function draw(t){t=t||performance.now();if(!L)return;if(cur===1){drawCloud(t);drawEq()}if(cur===2)drawMC();if(cur===5)drawPaper();if(cur===6)drawWF()}
 (function loop(t){if(cur===1&&L)drawCloud(t);requestAnimationFrame(loop)})();
 addEventListener("resize",()=>draw());
-go(savedPhase());loadLab();loadState();setInterval(loadState,3000);setInterval(loadLab,30000);
+go(savedPhase());loadLab();loadState();setInterval(loadState,3000);setInterval(loadLab,30000);document.addEventListener("visibilitychange",()=>{if(!document.hidden){loadLab();loadState()}});
 </script>
 <script src="/static/hz.js"></script>
 </body></html>
