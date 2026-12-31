@@ -138,7 +138,7 @@ body,.pn,.top{transition:background .8s,border-color .8s}
    <div class="pn"><div class="ph">FITTEST<span>BACKTESTER · 60 DAYS · REAL RULES</span></div><div class="list" id="fit" style="max-height:250px;overflow:auto"></div></div>
    <div class="pn"><div class="ph" id="selName">—</div><canvas id="eq" height="120" style="padding:6px 10px 0"></canvas><div class="stats" id="selStats"></div></div>
   </div>
-  <div class="pn" style="margin-top:10px"><div class="ph">GOLD RULE WRITER<span>DISCOVER · TEST · REVIEW</span></div><div class="pb" id="goldRulesReview">Waiting for XAU/USD research receipt.</div></div>
+  <div class="pn" style="margin-top:10px"><div class="ph">GOLD CANDIDATE CHALLENGE<span>ACTUAL NATIVE DATA · RESEARCH ONLY</span></div><div class="pb" id="goldCandidateChallenge">Awaiting native Gold study.</div></div><div class="pn" style="margin-top:10px"><div class="ph">GOLD RULE WRITER<span>DISCOVER · TEST · REVIEW</span></div><div class="pb" id="goldRulesReview">Waiting for XAU/USD research receipt.</div></div>
  </div>
 </section>
 
@@ -263,7 +263,14 @@ function renderGoldWriter(){
  const receipts=Number.isInteger(g.tested)?"Latest batch "+g.tested+" rules · "+g.screen_passed+" historical passes · "+g.total_tested+" total tested":"No results invented";
  box.innerHTML="<div class='dim'>"+lines.map(esc).join(" · ")+"</div><p><b>"+esc(receipts)+"</b> · Research only, no activation.</p><p class='dim'>"+esc(g.scope||"Generated rules will be backtested before any review. Exact Gold TP1/stop validation and future paper samples are required.")+"</p>"+(g.results||[]).map(r=>"<details style='padding:10px 0;border-top:1px solid var(--line,#644735)'><summary>"+esc(r.status)+" · "+esc(r.tf)+"m · "+esc(r.n)+" dev trades</summary><p>"+esc(r.rules)+"</p><p class='dim'>Development avg "+esc(r.avg??"—")+"R · t "+esc(r.t??"—")+(r.unseen?" · later history "+esc(r.unseen.n)+" trades, "+esc(r.unseen.avg??"—")+"R avg":"")+"</p><pre style='overflow:auto;white-space:pre-wrap;font-size:10px'>"+esc(r.code)+"</pre><p class='dim'>Independent prospective validation and owner review required. Not armed.</p></details>").join("");
 }
-function renderP2(){renderGoldWriter();const cl=L.cloud;cloudPts=cl?cl.points:[];
+function renderGoldChallenge(){
+ const box=document.getElementById("goldCandidateChallenge"),g=L.candidate_challenge||{};if(!box)return;
+ if(g.state!=="recorded"){box.textContent="Native Gold challenge: "+(g.state||"awaiting data")+(g.reason?" · "+g.reason:"")+" · research only";return}
+ box.innerHTML='<b>'+esc(g.possible_strategies)+' possible strategies ('+esc(g.possible_profiles)+' tested profiles) · '+esc(g.goal_screen_profiles)+' meet initial 75% target screen</b><p class="dim">'+esc(g.native_bars)+' native XAUUSD M1 bid/ask bars · '+esc(g.flow_source_bars)+' separate Binance aggregate-volume 5m bars · '+esc(g.scope)+'</p>'+
+ (g.shortlist||[]).map(p=>'<div style="padding:10px 0;border-top:1px solid var(--line,#644735)"><b>'+esc(p.name)+'</b><small class="dim"> · '+esc(p.mode)+' · TP1 '+esc(p.tp1_pips)+'p · '+esc(p.entered)+' modeled entries</small><div>TP1 '+(p.tp1_lower_bound==null?'—':(100*p.tp1_lower_bound).toFixed(1)+'%')+' · net '+sgn(p.net_R_known)+'R · stressed '+sgn(p.stressed_R_known)+'R · '+esc(p.known)+' resolved</div><div class="dim">'+esc(p.rules)+' · '+esc(p.source)+' · '+(p.tp1_goal_screen?'Initial target screen passed; independent forward required':'Positive diagnostic; TP1 goal not established')+'</div></div>').join("")+
+ '<details><summary>All tested strategies and rejected entries</summary>'+ (g.strategies||[]).map(r=>'<p><b>'+esc(r.name)+'</b> · '+esc(r.raw_setups)+' detected · '+esc(r.eligible_100)+' standard eligible · '+esc(r.eligible_aligned_wider)+' aligned wider · '+esc(r.error||Object.entries(r.holds||{}).map(([k,v])=>k+" "+v).join("; ")||"No holds")+'</p>').join("")+'</details>';
+}
+function renderP2(){renderGoldWriter();renderGoldChallenge();const cl=L.cloud;cloudPts=cl?cl.points:[];
   cloudInfo.textContent=cl?`${fmt(cl.tried)} COMBOS · ${cloudPts.filter(p=>p[2]>0&&p[3]>0&&p[4]>=10).length} SURVIVED BOTH HALVES · ${ago(cl.at).toUpperCase()}`:"NO SWEEP YET";
   famLeg.innerHTML=Object.keys(FAMC).map(f=>`<span><i style="border-color:${FAMC[f]};background:${FAMC[f]}"></i>${FAMN[f]}</span>`).join("")+`<span class="dim">· bright = survived (profit in both halves, 10+ trades)</span>`;
   const rs=rowsSorted();if(!sel||!rs.find(r=>r.strategy===sel))sel=(rs[0]||{}).strategy;
