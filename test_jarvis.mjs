@@ -103,6 +103,12 @@ assert.equal(J.parse("Show me today's trades").scope,"today");
 assert.equal(J.parse("Show open positions").scope,"open");
 assert.equal(J.parse("Have we made any trades?").do,"ask");
 assert.equal(J.parse("open trade").do,"block");
+assert.equal(J.parse("Show me the missed opportunities").go,"workspace-skipped");
+assert.equal(J.parse("Pull up the weekly review").go,"workspace-review");
+assert.equal(J.parse("Show technical bias").focus,"analysis");
+assert.equal(J.parse("Show me the gold signal bot").go,"workspace-gold");
+assert.equal(J.parse("What are the missed opportunities?").do,"ask");
+
 
 assert.equal(J.parse("open auto").go, "auto");
 assert.equal(J.parse("open markets").go, "markets");

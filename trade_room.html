@@ -121,18 +121,27 @@ function jarvisRoomChart(sym,period){
  if(period!=null){tf=period;for(const b of $('tf').children)b.setAttribute('aria-pressed',+b.dataset.tf===tf);}
  tab('desk');return true;
 }
+const roomDestinations=new Set(["live","brain","flow","auto","results","lab","bots","markets","settings","trade-room","workspace","workspace-gold","workspace-command","workspace-os","workspace-training","workspace-competition","workspace-skipped","workspace-review","workspace-groups","workspace-external","workspace-chart","workspace-screener","workspace-orderflow","workspace-replay","workspace-coach","workspace-lots","workspace-jarvis","workspace-city"]);
+function roomNavigate(dest){
+ if(!roomDestinations.has(dest))return false;
+ if(embedded)window.parent.postMessage({type:"hazway-workspace-nav",target:dest},location.origin);
+ else location.assign("/scanner#"+dest);
+ return true;
+}
+window.addEventListener("message",e=>{if(embedded&&e.origin===location.origin&&e.source===window.parent&&e.data?.type==="hazway-room-focus"&&e.data.tab==="analysis")tab("analysis")});
 function roomAction(a){
  if(a.type==="chart")return jarvisRoomChart(a.sym,a.tf);
  if(a.type==="news"){tab('news');return true;}
- const target=roomTargets[a.go||a.type];if(target){tab(target);return true;}
+ const target=roomTargets[a.go||a.type];if(target){tab(target);return true;}if(a.type==="nav"&&roomNavigate(a.go))return true;
  return false;
 }
 function roomIntent(intent){
  if(intent.do==="chart"||intent.do==="timeframe")return jarvisRoomChart(intent.sym,intent.tf)?"Showing the Gold chart.":"This market or timeframe needs full HazView.";
  if(intent.do==="news"){tab('news');return "Showing the news and calendar.";}
- if(intent.do==="nav"){const target=roomTargets[intent.go];if(target){tab(target);return "Showing "+target+".";}return "Open the Scanner or full HazView for that screen.";}
+ if(intent.do==="nav"){const target=intent.focus==="analysis"?"analysis":roomTargets[intent.go];if(target){tab(target);return "Showing "+target+".";}return roomNavigate(intent.go)?(intent.say||"Opening that Hazway screen."):"That screen is unavailable.";}
  if(intent.do==="draw")return "Drawing controls are in full HazView; this Trade Room chart is a read-only preview.";
- if(["kill","pause","resume","city"].includes(intent.do))return "Use the full Scanner for that screen or control. No settings changed.";
+ if(intent.do==="city")return roomNavigate("workspace-city")?"Opening Hazway City.":"City unavailable.";
+ if(["kill","pause","resume"].includes(intent.do))return "Use the full Scanner for that screen or control. No settings changed.";
  if(intent.do==="trades"&&intent.visual){
    const scope=["today","open"].includes(intent.scope)?intent.scope:"all";
    if(embedded){window.parent.postMessage({type:"hazway-workspace-nav",target:"results",tradeBook:scope},location.origin);}

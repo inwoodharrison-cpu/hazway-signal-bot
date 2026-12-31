@@ -1222,7 +1222,14 @@ function consumeJarvisTradeBook(){
 const TK=(()=>{
 const hi=el=>{if(!el)return;el.classList.add('tkHi');el.scrollIntoView({block:'start',behavior:'smooth'});setTimeout(()=>el.classList.remove('tkHi'),3200)};
 async function headlines(){if(!D?.private)return D?.news?.next?`Next big event: ${D.news.next.title}.`:'';try{const r=await fetch('/api/scanner/gold',{cache:'no-store'});if(!r.ok)return'';const G=await r.json(),H=(G.news||[]).slice(0,3).map(a=>a.title.replace(/ - [^-]{2,40}$/,''));return H.length?'Headlines: '+H.join('. ')+'.':''}catch{return''}}
-const host={ready:()=>!!D?.ready&&!RP&&!SNAP,beforeCall:()=>{if(tab==="workspace")$("workspaceFrame")?.contentWindow?.postMessage({type:"hazway-voice-stop"},location.origin)},data:()=>D,snap:!!SNAP,show:t=>show(t),toast,killAsk:()=>{if(D?.private)killAsk();else show('settings')},
+function voiceNavigate(target,intent){
+ show(target);
+ if(target==="trade-room"&&intent?.focus==="analysis"){
+   const focus=()=>{if(tab==='trade-room')$('tradeRoomFrame')?.contentWindow?.postMessage({type:'hazway-room-focus',tab:'analysis'},location.origin)};
+   $('tradeRoomFrame')?.addEventListener('load',focus,{once:true});setTimeout(focus,350);
+ }
+}
+const host={ready:()=>!!D?.ready&&!RP&&!SNAP,beforeCall:()=>{if(tab==="workspace")$("workspaceFrame")?.contentWindow?.postMessage({type:"hazway-voice-stop"},location.origin)},data:()=>D,snap:!!SNAP,show:voiceNavigate,toast,killAsk:()=>{if(D?.private)killAsk();else show('settings')},
  openChart:(s,tf)=>CH.open(s,tf),
  chart:()=>CH.snapshot(),
  drawLevels:(mode,levels)=>{if(!CH.snapshot().open)CH.open((CH.snapshot().sym)||'XAUUSD');return CH.drawLevels(mode,levels)},
