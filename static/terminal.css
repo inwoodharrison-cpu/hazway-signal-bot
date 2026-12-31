@@ -5,37 +5,38 @@
 @font-face{font-family:Plex;src:url(/scanner-file/plexsemibold.woff2) format("woff2");font-weight:600 900;font-display:swap}
 @font-face{font-family:PlexMono;src:url(/scanner-file/plexmono.woff2) format("woff2");font-weight:500;font-display:swap}
 :root,html[data-view=overview]{
-  --neon:#43e5bc;--neon-dim:#228d80;--neon-second:#6cb4ff;--neon-ink:#192c22;--neon-glow:#43e5bc38;
+  --neon:#ffad71;--neon-dim:#b86838;--neon-second:#e7c0a7;--neon-ink:#20130d;--neon-glow:#ffad7138;
 
   color-scheme:dark;
-  --bg:#30483b;--panel:#385244;--panel2:#405b4b;--line:#5b7463;--border:#5b7463;
-  --ink:#f4f5ed;--mute:#d2ded2;--muted:#d2ded2;--accent:var(--neon);--am:var(--neon);
+  --bg:#1c100d;--panel:#291d15;--panel2:#39241a;--line:#684c3b;--border:#684c3b;
+  --ink:#faf0e9;--mute:#d0beb2;--muted:#d0beb2;--accent:var(--neon);--am:var(--neon);
   --violet:var(--neon);--violet2:var(--neon-dim);--up:#3be5b0;--dn:#ff708c;--down:#ff708c;
   --sans:Plex,system-ui,-apple-system,"Segoe UI",sans-serif;
   --mono:PlexMono,"SFMono-Regular",Consolas,monospace;
-  --terminal-raised:#405b4b;--terminal-subtle:#2b4034;--terminal-line:#5b7463;
+  --terminal-raised:#39241a;--terminal-subtle:#1e1310;--terminal-line:#684c3b;
 }
+html[data-terminal-accent=emerald]{--neon:#43e5bc;--neon-dim:#228d80;--neon-second:#6cb4ff;--neon-glow:#43e5bc38}
 html[data-terminal-accent=blue]{--neon:#6cb4ff;--neon-dim:#397fce;--neon-second:#43e5bc;--neon-glow:#6cb4ff36}
 html[data-terminal-accent=violet]{--neon:#c399ff;--neon-dim:#825ab9;--neon-second:#74bfff;--neon-glow:#c399ff35}
 html[data-terminal-accent=crimson]{--neon:#ff8ca4;--neon-dim:#c04f73;--neon-second:#9bb8ff;--neon-glow:#ff8ca435}
 html,body,[data-view=overview] body{background:var(--bg);color:var(--ink)}
-body,[data-view=overview] body{background:var(--bg)}
+body,[data-view=overview] body{background:radial-gradient(ellipse at 90% 2%,#452d17 0%,#221510 38%,var(--bg) 84%),var(--bg)}
 body{font:14px/1.45 var(--sans);font-variant-numeric:tabular-nums;letter-spacing:0}
 button,input,select,textarea{font-family:inherit}
 h1,h2,h3,.ovHero h1,.ovTitle h2,main>section>h1,.card h2{font-family:var(--sans);font-weight:600;letter-spacing:-.015em}
-header,.nav,.workspace-tools,body.embedded .nav{background:var(--bg);border-color:var(--line);box-shadow:none;backdrop-filter:none}
+header,.nav,.workspace-tools,body.embedded .nav{background:linear-gradient(120deg,#3a2417f8,#23160ff7);border-color:var(--line);box-shadow:0 2px 16px #1e070644;backdrop-filter:blur(12px)}
 header nav.tabs button{font-size:13px;font-weight:500}
-nav.tabs button[aria-selected=true],.nav button[aria-selected=true]{color:var(--accent);background:var(--terminal-raised);box-shadow:inset 0 -2px var(--accent);border-color:var(--line)}
+nav.tabs button[aria-selected=true],.nav button[aria-selected=true]{color:var(--ink);background:linear-gradient(150deg,color-mix(in srgb,var(--neon) 48%,#322118),color-mix(in srgb,var(--neon) 18%,#21120d));box-shadow:inset 0 1px 10px var(--neon-glow);border-color:var(--accent)}
 .brand,.brand img,.brand span+span{border-radius:4px;box-shadow:none}
 .brand{border-color:var(--line);color:var(--ink);font-size:16px;font-weight:600;letter-spacing:.01em}
 .brand:after{display:none;animation:none}
 .brand span+span{background:var(--accent);color:var(--neon-ink)}
-.brand small{letter-spacing:.025em;color:var(--mute);font-size:10px}
-.brand b{font-weight:600;font-size:17px;letter-spacing:.015em}
+.brand small{letter-spacing:.15em;color:var(--mute);font-size:10px}
+.brand b{font-weight:750;font-size:18px;letter-spacing:.14em}
 button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .box,.card,.glow,.inner,.accordion,.chartwrap,.news-card,.session>div,.ws-card,
 [data-view=overview] #overview .box,[data-view=overview] .ovHero,.ovHero,.ovKpis>div{
-  border-radius:9px;background:linear-gradient(160deg,#40594a,var(--panel) 65%);border-color:var(--line);box-shadow:0 3px 12px #15241b40
+  border-radius:17px;background:linear-gradient(125deg,#2e2018,#261a14);border-color:var(--line);box-shadow:inset 0 1px 0 #ffffff08,0 3px 12px #150a0640
 }
 .glow,.card.glow{border-color:color-mix(in srgb,var(--neon) 45%,var(--line));box-shadow:inset 0 0 16px color-mix(in srgb,var(--neon) 6%,transparent)}
 .inner,.macro-grid .inner,.bias-strip .inner{background:var(--terminal-subtle);border-color:var(--line)}
@@ -48,8 +49,8 @@ button.btn:hover,a.linkbtn:hover{border-color:var(--accent)}
 a,.accent,.label,.kicker,.accordion summary,.workspace-toggle,.ovText,.ovEyebrow,
 [data-view=overview] .ovEyebrow,[data-view=overview] .ovText{color:var(--accent)}
 .ovEyebrow,.label,.kicker{font-family:var(--mono);font-size:11px;letter-spacing:.095em;font-weight:500;text-transform:uppercase}
-.ovHero{padding:15px}
-.ovHero h1{font-size:clamp(23px,3vw,31px);line-height:1.08;margin:4px 0 8px;letter-spacing:-.035em}.ovHero{border-color:color-mix(in srgb,var(--neon) 40%,var(--line));background:linear-gradient(120deg,#4b6452,#385244 55%)}
+.ovHero{padding:16px}
+.ovHero h1{font-size:clamp(23px,3vw,31px);line-height:1.08;margin:4px 0 8px;letter-spacing:-.035em}.ovHero{border-color:color-mix(in srgb,var(--neon) 40%,var(--line));background:linear-gradient(125deg,#583922 0%,#2f2115 68%);box-shadow:inset 0 0 24px #af66341a}
 .ovHero p,.ovNote,.ovMeta small{font-size:13px;color:var(--mute);line-height:1.46}
 .ovTitle h2,.box h2,.card h2{font-size:16px}
 .ovTitle>span,.ovTitle small{font-size:12px;font-weight:400}
@@ -61,7 +62,7 @@ a,.accent,.label,.kicker,.accordion summary,.workspace-toggle,.ovText,.ovEyebrow
 .hTalk i{background:var(--accent);box-shadow:none;border-radius:3px;width:12px;height:12px}
 .hTalk[data-s=active] i,.hTalk[data-s=listen] i{background:var(--up);box-shadow:none}
 .hTalk[data-s=speak] i{background:var(--accent);box-shadow:none}
-#talk{background:#385244;border-color:color-mix(in srgb,var(--neon) 50%,var(--line));border-radius:11px;box-shadow:0 5px 18px #0008,0 0 14px var(--neon-glow)}
+#talk{background:#291d15;border-color:color-mix(in srgb,var(--neon) 50%,var(--line));border-radius:11px;box-shadow:0 5px 18px #0008,0 0 14px var(--neon-glow)}
 #talk .tkT b{font-family:var(--sans);color:var(--ink);font-weight:500}
 #talk .tkT button{color:var(--mute);border-radius:4px}
 #talk .tkT button:focus-visible{outline-color:var(--accent)}
@@ -111,25 +112,25 @@ body.embedded .accent-select{display:none}
 @media(max-width:380px){.homeCall{gap:6px}.homeCall button{padding:8px 10px}.accent-select{gap:4px}.accent-select select{max-width:108px;font-size:12px}}
 
 /* Dimensional readouts: the change class is applied only to real data updates. */
-.terminalTelemetry{margin:10px 0 14px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--neon) 25%,var(--line));border-radius:10px;background:linear-gradient(125deg,#46624f,#354f40 65%);perspective:700px;box-shadow:0 5px 0 #23392d,0 9px 18px #0004}
+.terminalTelemetry{margin:10px 0 14px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--neon) 25%,var(--line));border-radius:17px;background:linear-gradient(125deg,#583922,#2f2115 68%);perspective:700px;box-shadow:0 5px 0 #170a08,0 9px 18px #0004}
 .terminalTelemetryHead{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:11px}
 .terminalTelemetryHead h2{font-weight:650;font-size:19px;margin:2px 0;color:var(--ink)}
 .terminalEyebrow{font:500 10px var(--mono);letter-spacing:.13em;color:var(--neon)}
 .terminalTelemetryGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.pulseCell{min-width:0;border:1px solid #68806b;border-radius:8px;background:linear-gradient(150deg,#496553,#395445 66%);padding:9px 10px;box-shadow:0 3px 0 #263b30,0 5px 8px #0004;transform-style:preserve-3d;position:relative}
+.pulseCell{min-width:0;border:1px solid #785947;border-radius:11px;background:linear-gradient(150deg,#412a20,#2c1a14 66%);padding:9px 10px;box-shadow:0 3px 0 #1b0d0a,0 5px 8px #0004;transform-style:preserve-3d;position:relative}
 .pulseCell span,.marketTape small{font:500 10px var(--mono);letter-spacing:.025em;text-transform:uppercase;color:var(--mute);display:block}
 .pulseCell strong,.marketTape strong{font:500 23px/1.25 var(--mono);letter-spacing:-.06em;color:var(--neon);display:block;overflow-wrap:anywhere}
 .pulseCell small{font-size:11px;color:var(--mute);display:block;min-height:29px;line-height:1.25}
-.pulseMeter{height:3px;margin-top:5px;background:#5b7663;border-radius:3px;overflow:hidden}
+.pulseMeter{height:3px;margin-top:5px;background:#634332;border-radius:3px;overflow:hidden}
 .pulseMeter i{display:block;height:100%;width:0;background:var(--neon);transition:width .45s ease}
-.marketTape{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;min-height:54px;color:var(--neon);border-bottom:1px solid #5b7663}
+.marketTape{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;min-height:54px;color:var(--neon);border-bottom:1px solid #634332}
 .marketTape strong{font-size:24px}.marketTape svg{width:35%;height:33px;max-width:140px;flex:none}
 .marketTape[data-move=up],#price[data-move=up]{color:var(--up)}.marketTape[data-move=down],#price[data-move=down]{color:var(--down)}.marketTape[data-move] strong{color:inherit}
 .pulseChanged{animation:measuredPulse .42s ease-out}
 @keyframes measuredPulse{0%{filter:brightness(1.32);transform:translate3d(0,-1px,0)}100%{filter:brightness(1);transform:none}}
 /* Decorative dimensional header ribs, isolated from content and controls. */
-.ovHero{position:relative;isolation:isolate;overflow:hidden;box-shadow:0 4px 0 #23392d,0 10px 18px #0003}
-.ovHero::after{content:"";position:absolute;z-index:-1;right:-25px;top:-65px;width:175px;height:175px;border:1px solid color-mix(in srgb,var(--neon) 23%,transparent);border-radius:24px;transform:perspective(330px) rotateX(45deg) rotateZ(24deg);box-shadow:inset 0 0 22px var(--neon-glow),0 8px 0 #2f4737,0 9px 0 #607966;pointer-events:none}
+.ovHero{position:relative;isolation:isolate;overflow:hidden;box-shadow:0 4px 0 #170a08,0 10px 18px #0003}
+.ovHero::after{content:"";position:absolute;z-index:-1;right:-25px;top:-65px;width:175px;height:175px;border:1px solid color-mix(in srgb,var(--neon) 23%,transparent);border-radius:24px;transform:perspective(330px) rotateX(45deg) rotateZ(24deg);box-shadow:inset 0 0 22px var(--neon-glow),0 8px 0 #2b1913,0 9px 0 #704c38;pointer-events:none}
 #quote-badge[data-live=true]{color:var(--neon);box-shadow:0 0 9px var(--neon-glow)}
 @media(max-width:600px){.terminalTelemetry{padding:10px 8px}.terminalTelemetryGrid{gap:5px}.pulseCell{padding:8px 6px}.pulseCell strong{font-size:18px}.pulseCell small{font-size:10px;min-height:35px}.terminalTelemetryHead h2{font-size:17px}.marketTape strong{font-size:21px}}
 @media(prefers-reduced-motion:reduce){.pulseChanged,.pulseMeter i{animation:none!important;transition:none!important}}
@@ -138,3 +139,9 @@ body.embedded .accent-select{display:none}
 nav.tabs,.workspace-tools,.ws-toolbar,.ws-controls,.nav,.impact,.forecast-table td,.note{border-color:var(--line)}
 .nav,.workspace-tools,nav.tabs{background:var(--bg)}
 .impact{background:var(--terminal-raised)}
+
+/* Soft curved header light from the approved reference, never data. */
+header{background-image:radial-gradient(ellipse 340px 95px at 14% -26px,#99572d35,transparent 72%),radial-gradient(ellipse 370px 100px at 87% -64px,#be7b4a3a,transparent 75%),linear-gradient(120deg,#3a2417f8,#23160ff7)}
+
+/* iOS fixed workspace tabs must be relative to the viewport, not a filtered header. */
+header{backdrop-filter:none}
