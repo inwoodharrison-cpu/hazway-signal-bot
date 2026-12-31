@@ -167,14 +167,12 @@ def advance_state(s,bars,now):
 def advance(con,minutes,now):
     schema(con)
     bars={b["time"]:b for b in closed_minutes(minutes,now)}
-    stops=[]
     # Fair bounded work. Revisit old rows in FIFO order and preserve expiry/gap state.
     for ident,raw in con.execute("SELECT id,state FROM prospective_target_cases WHERE version=? AND done=0 ORDER BY updated,id LIMIT ?",(VERSION,MAX_PENDING_PER_CYCLE)).fetchall():
         try:
             s=json.loads(raw);new=advance_state(s,bars,now)
             con.execute("UPDATE prospective_target_cases SET state=?,done=?,updated=? WHERE id=?",
                         (json.dumps(new,allow_nan=False),int(new["phase"]=="finished"),now,ident))
-            if new.get("variants",{}).get("100",{}).get("stop_evidence"):stops.append((ident,new))
         except (ValueError,KeyError,TypeError,OverflowError):
             # Malformed evidence stays explicitly unclassifiable, never counted a hit.
             con.execute("UPDATE prospective_target_cases SET done=1,updated=? WHERE id=?",(now,ident))
@@ -183,7 +181,10 @@ def advance(con,minutes,now):
     try:
         from . import stop_diagnostics as D
         D.schema(con)
-        for ident,s in stops:D.capture(con,ident,s,now)
+        # Reconcile from durable exact stop evidence, including finished main
+        # cases. A receipt is committed atomically with the idempotent capture;
+        # a rolled-back diagnostics transaction cannot lose the handoff.
+        D.reconcile(con,now,MAX_PENDING_PER_CYCLE)
         D.advance(con,bars,now)
         con.execute("RELEASE stop_paths")
     except Exception as exc:

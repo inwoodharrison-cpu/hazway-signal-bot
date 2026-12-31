@@ -57,6 +57,50 @@ class StopDiagnostics(unittest.TestCase):
         T.save(self.con,[(self.key,self.s),("alias",alias)],AT+3)
         T.advance(self.con,[bar(self.t,3500,3501,3491,3500)],self.t+60)
         self.assertEqual(D.report(self.con,self.t+60)["stops"],1)
+    def test_failed_followup_savepoint_retries_finished_main_case(self):
+        t=self.t;a=bar(t,3500,3501,3491,3500)
+        T.save(self.con,[(self.key,self.s)],AT+3)
+        # Capture inserts the path, then the independent advance fails.
+        # The enclosing worker commits the main target result regardless.
+        with patch.object(D,"advance",side_effect=RuntimeError("one-shot")):
+            T.advance(self.con,[a],t+60)
+        self.con.commit()
+        original,done=self.con.execute("SELECT state,done FROM prospective_target_cases").fetchone()
+        self.assertEqual(done,1)
+        self.assertEqual(json.loads(original)["variants"]["100"]["stop_evidence"]["minute"],t)
+        self.assertIsNone(self.con.execute("SELECT 1 FROM sqlite_master WHERE name='prospective_stop_paths'").fetchone())
+        b=bar(t+60,3500,3512,3499,3510)
+        T.advance(self.con,[a,b],t+120);self.con.commit()
+        self.assertEqual(self.con.execute("SELECT state,done FROM prospective_target_cases").fetchone(),(original,1))
+        self.assertEqual(self.row()["at"],t)
+        self.assertTrue(self.row()["target_later"])
+        T.advance(self.con,[a,b],t+120)
+        self.assertEqual(self.con.execute("SELECT count(*) FROM prospective_stop_paths").fetchone()[0],1)
+        self.assertEqual(self.con.execute("SELECT count(*) FROM prospective_stop_handoffs").fetchone()[0],1)
+        self.assertEqual(T.report(self.con,t+120)["stop_path_study"]["pending_handoff_source_cases_before_alias_dedup"],0)
+
+    def test_retry_after_missing_minutes_preserves_unknown(self):
+        t=self.t;a=bar(t,3500,3501,3491,3500)
+        T.save(self.con,[(self.key,self.s)],AT+3)
+        with patch.object(D,"capture",side_effect=RuntimeError("one-shot")):
+            T.advance(self.con,[a],t+60)
+        self.con.commit()
+        T.advance(self.con,[bar(t+120,3500,3520,3499,3510)],t+180)
+        self.assertEqual(self.row()["at"],t)
+        self.assertEqual(self.row()["phase"],"unknown_gap")
+        self.assertFalse(self.row()["target_later"])
+
+    def test_existing_precise_stop_with_aliases_reconciles_once(self):
+        t=self.t;a=bar(t,3500,3501,3491,3500)
+        alias={**self.s,"strategy":"Gold candidate "+"a"*20+" · "+self.s["strategy"]}
+        T.save(self.con,[(self.key,self.s),("alias",alias)],AT+3)
+        T.advance(self.con,[a],t+60)
+        # Existing deployment had paths but no handoff receipt table.
+        self.con.execute("DROP TABLE prospective_stop_handoffs")
+        self.con.commit()
+        T.advance(self.con,[a],t+60)
+        self.assertEqual(self.con.execute("SELECT count(*) FROM prospective_stop_paths").fetchone()[0],1)
+        self.assertEqual(self.con.execute("SELECT count(*) FROM prospective_stop_handoffs").fetchone()[0],2)
     def test_cap_hold_records_actual_standard_binding(self):
         with patch.object(T.Q,"plan",return_value=(None,{"reason":"requires more than 100 pips","stop_binding":"detector stop","required_pips":125})),patch("timeframe_review.review",return_value={"strict_shadow_eligible":False}):
             p=T.prepare([sig()],[],quote(),AT+3)
