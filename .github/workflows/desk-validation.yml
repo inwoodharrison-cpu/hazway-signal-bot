@@ -86,6 +86,7 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: python tests/hazview_mobile_browser.py
       - run: python tests/trade_room_browser.py
+      - run: python tests/jarvis_direct_call_browser.py
       - run: python tests/city_funnel_browser.py
       - run: python tests/hazview_section_links.py
       - run: python tests/skipped_book_browser.py

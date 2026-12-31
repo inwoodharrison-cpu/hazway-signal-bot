@@ -422,7 +422,10 @@ const Voice = (() => {
   let nativeFails=0,lastDone=0;
   const browserEars=()=>!!D&&localStorage.hqEars!=='clips'&&nativeFails<2;
   async function open(){
-    if(on)return;on=true;const epoch=++callEpoch;processing=false;acceptNext=false;pendingTurns=[];spokenReplyId=null;spokenReplies.clear();previousChartRequest='';starting=false;done=new Set();used=0;keyboardFallback=false;
+    if(on)return;
+    // A user-started embedded call ends the Scanner's older mic session.
+    if(window.parent&&window.parent!==window){try{window.parent.postMessage({type:'hazway-voice-start'},location.origin)}catch{}}
+    on=true;const epoch=++callEpoch;processing=false;acceptNext=false;pendingTurns=[];spokenReplyId=null;spokenReplies.clear();previousChartRequest='';starting=false;done=new Set();used=0;keyboardFallback=false;
     $('#call').hidden=false;callDetails(false);$('#callBtn').textContent='On call';$('#ctext').value='';last=[];
     const mic=$('#mic');if(mic){mic.setAttribute?.('aria-label','End Jarvis call');mic.classList.add('on')}
     show('heard','');show('did','Speak naturally. I will reply, then listen again.');preload(cell().tf);if(innerWidth<861)view('chart');
@@ -442,6 +445,8 @@ const Voice = (() => {
     C?.stop().catch(()=>{});D?.stop().catch(()=>{});T?.stop().catch(()=>{});persistentCall=false;$('#ctext').blur();
   }
   async function boot(){
+    // Only a same-origin parent can ask its existing child call to stop.
+    window.addEventListener?.('message',e=>{if(window.parent&&window.parent!==window&&e.source===window.parent&&e.origin===location.origin&&e.data?.type==='hazway-voice-stop'&&on)close()});
     $('#callExpand').onclick=()=>callDetails($('#call').dataset.expanded!=='true');
     if($('#callRange'))$('#callRange').onclick=e=>{e.stopPropagation();pop(e.currentTarget,Array.from(document.querySelectorAll('#foot [data-r]'),b=>[b.textContent,()=>b.click()]));};
     if($('#callDate'))$('#callDate').onclick=()=>$('#goDate')?.click();

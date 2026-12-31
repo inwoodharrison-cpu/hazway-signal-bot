@@ -255,6 +255,10 @@ async def ask(sc, role, question, past=None, active_view=None, active_symbol=Non
     question = str(question or "").strip()[:400]
     if not question:
         return {"answer": "I didn't catch the question.", "action": None}
+    # Same deterministic Quant Trader readiness as HazView, no model call.
+    from . import ask_knowledge
+    if ask_knowledge.local_quant_readiness_question(question):
+        return {"answer": ask_knowledge.local_quant_readiness_answer(sc), "action": None}
     ctx = build_context(sc, role, active_view, active_symbol or _guess_symbol(question, active_symbol), active_timeframe)
     # No fallback to the raw provider data for a public/collab request.
     # build_context already resolves the requested or inferred symbol.
