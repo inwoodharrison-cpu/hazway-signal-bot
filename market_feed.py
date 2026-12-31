@@ -49,8 +49,9 @@ class FeedManager:
         if not got:
             rows=closed_minutes(_closed(hist.get(1)),now)
             recent=[b["time"] for b in rows[-60:]]
+            observed=set(recent)
             missing=[t for t in range(recent[0],recent[-1]+60,60)
-                     if t not in set(recent) and not scheduled_closed(t,label)] if recent and recent[-1]-recent[0]<=4*86400 else []
+                     if t not in observed and not scheduled_closed(t,label)] if recent and recent[-1]-recent[0]<=4*86400 else []
             detail={"provider":name,"closed_counts":{str(tf):len(_closed(v)) for tf,v in hist.items()},
                     "valid_minutes":len(rows),"complete_fives":len(complete_fives(rows)),
                     "last_close_age_s":round(now-rows[-1]["time"]-60,2) if rows else None,

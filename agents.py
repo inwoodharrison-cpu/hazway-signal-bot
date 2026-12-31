@@ -987,18 +987,12 @@ def trading_bar(ts):
     return not scheduled_closed(ts,"oanda")
 
 
-def gold_holiday(d):
-    """Days gold doesn't trade: Christmas Day, New Year's Day and Good Friday."""
-    if (d.month, d.day) in ((12, 25), (1, 1)): return True
-    y = d.year; g = y % 19; c = y // 100; h = (c - c // 4 - (8 * c + 13) // 25 + 19 * g + 15) % 30
-    i = h - h // 28 * (1 - 29 // (h + 1) * ((21 - g) // 11)); j = (y + y // 4 + i + 2 - c + c // 4) % 7; k = i - j       # Easter Sunday
-    m = 3 + (k + 40) // 44; easter = dt.date(y, m, k + 28 - 31 * (m // 4)); return d == easter - dt.timedelta(days=2)
+# Shared calendar keeps scanner market gating and feed continuity in agreement.
+from agent_market_data import gold_holiday
 
 def _gold_open(ny):
-    from agent_market_data import scheduled_closed,OANDA_GOLD_OPEN
-    h,day=ny.hour,ny.date()
-    if scheduled_closed(ny.timestamp(),"oanda"): return False
-    return not (gold_holiday(day) and h < OANDA_GOLD_OPEN.hour) and not (gold_holiday(day + dt.timedelta(days=1)) and h >= 17)
+    from agent_market_data import scheduled_closed
+    return not scheduled_closed(ny.timestamp(),"oanda")
 
 def market_status(now=None):
     from zoneinfo import ZoneInfo

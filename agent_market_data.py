@@ -3,6 +3,7 @@ import time
 import math
 import datetime as dt
 from zoneinfo import ZoneInfo
+from functools import lru_cache
 from strong_policy import closed_minutes,complete_fives
 
 STATE={"mode":"paper observation only","state":"initializing","source":None}
@@ -11,13 +12,35 @@ CURRENT=None
 # OANDA XAU/USD regular trading hours, New York time:
 # https://www.oanda.com/uk-en/trading/hours-of-operation/
 OANDA_GOLD_OPEN=dt.time(18,5)
+OANDA_GOLD_CLOSE=dt.time(16,59)
+# Announced exceptions, New York time; do not assume the same hours in later years.
+# https://www.oanda.com/uk-en/trading/holiday-trading-hours/
+OANDA_GOLD_EARLY_CLOSES={
+    dt.date(2026,12,24):dt.time(13,44),
+    dt.date(2026,12,31):dt.time(16,59),
+}
+
+@lru_cache(maxsize=366)
+def gold_holiday(d):
+    """Days gold doesn't trade: Christmas Day, New Year's Day and Good Friday."""
+    if (d.month, d.day) in ((12, 25), (1, 1)): return True
+    y = d.year; g = y % 19; c = y // 100; h = (c - c // 4 - (8 * c + 13) // 25 + 19 * g + 15) % 30
+    i = h - h // 28 * (1 - 29 // (h + 1) * ((21 - g) // 11)); j = (y + y // 4 + i + 2 - c + c // 4) % 7; k = i - j       # Easter Sunday
+    m = 3 + (k + 40) // 44; easter = dt.date(y, m, k + 28 - 31 * (m // 4)); return d == easter - dt.timedelta(days=2)
 
 def scheduled_closed(ts, source=''):
     ny=dt.datetime.fromtimestamp(ts,ZoneInfo("America/New_York"))
     wd,h=ny.weekday(),ny.hour
-    # OANDA XAU/USD resumes at 18:05 New York, not 18:00.
-    if source.lower().startswith("oanda") and wd in (6,0,1,2,3) and h==OANDA_GOLD_OPEN.hour and ny.minute<OANDA_GOLD_OPEN.minute:
-        return True
+    if source.lower().startswith("oanda"):
+        day, clock=ny.date(),ny.time()
+        if wd==5 or (wd==6 and clock<OANDA_GOLD_OPEN) or (wd==4 and clock>=OANDA_GOLD_CLOSE):
+            return True
+        if wd<4 and OANDA_GOLD_EARLY_CLOSES.get(day,OANDA_GOLD_CLOSE)<=clock<OANDA_GOLD_OPEN:
+            return True
+        # Preserve established full-day holidays, including the preceding evening.
+        return ((gold_holiday(day) and clock<OANDA_GOLD_OPEN) or
+                (gold_holiday(day+dt.timedelta(days=1)) and clock>=OANDA_GOLD_EARLY_CLOSES.get(day,OANDA_GOLD_CLOSE)))
+    # Do not apply OANDA-specific closures to other providers.
     return wd==5 or (wd==6 and h<18) or (wd==4 and h>=17) or (wd<4 and h==17)
 
 def validated_snapshot(source,quote,minutes,daily,now):
@@ -36,12 +59,9 @@ def validated_snapshot(source,quote,minutes,daily,now):
     recent=[b["time"] for b in c1[-60:]]
     # Only scheduled closure minutes may be absent; all trading minutes must exist.
     observed=set(recent)
-    # A gap of six hours or more is a holiday closure (Christmas Eve closes early): check from the reopen.
-    start=recent[0]
-    for a,b in zip(recent,recent[1:]):
-        if b-a>=6*3600: start=b
+    # Every missing open minute in the recent window matters, including across a scheduled closure.
     if end-recent[0]>4*86400 or any(t not in observed and not scheduled_closed(t,source)
-            for t in range(start,end+60,60)):
+            for t in range(recent[0],end+60,60)):
         return None
     c5=complete_fives(c1)
     if len(c5)<200:
