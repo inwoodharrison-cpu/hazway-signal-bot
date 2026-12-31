@@ -272,7 +272,8 @@ function renderGoldChallenge(){
 }
 function renderCandidateRegistry(){
  const box=document.getElementById("goldCandidateChallenge"),g=L.candidate_registry;if(!box||!g?.candidates?.length)return;
- box.innerHTML='<b>'+esc(g.count)+' distinct positive historical candidates · '+esc(g.extended_state)+' extended study</b><p class="dim">'+esc(g.scope)+'</p>'+g.candidates.map(c=>{const p=c.profile;return '<div style="padding:10px 0;border-top:1px solid var(--line)"><b>'+esc(c.name)+'</b><p>'+esc(p.entered)+' modeled entries · TP1 '+(100*p.tp1_lower_bound).toFixed(1)+'% · stressed '+sgn(p.stressed_R_known)+'R</p><small>'+esc(c.rules)+' · '+esc(c.review)+' · forward watch only</small></div>'}).join('')+'<a href="/scanner#live">Review in Scanner</a>';
+ const w=g.watch_receipt,age=Date.now()/1000-Number(w?.checkpoint),active=g.count>0&&w?.available===g.count&&age>=0&&age<=180&&w.errors===0;
+ box.innerHTML='<b>'+esc(g.count)+' distinct positive historical candidates · '+(active?'Active paper watch':'Registered · awaiting fresh scan')+'</b><p class="dim">'+esc(g.scope)+'</p>'+g.candidates.map(c=>{const p=c.profile;return '<div style="padding:10px 0;border-top:1px solid var(--line)"><b>'+esc(c.name)+'</b><p>'+esc(p.known)+'/'+esc(p.entered)+' resolved · TP1 '+(100*p.tp1_lower_bound).toFixed(1)+'% · stressed '+sgn(p.stressed_R_known)+'R (resolved only)</p><small>'+esc(c.rules)+' · '+esc(c.review)+' · '+(active&&c.watch_eligible?'Active paper watch':'Registered')+'</small></div>'}).join('')+'<a href="/scanner#lab">Review in Strategies →</a>';
 }
 function renderP2(){renderGoldWriter();renderGoldChallenge();renderCandidateRegistry();const cl=L.cloud;cloudPts=cl?cl.points:[];
   cloudInfo.textContent=cl?`${fmt(cl.tried)} COMBOS · ${cloudPts.filter(p=>p[2]>0&&p[3]>0&&p[4]>=10).length} SURVIVED BOTH HALVES · ${ago(cl.at).toUpperCase()}`:"NO SWEEP YET";

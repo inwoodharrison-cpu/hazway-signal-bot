@@ -2268,6 +2268,8 @@ def state_api(request: Request, book: str = "auto"):
         import mainframe
         got = mainframe.state(sys.modules[__name__], broker_display_enabled() and broker_authorized(request)); log = got.pop("auto_log")
         out = {**out, **got, "strategy_direct": {**out["strategy_direct"], "recent": []}, "events": log + out["events"], "trade_source": "Hazway Auto"}
+    from scanner.gold_candidate_registry import catalog as candidate_catalog
+    out = {**out, "candidate_registry": candidate_catalog(db)}
     return _desk_read_response(request, out)
 
 def _desk_read_response(request, out, *, kind=None):

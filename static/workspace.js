@@ -47,7 +47,7 @@ function mount(section,options){
  let catalogue=[],loading=null,selected='',loaded='',visible=false,lastOwner=null,focused=false;
  const e=(tag,text,cls)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;if(cls)el.className=cls;return el};
  const theme=[
- ":root.hazway-shell{--workspace-neon:#79e7ef}",
+ ":root.hazway-shell{--workspace-neon:#00f0ff}",
  ":root.hazway-shell[data-terminal-accent='ember']{--workspace-neon:#ffad71}",
  ":root.hazway-shell[data-terminal-accent='emerald']{--workspace-neon:#43e5bc}",
  ":root.hazway-shell[data-terminal-accent='blue']{--workspace-neon:#6cb4ff}",
@@ -75,7 +75,7 @@ function mount(section,options){
  ".hazway-shell body.hz.os .phase .tag{box-shadow:none;text-shadow:none;border-radius:5px}",
  ".hazway-shell[data-program='training'] :is(header,.section){background:#2d2f31;border-color:#526166;color:#f0f5f5}",
  ".hazway-shell[data-program='training'] :is(a,button,select){background:#393d40;color:#f0f5f5;border:1px solid #53696d;border-radius:5px}",
- ".hazway-shell[data-program='training'] button.active{color:#16272a;background:var(--workspace-neon);border-color:var(--workspace-neon)}",
+ ".hazway-shell[data-program='training'] button.active{color:#102326;background:var(--workspace-neon);border-color:var(--workspace-neon);box-shadow:0 0 12px color-mix(in srgb,var(--workspace-neon) 55%,transparent)}",
  ".hazway-shell[data-program='training'] :is(.muted,.row span){color:#bdcacc}",
  ".hazway-shell[data-program='training'] :is(.row,td,th){border-color:#526166}",
  ".hazway-shell:is([data-program='review'],[data-program='competition'],[data-program='skipped'],[data-program='research-external']) :is(a,h2,.pos){color:var(--workspace-neon)}",

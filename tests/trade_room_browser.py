@@ -103,7 +103,10 @@ def run():
                 assert page.evaluate("getComputedStyle(document.body).fontFamily.startsWith('system-ui')")
                 assert "linear-gradient" in page.locator("#desk .card.glow").evaluate("el=>getComputedStyle(el).backgroundImage")
                 assert page.locator("#desk .card.glow").evaluate("el=>parseFloat(getComputedStyle(el).borderRadius)")>=17
-                for accent,neon in (("ice","#79e7ef"),("ember","#ffad71"),("blue","#6cb4ff"),("violet","#c399ff"),("crimson","#ff8ca4"),("emerald","#43e5bc")):
+                assert "rgba" in page.locator("#desk .card.glow").evaluate("el=>getComputedStyle(el).boxShadow")
+                assert page.locator(".nav button[aria-selected=true]").first.evaluate("el=>getComputedStyle(el).boxShadow")!="none"
+                assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--neon').trim()")=="#00f0ff"
+                for accent,neon in (("ice","#00f0ff"),("ember","#ffad71"),("blue","#6cb4ff"),("violet","#c399ff"),("crimson","#ff8ca4"),("emerald","#43e5bc")):
                     page.locator("#terminalTheme").select_option(accent)
                     assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--neon').trim()")==neon
                     expect(page.locator("body")).to_have_css("background-color","rgb(36, 36, 38)")
@@ -204,6 +207,7 @@ def run():
                 expect(page.locator("#homeTickStatus")).to_contain_text("Live midpoint")
                 assert page.locator("#homeTickPath").get_attribute("d")
                 assert page.locator("#terminalTheme").is_visible()
+                assert page.locator('#tabs button[data-tab="live"]').evaluate("el=>getComputedStyle(el).boxShadow")!="none"
                 assert "Planned 100–130-pip TP1" in page.locator("#homeEvidenceRows > div").first.inner_text()
                 assert "1 / 1 hit (100%)" in page.locator("#homeEvidenceRows > div").first.inner_text()
                 assert "12 observed · 4 modeled entries · 2 pending" in page.locator("#homeTargetStudy").inner_text()
@@ -222,6 +226,30 @@ def run():
                 assert page.locator("#homeTickPath").get_attribute("d")==""
                 assert page.locator("#homeEvidenceRows").inner_text()==""
                 assert page.locator("#homeEvidence").is_hidden()
+                # Actual Strategies card, separate from validated/armed rows.
+                reg={"count":5,"candidates":[{"id":f"{i:020x}","name":f"Fixture watch {i}","rules":"fixture only","watch_eligible":True,"review":"awaiting owner review","profile":{"known":13,"entered":16,"tp1_lower_bound":.375,"stressed_R_known":1.887}} for i in range(5)],"watch_receipt":{"available":5,"checkpoint":time.time(),"due":5,"checked":5,"errors":0}}
+                page.evaluate("(g)=>{D.ready=true;D.candidate_registry=g;show('lab')}",reg)
+                expect(page.locator("#labGoldWatch tbody tr")).to_have_count(5)
+                expect(page.locator("#labGoldWatch .candidate-watch")).to_have_count(5)
+                assert "13/16" in page.locator("#labGoldWatch").inner_text()
+                expect(page.locator("#labGoldWatch button[data-candidate-review]")).to_have_count(0)
+                page.evaluate("D.private=true;labV()")
+                expect(page.locator("#labGoldWatch button[data-candidate-review]")).to_have_count(5)
+                seen=[]
+                def review_route(r):
+                    seen.append(r.request.post_data_json)
+                    reg["candidates"][0]["review"]="approved for paper forward review"
+                    r.fulfill(json={"ok":True,"activation":False})
+                page.route("**/api/desk/candidates/review",review_route)
+                page.route("**/api/desk/candidates",lambda r:r.fulfill(json=reg))
+                page.once("dialog",lambda d:d.accept())
+                page.locator("#labGoldWatch button[data-candidate-review]").first.click()
+                expect(page.locator("#labGoldWatch button[data-candidate-review]")).to_have_count(4)
+                assert seen==[{"id":"0"*20,"confirm":"paper-forward-review"}]
+                page.evaluate("D.candidate_registry.watch_receipt.checkpoint-=300;labV()")
+                expect(page.locator("#labGoldWatch .candidate-watch")).to_have_count(0)
+                assert "awaiting fresh scan" in page.locator("#labGoldWatch").inner_text()
+                assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),width
                 page.close()
             # Native Scanner navigation: a real isolated room, no duplicate scanner pages/data.
             for width in (390,1366):
@@ -460,7 +488,7 @@ def run():
                 f.locator("html.hazway-shell[data-program=training]").wait_for()
                 f.locator("#status").wait_for()
                 f.get_by_role("button",name="Performance",exact=True).click()
-                assert f.get_by_role("button",name="Performance",exact=True).evaluate("el=>getComputedStyle(el).backgroundColor")=="rgb(121, 231, 239)"
+                assert f.get_by_role("button",name="Performance",exact=True).evaluate("el=>getComputedStyle(el).backgroundColor")=="rgb(0, 240, 255)"
                 f.get_by_text("Recorded candidate performance",exact=True).wait_for(state="visible")
                 page.locator("#workspaceSelect").select_option("os")
                 f.locator("#s4").wait_for(state="visible")
