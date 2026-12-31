@@ -1012,7 +1012,7 @@ class LabTests(unittest.TestCase):
         self.assertEqual(W.ideas(5, 150), W.ideas(5, 150))
         for bad in ("W:break+__import__('os')", "W:break", "W:nope+calm", "W:break+calm+late+early"): self.assertFalse(L.signals(fr[60], bad, 20, 60).any())
 
-    def test_written_strategies_on_random_prices_are_thrown_away_and_kept_ones_stay_on_trial(self):
+    def test_written_strategies_on_random_prices_are_thrown_away_and_new_passes_await_review(self):
         from scanner import labrun, writer as W
         np, L = self.np, self.L
         S = labrun.START; now = S + 11 * L.YEAR; total = {}; batch = W.ideas(9, 250)
@@ -1021,9 +1021,13 @@ class LabTests(unittest.TestCase):
             fr = L.frames(np.c_[S + 5700 * np.arange(n), o, np.maximum(o, c) * 1.0005, np.minimum(o, c) * .9995, c], np.full(n, .02), "METALS"); W.add(total, W.test_market(fr, "METALS", batch, S, now))
         v = W.verdicts(total, S); self.assertGreater(len(v), 20); self.assertLessEqual(sum(q["step"] == 5 for q in v), 0)
         lab = labrun.Lab(memory_db()); before = lab.data["writer"]["written"]
-        lab.wrote([{"id": L.sid(batch[0]), "step": 5, "n": 200, "avg": .2, "t": 4, "unseen": {"n": 60, "avg": .2, "t": 9.9}}], now)
-        got = [q for q in lab.trading() if q["id"] == L.sid(batch[0])]; self.assertEqual((len(got), got[0]["passed"], lab.data["writer"]["written"]), (1, False, before + 1))
-        self.assertTrue(lab.writing({}, 30)["kept"][0]["code"])
+        before_ids={q["id"] for q in lab.trading()}
+        candidate=next(L.sid(s) for s in batch if L.sid(s) not in before_ids)
+        lab.wrote([{"id": candidate, "step": 5, "n": 200, "avg": .2, "t": 4, "unseen": {"n": 60, "avg": .2, "t": 9.9}}], now)
+        self.assertEqual({q["id"] for q in lab.trading()},before_ids)
+        self.assertEqual(lab.data["writer"]["written"],before+1)
+        self.assertIn(candidate,{q["id"] for q in lab.data["writer"]["awaiting_review"]})
+        self.assertTrue(lab.writing({},30)["awaiting_review"][0]["code"])
 
     def test_luck_check(self):
         from scanner import history

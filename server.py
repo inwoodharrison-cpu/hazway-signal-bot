@@ -3016,6 +3016,7 @@ def lab_api():
             "curves": agents.lab_read(S_, "curves.json", {}), "rows": lb.get("rows") or [], "tested_at": lb.get("at"), "days": lb.get("days", 60),
             "research_source":source,"research_scope":lb.get("scope") or "Historical research only; not independent validation",
             "research_by_session":lb.get("by_session") or {}, "rule_review":review,
+            "gold_rule_discovery":SCANNER.lab.gold_writing() if callable(getattr(getattr(SCANNER,"lab",None),"gold_writing",None)) else {"state":"unavailable","activation":False},
             "vault": {n: {k: x.get(k) for k in ("trades", "total_R", "avg_R", "years_up", "years_active", "pass", "years", "sessions")} for n, x in v.items()},
             "vault_meta": agents.VAULT.get("meta"), "lineup": {n: SG.tf_of(n) for n in SG.LINEUP}, "by_session": armed,"paper_lineup":st.get("paper_lineup"),"signal_mode":SIGNAL_MODE,
             "session": SG.session_of(time.time()), "sessions": list(SG.SESSIONS), "entry_mode": st.get("entry_mode") or {},

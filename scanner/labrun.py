@@ -48,6 +48,16 @@ def score_market(rows, sp, group, now, batch):
     months = {s: L.months(r, now, START) for s, r in tests.items()}
     regimes = {s: L.regime_split(r, fr[s[3]]) for s, r in tests.items()}
     return months, W.test_market(fr, group, batch, START, now), regimes
+def score_gold_market(rows, sp, group, now, batch, gold_batch, symbol):
+    """Same one native XAU/USD fetch; separate generated Gold rule evidence."""
+    main=score_market(rows,sp,group,now,batch)
+    try:
+        if group!="METALS" or symbol!="XAUUSD": raise ValueError("wrong Gold source")
+        gold=W.gold_screen(rows,sp,gold_batch,START,now)
+    except Exception as exc:
+        gold={"state":"unavailable","reason":"Gold rule simulation failed: "+type(exc).__name__,"activation":False}
+    return (*main,gold)
+
 
 
 def fold(book, notes, used, group, one, mine, regimes=None, book_reg=None):
@@ -81,6 +91,7 @@ async def candles(client, cfg, m, now):
 class Lab:
     def __init__(self, db):
         self.db, self.running, self.progress, self.seen = db, False, 0, {}
+        self.gold_running=False
         with db() as con: r = con.execute("SELECT v FROM settings WHERE k='scanner_lab'").fetchone()
         try:
             self.data = json.loads(r[0]) if r else {}
@@ -155,7 +166,8 @@ class Lab:
         import multiprocessing as mp
         self.running = True
         try:
-            ms = [m for m in markets.values() if m.source == "oanda" and m.group in L.FLOOR]; book, used, missed, book_reg = {}, {}, [], {}; w = self.data["writer"]; batch, notes = W.ideas(1000 + w["round"], W.WEEKLY, {q["id"] for q in w["kept"]}), {}
+            ms = [m for m in markets.values() if m.source == "oanda" and m.group in L.FLOOR]; book, used, missed, book_reg = {}, {}, [], {}; w = self.data["writer"]; batch, notes = W.ideas(1000 + w["round"], W.WEEKLY, {q["id"] for q in w["kept"]+w.get("awaiting_review",[])}), {}
+            previous=self.data.get("gold_writer") or {}; seen=previous.get("seen") or []; gold_batch=W.gold_ideas(600000+int(previous.get("round",0)),seen) if self.gold_due(now) else []; gold_result=None
             ncpu, nfetch, n = workers(), workers("SCANNER_LAB_FETCH", 8, 16), max(1, len(ms))
             sem, loop, done = asyncio.Semaphore(nfetch), asyncio.get_running_loop(), 0
             ctx = mp.get_context("spawn")
@@ -167,13 +179,21 @@ class Lab:
                     if miss: hit = ("miss", m.sym)
                     elif len(rows) < NEED_BARS: hit = ("short", m.sym)
                     else:
-                        scored, mine, regimes = await loop.run_in_executor(pool, score_market, rows, sp, m.group, now, batch)
-                        hit = ("ok", m.sym, m.group, scored, mine, regimes)
+                        if m.sym=="XAUUSD" and gold_batch:
+                            scored,mine,regimes,gold=await loop.run_in_executor(pool,score_gold_market,rows,sp,m.group,now,batch,gold_batch,m.sym)
+                            hit=("ok",m.sym,m.group,scored,mine,regimes,gold)
+                        else:
+                            scored, mine, regimes = await loop.run_in_executor(pool, score_market, rows, sp, m.group, now, batch)
+                            hit = ("ok", m.sym, m.group, scored, mine, regimes)
                     done += 1; self.progress = round(done / n, 3)
                     return hit
                 for hit in await asyncio.gather(*[one(m) for m in ms]):
                     if hit[0] == "miss": missed.append(hit[1])
-                    elif hit[0] == "ok": fold(book, notes, used, hit[2], hit[3], hit[4], hit[5], book_reg)
+                    elif hit[0] == "ok":
+                        fold(book, notes, used, hit[2], hit[3], hit[4], hit[5], book_reg)
+                        if hit[1]=="XAUUSD" and len(hit)>6: gold_result=hit[6]
+            if gold_batch:
+                self.record_gold(gold_result or {"state":"unavailable","reason":"XAUUSD native history not returned; no Gold test"},gold_batch,now)
             count = sum(used.values())
             if missed: self.say(f"No history for {len(missed)} markets: " + ", ".join(missed[:8]), now)
             if count < 20: raise RuntimeError(f"only {count} markets had enough history")
@@ -195,12 +215,58 @@ class Lab:
             self.running, self.progress = False, 0; self.save()
 
     def wrote(self, verdicts, now):
-        """Adds a round of written strategies to the tally. Kept ones start on paper."""
+        """Keep new generated rules in review; preserve previously enabled paper trials."""
         w = self.data["writer"]; w["round"] += 1; w["written"] += len(verdicts); w["ran"] = now
         for v in verdicts: w["steps"][v["step"]] += 1
         new = [v for v in verdicts if v["step"] == 5]; w["recent"] = (new + [v for v in verdicts if v["step"] < 5])[:14]
-        w["kept"] = sorted(w["kept"] + new, key=lambda v: -v["unseen"]["t"])[:MAX_WRITTEN]
-        self.say(f"Wrote {len(verdicts)} strategies of its own and kept {len(new)}.", now)
+        w["awaiting_review"] = sorted({q["id"]:q for q in (w.get("awaiting_review",[])+new)}.values(),key=lambda v: -v["unseen"]["t"])[:MAX_WRITTEN]
+        self.say(f"Wrote {len(verdicts)} strategies; {len(new)} historical passes awaiting review. Existing paper trials unchanged.", now)
+
+    def gold_due(self,now):
+        d=self.data.get("gold_writer") or {}
+        return not getattr(self,"gold_running",False) and now-float(d.get("at") or 0)>=EVERY and now-float(d.get("last_attempt") or 0)>=6*3600
+
+    def record_gold(self,result,batch,now):
+        previous=self.data.get("gold_writer") or {}
+        if result.get("state")=="recorded":
+            self.data["gold_writer"]={**result,"at":now,"last_attempt":now,"last_attempt_status":"completed",
+                "round":int(previous.get("round",0))+1,"total_tested":int(previous.get("total_tested",0))+result["tested"],
+                "seen":list(dict.fromkeys((previous.get("seen") or [])+[L.sid(s) for s in batch]))[-4096:]}
+            self.say(f"Gold rule writer tested {result['tested']} XAUUSD ideas; {result['screen_passed']} historical screens passed; none automatically armed.",now)
+        else:
+            self.data["gold_writer"]={**previous,"last_attempt":now,"last_attempt_status":result.get("reason","No Gold backtest receipt"),"activation":False}
+
+    async def run_gold(self,client,cfg,markets,now):
+        """First Gold-only research run and weekly retries, independent of full Lab.
+        One bounded worker, existing OANDA credential and no publication hook."""
+        import asyncio
+        from concurrent.futures import ProcessPoolExecutor
+        import multiprocessing as mp
+        if not self.gold_due(now): return
+        previous=self.data.get("gold_writer") or {}
+        self.data["gold_writer"]={**previous,"last_attempt":now,"last_attempt_status":"running","activation":False}
+        self.gold_running=True
+        batch=W.gold_ideas(600000+int(previous.get("round",0)),previous.get("seen") or [])
+        result={"state":"unavailable","reason":"XAUUSD native history unavailable","activation":False}
+        try:
+            self.save()
+            market=markets.get("XAUUSD")
+            if market is not None and market.source=="oanda" and market.sym=="XAUUSD" and market.group=="METALS":
+                rows,sp,miss=await asyncio.wait_for(candles(client,cfg,market,now),timeout=300)
+                if not miss and len(rows)>=NEED_BARS:
+                    ctx=mp.get_context("spawn")
+                    with ProcessPoolExecutor(max_workers=1,mp_context=ctx) as pool:
+                        result=await asyncio.get_running_loop().run_in_executor(pool,W.gold_screen,rows,sp,batch,START,now)
+        except Exception as exc:
+            result={"state":"unavailable","reason":"Gold historical screen failed: "+type(exc).__name__,"activation":False}
+        finally:
+            self.record_gold(result,batch,now);self.gold_running=False;self.save()
+
+    def gold_writing(self):
+        d=self.data.get("gold_writer") or {}
+        return {**{k:v for k,v in d.items() if k not in ("seen","results")},"results":(d.get("results") or [])[:12],
+                "state":"running" if getattr(self,"gold_running",False) else d.get("state","awaiting scheduled XAUUSD history"),"activation":False,
+                "next_due":max(float(d.get("at") or 0)+EVERY if d.get("at") else 0,float(d.get("last_attempt") or 0)+6*3600) or None}
 
     # ── page ──────────────────────────────────────────────────
     def writing(self, proof, need):
@@ -209,7 +275,7 @@ class Lab:
             s = self.spec(v["id"]); p = proof.get(L.name(s)) or {}
             q = {"name": L.name(s).split(" · ")[0], "group": s[0], "tf": L.TFS[s[3]], "about": W.words(s), "step": v["step"], "n": v["n"], "avg": v["avg"], "unseen": v.get("unseen")}
             return {**q, "code": W.code(s[1], s[2]), "dropped": self.dropped(L.name(s), proof), "paper": {"n": p.get("n", 0), "avg": p.get("avg"), "need": need}} if full else {**q, "code": W.code(s[1], s[2])}
-        return {"written": w["written"], "steps": w["steps"], "names": W.STEPS, "ran": w.get("ran"), "weekly": W.WEEKLY, "kept": [one(v, True) for v in w["kept"]], "recent": [one(v, False) for v in w["recent"]]}
+        return {"written": w["written"], "steps": w["steps"], "names": W.STEPS, "ran": w.get("ran"), "weekly": W.WEEKLY, "kept": [one(v, True) for v in w["kept"]], "recent": [one(v, False) for v in w["recent"]], "awaiting_review":[one(v,False) for v in w.get("awaiting_review",[])], "activation_policy":"New generated rules require separate validation and owner review; existing paper trials unchanged."}
 
     def view(self, proof, need):
         d, out = self.data, []; bar = L.luck_bar(d.get("trials") or 0)
@@ -222,4 +288,4 @@ class Lab:
                         "source": L.SOURCE.get(s[1], ""), "about": L.ABOUT.get(s[1], ""), "held": L.HELD.get(s[:2]), "side": s[5], "passed": bool(q.get("passed")), "proven": bool(p.get("proven")), "beats": (q.get("t") or 0) > bar, "years": q.get("years"), "win": q.get("win"), "train": {"n": q["n"], "avg": q["avg"], "t": q.get("t")}, "unseen": q.get("unseen"), "paper": {"n": p.get("n", 0), "avg": p.get("avg"), "need": need}, "regimes": q.get("regimes"),
                         "auto_paused": paused, "edge": {"n": edge.get("n"), "avg": edge.get("avg"), "ready": edge.get("ready")}})
         return {"ready": bool(d.get("trials")), "running": self.running, "progress": self.progress, "updated": d.get("updated") or d.get("through"), "trials": d.get("trials"), "bar": bar, "markets": d.get("markets"),
-                "years": d.get("years") or [], "proc": d.get("proc"), "families": len(L.FAMILIES), "simulated": d.get("simulated"), "strategies": out, "log": d["log"][:20]}
+                "years": d.get("years") or [], "proc": d.get("proc"), "families": len(L.FAMILIES), "simulated": d.get("simulated"), "strategies": out, "log": d["log"][:20],"gold_writer":self.gold_writing()}

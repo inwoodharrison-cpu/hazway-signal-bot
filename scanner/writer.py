@@ -88,9 +88,10 @@ def parse(family):
     return (a, tuple(f)) if a in TRIGGERS and 1 <= len(f) <= 2 and len(set(f)) == len(f) and all(x in FILTERS for x in f) else None
 
 
-def ideas(seed, count, seen=()):
+def ideas(seed, count, seen=(), groups=None):
     """`count` new ideas, the same ones every time for the same seed. An idea is written as a Lab spec: (group, 'W:...', setting, chart, exit, side)."""
-    r, out, seen = random.Random(seed), [], set(seen); groups = [g for g in L.FLOOR if g != "CRYPTO"]
+    r, out, seen = random.Random(seed), [], set(seen); groups = list(groups) if groups is not None else [g for g in L.FLOOR if g != "CRYPTO"]
+    if not groups or any(g not in L.FLOOR for g in groups): return []
     for _ in range(count * 50):
         if len(out) >= count: break
         a = r.choice(list(TRIGGERS)); f = r.sample(list(FILTERS), r.choice((1, 2, 2))); tf = r.choice((60, 240, 1440)); g = r.choice(groups)
@@ -179,3 +180,32 @@ def judge(v, start):
 
 def verdicts(total, start):
     return [{"id": i, **judge(v, start)} for i, v in total.items()]
+
+# A separate Gold-only receipt. Repeated historical screens are not independent
+# proof. These generated ideas have no paper/live activation path.
+GOLD_WEEKLY=48
+def gold_ideas(seed, seen=()):
+    return ideas(seed,GOLD_WEEKLY,seen,groups=("METALS",))
+
+def gold_screen(rows, spreads, batch, start, now):
+    """Only XAU/USD native OANDA H1 bid/ask rows; never pooled metals."""
+    if not batch or len(rows)!=len(spreads) or len(rows)<15000 or any(x[0]!="METALS" for x in batch):
+        return {"state":"unavailable","reason":"insufficient Gold-only native history or no generated rules","activation":False}
+    t=np.asarray([r[0] for r in rows],dtype=float)
+    sp=np.asarray(spreads,dtype=float)
+    if not np.all(np.isfinite(t)) or not np.all(np.isfinite(sp)) or np.any(sp<0) or np.any(np.diff(t)<=0) or t[0]>=SPLIT or t[-1]<=SPLIT:
+        return {"state":"unavailable","reason":"chronological training/later Gold history or spread evidence unavailable","activation":False}
+    frame=L.frames(rows,spreads,"METALS")
+    judged=verdicts(test_market(frame,"METALS",batch,start,now),start)
+    byid={L.sid(s):s for s in batch}
+    results=[]
+    for v in sorted(judged,key=lambda v:(v.get("step",0),v.get("unseen",{}).get("t",0),v.get("t",0)),reverse=True):
+        spec=byid[v["id"]]
+        results.append({**v,"rules":words(spec),"code":code(spec[1],spec[2]),"tf":spec[3],
+                        "exit":{"atr_multiple":L.EXITS[spec[4]][0],"target_R":L.EXITS[spec[4]][1],"hold_bars":L.EXITS[spec[4]][2]},
+                        "status":"historical screen passed, research only" if v["step"]==5 else STEPS[v["step"]],
+                        "activation_eligible":False,"owner_review_required":True})
+    return {"state":"recorded","source":"OANDA XAU/USD H1 bid/ask; H1/H4/D1 conditional rule research",
+            "first_bar":int(t[0]),"last_bar":int(t[-1]),"bars":len(rows),"tested":len(results),
+            "screen_passed":sum(r["step"]==5 for r in results),"results":results,
+            "activation":False,"scope":"Historical exploratory rule discovery after modeled spread/financing/slippage and doubled-spread stress. Reused years are not independent holdout proof. H1/H4/D1 ATR exits are not the 100-130 pip scalp TP1 path. Exact causal M1 structural-stop/TP1 validation on future Gold data and explicit owner review are required before activation."}
