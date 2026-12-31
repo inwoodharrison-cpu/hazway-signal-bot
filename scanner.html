@@ -897,6 +897,8 @@ function render(j){HazwayGBP.update(j.gbp_fx);deskOffline=false;$('deskNet').hid
  viewV();headAuto();if(BD&&boardOn())BD.data(j);if(!overviewOn())railV();views();if(LIVE)LIVE.apply(j.live||HazwayLive.fromState(j));else if(j.paper)balV({c:j.mt5&&j.private&&j.mt5.live?j.mt5.currency:'GBP',bal:j.mt5&&j.private&&j.mt5.live?j.mt5.equity:j.paper.equity,day:j.mt5&&j.private&&j.mt5.live?(j.mt5.equity-(j.mt5.day_start||j.mt5.balance)):((j.today_r||0)*(j.paper.per_r||0)),tag:j.mt5&&j.private&&j.mt5.live?(j.mt5.demo?'MT5 demo':'MT5 real'):'paper'})}
 function tgV(){const t=D.private&&!RP?D.telegram:null,e=$('tgW'),bad=t&&t.ok===false;e.hidden=!bad;if(!bad)return;const b=/^\w{4,40}$/.test(t.bot||'')?t.bot:'',W={start:['Telegram can\'t message you yet','Tap Open the bot, then tap Start in Telegram. That connects it. Until then you won\'t get stop warnings or the 9pm summary.'],blocked:['You\'ve blocked the Hazway bot','Unblock it in Telegram to get stop warnings and the 9pm summary again.'],off:['Telegram isn\'t set up properly','The bot\'s key on the server isn\'t being accepted, so no private alerts can be sent.'],other:['Telegram isn\'t answering','Private alerts aren\'t getting through. Hazway keeps trying.']}[t.why]||['Telegram isn\'t answering','Private alerts aren\'t getting through. Hazway keeps trying.'],h=`${svg('warn')}<div><b>${W[0]}</b><span>${W[1]}${t.held?` ${t.held} alert${t.held>1?'s are':' is'} waiting for you.`:''}</span></div>${b&&(t.why==='start'||t.why==='blocked')?`<a class="btn" href="https://t.me/${b}${/^[\w-]{10,64}$/.test(t.code||'')?'?start='+t.code:''}" target="_blank" rel="noopener">Open the bot</a>`:''}`;if(e.dataset.h!==h){e.dataset.h=h;e.innerHTML=h}}
 function views(){roomSync();WORK.refresh();tgV();sharedPlanRefresh();homeRefresh();const on=t=>(!RP&&!overviewOn())||tab===t;if(on('markets')){rowsV();mkV()}if(on('auto'))autoV();if(on('lab'))labV();if(on('settings'))setV();if(on('bots'))botsV();if(!overviewOn())phoneV();if(RP)document.querySelectorAll('#app [data-bot],#app [data-id],#app [data-alert],#app [data-style]').forEach(b=>b.disabled=true)}
+// Bound read-only polling so a hanging network cannot leave an apparently live desk.
+async function deskGetJSON(url){const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),10000);try{const r=await fetch(url,{cache:'no-store',credentials:'same-origin',signal:ctl.signal});if(!r.ok)throw Error();return await r.json()}finally{clearTimeout(timer)}}
 // Same owner-only backend context as Trade Room. No signal or risk override.
 let sharedAt=0,sharedBusy=false,sharedEpoch=0;
 function clearSharedPlan(){sharedEpoch++;sharedAt=0;$('sharedPlan').hidden=true;$('sharedPlanGrid').replaceChildren();$('sharedPlanCoach').textContent='';}
@@ -905,7 +907,7 @@ async function sharedPlanRefresh(){
  if(!D?.ready||!D.private||RP||SNAP||deskOffline||tab!=='live'||!overviewOn()||document.hidden){if(!host.hidden||sharedBusy)clearSharedPlan();return;}
  if(sharedBusy||Date.now()-sharedAt<12000)return;sharedBusy=true;sharedAt=Date.now();const stamp=++sharedEpoch;
  try{
-  const r=await fetch('/api/desk/shared-plan',{cache:'no-store',credentials:'same-origin'});if(!r.ok)throw Error();const p=await r.json();
+  const p=await deskGetJSON('/api/desk/shared-plan');
   if(stamp!==sharedEpoch||!D?.private||RP||SNAP||tab!=='live'||!overviewOn()||document.hidden)return;
   if(p.version!=='shared-trade-plan-v1'||!Number.isFinite(p.as_of)||Date.now()/1000-p.as_of>30||p.as_of-Date.now()/1000>5)throw Error();
   const z=p.poi,t=p.targets?.find(x=>x.slot===1),sc=p.scanner_context||{},cov=sc.signal_coverage||{};
@@ -1009,8 +1011,7 @@ async function homeRefresh(){
  if(!chartDue&&!evidenceDue)return;homeBusy=true;const epoch=++homeEpoch,valid=()=>epoch===homeEpoch&&homeAllowed();
  const chart=async()=>{
   if(!chartDue)return;homeChartAt=now;const msg=$('homeChartMessage');if(!homeChartApi){msg.hidden=false;msg.textContent='Loading scanner candles…'}
-  try{const r=await fetch('/api/scanner/chart?sym=XAUUSD&tf=15',{cache:'no-store',credentials:'same-origin'});if(!r.ok)throw Error();
-  const data=await r.json(),renderer=await import('/quant/preview-chart.js');if(!valid())return;
+  try{const data=await deskGetJSON('/api/scanner/chart?sym=XAUUSD&tf=15'),renderer=await import('/quant/preview-chart.js');if(!valid())return;
   if(data.sym!=='XAUUSD'||data.tf!==15||!Array.isArray(data.bars))throw Error();
   const candles=renderer.candleData(data.bars),last=candles.t.at(-1);if(!Number.isFinite(last))throw Error();
   if(!homeChartApi)homeChartApi=renderer.createChart($('homeChart'),{symbol:'XAUUSD',timeframe:15,digits:2,touchAction:'pan-y'});
@@ -1021,15 +1022,15 @@ async function homeRefresh(){
  };
  const evidence=async()=>{
   if(!evidenceDue)return;homeEvidenceAt=now;
-  try{const r=await fetch('/api/desk/tracking',{cache:'no-store',credentials:'same-origin'});if(!r.ok)throw Error();const j=await r.json();if(valid()){showTp1(j.tp1_audit);const t=j.prospective_target_study,n=t?.state==='recorded'&&Number.isInteger(t.candidates)&&Number.isInteger(t.entered);$('homeTargetStudy').textContent=n?'Separate prospective target study · '+t.candidates+' observed · '+t.entered+' modeled entries · '+(t.pending||0)+' pending. No automatic promotion.':'Forward target research awaiting versioned observations; no trade results inferred.'}}
+  try{const j=await deskGetJSON('/api/desk/tracking');if(valid()){showTp1(j.tp1_audit);const t=j.prospective_target_study,n=t?.state==='recorded'&&Number.isInteger(t.candidates)&&Number.isInteger(t.entered);$('homeTargetStudy').textContent=n?'Separate prospective target study · '+t.candidates+' observed · '+t.entered+' modeled entries · '+(t.pending||0)+' pending. No automatic promotion.':'Forward target research awaiting versioned observations; no trade results inferred.'}}
   catch{if(valid()){showTp1(null);$('homeTargetStudy').textContent='Forward target evidence unavailable.'}}
-  try{const r=await fetch('/api/desk/readiness',{cache:'no-store',credentials:'same-origin'});if(!r.ok)throw Error();const j=await r.json(),q=j.quant_readiness;if(valid()){updateWorkerPulse(j.roles);$('homeQuantReadiness').textContent=q?.version==='quant-readiness-v1'?'Real money: NOT CLEARED · '+q.checks.filter(x=>x.ok!==true).map(x=>x.name).join(' · '):'Real-money readiness evidence unavailable.'}}
+  try{const j=await deskGetJSON('/api/desk/readiness'),q=j.quant_readiness;if(valid()){updateWorkerPulse(j.roles);$('homeQuantReadiness').textContent=q?.version==='quant-readiness-v1'?'Real money: NOT CLEARED · '+q.checks.filter(x=>x.ok!==true).map(x=>x.name).join(' · '):'Real-money readiness evidence unavailable.'}}
   catch{if(valid()){updateWorkerPulse(null);$('homeQuantReadiness').textContent='Real-money readiness evidence unavailable.';}}
  };
  try{await Promise.all([chart(),evidence()])}finally{homeBusy=false}
 }
 setInterval(homeRefresh,4000);document.addEventListener('visibilitychange',homeRefresh);
-async function load(){if(RP)return;if(SNAP){render(SNAP.data);return}try{const r=await fetch('/api/scanner/state',{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json();if(!RP)render(j)}catch{if(!RP){deskOffline=true;$('deskNet').hidden=false;chip($('cAuto'),'bad','Connection lost');paintOverview();sharedPlanRefresh();homeRefresh()}if(!D)$('waitT').textContent='Could not reach the server. Trying again.'}}
+let loadingDesk=false;async function load(){if(RP)return;if(SNAP){render(SNAP.data);return}if(loadingDesk||document.hidden)return;loadingDesk=true;try{const j=await deskGetJSON('/api/scanner/state');if(!RP)render(j)}catch{if(!RP){deskOffline=true;$('deskNet').hidden=false;chip($('cAuto'),'bad','Connection lost');paintOverview();sharedPlanRefresh();homeRefresh()}if(!D)$('waitT').textContent='Could not reach the server. Trying again.'}finally{loadingDesk=false}}
 async function post(u,b){if(RP){toast('This is a replay, so buttons that trade are off.');return}if(SNAP){toast('This is a preview with recorded data, so buttons are off.');return}try{const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json','X-Hazway-Request':'1'},body:JSON.stringify(b)}),j=await r.json();toast(j.message||j.detail||'Done');load()}catch{toast('That did not go through. Nothing was sent.')}}
 
 /* ═══ Ask Hazway: plain questions, answered on this device from the data the page already has. Fixed rules, no AI, no cost, read only. ═══ */

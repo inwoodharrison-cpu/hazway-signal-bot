@@ -7,7 +7,7 @@ const Coach = (() => {
  const date=t=>C.finite(t)?new Date(Number(t)*1000).toLocaleString('en-GB',{timeZone:'Europe/London',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'—';
  const id=()=>crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
  const blank=()=>({version:1,entries:[],lessons:{}});
- let coachStyle='scalp';
+ let coachStyle='scalp',homeRefresh=null; const evidenceBusy=new WeakSet(); let evidenceAt=0;
  let state=blank(),storageError='',tabName='home',draft=null,drill=null,reviewSource='manual',journalSource='all',lessonIndex=0,reviewId=null;
  try{const raw=JSON.parse(localStorage.getItem(KEY)||'null');if(raw?.version===1&&Array.isArray(raw.entries)&&raw.lessons&&typeof raw.lessons==='object')state=raw;}catch{storageError='Stored journal could not be read. Export any new entries before closing.'}
  function persist(next){
@@ -55,16 +55,16 @@ const Coach = (() => {
    box.replaceChildren();const title=document.createElement('h3'),detail=document.createElement('p'),stamp=document.createElement('small');title.textContent=a.state==='ENTER'?'Playbook checklist passed · review only':a.headline||'Wait for a verified setup';detail.textContent=a.looking||'No entry inferred.';stamp.textContent=(x.replay?'Replay context':'Confirmed chart context')+(a.observedThrough?' · '+date(a.observedThrough)+' UK':'')+' · Separate from Scanner trade authority';box.append(title,detail,stamp);
    for(const check of (a.checks||[]).slice(0,5)){const line=document.createElement('p');line.className='cc-caption';line.textContent=(check.ok?'Passed: ':'Not yet: ')+String(check.text||'');box.append(line);}
   };
-  select.onchange=()=>{coachStyle=select.value;renderContext()};renderContext();
+  select.onchange=()=>{coachStyle=select.value;renderContext()};renderContext();homeRefresh={box,renderContext};
   q('#ccOpenPlaybook').onclick=()=>{if(typeof Playbook==='undefined')return;$('#dlg').close();Playbook.set(coachStyle)};
   const manual=state.entries.filter(e=>e.source==='manual'),stats=C.summarize(manual),pending=manual.filter(e=>e.status==='planned').length;
   journal.innerHTML='<b>Your next practice</b><p>'+E(pending?pending+' planned trade'+(pending===1?'':'s')+' to review before adding new plans.':stats.n?'Review your '+stats.n+' closed journal outcomes and practise one repeated mistake.':'Start by rehearsing a confirmed zone reaction and marking the stop before entry.')+'</p><div class="cc-grid"><div><small>Reviewed closed outcomes</small><strong>'+E(stats.n)+'</strong></div><div><small>Journal net R (manual only)</small><strong>'+E(r(stats.total))+'</strong></div></div><button class="sec cc-action" data-next-coach-tool="'+(pending?'journal':stats.n?'review':'quality')+'">'+(pending?'Review pending plans':stats.n?'Review performance':'Rehearse the next setup')+'</button>';
   journal.querySelector('button').onclick=e=>{tabName=e.currentTarget.dataset.nextCoachTool;reviewId=null;render();$('#dlg').scrollTop=0};
  }
  async function loadTpEvidence(box){
-  if(!box)return;
+  if(!box||evidenceBusy.has(box))return;evidenceBusy.add(box);evidenceAt=Date.now();const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),10000);
   try{
-   const res=await fetch('/api/desk/tracking',{cache:'no-store',credentials:'same-origin'});if(!res.ok)throw Error();
+   const res=await fetch('/api/desk/tracking',{cache:'no-store',credentials:'same-origin',signal:ctl.signal});if(!res.ok)throw Error();
    const data=await res.json(),e=data.tp1_audit;if(!e||!box.isConnected)throw Error();
    const a=e.all_planned||{},b=e.band_100_130||{},fmt=x=>Number.isInteger(x.resolved_tp1)&&x.resolved_tp1>0&&Number.isFinite(x.hit_rate)?number(100*x.hit_rate,1)+'% · '+x.hits+'/'+x.resolved_tp1:'Not enough verified outcomes';
    box.innerHTML='<b>Verified paper TP1 evidence</b><div class="cc-grid"><div><small>All planned first targets</small><strong>'+E(fmt(a))+'</strong></div><div><small>TP1 · 100–130 pips</small><strong>'+E(fmt(b))+'</strong></div></div><p class="cc-caption">Pending '+E(a.pending??'—')+' · unverified '+E(a.unverified??'—')+' · 75–80% is a research goal, not a forecast. Targets vary by strategy; no legacy or broker-fill claims.</p>';
@@ -87,7 +87,8 @@ const Coach = (() => {
      const row=document.createElement('div');row.className='cc-line';const name=document.createElement('span'),metric=document.createElement('b');name.textContent=v.strategy;metric.textContent=fmt(v.all_planned||{});row.append(name,metric);box.append(row);
     }
    }
-  }catch{if(box.isConnected)box.innerHTML='<b>Verified paper TP1 evidence</b><p class="note">Not enough verified evidence or report unavailable. General win rate is not TP1 hit rate.</p>';}
+   const stamp=document.createElement('small');stamp.textContent='Evidence checked '+new Date().toLocaleTimeString('en-GB',{timeZone:'Europe/London'})+' UK · updates every minute while open';box.append(stamp);
+  }catch{if(box.isConnected)box.innerHTML='<b>Verified paper TP1 evidence</b><p class="note">Not enough verified evidence or report unavailable. General win rate is not TP1 hit rate.</p>';}finally{clearTimeout(timer);evidenceBusy.delete(box);}
  }
  function qualityHtml(){
   return '<div class="cc-intro"><h3>Setup &amp; TP1 rehearsal</h3><p>Enter the strategy’s actual zone edge and the rejection wick. No quote or simulated outcome becomes a live trade.</p></div>'+
@@ -299,6 +300,12 @@ const Coach = (() => {
   '<div class="cc-actions"><button class="sec" id="ccPrev" '+(!lessonIndex?'disabled':'')+'>Previous</button><button class="go" id="ccNextLesson" '+(lessonIndex===C.LESSONS.length-1?'disabled':'')+'>Next lesson</button></div><p class="note">Further reading: <a href="https://www.cmegroup.com/education/courses/trade-and-risk-management/proper-position-size" target="_blank" rel="noopener noreferrer">CME risk and position sizing</a> · <a href="https://www.fca.org.uk/firms/contract-for-differences" target="_blank" rel="noopener noreferrer">FCA CFD risk information</a>.</p>';
  }
  function bindLesson(){q('#ccLesson').onchange=e=>{lessonIndex=+e.target.value;render()};root().querySelectorAll('[data-answer]').forEach(b=>b.onclick=()=>{const l=C.LESSONS[lessonIndex];persist({...state,lessons:{...state.lessons,[l.id]:{correct:+b.dataset.answer===l.correct,at:Date.now()/1000}}});render()});q('#ccPrev').onclick=()=>{lessonIndex=Math.max(0,lessonIndex-1);render()};q('#ccNextLesson').onclick=()=>{lessonIndex=Math.min(C.LESSONS.length-1,lessonIndex+1);render()};}
+ function coachTick(force=false){
+  const dialog=document.querySelector('#dlg');if(document.hidden||!dialog?.open||!root()?.isConnected)return;
+  if(tabName==='home'&&homeRefresh?.box?.isConnected){homeRefresh.renderContext();const label=q('.cc-header small');if(label)label.innerHTML=contextLine(chart());}
+  const box=q('#ccTpEvidence');if(box&&(force||Date.now()-evidenceAt>=60000))loadTpEvidence(box);
+ }
+ setInterval(coachTick,5000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)coachTick(true)});
  function open(which='home'){
   tabName=tabs.some(t=>t[0]===which)?which:'home';reviewId=null;dlg('<div id="coach"></div>');render();
  }
