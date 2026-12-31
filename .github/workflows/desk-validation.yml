@@ -87,6 +87,15 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: python tests/hazview_mobile_browser.py
       - run: python tests/trade_room_browser.py
+        env:
+          HAZWAY_STYLE_SCREENSHOTS: ${{ github.head_ref == 'hazway-restore-reference-material-20261231' && '/tmp/hazway-style-visual' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: github.head_ref == 'hazway-restore-reference-material-20261231'
+        with:
+          name: hazway-reference-mobile-fixture
+          path: /tmp/hazway-style-visual/*.png
+          retention-days: 2
+          if-no-files-found: error
       - run: python tests/jarvis_direct_call_browser.py
       - run: python tests/city_funnel_browser.py
       - run: python tests/hazview_section_links.py

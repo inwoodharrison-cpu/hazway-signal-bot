@@ -59,3 +59,12 @@ implementation (7299134 / f49255d). The original surface hues were rotated
 70 degrees toward ice blue, preserving HLS lightness and saturation and the
 original 90%/2% radial canvas stops and 125-degree panel geometry. The existing
 cyan core, actual data, chart semantics and all current navigation are retained.
+
+## Restored material and typography
+HLS hue shifting brightened the reference perceptually. The latest styling directly
+uses our original 7299134 CSS structure with a 65-degree OKLab hue rotation and
+65% chroma (gamut-safe), retaining perceptual lightness. Restored the original
+small 0.102-alpha inset glow, dark diagonal cards, stronger original headings,
+subtle header light, and softly lit selected tabs. Removed oversized decorative
+neon frames and gratuitous geometry; kept all newer controls, navigation,
+market semantics and responsive layout.

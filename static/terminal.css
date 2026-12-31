@@ -5,15 +5,15 @@
 @font-face{font-family:Plex;src:url(/scanner-file/plexsemibold.woff2) format("woff2");font-weight:600 900;font-display:swap}
 @font-face{font-family:PlexMono;src:url(/scanner-file/plexmono.woff2) format("woff2");font-weight:500;font-display:swap}
 :root,html[data-view=overview]{
-  --neon:#00f0ff;--neon-dim:#008e9c;--neon-second:#b9fdff;--neon-ink:#102326;--neon-glow:#00f0ff80;
+  --neon:#00f0ff;--neon-dim:#008e9c;--neon-second:#b9fdff;--neon-ink:#102326;--neon-glow:#00f0ff38;--reference-text:#92c5f1;
 
   color-scheme:dark;
-  --bg:#0d181c;--panel:#152129;--panel2:#1a2f39;--line:#3b5668;--border:#3b5668;
+  --bg:#081218;--panel:#0f1c26;--panel2:#0f2533;--line:#2f4b62;--border:#2f4b62;
   --ink:#f0f5f5;--mute:#bdcacc;--muted:#bdcacc;--accent:var(--neon);--am:var(--neon);
-  --violet:var(--neon);--violet2:var(--neon-dim);--up:#3be5b0;--dn:#ff708c;--down:#ff708c;
+  --violet:var(--reference-text);--violet2:var(--neon-dim);--up:#3be5b0;--dn:#ff708c;--down:#ff708c;
   --sans:Plex,system-ui,-apple-system,"Segoe UI",sans-serif;
   --mono:PlexMono,"SFMono-Regular",Consolas,monospace;
-  --terminal-raised:#1a2f39;--terminal-subtle:#101b1e;--terminal-line:#3b5668;
+  --terminal-raised:#0f2533;--terminal-subtle:#0b141a;--terminal-line:#2f4b62;
 }
 html[data-terminal-accent=ember]{--neon:#ffad71;--neon-dim:#b86838;--neon-second:#e7c0a7;--neon-glow:#ffad7138}
 html[data-terminal-accent=emerald]{--neon:#43e5bc;--neon-dim:#228d80;--neon-second:#6cb4ff;--neon-glow:#43e5bc38}
@@ -21,13 +21,13 @@ html[data-terminal-accent=blue]{--neon:#6cb4ff;--neon-dim:#397fce;--neon-second:
 html[data-terminal-accent=violet]{--neon:#c399ff;--neon-dim:#825ab9;--neon-second:#74bfff;--neon-glow:#c399ff35}
 html[data-terminal-accent=crimson]{--neon:#ff8ca4;--neon-dim:#c04f73;--neon-second:#9bb8ff;--neon-glow:#ff8ca435}
 html,body,[data-view=overview] body{background:var(--bg);color:var(--ink)}
-body,[data-view=overview] body{background:radial-gradient(ellipse at 90% 2%,#172f45 0%,#101d22 38%,var(--bg) 84%),var(--bg)}
+body,[data-view=overview] body{background:radial-gradient(ellipse at 90% 2%,#0c2941 0%,#0a161e 38%,var(--bg) 84%),var(--bg)}
 body{font:14px/1.45 var(--sans);font-variant-numeric:tabular-nums;letter-spacing:0}
 button,input,select,textarea{font-family:inherit}
 h1,h2,h3,.ovHero h1,.ovTitle h2,main>section>h1,.card h2{font-family:var(--sans);font-weight:600;letter-spacing:-.015em}
-header,.nav,.workspace-tools,body.embedded .nav{background:linear-gradient(120deg,#172d3af8,#0f1c23f7);border-color:var(--line);box-shadow:0 2px 16px #061d1e44;backdrop-filter:blur(12px)}
+header,.nav,.workspace-tools,body.embedded .nav{background:linear-gradient(120deg,#0c2434f8,#09161ff7);border-color:var(--line);box-shadow:0 2px 16px #000d1344;backdrop-filter:blur(12px)}
 header nav.tabs button{font-size:13px;font-weight:500}
-nav.tabs button[aria-selected=true],.nav button[aria-selected=true]{color:var(--ink);background:linear-gradient(150deg,color-mix(in srgb,var(--neon) 48%,#192b33),color-mix(in srgb,var(--neon) 18%,#0f1c21));box-shadow:inset 0 1px 10px var(--neon-glow);border-color:var(--accent)}
+nav.tabs button[aria-selected=true],.nav button[aria-selected=true]{color:var(--ink);background:linear-gradient(150deg,color-mix(in srgb,var(--neon) 48%,#10222e),color-mix(in srgb,var(--neon) 18%,#09151d));box-shadow:inset 0 1px 10px var(--neon-glow);border-color:var(--accent)}
 .brand,.brand img,.brand span+span{border-radius:4px;box-shadow:none}
 .brand{border-color:var(--line);color:var(--ink);font-size:16px;font-weight:600;letter-spacing:.01em}
 .brand:after{display:none;animation:none}
@@ -37,7 +37,7 @@ nav.tabs button[aria-selected=true],.nav button[aria-selected=true]{color:var(--
 button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .box,.card,.glow,.inner,.accordion,.chartwrap,.news-card,.session>div,.ws-card,
 [data-view=overview] #overview .box,[data-view=overview] .ovHero,.ovHero,.ovKpis>div{
-  border-radius:17px;background:linear-gradient(125deg,#18262e,#142026);border-color:var(--line);box-shadow:inset 0 1px 0 #ffffff08,0 3px 12px #061d1e40
+  border-radius:17px;background:linear-gradient(125deg,#12202b,#0f1a23);border-color:var(--line);box-shadow:inset 0 1px 0 #ffffff08,0 3px 12px #000d1340
 }
 .glow,.card.glow{border-color:color-mix(in srgb,var(--neon) 45%,var(--line));box-shadow:inset 0 0 16px color-mix(in srgb,var(--neon) 6%,transparent)}
 .inner,.macro-grid .inner,.bias-strip .inner{background:var(--terminal-subtle);border-color:var(--line)}
@@ -51,7 +51,7 @@ a,.accent,.label,.kicker,.accordion summary,.workspace-toggle,.ovText,.ovEyebrow
 [data-view=overview] .ovEyebrow,[data-view=overview] .ovText{color:var(--accent)}
 .ovEyebrow,.label,.kicker{font-family:var(--mono);font-size:11px;letter-spacing:.095em;font-weight:500;text-transform:uppercase}
 .ovHero{padding:16px}
-.ovHero h1{font-size:clamp(23px,3vw,31px);line-height:1.08;margin:4px 0 8px;letter-spacing:-.035em}.ovHero{border-color:color-mix(in srgb,var(--neon) 40%,var(--line));background:linear-gradient(125deg,#224158 0%,#15232f 68%);box-shadow:inset 0 0 24px #4f9cc71a}
+.ovHero h1{font-size:clamp(23px,3vw,31px);line-height:1.08;margin:4px 0 8px;letter-spacing:-.035em}.ovHero{border-color:color-mix(in srgb,var(--neon) 40%,var(--line));background:linear-gradient(125deg,#123651 0%,#0f1f2c 68%);box-shadow:inset 0 0 24px #1c7bb21a}
 .ovHero p,.ovNote,.ovMeta small{font-size:13px;color:var(--mute);line-height:1.46}
 .ovTitle h2,.box h2,.card h2{font-size:16px}
 .ovTitle>span,.ovTitle small{font-size:12px;font-weight:400}
@@ -63,7 +63,7 @@ a,.accent,.label,.kicker,.accordion summary,.workspace-toggle,.ovText,.ovEyebrow
 .hTalk i{background:var(--accent);box-shadow:none;border-radius:3px;width:12px;height:12px}
 .hTalk[data-s=active] i,.hTalk[data-s=listen] i{background:var(--up);box-shadow:none}
 .hTalk[data-s=speak] i{background:var(--accent);box-shadow:none}
-#talk{background:#152129;border-color:color-mix(in srgb,var(--neon) 50%,var(--line));border-radius:11px;box-shadow:0 5px 18px #0008,0 0 14px var(--neon-glow)}
+#talk{background:#0f1c26;border-color:color-mix(in srgb,var(--neon) 50%,var(--line));border-radius:11px;box-shadow:0 5px 18px #0008,0 0 14px var(--neon-glow)}
 #talk .tkT b{font-family:var(--sans);color:var(--ink);font-weight:500}
 #talk .tkT button{color:var(--mute);border-radius:4px}
 #talk .tkT button:focus-visible{outline-color:var(--accent)}
@@ -113,25 +113,25 @@ body.embedded .accent-select{display:none}
 @media(max-width:380px){.homeCall{gap:6px}.homeCall button{padding:8px 10px}.accent-select{gap:4px}.accent-select select{max-width:108px;font-size:12px}}
 
 /* Dimensional readouts: the change class is applied only to real data updates. */
-.terminalTelemetry{margin:10px 0 14px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--neon) 25%,var(--line));border-radius:17px;background:linear-gradient(125deg,#224158,#15232f 68%);perspective:700px;box-shadow:0 5px 0 #0b1316,0 9px 18px #0004}
+.terminalTelemetry{margin:10px 0 14px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--neon) 25%,var(--line));border-radius:17px;background:linear-gradient(125deg,#123651,#0f1f2c 68%);perspective:700px;box-shadow:0 5px 0 #080f14,0 9px 18px #0004}
 .terminalTelemetryHead{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:11px}
 .terminalTelemetryHead h2{font-weight:650;font-size:19px;margin:2px 0;color:var(--ink)}
 .terminalEyebrow{font:500 10px var(--mono);letter-spacing:.13em;color:var(--neon)}
 .terminalTelemetryGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.pulseCell{min-width:0;border:1px solid #4a6d81;border-radius:11px;background:linear-gradient(150deg,#1b2e3c,#15232f 66%);padding:9px 10px;box-shadow:0 3px 0 #0b1419,0 5px 8px #0004;transform-style:preserve-3d;position:relative}
+.pulseCell{min-width:0;border:1px solid #3a5d78;border-radius:11px;background:linear-gradient(150deg,#122738,#0f1f2c 66%);padding:9px 10px;box-shadow:0 3px 0 #071016,0 5px 8px #0004;transform-style:preserve-3d;position:relative}
 .pulseCell span,.marketTape small{font:500 10px var(--mono);letter-spacing:.025em;text-transform:uppercase;color:var(--mute);display:block}
 .pulseCell strong,.marketTape strong{font:500 23px/1.25 var(--mono);letter-spacing:-.06em;color:var(--neon);display:block;overflow-wrap:anywhere}
 .pulseCell small{font-size:11px;color:var(--mute);display:block;min-height:29px;line-height:1.25}
-.pulseMeter{height:3px;margin-top:5px;background:#3b5668;border-radius:3px;overflow:hidden}
+.pulseMeter{height:3px;margin-top:5px;background:#2f4b62;border-radius:3px;overflow:hidden}
 .pulseMeter i{display:block;height:100%;width:0;background:var(--neon);transition:width .45s ease}
-.marketTape{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;min-height:54px;color:var(--neon);border-bottom:1px solid #3b5668}
+.marketTape{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;min-height:54px;color:var(--neon);border-bottom:1px solid #2f4b62}
 .marketTape strong{font-size:24px}.marketTape svg{width:35%;height:33px;max-width:140px;flex:none}
 .marketTape[data-move=up],#price[data-move=up]{color:var(--up)}.marketTape[data-move=down],#price[data-move=down]{color:var(--down)}.marketTape[data-move] strong{color:inherit}
 .pulseChanged{animation:measuredPulse .42s ease-out}
 @keyframes measuredPulse{0%{filter:brightness(1.32);transform:translate3d(0,-1px,0)}100%{filter:brightness(1);transform:none}}
 /* Decorative dimensional header ribs, isolated from content and controls. */
-.ovHero{position:relative;isolation:isolate;overflow:hidden;box-shadow:0 4px 0 #0b1316,0 10px 18px #0003}
-.ovHero::after{content:"";position:absolute;z-index:-1;right:-25px;top:-65px;width:175px;height:175px;border:1px solid color-mix(in srgb,var(--neon) 23%,transparent);border-radius:24px;transform:perspective(330px) rotateX(45deg) rotateZ(24deg);box-shadow:inset 0 0 22px var(--neon-glow),0 8px 0 #182932,0 9px 0 #4a6d81;pointer-events:none}
+.ovHero{position:relative;isolation:isolate;overflow:hidden;box-shadow:0 4px 0 #080f14,0 10px 18px #0003}
+.ovHero::after{content:"";position:absolute;z-index:-1;right:-25px;top:-65px;width:175px;height:175px;border:1px solid color-mix(in srgb,var(--neon) 23%,transparent);border-radius:24px;transform:perspective(330px) rotateX(45deg) rotateZ(24deg);box-shadow:inset 0 0 22px var(--neon-glow),0 8px 0 #10212d,0 9px 0 #3a5d78;pointer-events:none}
 #quote-badge[data-live=true]{color:var(--neon);box-shadow:0 0 9px var(--neon-glow)}
 @media(max-width:600px){.terminalTelemetry{padding:10px 8px}.terminalTelemetryGrid{gap:5px}.pulseCell{padding:8px 6px}.pulseCell strong{font-size:18px}.pulseCell small{font-size:10px;min-height:35px}.terminalTelemetryHead h2{font-size:17px}.marketTape strong{font-size:21px}}
 @media(prefers-reduced-motion:reduce){.pulseChanged,.pulseMeter i{animation:none!important;transition:none!important}}
@@ -142,40 +142,51 @@ nav.tabs,.workspace-tools,.ws-toolbar,.ws-controls,.nav,.impact,.forecast-table 
 .impact{background:var(--terminal-raised)}
 
 /* Soft curved header light from the approved reference, never data. */
-header{background-image:radial-gradient(ellipse 340px 95px at 14% -26px,#65cbd435,transparent 72%),radial-gradient(ellipse 370px 100px at 87% -64px,#68d3de3a,transparent 75%),linear-gradient(120deg,#172d3af8,#0f1c23f7)}
+header{background-image:radial-gradient(ellipse 340px 95px at 14% -26px,#65cbd435,transparent 72%),radial-gradient(ellipse 370px 100px at 87% -64px,#68d3de3a,transparent 75%),linear-gradient(120deg,#0c2434f8,#09161ff7)}
 
 /* iOS fixed workspace tabs must be relative to the viewport, not a filtered header. */
 header{backdrop-filter:none}
 
-/* Actual neon lighting: a saturated core and layered luminous edge, not a pale tint.
+/* Layered reference lighting: the tinted surface supplies depth, not a neon frame.
    Scope effects to navigation/chrome; price direction, chart and kill colours stay semantic. */
-header{background-image:radial-gradient(ellipse 340px 110px at 15% -30px,color-mix(in srgb,var(--neon) 48%,transparent),transparent 75%),radial-gradient(ellipse 380px 110px at 87% -60px,color-mix(in srgb,var(--neon) 37%,transparent),transparent 78%),linear-gradient(120deg,#172d3a,#0f1c23);border-bottom-color:color-mix(in srgb,var(--neon) 62%,var(--line));box-shadow:0 2px 12px color-mix(in srgb,var(--neon) 18%,transparent)}
+
+header{background-image:radial-gradient(ellipse 340px 95px at 14% -26px,color-mix(in srgb,var(--neon) 15%,transparent),transparent 72%),radial-gradient(ellipse 370px 100px at 87% -64px,color-mix(in srgb,var(--neon) 12%,transparent),transparent 75%),linear-gradient(120deg,#0c2434,#09161f);border-bottom-color:#284b69;box-shadow:0 2px 16px #0004}
 header nav.tabs button[aria-selected=true],.nav button[aria-selected=true]{
-  color:var(--ink);background:linear-gradient(150deg,color-mix(in srgb,var(--neon) 37%,#15232f),color-mix(in srgb,var(--neon) 14%,#101b1e));
-  box-shadow:inset 0 -2px 0 var(--neon),inset 0 0 12px color-mix(in srgb,var(--neon) 22%,transparent),0 0 9px color-mix(in srgb,var(--neon) 38%,transparent);
-  text-shadow:0 0 8px color-mix(in srgb,var(--neon) 70%,transparent)
+  color:#fff;background:linear-gradient(150deg,#216fa7,#0c4669);border-color:#6193be;
+  box-shadow:inset 0 1px 10px #8ab9eb44;border-radius:12px;text-shadow:none
 }
-header nav.tabs button[aria-selected=true] svg{filter:drop-shadow(0 0 4px var(--neon))}
+header nav.tabs button[aria-selected=true] svg{filter:none}
 [data-view=overview] .ovPrimary,.homeCall button,.room-banner .roomCall,#hTalk:not(.hTalk),.roomCall{
-  background:linear-gradient(135deg,var(--neon-second),var(--neon) 38%,var(--neon) 85%);color:var(--neon-ink);
-  border-color:var(--neon);box-shadow:0 0 0 1px color-mix(in srgb,var(--neon) 55%,transparent),0 0 11px var(--neon-glow),0 0 23px color-mix(in srgb,var(--neon) 30%,transparent),inset 0 1px 0 #ffffff80
+  color:#fff;background:linear-gradient(150deg,#216fa7,#0c4669);border-color:#6193be;box-shadow:inset 0 1px 10px #8ab9eb44
 }
 [data-view=overview] .ovHero,.ovHero,.terminalTelemetry,.card.glow{
-  border-color:color-mix(in srgb,var(--neon) 46%,var(--line));
-  background:radial-gradient(ellipse at 0% 0%,color-mix(in srgb,var(--neon) 12%,transparent),transparent 58%),linear-gradient(125deg,#224158 0%,#15232f 68%);
-  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--neon) 32%,transparent),inset 0 0 24px color-mix(in srgb,var(--neon) 13%,transparent),0 0 15px color-mix(in srgb,var(--neon) 16%,transparent),0 5px 14px #0005
+  background:linear-gradient(125deg,#123651 0%,#0f1f2c 68%);border-color:#4f789d;
+  box-shadow:inset 0 0 24px #1c7bb21a
 }
-.ovEyebrow,.terminalEyebrow,.pulseCell strong,.chartprice,.card.glow .metric-strong,.target-grid .inner b{ text-shadow:0 0 10px color-mix(in srgb,var(--neon) 62%,transparent) }
-.pulseCell{border-color:color-mix(in srgb,var(--neon) 42%,var(--line));box-shadow:inset 0 1px 0 color-mix(in srgb,var(--neon) 24%,transparent),0 3px 7px #0005}
-#viewModes button[aria-pressed=true],.tf button[aria-pressed=true]{box-shadow:inset 0 -2px 0 var(--neon),0 0 8px color-mix(in srgb,var(--neon) 30%,transparent)}
-#talk{box-shadow:0 5px 18px #0008,0 0 16px var(--neon-glow)}
-#talk .tkWave i,.hTalk[data-s=speak] i{box-shadow:0 0 6px var(--neon)}
-.candidate-watch{color:var(--neon);font-weight:600;text-shadow:0 0 7px color-mix(in srgb,var(--neon) 45%,transparent)}
-@media(max-width:900px){nav.tabs{border-top-color:color-mix(in srgb,var(--neon) 62%,var(--line));box-shadow:0 -2px 12px color-mix(in srgb,var(--neon) 20%,transparent)}header nav.tabs button[aria-selected=true]{box-shadow:inset 0 -2px 0 var(--neon),inset 0 0 9px color-mix(in srgb,var(--neon) 25%,transparent)}}
-
-.autoGoldWatch{margin:0 0 14px;padding:10px 10px 12px;border:1px solid color-mix(in srgb,var(--neon) 52%,var(--line));border-radius:10px;background:color-mix(in srgb,var(--neon) 5%,var(--terminal-subtle));box-shadow:inset 0 0 12px color-mix(in srgb,var(--neon) 9%,transparent)}.autoGoldWatch h3{color:var(--neon);font-size:15px;margin:0 0 5px}.autoGoldWatch .gNote{margin:0 0 8px}.autoGoldWatch li div{min-width:0;overflow-wrap:anywhere}.autoGoldWatch li p{flex:0 0 auto;max-width:42%}.autoGoldWatch .btn{width:100%;margin-top:6px}.autoGoldWatch ul{margin:0}.autoGoldWatch .candidate-watch{color:var(--neon)}
+.ovHero::after{display:none}
+.box,.card,.ovKpis>div,.ws-card{box-shadow:none}
+.card.glow{box-shadow:inset 0 0 24px #1c7bb21a}
+.ovTitle h2,.box h2,.card h2{font-size:17px;font-weight:710;letter-spacing:-.02em}
+.ovEyebrow,.terminalEyebrow,.card.glow .metric-strong,.target-grid .inner b,.label,.kicker{color:var(--reference-text);text-shadow:none}
+.pulseCell strong,.chartprice{color:var(--reference-text);text-shadow:none}
+.pulseCell{border-color:#2b4458;box-shadow:none}
+#viewModes button[aria-pressed=true],.tf button[aria-pressed=true]{background:linear-gradient(150deg,#20587f,#143146);border-color:#6ba4d6;color:#fff;box-shadow:none}
+#talk{box-shadow:0 5px 18px #0008}
+#talk .tkWave i,.hTalk[data-s=speak] i{box-shadow:0 0 6px var(--neon-glow)}
+.candidate-watch{color:var(--reference-text);font-weight:600;text-shadow:none}
+#quickPrograms a{background:linear-gradient(125deg,#12202b,#0f1a23);border-color:#2b4458;border-radius:11px;font-weight:500}
+#quickPrograms a:hover,#quickPrograms a[aria-current=page]{color:var(--reference-text);border-color:#4f789d;background:#142d3d}
+#tradeRoomFrame,#workspaceFrame{background:var(--bg);border-color:var(--line)}
+@media(max-width:900px){nav.tabs{border-top-color:#355979;box-shadow:none}header nav.tabs button[aria-selected=true]{box-shadow:inset 0 1px 10px #8ab9eb44}.ovTitle h2,.box h2,.card h2{font-size:16px}}
+.autoGoldWatch{margin:0 0 14px;padding:10px 10px 12px;border:1px solid color-mix(in srgb,var(--neon) 52%,var(--line));border-radius:10px;background:linear-gradient(125deg,#12202b,#0f1a23);box-shadow:none}.autoGoldWatch h3{color:var(--neon);font-size:15px;margin:0 0 5px}.autoGoldWatch .gNote{margin:0 0 8px}.autoGoldWatch li div{min-width:0;overflow-wrap:anywhere}.autoGoldWatch li p{flex:0 0 auto;max-width:42%}.autoGoldWatch .btn{width:100%;margin-top:6px}.autoGoldWatch ul{margin:0}.autoGoldWatch .candidate-watch{color:var(--neon)}
 
 /* HayZ-reference AMD indicator: only a genuinely selected phase lights its rail. */
-.amdtrack:has(.phase.on)::before{background:var(--neon);box-shadow:0 0 9px var(--neon-glow);opacity:.7}
-.phase.on{background:linear-gradient(135deg,color-mix(in srgb,var(--neon) 36%,#15232f),#15232f);border-color:var(--neon-second);box-shadow:0 0 17px var(--neon-glow);color:var(--ink)}
+.amdtrack:has(.phase.on)::before{background:#4c9bcd;box-shadow:0 0 6px #4c9bcd88;opacity:.8}
+.amdtrack .phase.on{background:linear-gradient(135deg,#216fa7,#142d3d);border-color:#92c5f1;box-shadow:0 0 14px #4c9bcd88;color:#fff}
 .coach svg{filter:drop-shadow(0 0 8px var(--neon-glow))}
+
+html:not([data-terminal-accent=ice])[data-terminal-accent]{--reference-text:color-mix(in srgb,var(--neon) 50%,var(--ink))}
+
+/* Alternate accents stay functional without rewriting the verified default material. */
+html[data-terminal-accent]:not([data-terminal-accent=ice]) :is(nav.tabs button[aria-selected=true],.nav button[aria-selected=true],.roomCall,.ovPrimary,.homeCall button){background:linear-gradient(150deg,color-mix(in srgb,var(--neon) 43%,#101b27),color-mix(in srgb,var(--neon) 17%,#0c1822));border-color:color-mix(in srgb,var(--neon) 50%,var(--line));box-shadow:inset 0 1px 10px color-mix(in srgb,var(--neon) 28%,transparent)}
+html[data-terminal-accent]:not([data-terminal-accent=ice]) .phase.on,html[data-terminal-accent]:not([data-terminal-accent=ice]) .amdtrack:has(.phase.on)::before{background:color-mix(in srgb,var(--neon) 38%,var(--panel));border-color:var(--neon);box-shadow:0 0 8px var(--neon-glow)}
