@@ -19,6 +19,12 @@ def run(browser,w,h):
     expect(page.locator(".cc-tool-card")).to_have_count(7)
     expect(page.locator("#ccTpEvidence")).to_contain_text("70.0% · 7/10")
     expect(page.locator("#ccTpEvidence")).to_contain_text("12 observed candidates, 4 modeled entries")
+    if w<600:
+        page.unroute("**/api/desk/tracking")
+        page.route("**/api/desk/tracking",lambda r:r.fulfill(json={"prospective_target_study":{"state":"recorded","candidates":15,"entered":5,"pending":3},"tp1_audit":{"all_planned":{"hits":8,"resolved_tp1":10,"hit_rate":.8},"band_100_130":{"hits":3,"resolved_tp1":4,"hit_rate":.75},"strategies":[]}}))
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(page.locator("#ccTpEvidence")).to_contain_text("80.0% · 8/10")
+        expect(page.locator("#ccTpEvidence")).to_contain_text("15 observed candidates, 5 modeled entries")
     expect(page.locator("#ccPlaybookOverview")).to_be_visible()
     expect(page.locator("#ccNextReview")).to_contain_text("Your next practice")
     page.locator("#ccCoachStyle").select_option("swing")
