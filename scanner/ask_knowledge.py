@@ -54,6 +54,10 @@ MODULES = {
     "scanner/chart_positions.py": "Read-only paper and fresh broker position display.",
     "oanda_data.py": "OANDA candle and streaming quote acquisition.",
     "go_live.py": "Readiness and safety gates.",
+    ".agents/skills/quant-trader/SKILL.md": "Native Quant Trader research protocol; current methods are implemented in existing evidence tools, no order permission.",
+    "scanner/quant_readiness.py": "Quantitative TP1 research evidence, cost-stress and actual broker parity scorecard; operational health is not real-money clearance.",
+    "scanner/target_study.py": "Paired prospective 100–130-pip first target research, conservative fills and versioned outcome metrics.",
+    "scanner/hayz_forward.py": "Shared H1 FVG/swing POI entry-model comparison; only prospective research." ,
     "server.py": "Application routes and integration of Hazway services.",
 }
 
@@ -398,6 +402,27 @@ def local_trade_room_answer(sc,now=None,question=None):
     if (d.get("poi") or {}).get("next"):ans+=" "+str(d["poi"]["next"])[:140]
     return ans+" Research only; not a trade instruction."
 
+def quant_readiness(sc):
+    try:
+        import training_center
+        return training_center.readiness(sc.S)["quant_readiness"]
+    except Exception:
+        return {"live_ready":False,"state":"unavailable","checks":[]}
+
+def local_quant_readiness_question(question):
+    q=" ".join(str(question or "").lower().strip().split()).rstrip("?! .")
+    return bool(re.fullmatch(r"(?:(?:show(?: me)?|what is|what's) (?:the )?)?(?:quant trader|quant|live trading|real money) readiness",q)
+                or re.fullmatch(r"(?:is (?:hazway|the bot|it)|are we) ready (?:for|to start) (?:live trading|real money)",q))
+
+def local_quant_readiness_answer(sc):
+    r=quant_readiness(sc)
+    if r.get("state")=="unavailable":return "Real-money readiness evidence is unavailable. No clearance can be inferred."
+    blockers=[c["name"] for c in r.get("checks",[]) if c.get("ok") is not True]
+    return ("Hazway is not cleared for real-money trading. "+str(r.get("modeled_entries",0))+
+            " prospective modeled entries; "+str(r.get("research_screen_passes",0))+
+            " research cohorts passed the preliminary screen. Remaining evidence: "+("; ".join(blockers) or "independent review")+
+            ". A green operational scanner or demo heartbeat does not establish actual fills or a profitable strategy.")
+
 def lookup(sc,name,a,v):
     if name=="project_knowledge":return project(a.get("query"))
     if name=="trade_room_context":return trade_room_context(sc)
@@ -410,6 +435,7 @@ def lookup(sc,name,a,v):
         return {"source":"existing scanner news and macro collection, check timestamps","drivers":d.get("drivers"),"news_at":d.get("news_at"),"headlines":[{k:x.get(k) for k in ("title","at")} for x in (d.get("news") or [])[:5]],"events":(d.get("events") or [])[:5]}
     if name=="desk_status":
         area=a.get("area")
+        if area=="quant_readiness":return quant_readiness(sc)
         if area=="scan_funnel":return scan_funnel_status(sc)
         if area=="agent_evidence":
             from agent_evidence import report

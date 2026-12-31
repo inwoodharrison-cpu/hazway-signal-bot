@@ -337,6 +337,14 @@ nav.tabs .mobile-only,#quickPrograms .mobile-native{display:none}
  html[data-program-route^="workspace-"] #workspaceFull,#trade-room .room-banner .btn{min-height:30px}
  #workspace.page,#trade-room.page{padding-top:3px}
 }
+/* One-page gold desk chrome; indicator/strategy colors remain semantic. */
+html[data-view=overview]{--bg:#0b1118;--panel:#121c27;--line:#2a3b4d;--ink:#eff5fb;--mute:#a5b7c9}
+[data-view=overview] body{background:var(--bg)}
+[data-view=overview] #overview .box,[data-view=overview] .ovHero{border-radius:9px;background:var(--panel)}
+[data-view=overview] .ovEyebrow,[data-view=overview] .ovText{color:#83caff}
+[data-view=overview] .ovPrimary{background:#83caff;color:#0b1118;border-color:#83caff}
+[data-view=overview] #homeChart{background:#0b1118}
+[data-view=overview] #homeChartMessage{background:var(--panel)}
 </style></head>
 <body>
 <header><a class="brand" href="#live" aria-label="Hazway auto trader"><svg viewBox="0 0 36 30" aria-hidden="true"><path fill="currentColor" d="M8 2h8l-3 10h8L24 2h8l-8 26h-8l3-10h-8L8 28H0z"/></svg><span>Hazway Auto</span></a>
@@ -365,7 +373,7 @@ nav.tabs .mobile-only,#quickPrograms .mobile-native{display:none}
 <div id="sharedPlanGrid" class="shared-plan-grid"></div><h3 class="ovCoachTitle">Coach’s next step</h3><p id="sharedPlanCoach" class="ovNote"></p><div class="shared-plan-links"><a class="btn" href="#trade-room" data-tab="trade-room">Full analysis &amp; news</a><a class="btn" href="#workspace-chart" data-tab="workspace-chart">HazView</a><a class="btn" href="#workspace-lots" data-tab="workspace-lots">Risk &amp; lot size</a></div>
 </section></div>
 <div id="overviewDetails"></div>
-<section id="homeEvidence" class="box" aria-label="TP1 evidence" hidden><div class="ovTitle"><h2>First target evidence</h2><span>100–130 Hazway pips · paper</span></div><p class="ovNote" id="homeEvidenceStatus">Not enough verified TP1 evidence.</p><div id="homeEvidenceRows"></div><p class="ovNote" id="homeTargetStudy">Forward target research is separate from published calls.</p><button class="ovText" data-tab="results" type="button">Full results →</button></section>
+<section id="homeEvidence" class="box" aria-label="TP1 evidence" hidden><div class="ovTitle"><h2>First target evidence</h2><span>100–130 Hazway pips · paper</span></div><p class="ovNote" id="homeEvidenceStatus">Not enough verified TP1 evidence.</p><div id="homeEvidenceRows"></div><p class="ovNote" id="homeTargetStudy">Forward target research is separate from published calls.</p><p class="ovNote" id="homeQuantReadiness">Real-money readiness: not assessed.</p><button class="ovText" data-tab="results" type="button">Full results →</button></section>
 <section id="homeTools" class="box"><div class="ovTitle"><h2>More tools</h2><span>Open full workspace tools</span></div></section>
 </section>
  <button class="bdYes" id="bdYes" type="button" hidden></button>
@@ -896,7 +904,7 @@ function homeClear(message){
  homeEpoch++;homeChartAt=homeEvidenceAt=0;
  if(homeChartApi){homeChartApi.remove();homeChartApi=null}
  const msg=$('homeChartMessage');msg.hidden=false;msg.textContent=message;
- $('homeChartStatus').textContent='Scanner candles · HazView chart engine';$('homeEvidence').hidden=true;$('homeEvidenceRows').replaceChildren();$('homeEvidenceStatus').textContent='Not enough verified TP1 evidence.';$('homeTargetStudy').textContent='Forward target research is separate from published calls.';
+ $('homeChartStatus').textContent='Scanner candles · HazView chart engine';$('homeEvidence').hidden=true;$('homeEvidenceRows').replaceChildren();$('homeEvidenceStatus').textContent='Not enough verified TP1 evidence.';$('homeTargetStudy').textContent='Forward target research is separate from published calls.';$('homeQuantReadiness').textContent='Real-money readiness: not assessed.';
 }
 function showTp1(a){
  const rows=$('homeEvidenceRows'),status=$('homeEvidenceStatus');rows.replaceChildren();
@@ -933,6 +941,8 @@ async function homeRefresh(){
   if(!evidenceDue)return;homeEvidenceAt=now;
   try{const r=await fetch('/api/desk/tracking',{cache:'no-store',credentials:'same-origin'});if(!r.ok)throw Error();const j=await r.json();if(valid()){showTp1(j.tp1_audit);const t=j.prospective_target_study,n=t?.state==='recorded'&&Number.isInteger(t.candidates)&&Number.isInteger(t.entered);$('homeTargetStudy').textContent=n?'Separate prospective target study · '+t.candidates+' observed · '+t.entered+' modeled entries · '+(t.pending||0)+' pending. No automatic promotion.':'Forward target research awaiting versioned observations; no trade results inferred.'}}
   catch{if(valid()){showTp1(null);$('homeTargetStudy').textContent='Forward target evidence unavailable.'}}
+  try{const r=await fetch('/api/desk/readiness',{cache:'no-store',credentials:'same-origin'});if(!r.ok)throw Error();const j=await r.json(),q=j.quant_readiness;if(valid()){$('homeQuantReadiness').textContent=q?.version==='quant-readiness-v1'?'Real money: NOT CLEARED · '+q.checks.filter(x=>x.ok!==true).map(x=>x.name).join(' · '):'Real-money readiness evidence unavailable.'}}
+  catch{if(valid())$('homeQuantReadiness').textContent='Real-money readiness evidence unavailable.';}
  };
  try{await Promise.all([chart(),evidence()])}finally{homeBusy=false}
 }

@@ -74,6 +74,8 @@ def readiness(S):
     except Exception:
         result["mt5_plan_compatibility"]={"version":"mt5-paper-plan-compat-v1","state":"unavailable",
             "actual_execution_parity":"not_verified","scope":"Compatibility diagnostic unavailable; operational readiness is independent."}
+    from scanner.quant_readiness import report as quant_report
+    result["quant_readiness"]=quant_report(S,result["mt5_plan_compatibility"],result["ready"],now)
     return result
 
 def freeze_briefing(S,day):
