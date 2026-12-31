@@ -9,7 +9,7 @@ def run(browser,w,h):
     posts=[]
     def configure(p):
         p.on("request",lambda req:posts.append(req.url) if req.method=="POST" and "/api/" in req.url else None)
-        p.route("**/api/desk/tracking",lambda r:r.fulfill(json={"tp1_audit":{"all_planned":{"hits":7,"misses":3,"resolved_tp1":10,"hit_rate":.7,"pending":2,"unverified":1},"band_100_130":{"hits":2,"misses":2,"resolved_tp1":4,"hit_rate":.5},"exact_200":{"hits":0,"misses":0,"resolved_tp1":0,"hit_rate":None},"strategies":[{"strategy":"Fixture confirmed zone","all_planned":{"hits":7,"resolved_tp1":10,"hit_rate":.7}}]}}))
+        p.route("**/api/desk/tracking",lambda r:r.fulfill(json={"prospective_target_study":{"state":"recorded","candidates":12,"entered":4,"pending":2},"tp1_audit":{"all_planned":{"hits":7,"misses":3,"resolved_tp1":10,"hit_rate":.7,"pending":2,"unverified":1},"band_100_130":{"hits":2,"misses":2,"resolved_tp1":4,"hit_rate":.5},"exact_200":{"hits":0,"misses":0,"resolved_tp1":0,"hit_rate":None},"strategies":[{"strategy":"Fixture confirmed zone","all_planned":{"hits":7,"resolved_tp1":10,"hit_rate":.7}}]}}))
         p.route("**/api/desk/shared-plan",lambda r:r.fulfill(json={"state":"observed","as_of":__import__('time').time(),"snapshot_id":"test-revision","poi":{"side":"demand","bottom":2694.,"top":2698.}}))
         p.route("**/api/chart-trades?*", lambda r:r.fulfill(json={"positions_private":False,"trades":[{"id":"closed-demo","status":"TARGET","side":"SELL","setup":"Fixture zone","entry":2700,"sl":2706,"tp1":2688,"auto_r":2,"opened":1700000000,"closed_at":1700000900},{"id":"open-demo","status":"OPEN","side":"BUY","auto_r":1,"opened":1700001000}],"book":{"closed":1,"wins":1,"total_r":2},"broker":{"state":"private"}}))
     errs=load(page,configure)
@@ -18,6 +18,7 @@ def run(browser,w,h):
     expect(page.locator("#coach")).to_be_visible()
     expect(page.locator(".cc-tool-card")).to_have_count(7)
     expect(page.locator("#ccTpEvidence")).to_contain_text("70.0% · 7/10")
+    expect(page.locator("#ccTpEvidence")).to_contain_text("12 observed candidates, 4 modeled entries")
     expect(page.locator("#ccPlaybookOverview")).to_be_visible()
     expect(page.locator("#ccNextReview")).to_contain_text("Your next practice")
     page.locator("#ccCoachStyle").select_option("swing")

@@ -207,13 +207,38 @@ def tracking_api():
     from signal_tracking import summary
     with db() as con:
         result=summary(con)
+        from scanner.target_study import report as target_report
+        try:
+            research=target_report(con)
+            result["prospective_target_study"]={k:v for k,v in research.items() if k!="groups"}
+        except Exception:
+            result["prospective_target_study"]={"state":"unavailable","activation":False}
     result["telegram_connection"]=dict(TG_HEALTH)
     return JSONResponse(result,headers={"Cache-Control":"no-store"})
 
+@app.get("/api/desk/target-study")
+def target_study_api():
+    """Aggregate versioned research outcomes, no raw candidate geometry or execution."""
+    from scanner.target_study import report
+    try:
+        with db() as con:
+            con.execute("PRAGMA query_only=ON")
+            out=report(con)
+    except Exception:
+        out={"state":"unavailable","activation":False}
+    return JSONResponse(out,headers={"Cache-Control":"no-store"})
+
 @app.get("/api/desk/latency")
 def desk_latency():
+    from oanda_shadow import pair_summary
+    try:
+        with db() as con:
+            con.execute("PRAGMA query_only=ON")
+            paired=pair_summary(con,_time.time())
+    except Exception:
+        paired={"state":"unavailable"}
     return {"server_time": now(), "scanner": agents.SCAN_TIMING,
-            "stream_validation": STREAM.shadow_report(), "stream_detector": agents.STREAM_SCAN,
+            "stream_validation": STREAM.shadow_report(), "oanda_sampled_candles": BROKER.sample_shadow.report(), "stream_detector": agents.STREAM_SCAN,"oanda_pair_history":paired,
             "independent_broker": broker_public_status(),
             "publication_policy": ("Confirmed REST candles; Strategy Direct mandatory strategy and independent safety checks; council/score advisory"
                                    if SD.enabled(SIGNAL_MODE) else "Confirmed REST candles; configured non-direct approval and safety checks")}

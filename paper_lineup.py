@@ -117,18 +117,36 @@ def proven_extra(lineup, path=None):
     return {n: list(v.get("armed_sessions") or []) for n, v in res.items()
             if v.get("proven") and v.get("armed_sessions") and n in lineup and n not in FOCUS}
 
+def _policy_receipt(before,after,lineup,policy):
+    """Explain the publication gate, not an activation request."""
+    proposed=effective_armed(before,lineup)
+    effective=effective_armed(after,lineup)
+    sessions={}
+    for session in PRIORITY:
+        wanted=proposed.get(session,[])
+        armed=effective.get(session,[])
+        research_only=[n for n in wanted if n not in armed]
+        sessions[session]={"armed":len(armed),"research_lineup_count":len(wanted),
+            "research_only":len(research_only),"reason":"selected validated core has no strategy in this session" if policy=="validated_core" and not armed else "selected policy permits recorded armed strategies" if armed else "no eligible market-entry strategy under selected policy"}
+    return {"version":"paper-policy-receipt-v1","policy":policy,"sessions":sessions,
+            "scope":"All-session research remains separate. The publication policy is not automatically widened or promoted."}
+
 def focus(settings, strategies_module, mode):
     import os
-    if mode!="paper" or os.getenv("HAZWAY_FOCUS","1")!="1": return settings
+    if mode!="paper":return settings
+    if os.getenv("HAZWAY_FOCUS","1")!="1":
+        return {**settings,"paper_policy_receipt":_policy_receipt(settings,settings,strategies_module.LINEUP,"configured_paper_lineup")}
     strategies_module.register_tuned([("donchian",(50,),15)])
     names=[n for n in FOCUS if n in strategies_module.LINEUP]
     if len(names)!=len(FOCUS): return settings
     if os.getenv("HAZWAY_CORE","1")=="1":
         by={s:[n for n,ss in CORE.items() if s in ss and n in strategies_module.LINEUP] for s in strategies_module.SESSIONS}
         armed=[n for n in CORE if n in strategies_module.LINEUP]
-        return {**settings,"by_session":by,"entry_mode":{**(settings.get("entry_mode") or {}),**{n:"market" for n in armed}},
+        after={**settings,"by_session":by,"entry_mode":{**(settings.get("entry_mode") or {}),**{n:"market" for n in armed}},
             "paper_focus":[n for n in armed if n in FOCUS],"paper_proven":{n:list(CORE[n]) for n in armed if n not in FOCUS}}
+        return {**after,"paper_policy_receipt":_policy_receipt(settings,after,strategies_module.LINEUP,"validated_core")}
     extra=proven_extra(strategies_module.LINEUP)
     modes={**(settings.get("entry_mode") or {}),**{n:"market" for n in names+list(extra)}}
     by={s:list(names)+[n for n,ss in extra.items() if s in ss] for s in strategies_module.SESSIONS}
-    return {**settings,"by_session":by,"entry_mode":modes,"paper_focus":list(names),"paper_proven":extra}
+    after={**settings,"by_session":by,"entry_mode":modes,"paper_focus":list(names),"paper_proven":extra}
+    return {**after,"paper_policy_receipt":_policy_receipt(settings,after,strategies_module.LINEUP,"focus_plus_proven")}

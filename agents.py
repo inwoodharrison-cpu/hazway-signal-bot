@@ -1622,7 +1622,7 @@ def scan_candidates(c, c1, bys, dropped, entry_mode, seen, scan_now, diagnostics
                 fresh.append(sig0)
     return sorted(fresh,key=lambda x:(-confirmed_at(x),x["strat"]))
 
-STREAM_SCAN={"mode":"shadow only","scans":0,"last":None,"confirmed_rest_matches":0,"rest_mismatches":0,"rest_only_candidates":0,"comparable_rest_candidates":0}
+STREAM_SCAN={"mode":"OANDA sampled shadow only; native complete REST authoritative; no full tick claim","scans":0,"last":None,"confirmed_rest_matches":0,"rest_mismatches":0,"rest_only_candidates":0,"comparable_rest_candidates":0}
 STREAM_MINUTES={}
 STREAM_CANDIDATES={}
 def candidate_key(x):
@@ -1656,54 +1656,64 @@ def attach_advisory_to_signal(con,candidate,receipt,evidence):
 
 
 async def stream_scan_loop(S):
-    """Run strategy detection once per newly observed minute without additional REST calls.
-    No Telegram, trade ledger, council approval or live policy changes originate here.
+    """Paired OANDA research detector: same confirmed prefix/settings/clock.
+    Replace only the last fully covered sampled minute on one side. No
+    publication, broker execution, new network fetch or authority change.
     """
     from strong_policy import complete_fives, confirmed_at
+    from oanda_shadow import compare_detected
     last_minute=None
     while True:
-        await asyncio.sleep(1)
-        if not market_status()[0] or not S.STREAM.snapshot()["fresh"]:
-            continue
+        await asyncio.sleep(2)
         try:
             base=LAST.get("c1") or []
-            if LAST.get("source")!="spot" or not base or time.time()-LAST.get("at",0)>180:
+            if not base or LAST.get("provider")!="oanda" or LAST.get("source")!="spot" or time.time()-LAST.get("at",0)>120:
+                continue
+            if not market_status()[0] or not S.BROKER.snapshot()["fresh"]:
                 continue
             end=base[-1]["time"]
-            extra=sorted((x for x in S.STREAM.shadow_minutes if x["time"]>end),key=lambda x:x["time"])
-            if not extra or extra[-1]["time"]==last_minute:
+            if end==last_minute:
                 continue
-            last_minute=extra[-1]["time"]
-            if not all(x["complete"] for x in extra) or [x["time"] for x in extra]!=list(range(end+60,last_minute+60,60)):
-                STREAM_SCAN["last"]={"at":time.time(),"state":"incomplete stream coverage; no shadow candidate","minute":last_minute}
+            sampled=S.BROKER.sample_shadow.bar(end)
+            if not sampled:
+                STREAM_SCAN["last"]={"at":time.time(),"state":"awaiting covered OANDA sample minute","minute":end}
                 continue
-            c1=(base+[{k:x[k] for k in ("time","open","high","low","close")} for x in extra])[-5000:]
-            c=complete_fives(c1)
-            if not c:
-                continue
-            st=get_settings(S)
-            started=time.monotonic()
-            fresh=await asyncio.to_thread(scan_candidates,c,c1,st.get("by_session") or {},st.get("dropped") or {},st.get("entry_mode") or {},set(),time.time())
-            observed=time.time()
-            fresh=[x for x in fresh if confirmed_at(x)>end+60]
-            # Only compare REST detections with minutes actually evaluated in shadow mode.
-            for minute in extra:
-                STREAM_MINUTES[minute["time"]+60]=observed
-            for t in list(STREAM_MINUTES):
-                if observed-t>900: STREAM_MINUTES.pop(t,None)
-            for x in fresh:
-                k=candidate_key(x)
-                if k not in STREAM_CANDIDATES:
-                    STREAM_CANDIDATES[k]={"first_seen":observed,"signal":{k:x[k] for k in ("entry","sl","tp1","tp2")},"confirmed_at":confirmed_at(x)}
-            for k,v in list(STREAM_CANDIDATES.items()):
-                if observed-v["first_seen"]>900:
-                    STREAM_CANDIDATES.pop(k,None)
+            last_minute=end
+            native=list(base)
+            shadow=native[:-1]+[{k:sampled[k] for k in ("time","open","high","low","close")}]
+            import strategies as SG
+            from paper_lineup import effective_armed,PRIORITY,COMMON,LONDON_ORB
+            from oanda_shadow import persist_pair
+            st=get_settings(S); clock=end+61; session=SG.session_of(end)
+            # Compare only rules whose confirmation timeframe ends at this minute.
+            active_names=[n for n in effective_armed(st,SG.LINEUP).get(session,[]) if (end+60)%(SG.LINEUP[n][2]*60)==0]
+            proposal=list(dict.fromkeys(PRIORITY.get(session,[])+COMMON+(LONDON_ORB if session=="LONDON" else [])))
+            research_names=[n for n in proposal if n in SG.LINEUP and n not in active_names and (end+60)%(SG.LINEUP[n][2]*60)==0][:8]
+            def paired(names):
+                if not names:return {"checked":0,**compare_detected({}, {})}
+                args=({session:names},{},{},set(),clock)
+                def detect(rows):
+                    return {candidate_key(x):x for x in scan_candidates(complete_fives(rows),rows,*args) if confirmed_at(x)==end+60}
+                return {"checked":len(names),**compare_detected(detect(native),detect(shadow))}
+            observed=await asyncio.to_thread(paired,active_names)
+            research=await asyncio.to_thread(paired,research_names)
             STREAM_SCAN["scans"]+=1
-            STREAM_SCAN["last"]={"at":observed,"state":"shadow scan complete","minute":last_minute,
-                "close_delay_s":round(observed-last_minute-60,3),"compute_ms":round((time.monotonic()-started)*1000,1),
-                "candidates":len(fresh),"setups":[{"strategy":x["strat"],"side":x["side"],"tf":x["tf"],"confirmation_age_s":round(observed-confirmed_at(x),2)} for x in fresh[:8]]}
+            STREAM_SCAN["confirmed_rest_matches"]+=observed["same"]
+            STREAM_SCAN["rest_mismatches"]+=observed["different_levels"]+observed["sampled_only"]
+            STREAM_SCAN["rest_only_candidates"]+=observed["native_only"]
+            STREAM_SCAN["comparable_rest_candidates"]+=observed["native"]
+            stamp=time.time()
+            native_equal=all(abs(float(sampled[k])-float(native[-1][k]))<=.00001 for k in ("open","high","low","close"))
+            receipt={"native_equal":native_equal,"sample_count":sampled["n"],"active":observed,"research":research,
+                     "observed_delay_s":round(stamp-(end+60),2)}
+            STREAM_SCAN["last"]={"at":stamp,"state":"OANDA paired detector comparison","minute":end,
+                                "sample_count":sampled["n"],**observed,"research_only":research}
+            try:
+                with S.db() as con:persist_pair(con,end,stamp,receipt)
+            except Exception as exc:
+                print("OANDA_PAIR_RECEIPT_ERROR",type(exc).__name__,flush=True)
         except Exception as e:
-            STREAM_SCAN["last"]={"at":time.time(),"state":"shadow scan error","detail":str(e)[:120]}
+            STREAM_SCAN["last"]={"at":time.time(),"state":"shadow scan error","detail":type(e).__name__}
 
 async def run(S):
     seen = set()   # (strategy, signal time) already handled
@@ -1785,22 +1795,6 @@ async def run(S):
             fresh=await asyncio.to_thread(scan_candidates,c,LAST.get("c1"),bys,dropped,st.get("entry_mode") or {},set(seen),scan_now,detection_diagnostics)
             print("HAZWAY_STRATEGY_DETECTION", {"session":now_ses,"strategies":detection_diagnostics}, flush=True)
             strategy_ms=round((time.monotonic()-compute_start)*1000,1)
-            # Compare only shadow candidates still inside the live detector's evaluation window.
-            by_key={candidate_key(x):x for x in fresh}
-            for x in fresh:
-                if confirmed_at(x) in STREAM_MINUTES and STREAM_MINUTES[confirmed_at(x)]<=scan_now:
-                    STREAM_SCAN["comparable_rest_candidates"]+=1
-                    if candidate_key(x) not in STREAM_CANDIDATES:
-                        STREAM_SCAN["rest_only_candidates"]+=1
-            for key, prior in list(STREAM_CANDIDATES.items()):
-                if prior["confirmed_at"]>LAST["c1"][-1]["time"]+60 or time.time()-prior["confirmed_at"]>MAX_SIGNAL_AGE or (key[0],key[1]) in seen:
-                    continue
-                match=by_key.get(key)
-                same=bool(match and all(abs(float(match[k])-float(v))<=.01 for k,v in prior["signal"].items()))
-                STREAM_SCAN["confirmed_rest_matches" if same else "rest_mismatches"]+=1
-                STREAM_SCAN["last_comparison"]={"strategy":key[0],"side":key[2],"match":same,
-                    "shadow_lead_s":round(time.time()-prior["first_seen"],2)}
-                STREAM_CANDIDATES.pop(key,None)
             SCAN_TIMING["last"]={"at":time.time(),"fetch_ms":fetch_ms,"strategy_ms":strategy_ms,
                 "newest_confirmed_minute_age_s":round(time.time()-(LAST["c1"][-1]["time"]+60),2),
                 "fresh_candidates":len(fresh),"candidate_ages_s":[round(time.time()-confirmed_at(x),2) for x in fresh]}
@@ -1974,6 +1968,7 @@ async def run(S):
             SCAN_TIMING["last"]["funnel"]=dict(audit["funnel"])
             SCAN_TIMING["last"]["signal_session"]=now_ses
             SCAN_TIMING["last"]["signal_strategies"]=list(active)
+            SCAN_TIMING["last"]["paper_policy_receipt"]=st.get("paper_policy_receipt")
             # Publication has priority over trade-update messages and advisory context.
             await S.check_trades(c)
             if SD.enabled(S.SIGNAL_MODE):

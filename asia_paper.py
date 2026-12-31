@@ -6,7 +6,7 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from strong_policy import closed_minutes, complete_fives, confirmed_at
-from desk_forward import paper_result, metrics
+from desk_forward import paper_result, metrics, BAR_INTEGRITY_VERSION
 
 VERSION = "all-session-paper-v1"
 
@@ -100,7 +100,7 @@ def restore_scan_state(S, lineup, now):
 class DuplicateScan(Exception):
     """The same research checkpoint is already committed."""
 
-def save(S, rows, hits, observed, scan=None):
+def save(S, rows, hits, observed, scan=None, target_prepared=None):
     events=[]
     with S.db() as con:
         schema(con)
@@ -115,6 +115,8 @@ def save(S, rows, hits, observed, scan=None):
             sig = json.loads(raw)
             result = paper_result(sig, sig, rows, at, observed)
             if result is not None:
+                # Existing rows stay unchanged; only new settlements receive current evidence version.
+                result={**result,"integrity_version":BAR_INTEGRITY_VERSION}
                 changed=con.execute("UPDATE asia_paper_cases SET result=? WHERE id=? AND result IS NULL", (json.dumps(result), cid)).rowcount
                 if changed:
                     events.append(("researcher","archive",f"{sig['strat']} · {sig['side']} · paper outcome: {result['status']}","paper_candidate_outcome"))
@@ -125,6 +127,17 @@ def save(S, rows, hits, observed, scan=None):
             count += changed
             if changed:
                 events.append(("listener","researcher",f"{sig['strat']} · {sig['side']} · candidate detected; paper tracking started (fill not confirmed)","paper_candidate_detected"))
+        if target_prepared is not None:
+            con.execute("SAVEPOINT target_study")
+            try:
+                from scanner import target_study as T
+                T.save(con,target_prepared,observed)
+                T.advance(con,rows,observed)
+                con.execute("RELEASE target_study")
+            except Exception as exc:
+                con.execute("ROLLBACK TO target_study")
+                con.execute("RELEASE target_study")
+                print("TARGET_STUDY_SAVE_ERROR",type(exc).__name__,flush=True)
         if scan is not None:
             con.execute("UPDATE all_session_scan_audit SET evidence=? WHERE checkpoint=?", (json.dumps({**scan,"saved":count}),scan["checkpoint"]))
             con.execute("DELETE FROM all_session_scan_audit WHERE checkpoint<?",(observed-35*86400,))
@@ -171,8 +184,23 @@ async def loop(S):
                         expired=not 0 <= observed-checkpoint <= 75
                         if expired: hits=[]
                         scan = {"version":VERSION,"provider":"oanda","session":session,"checkpoint":checkpoint,"registered":len(lineup),"due":due,"checked":checked,"errors":errors,"not_attempted":max(0,due-len(checked)-len(errors)),"ordering":"least-recently-attempted-restored-v2","partial":len(checked)!=due or expired,"expired":expired}
+                        # Extend the existing worker, not a second strategy scanner.
+                        # Freeze the actual latest quote, current arming and completed history before modeling.
+                        target_prepared=[]
+                        if hits and getattr(S,"SIGNAL_MODE",None)=="paper":
+                            try:
+                                from scanner import target_study as T
+                                from paper_lineup import effective_armed
+                                settings=S.agents.get_settings(S)
+                                armed=effective_armed(settings,lineup).get(session,[])
+                                native={tf:list(S.BROKER.history.get(tf) or []) for tf in (60,240)}
+                                decision_quote=S.shared_quote(include_spread=True)
+                                decision=time.time()
+                                target_prepared=await asyncio.to_thread(T.prepare,hits,rows,decision_quote,decision,native,armed)
+                            except Exception as exc:
+                                print("TARGET_STUDY_PREP_ERROR",type(exc).__name__,flush=True)
                         try:
-                            count, groups, events = await asyncio.to_thread(save, S, rows, hits, observed, scan)
+                            count, groups, events = await asyncio.to_thread(save, S, rows, hits, observed, scan,target_prepared if getattr(S,"SIGNAL_MODE",None)=="paper" else None)
                         except DuplicateScan:
                             last,attempted_at=await asyncio.to_thread(restore_scan_state,S,lineup,time.time())
                             continue
@@ -189,6 +217,7 @@ def research_report(S, start, end):
     from collections import defaultdict, Counter
     from strategies import session_of
     groups=defaultdict(list)
+    current=defaultdict(list)
     threshold_rows=[]
     coverage=defaultdict(lambda: {"scans":0,"partial":0,"due":0,"checked":0,"strategy_checks":Counter()})
     with S.db() as con:
@@ -201,8 +230,10 @@ def research_report(S, start, end):
             sig=json.loads(raw); session=session_of(confirmed_at(sig)-1)
             r=json.loads(result) if result else {"status":"pending"}
             groups[(session,sig["strat"])].append(r)
+            if r.get("integrity_version")==BAR_INTEGRITY_VERSION:
+                current[(session,sig["strat"])].append(r)
             threshold_rows.append((sig.get("threshold_study") or {},r))
     from threshold_study import report as threshold_report, official_report
     with S.db() as con:
         official=official_report(con)
-    return {"threshold_study":{"official":official,"broad_research":threshold_report(threshold_rows),"research_limitation":"Daily trend unavailable in broad assessment; not equivalent to official score."},"version":VERSION,"coverage":dict(coverage),"strategies":[{"session":session,"strategy":name,"candidates":len(rs),**metrics(rs),"tp2_rate":sum(r.get("status")=="TP2" for r in rs)/sum("R" in r for r in rs) if any("R" in r for r in rs) else None} for (session,name),rs in sorted(groups.items())],"scope":"Prospective OANDA paper candidates; modelled cost, overlapping trades, no live approvals or execution. No automatic promotion."}
+    return {"current_outcomes":{"version":BAR_INTEGRITY_VERSION,"scope":"Newly settled versioned outcomes only; previous outcomes are not re-certified.","strategies":[{"session":ses,"strategy":name,**metrics(rs)} for (ses,name),rs in sorted(current.items())]},"threshold_study":{"official":official,"broad_research":threshold_report(threshold_rows),"research_limitation":"Daily trend unavailable in broad assessment; not equivalent to official score."},"version":VERSION,"coverage":dict(coverage),"strategies":[{"session":session,"strategy":name,"candidates":len(rs),**metrics(rs),"tp2_rate":sum(r.get("status")=="TP2" for r in rs)/sum("R" in r for r in rs) if any("R" in r for r in rs) else None} for (session,name),rs in sorted(groups.items())],"scope":"Prospective OANDA paper candidates; modelled cost, overlapping trades, no live approvals or execution. No automatic promotion."}

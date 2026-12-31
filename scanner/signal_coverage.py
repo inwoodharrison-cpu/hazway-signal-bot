@@ -27,8 +27,14 @@ def snapshot(last, now, session_of):
         return result
     names=last.get("signal_strategies")
     names=(names if isinstance(names,list) and len(names)==armed<=100 and all(isinstance(n,str) and 0<len(n)<=160 for n in names) and len(set(names))==armed else None)
+    receipt=last.get("paper_policy_receipt")
+    policy=None
+    if isinstance(receipt,dict) and receipt.get("version")=="paper-policy-receipt-v1":
+        v=(receipt.get("sessions") or {}).get(current)
+        if isinstance(v,dict) and v.get("armed")==armed and receipt.get("policy") in ("validated_core","configured_paper_lineup","focus_plus_proven"):
+            policy={"name":receipt["policy"],"reason":str(v.get("reason",""))[:160],"research_only":v.get("research_only") if type(v.get("research_only")) is int else None}
     return {**result, "state":"armed" if armed else "unarmed", "sampled_at":at,
-            "armed":armed, "detected":detected, "strategies":names}
+            "armed":armed, "detected":detected, "strategies":names,"policy":policy}
 
 def current(server, now):
     try:

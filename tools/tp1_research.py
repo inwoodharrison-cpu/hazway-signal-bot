@@ -59,7 +59,7 @@ def summarize(results,eligible,held,overlap):
             "net_R_known":round(sum(rs),3),"eligible":eligible,"held":dict(held),"overlap_skipped":overlap,
             "outcomes":dict(Counter(x["status"] for x in results))}
 
-def run(path,selected=None,adaptive=False):
+def run(path,selected=None,adaptive=False,walkforward=False):
     SG.register_tuned([("donchian",(50,),15)])  # exact focus variant, same as paper lineup
     a=load(path);c1=rows(a);c5=rows(aggregate(a,5));ts=a[:,0];split=ts[int(len(ts)*.7)]
     frames={tf:rows(aggregate(a,tf)) for tf in (15,60,240)}
@@ -127,7 +127,7 @@ def run(path,selected=None,adaptive=False):
                     busy=got["end"];rec.append(got)
                 cohort[period][label]=summarize(rec,eligible,held,overlap)
         report[name]={"state":"exploratory","raw_setups":len(sigs),"eligible_geometry":len(choices),"detector_holds":dict(reject),"cohorts":cohort}
-        if adaptive:
+        if adaptive or walkforward:
             cached={}
             def profile(start,end,cap,align,target,session):
                 rec=[];busy=-1;held=Counter();eligible=overlap=0
@@ -142,24 +142,55 @@ def run(path,selected=None,adaptive=False):
                     if key not in cached:cached[key]=outcome(a,i,e,side,r,Q.HORIZONS.get(tf,6*3600),end,target/10,30.)
                     got=cached[key];busy=got["end"];rec.append(got)
                 return summarize(rec,eligible,held,overlap)
-            trials=[]
-            for cap,align in ((10,False),(20,True)):
-                for target in (100,110,120,130):
-                    for session in ("ALL","ASIA","LONDON","OVERLAP","NEW YORK"):
-                        stat=profile(ts[0],split,cap,align,target,session)
-                        if stat["entered"]<30:continue
-                        trials.append({"cap_pips":int(cap*10),"aligned":align,"tp1_pips":target,"session":session,"development":stat})
-            qualified=[x for x in trials if (x["development"]["tp1_lower_bound_pct"] or 0)>=75 and x["development"]["net_R_known"]>0 and x["development"]["unknown_runner_or_entry_outcomes"]<=x["development"]["entered"]*.2]
-            qualified.sort(key=lambda x:(x["development"]["net_R_known"]/x["development"]["entered"],x["development"]["wilson_lower_95_pct"],x["development"]["entered"]),reverse=True)
-            best=qualified[0] if qualified else None
-            if best:
-                best["later"]=profile(split,ts[-1]+60,best["cap_pips"]/10,best["aligned"],best["tp1_pips"],best["session"])
-            fallback=max(trials,key=lambda x:(x["development"]["tp1_lower_bound_pct"] or 0,x["development"]["entered"]),default=None)
-            report[name]["adaptive"]={"screened_profiles":len(trials),"development_qualified_profiles":len(qualified),"selected":best,"best_development_rate":fallback}
+            if adaptive:
+                trials=[]
+                for cap,align in ((10,False),(20,True)):
+                    for target in (100,110,120,130):
+                        for session in ("ALL","ASIA","LONDON","OVERLAP","NEW YORK"):
+                            stat=profile(ts[0],split,cap,align,target,session)
+                            if stat["entered"]<30:continue
+                            trials.append({"cap_pips":int(cap*10),"aligned":align,"tp1_pips":target,"session":session,"development":stat})
+                qualified=[x for x in trials if (x["development"]["tp1_lower_bound_pct"] or 0)>=75 and x["development"]["net_R_known"]>0 and x["development"]["unknown_runner_or_entry_outcomes"]<=x["development"]["entered"]*.2]
+                qualified.sort(key=lambda x:(x["development"]["net_R_known"]/x["development"]["entered"],x["development"]["wilson_lower_95_pct"],x["development"]["entered"]),reverse=True)
+                best=qualified[0] if qualified else None
+                if best:
+                    best["later"]=profile(split,ts[-1]+60,best["cap_pips"]/10,best["aligned"],best["tp1_pips"],best["session"])
+                fallback=max(trials,key=lambda x:(x["development"]["tp1_lower_bound_pct"] or 0,x["development"]["entered"]),default=None)
+                report[name]["adaptive"]={"screened_profiles":len(trials),"development_qualified_profiles":len(qualified),"selected":best,"best_development_rate":fallback}
+            if walkforward:
+                # Fixed weekly test boundaries. A profile is selected only by
+                # the immediately preceding four weeks, not its test results.
+                first=dt.datetime.fromtimestamp(ts[0],dt.timezone.utc)
+                monday=first.replace(hour=0,minute=0,second=0,microsecond=0)-dt.timedelta(days=first.weekday())
+                cut=monday.timestamp()+35*86400
+                folds=[]
+                while cut+7*86400<=ts[-1]+60:
+                    train_start=cut-28*86400;end=cut+7*86400
+                    if train_start<ts[0]:cut=end;continue
+                    options=[]
+                    for cap,align in ((10,False),(20,True)):
+                        for target in (100,110,120,130):
+                            train=profile(train_start,cut,cap,align,target,"ALL")
+                            if train["entered"]>=30 and (train["tp1_lower_bound_pct"] or 0)>=75 and train["net_R_known"]>0 and train["unknown_runner_or_entry_outcomes"]<=train["entered"]*.2:
+                                options.append((train["net_R_known"]/train["entered"],train["entered"],cap,align,target,train))
+                    options.sort(key=lambda x:(x[0],x[1],-x[2],x[4]),reverse=True)
+                    selected=None
+                    if options:
+                        _,_,cap,align,target,train=options[0]
+                        selected={"cap_pips":int(cap*10),"aligned":align,"tp1_pips":target,"train":train,
+                                  "test":profile(cut,end,cap,align,target,"ALL")}
+                    baseline=profile(cut,end,10,False,120,"ALL")
+                    folds.append({"week":dt.datetime.fromtimestamp(cut,dt.timezone.utc).date().isoformat(),
+                                  "train_start":dt.datetime.fromtimestamp(train_start,dt.timezone.utc).date().isoformat(),
+                                  "input_minutes":int(np.searchsorted(ts,end)-np.searchsorted(ts,cut)),
+                                  "selected":selected,"predeclared_120p_100cap":baseline})
+                    cut=end
+                report[name]["walkforward"]={"folds":folds,"selected_weeks":sum(x["selected"] is not None for x in folds),
+                    "scope":"28-day rolling development, non-overlapping 7-day test. Candidate geometry fixed and causal-screened; weekly positions restart flat, gaps/expiry visible. No live approval."}
 
         print(name, len(sigs),len(choices), file=__import__('sys').stderr,flush=True)
     return {"scope":"Static registered strategies and selected zone research; MID only, synthetic spread/slippage, no verified calendar, no live entries. Per strategy one position at a time; overlapping strategies not a portfolio. Full 75–80% claim requires independent forward validation and sufficient sample, not optimization on the later sample.",
-            "bars":len(a),"split_utc":dt.datetime.fromtimestamp(split,dt.timezone.utc).isoformat(),"target_pips":200,"adaptive_target_band":[100,110,120,130] if adaptive else None,"adaptive_selection":"Development only: 30+ entries, 75%+ TP1 lower-bound, positive known R, <=20% unknown; prioritize known R per entered; one locked later check per strategy. Wider cap only MTF aligned. Exploratory, never automatic promotion.","runner_target_pips":300,"first_partial":PART,"spread":SPREAD,"slippage":SLIPPAGE,"results":report}
+            "bars":len(a),"data_from_utc":dt.datetime.fromtimestamp(ts[0],dt.timezone.utc).isoformat(),"data_to_utc":dt.datetime.fromtimestamp(ts[-1],dt.timezone.utc).isoformat(),"weekly_walkforward":walkforward,"split_utc":dt.datetime.fromtimestamp(split,dt.timezone.utc).isoformat(),"target_pips":200,"adaptive_target_band":[100,110,120,130] if adaptive else None,"adaptive_selection":"Development only: 30+ entries, 75%+ TP1 lower-bound, positive known R, <=20% unknown; prioritize known R per entered; one locked later check per strategy. Wider cap only MTF aligned. Exploratory, never automatic promotion.","runner_target_pips":300,"first_partial":PART,"spread":SPREAD,"slippage":SLIPPAGE,"results":report}
 
 if __name__=="__main__":
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("source");parser.add_argument("--strategy");parser.add_argument("--adaptive",action="store_true");args=parser.parse_args();print(json.dumps(run(args.source,args.strategy,args.adaptive),indent=2,allow_nan=False))
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("source");parser.add_argument("--strategy");parser.add_argument("--adaptive",action="store_true");parser.add_argument("--walkforward",action="store_true");args=parser.parse_args();print(json.dumps(run(args.source,args.strategy,args.adaptive,args.walkforward),indent=2,allow_nan=False))

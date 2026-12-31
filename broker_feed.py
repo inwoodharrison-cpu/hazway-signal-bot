@@ -7,6 +7,7 @@ import secrets
 import threading
 import time
 from collections import deque
+from oanda_shadow import SampleShadow
 
 HOSTS={"practice":("https://api-fxpractice.oanda.com/v3","https://stream-fxpractice.oanda.com/v3"),
        "live":("https://api-fxtrade.oanda.com/v3","https://stream-fxtrade.oanda.com/v3")}
@@ -57,6 +58,7 @@ def quote_liquidity_buckets(event):
 
 class BrokerFeed:
     def __init__(self):
+        self.sample_shadow=SampleShadow()
         self.state = "not configured"
         self.quote = None
         self.received = 0
@@ -111,6 +113,8 @@ class BrokerFeed:
         self.delays.append(max(0,now-ts))
         self.quote = {"bid":bid,"ask":ask,"price":(bid+ask)/2,
                       "timestamp":ts,"received_at":now}
+        try: self.sample_shadow.ingest(ts,self.quote["price"])
+        except Exception: pass
         # No network, disk, signal or broker-order path. Invalid depth never rejects a valid price.
         try: self.capture_liquidity(event,ts,now)
         except Exception: self.liquidity_valid=False
@@ -216,6 +220,9 @@ class BrokerFeed:
         merged.update(rows)
         self.history[tf]=[merged[t] for t in sorted(merged)][-5000:]
         self.history_at[tf]=now
+        if tf==1:
+            try: self.sample_shadow.compare(self.history[tf],now)
+            except Exception: pass
         return True
 
     async def history_loop(self,token,market_open):
@@ -272,6 +279,7 @@ class BrokerFeed:
                 "auth_http_status":self.auth_status,"stream_http_status":self.stream_http_status,
                 "history_http_status":self.history_http_status,"account_match":self.account_match,
                 "gold_entitled":self.gold_entitled,
+                "sampled_candle_shadow":self.sample_shadow.report(),
                 "comparison_samples":len(diffs),"p95_price_difference":round(diffs[int(.95*(len(diffs)-1))],5) if diffs else None}
 
     def compare(self, reference, now=None):
@@ -353,6 +361,7 @@ class BrokerFeed:
             self.quote=None
             self.bars={}
             self.reset_liquidity()
+            self.sample_shadow.reset()
             try:
                 async with httpx.AsyncClient(timeout=httpx.Timeout(15,connect=10)) as client:
                     async with client.stream("GET",url,params={"instruments":"XAU_USD"},
