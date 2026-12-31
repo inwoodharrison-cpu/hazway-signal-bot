@@ -77,6 +77,19 @@ def run():
                 page.locator("#tkToggle").click()
                 page.evaluate("__say('have we made any trades?')")
                 expect(page.locator("#tkA")).to_contain_text("2 published paper calls")
+                # The actual screen must show ledger rows, not only answer with a count.
+                import time
+                now=int(time.time())
+                page.route("**/api/scanner/history?source=paper",lambda r:r.fulfill(json={"trades":[[now-600,now-300,"XAUUSD",1,"Fixture A",3500,3507,0.7,"TARGET",1],[now-400,now-100,"XAUUSD",-1,"Fixture B",3509,3507,0.2,"TARGET",1],[now-120,None,"XAUUSD",1,"Fixture C",3504,None,0,"OPEN",1]],"unit":"R","currency":"GBP"}))
+                page.wait_for_timeout(400)
+                page.evaluate("__say('can you show me the trades we have made')")
+                expect(page.locator("#jarvisTradeEvidence")).to_be_visible()
+                expect(page.locator("#jarvisTradeEvidence .dayT tbody tr")).to_have_count(3)
+                expect(page.locator("#jarvisTradeEvidence")).to_contain_text("Fixture A")
+                expect(page.locator("#jarvisTradeEvidence")).to_contain_text("Fixture C")
+                expect(page.locator("#tkA")).to_contain_text("2 closed and 1 open")
+                assert page.locator("header #hKill").count()==0
+                assert page.locator("#deskStrip #hKill[data-kill]").count()==1
                 page.locator("#tkEnd").click()
                 expect(page.locator("#talk")).to_be_hidden()
                 page.get_by_role("tab",name="Trade Room").click()

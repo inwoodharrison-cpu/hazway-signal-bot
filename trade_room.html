@@ -133,6 +133,12 @@ function roomIntent(intent){
  if(intent.do==="nav"){const target=roomTargets[intent.go];if(target){tab(target);return "Showing "+target+".";}return "Open the Scanner or full HazView for that screen.";}
  if(intent.do==="draw")return "Drawing controls are in full HazView; this Trade Room chart is a read-only preview.";
  if(["kill","pause","resume","city"].includes(intent.do))return "Use the full Scanner for that screen or control. No settings changed.";
+ if(intent.do==="trades"&&intent.visual){
+   const scope=["today","open"].includes(intent.scope)?intent.scope:"all";
+   if(embedded){window.parent.postMessage({type:"hazway-workspace-nav",target:"results",tradeBook:scope},location.origin);}
+   else{try{sessionStorage.setItem("hazwayJarvisTradeBook",scope)}catch{}location.assign("/scanner#results");}
+   return "Opening the recorded paper trade book.";
+ }
  if(["status","trades"].includes(intent.do))return false;
 }
 function roomCallMessage(text){$('notice').textContent=text;}

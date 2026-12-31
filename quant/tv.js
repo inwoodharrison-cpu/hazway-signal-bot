@@ -1223,14 +1223,17 @@ const TV = (() => {
     if(!replayOpening)replayOpening=Rep.start().finally(()=>{replayOpening=null});
     return replayOpening;
   }
-  function openHazwayWorkspace(hash){
+  function openHazwayWorkspace(hash,tradeBook){
     // Only fixed navigational destinations, never an order or settings change.
     if(window.parent!==window&&new URLSearchParams(location.search).get('workspace')==='scanner'){
-      window.parent.postMessage({type:'hazway-workspace-nav',target:hash},location.origin);
-    }else location.assign('/scanner#'+hash);
+      window.parent.postMessage({type:'hazway-workspace-nav',target:hash,tradeBook},location.origin);
+    }else{if(hash==='results'&&['all','today','open'].includes(tradeBook))try{sessionStorage.setItem('hazwayJarvisTradeBook',tradeBook)}catch{}location.assign('/scanner#'+hash);}
   }
   function workspaceAction(q){
     const target=q.replace(/^(?:(?:open|show|view|go to|switch to|take me to|bring up|pull up) (?:the |my )?)/,'');
+    if(/^(?:our |my |all |the )?(?:paper |recent |previous |past |closed |todays? |open )?(?:paper )?(?:trades|trade history|trade book|trade log)(?: (?:weve|we ve|we have|we) (?:made|taken|opened|closed)| today| so far)?$/.test(target)&&!/^open trade$/.test(q)){
+      const scope=/\btoday/.test(target)?'today':/\bopen /.test(target)?'open':'all';return()=>openHazwayWorkspace('results',scope);
+    }
     const views=[
       [/^(?:chart|main chart|candlestick chart)$/,()=>{view('chart');openTray(false)}],
       [/^(?:jarvis|jarvis chat|chat|conversation)$/,()=>quantChat(true)],
