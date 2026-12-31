@@ -45,7 +45,7 @@ def summary(db,candidates,now=None):
                 WHERE version=? AND strategy IN ({qs}) AND observed>=? AND observed<=?
                 ORDER BY observed,id""",(T.VERSION,*by_name,now-T.RETENTION,now)).fetchall()
     except Exception:return out
-    data=defaultdict(list);sessions=defaultdict(lambda:defaultdict(list));counts=defaultdict(Counter)
+    data=defaultdict(list);sessions=defaultdict(lambda:defaultdict(list));counts=defaultdict(Counter);hold_reasons=defaultdict(Counter)
     for name,session,observed,raw,done in rows:
         c=by_name[name];key=c["id"];cap=out[key]["cap_pips"];target=out[key]["target_pips"]
         if cap is None or target not in T.TARGETS:continue
@@ -59,6 +59,14 @@ def summary(db,candidates,now=None):
             count["observed"]+=1
             if s.get("entered") is not True:
                 count["pending_entry" if not done else "held_or_unfilled"]+=1
+                if done:
+                    reason=s.get("reason")
+                    safe_reasons={"next open outside original chase allowance","next open risk outside selected research cap",
+                        "entry outside original zone or invalidated","over 100-pip structural stop; strict four-timeframe alignment absent",
+                        "stop outside research cap","structural policy held","incomplete structural candles","fresh post-confirmation OANDA quote unavailable",
+                        "invalid protective stop","invalid target geometry","missing entry minute","own-exit strategy excluded from generic target study",
+                        "research preparation budget","invalid research evidence"}
+                    hold_reasons[key][reason if isinstance(reason,str) and reason in safe_reasons else "unclassified hold"]+=1
                 continue
             if s.get("cap_pips")!=cap:raise ValueError("unknown entered cap")
             v=s.get("variants",{}).get(str(target))
@@ -72,6 +80,6 @@ def summary(db,candidates,now=None):
             v["state"]="unsupported profile";continue
         k=counts[key]
         v.update(state="recorded",**{n:k[n] for n in ("observed","held_or_unfilled","pending_entry","other_cap","unknown_records")},
-                 **_metrics(data[key]),sessions=[{"session":s,**_metrics(rs)} for s,rs in sorted(sessions[key].items())])
+                 hold_reasons=dict(hold_reasons[key]),**_metrics(data[key]),sessions=[{"session":s,**_metrics(rs)} for s,rs in sorted(sessions[key].items())])
         if k["unknown_records"]:v["research_screen"]=False
     return out

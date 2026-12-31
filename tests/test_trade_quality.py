@@ -13,6 +13,7 @@ class Quality(unittest.TestCase):
             s,p=Q.plan(sig(side),candles())
             self.assertEqual(p["state"],"passed")
             self.assertEqual(s["risk_pips"],60)
+            self.assertEqual(p["stop_binding"],"minimum stop")
             self.assertIsNone(Q.boundary(s))
             self.assertEqual(p["rr1"],2)
             self.assertEqual(p["rr2"],3)
@@ -21,6 +22,7 @@ class Quality(unittest.TestCase):
         s=Q.reprice(sig(),7.5)
         r,p=Q.plan(s,candles())
         self.assertEqual(r["risk_pips"],75)
+        self.assertEqual(p["stop_binding"],"detector stop")
     def test_wider_stops_both_sides(self):
         for side in ("BUY","SELL"):
             for distance in (6,7,8,9,10):
@@ -37,6 +39,7 @@ class Quality(unittest.TestCase):
         r,p=Q.plan(sig(),c)
         self.assertIsNone(r)
         self.assertIn("more than 100",p["reason"])
+        self.assertEqual(p["stop_binding"],"reaction plus clearance")
     def test_incomplete_and_future(self):
         self.assertIsNone(Q.plan(sig(),candles()[:-1])[0])
         future=dict(time=T,open=2000,high=2001,low=1980,close=2000)
@@ -58,6 +61,7 @@ class Quality(unittest.TestCase):
             self.assertAlmostEqual(p["actual_clearance_pips"],10)
             self.assertEqual(p["protective_buffer"],1)
             self.assertTrue(p["nearby_liquidity_protected"])
+            self.assertEqual(p["stop_binding"],"nearby liquidity extension")
             self.assertAlmostEqual(p["rr1"],2)
     def test_equal_high_liquidity_and_chain(self):
         c=candles()

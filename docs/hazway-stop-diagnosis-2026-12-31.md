@@ -1,0 +1,12 @@
+# Deeper Gold entry and stop audit (31 December 2026)
+
+At 13:52 the existing live prospective target report recorded 315 overlapping candidate observations and 137 modeled entries. For the standard 100-pip TP1 model: 99 SL, 18 BE after partial, five expiry after TP1, one expiry before TP1 and 14 open. There were 57 standard stop-cap holds without strict wider alignment, 52 next-open chase holds, 42 out-of-zone/invalidated holds, 25 next-open risk-cap holds and two incomplete structure holds. These are model observations, not independent trades, and should not be read as a portfolio result. The earlier paired retest pilot had only three known comparisons (+1R), far too small to change entry rules.
+
+## New causal diagnostics
+- Preserve the actual binding component of the unchanged 60–100p stop policy: detector stop, reaction plus wick/spread clearance, ATR floor, minimum or nearby-liquidity extension. Capture standard-plan evidence even when later held. No invented reasons for old records.
+- For newly captured standard-cap, 100p TP1 models, retain the exact stop candle, pre-stop favorable excursion from surviving completed M1 bars, stop-candle overshoot and same-minute target contact. Do not credit ambiguous within-stop-candle favorable movement or change the existing stop-first result.
+- Follow the next 60 completed M1 candles after that exact stop. Count later original TP1 contact with the same fixed cost assumption; no-contact is known only with a full contiguous path. Gaps remain indeterminate. A later target does not prove a wider stop would have survived and is not a trade or win.
+- Deduplicate exact registry/generic aliases with the same strategy, confirmation, side, timeframe and frozen geometry; distinct strategies can still overlap. Only new instrumented cases, no retroactive changes/certification. Existing stop observations without a recorded exact stop minute remain explicitly legacy.
+- Aggregate actual hold reasons by strategy/session from the existing prospective ledger, and expose holds on the exact registry candidate. Scanner's existing research summary shows post-stop diagnostics without changing visual design. Full details exposed as public-safe aggregates, not licensed market prices or orders.
+
+All work remains in existing paper research pipeline, no provider calls, new workers, risk cap loosening or automatic promotion. Stop follow-up uses bounded independent savepoint so evidence failure cannot erase the primary target study. Evidence matures prospectively.
