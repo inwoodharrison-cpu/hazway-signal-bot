@@ -259,7 +259,8 @@ class Ask(Base):
         from fastapi.testclient import TestClient
         from scanner import service as SV
         here = pathlib.Path(__file__).resolve().parent.parent; page = (here / "scanner.html").read_text()
-        for n in SV.PAGE_FILES: self.assertIn("/scanner-file/" + n, page)                      # the page asks for exactly the files we serve
+        references=page+(here/"static/terminal.css").read_text()
+        for n in SV.PAGE_FILES: self.assertIn("/scanner-file/" + n, references)                      # the page asks for exactly the files we serve
         data, tag, small = SV.page_file(here, "board.js"); self.assertEqual(gzip.decompress(small), data); self.assertEqual(len(tag), 12); self.assertIsNone(SV.page_file(here, "geist.woff2")[2])
         for bad in ("fetch(", "http://", "https://", "eval(", "localStorage", "post("): self.assertNotIn(bad, data.decode())      # it only shows things: it can't ask, store or trade
         fake = ty.SimpleNamespace(S=ty.SimpleNamespace(AGENTS={"risk": {"status": "idle", "last": "t", "note": "Market closed, secret note"}, "notifier": {"status": "failed", "last": None, "note": "telegram updates error"}, "x": {"status": "<b>"}}))

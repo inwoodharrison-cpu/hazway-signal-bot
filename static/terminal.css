@@ -1,0 +1,91 @@
+/* Hazway Terminal — restrained instrument-panel identity.
+   This stylesheet only styles UI chrome, not signal/indicator geometry. */
+@font-face{font-family:Plex;src:url(/scanner-file/plexregular.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Plex;src:url(/scanner-file/plexmedium.woff2) format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:Plex;src:url(/scanner-file/plexsemibold.woff2) format("woff2");font-weight:600 900;font-display:swap}
+:root,html[data-view=overview]{
+  color-scheme:dark;
+  --bg:#171916;--panel:#20231f;--panel2:#292c26;--line:#383d34;--border:#383d34;
+  --ink:#e4e0d5;--mute:#a7ab9e;--muted:#a7ab9e;--accent:#c6a277;--am:#c6a277;
+  --violet:#c6a277;--violet2:#a48363;--up:#88b39c;--dn:#dd8d81;--down:#dd8d81;
+  --sans:Plex,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:Plex,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --terminal-raised:#292c26;--terminal-subtle:#1b1e19;--terminal-line:#383d34;
+}
+html,body,[data-view=overview] body{background:var(--bg);color:var(--ink)}
+body{font:14px/1.45 var(--sans);font-variant-numeric:tabular-nums;letter-spacing:0}
+button,input,select,textarea{font-family:inherit}
+h1,h2,h3,.ovHero h1,.ovTitle h2,main>section>h1,.card h2{font-family:var(--sans);font-weight:600;letter-spacing:-.015em}
+header,.nav,.workspace-tools,body.embedded .nav{background:var(--bg);border-color:var(--line);box-shadow:none;backdrop-filter:none}
+header nav.tabs button{font-size:13px;font-weight:500}
+nav.tabs button[aria-selected=true],.nav button[aria-selected=true]{color:var(--accent);background:var(--terminal-raised);box-shadow:inset 0 -2px var(--accent);border-color:var(--line)}
+.brand,.brand img,.brand span+span{border-radius:4px;box-shadow:none}
+.brand{border-color:var(--line);color:var(--ink);font-size:16px;font-weight:600;letter-spacing:.01em}
+.brand:after{display:none;animation:none}
+.brand span+span{background:var(--accent);color:#171916}
+.brand small{letter-spacing:.025em;color:var(--mute);font-size:10px}
+.brand b{font-weight:600;font-size:17px;letter-spacing:.015em}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.box,.card,.glow,.inner,.accordion,.chartwrap,.news-card,.session>div,.ws-card,
+[data-view=overview] #overview .box,[data-view=overview] .ovHero,.ovHero,.ovKpis>div{
+  border-radius:5px;background:var(--panel);border-color:var(--line);box-shadow:none
+}
+.glow,.card.glow{border-color:var(--line)}
+.inner,.macro-grid .inner,.bias-strip .inner{background:var(--terminal-subtle);border-color:var(--line)}
+.btn,button.btn,a.linkbtn,.workspace-toggle,.field input,.field select,
+input.search,.search,.ws-controls select{background:var(--terminal-raised);border-color:var(--line);border-radius:5px;color:var(--ink);font-weight:500}
+button.btn:hover,a.linkbtn:hover{border-color:var(--accent)}
+.badge,.chip{border-radius:4px;background:var(--terminal-subtle);color:var(--mute);border-color:var(--line);letter-spacing:0;font-weight:500}
+.btn[aria-selected=true],.btn[aria-pressed=true],button[aria-pressed=true],
+.tf button[aria-pressed=true],.nav button[aria-selected=true]{background:var(--terminal-raised);color:var(--accent);border-color:var(--accent);box-shadow:none}
+a,.accent,.label,.kicker,.accordion summary,.workspace-toggle,.ovText,.ovEyebrow,
+[data-view=overview] .ovEyebrow,[data-view=overview] .ovText{color:var(--accent)}
+.ovEyebrow,.label,.kicker{font-size:11px;letter-spacing:.035em;font-weight:500}
+.ovHero{padding:15px}
+.ovHero h1{font-size:clamp(20px,2.5vw,26px);line-height:1.2;margin:3px 0 6px}
+.ovHero p,.ovNote,.ovMeta small{font-size:13px;color:var(--mute);line-height:1.46}
+.ovTitle h2,.box h2,.card h2{font-size:16px}
+.ovTitle>span,.ovTitle small{font-size:12px;font-weight:400}
+.ovKpis b,.metric-strong,.chartprice{font-weight:600;letter-spacing:-.02em}
+.ovKpis b{font-size:clamp(19px,2.2vw,24px)}
+[data-view=overview] .ovPrimary,.homeCall button,.room-banner .roomCall,#hTalk:not(.hTalk),
+.roomCall{background:var(--accent);color:#171916;border-color:var(--accent);box-shadow:none;font-weight:600;border-radius:5px}
+.hTalk,.hTalk i{background:var(--terminal-raised);border-color:var(--line);box-shadow:none}
+.hTalk i{background:var(--accent);box-shadow:none;border-radius:3px;width:12px;height:12px}
+.hTalk[data-s=active] i,.hTalk[data-s=listen] i{background:var(--up);box-shadow:none}
+.hTalk[data-s=speak] i{background:var(--accent);box-shadow:none}
+#talk{background:var(--panel);border-color:var(--line);border-radius:7px;box-shadow:0 6px 16px #0004}
+#talk .tkT b{font-family:var(--sans);color:var(--ink);font-weight:500}
+#talk .tkT button{color:var(--mute);border-radius:4px}
+#talk .tkT button:focus-visible{outline-color:var(--accent)}
+#talk #tkEnd{background:#342824;color:#edab9e;border-color:#6a4a42}
+#talk .tkWave i,#talk[data-s=think] .tkWave i{background:var(--accent)}
+#talk[data-s=listen] .tkWave i{background:var(--up)}
+#tkDetails,#tkDetails #tkMute{border-color:var(--line)}
+#tkDetails #tkMute{background:var(--terminal-raised);color:var(--ink)}
+.session>div.live,.phase.on{background:var(--terminal-raised);border-color:var(--accent);color:var(--accent);box-shadow:none}
+.phase{background:var(--terminal-subtle);border-color:var(--line)}
+.amdtrack::before{background:var(--line)}
+.note{background:var(--terminal-subtle);border-left-color:var(--accent)}
+.coach svg{fill:var(--accent);filter:none}
+.target-grid .inner{border-top-color:var(--accent)}
+.chartbar,.chartwrap{background:var(--terminal-subtle)}
+[data-view=overview] #homeChart,#homeChartMessage,[data-view=overview] #homeChartMessage{background:var(--terminal-subtle)}
+#deskStrip,.ovCandidate,.ovStrategies li,.line,.workspace-tools a{border-color:var(--line)}
+.prog i{background:var(--accent)}
+#viewModes{background:var(--terminal-subtle);border-color:var(--line);border-radius:4px}
+#viewModes button[aria-pressed=true]{background:var(--terminal-raised);color:var(--accent)}
+@media(max-width:900px){
+  h1,.page>h1,main>section>h1{font-size:22px;line-height:1.2}
+  .ovHero h1{font-size:21px;line-height:1.2}
+  .box,.card{padding:12px}
+  .ovHero{padding:13px}
+  .ovMeta{gap:8px}
+  .ovMeta b{font-size:13px;font-weight:500}
+  .ovKpis b{font-size:20px}
+  .homeCall button{min-height:44px}
+  .ovTitle h2,.box h2,.card h2{font-size:15px}
+  .ovNote{font-size:13px}
+  .tkDetailHead{font-size:12px}
+}
+@media(prefers-reduced-motion:reduce){.brand:after,.hTalk i{animation:none!important}}
