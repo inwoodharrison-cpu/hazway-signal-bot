@@ -373,8 +373,11 @@ def health_faults(S, now):
     enabled = os.getenv("SCANNER_ENABLED", "1") != "0"
     task = getattr(getattr(S, "app", None), "state", None)
     t = getattr(task, "scanner_task", None) if task is not None else None
-    if enabled and t is not None and t.done() and not t.cancelled():
+    if enabled and t is not None and t.done():
         out.append(("scanner_task", "Scanner loop has stopped."))
+    from scanner.worker_supervisor import status as continuous_status
+    other=[x for x in continuous_status(S)["faults"] if x!="scanner_task"]
+    if other:out.append(("continuous_workers","Continuous app workers not running: "+", ".join(other)))
     age = _scan_age(S, now)
     try:
         from scanner.service import session

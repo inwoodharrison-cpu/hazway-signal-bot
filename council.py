@@ -61,7 +61,8 @@ def collect(sig, ctx):
     st = it.get("structure") or {}
     if st.get("tfs"):
         t = st["tfs"]; ups = sum(v["trend"] == "UP" for v in t.values()); dns = sum(v["trend"] == "DOWN" for v in t.values())
-        d = "BUY" if ups > dns else "SELL" if dns > ups else "NEUTRAL"
+        available=sum(v.get("trend") in ("UP","DOWN","RANGE") for v in t.values())
+        d = ("BUY" if ups > dns else "SELL" if dns > ups else "NEUTRAL") if available>=2 else "NEUTRAL"
         votes.append(_v("structure", d, 40 + 15 * max(ups, dns) if d != "NEUTRAL" else 0, st.get("why", "")[:80]))
     # Liquidity
     lq = it.get("liquidity") or {}

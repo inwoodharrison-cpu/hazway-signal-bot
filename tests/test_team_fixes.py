@@ -88,7 +88,7 @@ class Learning(unittest.TestCase):
         S = store(); A.set_setting(S, "research_agent_accuracy", {"smc": {"n": 40, "right": 30}})
         with mock.patch.dict(os.environ, {"HAZWAY_AGENT_LEARNING": flag}):
             return A.get_settings(SimpleNamespace(db=S.db)).get("agent_accuracy") or {}
-    def test_on(self): self.assertEqual(self.settings("1")["smc"]["right"], 30)
+    def test_on(self): self.assertNotIn("smc", self.settings("1"))  # legacy research grades never auto-promote
     def test_off(self): self.assertNotIn("smc", self.settings("0"))
 
 class Lock(unittest.TestCase):

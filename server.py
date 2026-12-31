@@ -1335,6 +1335,11 @@ async def doctor_loop():
             scanner = globals().get("SCANNER")
             if scanner is not None and scanner.recover_worker():
                 fixed("Auto scanner worker restarted. Waiting for the next scan.")
+            from scanner.worker_supervisor import recover as recover_continuous
+            for worker in recover_continuous(sys.modules[__name__],_t.time()):
+                message=worker.replace("_"," ")+" restarted; awaiting new evidence"
+                DOCTOR["fixes"].appendleft({"t":now(),"note":message})
+                mark("doctor","running",message,feed=False)
             # 1. any agent loop that crashed -> restart it
             for name, task in list(TASKS.items()):
                 if name == "doctor_loop": continue
@@ -1782,15 +1787,17 @@ async def _start():
         print("PLAYBOOK_ALERTS_NOT_STARTED", type(exc).__name__, str(exc)[:120], flush=True)
     asyncio.create_task(clear_retired_telegram_calls())
     asyncio.create_task(clear_hazway_group_history_once())
+    from scanner.worker_supervisor import start as continuous_start
+    S_=sys.modules[__name__]
     if _start_feeds():
-        app.state.broker_health_task=asyncio.create_task(broker_health_loop())
+        continuous_start(S_,"broker_health_task",broker_health_loop)
         from agent_market_data import loop as shared_market_loop
-        app.state.shared_market_task=asyncio.create_task(shared_market_loop(sys.modules[__name__]))
+        continuous_start(S_,"shared_market_task",lambda:shared_market_loop(S_))
     for name in ("run", "stream_scan_loop", "alpha_loop", "herald_loop", "vault_loop", "coach_loop", "intel_loop", "technical_loop", "manager_loop", "copy_loop", "health_loop", "telegram_loop"):
         _spawn(name)
     TASKS["doctor_loop"] = asyncio.create_task(doctor_loop())
     import training_center as TC
-    app.state.training_task=asyncio.create_task(TC.loop(sys.modules[__name__]))
+    continuous_start(S_,"training_task",lambda:TC.loop(S_))
     # Isolated regression checks never send alerts or touch the production trade ledger.
     try:
         from completion_checks import run as completion_test
@@ -1799,16 +1806,16 @@ async def _start():
     except Exception as e:
         print("V18_COMPLETION_TESTS_FAIL",type(e).__name__,str(e)[:100],flush=True)
     import trading_intelligence as TI
-    app.state.intelligence_task=asyncio.create_task(TI.loop(sys.modules[__name__]))
+    continuous_start(S_,"intelligence_task",lambda:TI.loop(S_))
     import asia_paper as AP
-    app.state.asia_paper_task=asyncio.create_task(AP.loop(sys.modules[__name__]))
+    continuous_start(S_,"asia_paper_task",lambda:AP.loop(S_))
     app.state.telegram_delivery_test_task=asyncio.create_task(telegram_delivery_test())
     app.state.verification_task=asyncio.create_task(deploy_verification())
     app.state.notification_test_task=asyncio.create_task(group_notification_test())
     import news_briefing as NB
-    app.state.news_briefing_task=asyncio.create_task(NB.loop(sys.modules[__name__]))
+    continuous_start(S_,"news_briefing_task",lambda:NB.loop(S_))
     import go_live
-    app.state.watch_task=asyncio.create_task(go_live.watch_loop(sys.modules[__name__]))
+    continuous_start(S_,"watch_task",lambda:go_live.watch_loop(S_))
     # One bounded native historical Gold candidate challenge (no publication).
     if SIGNAL_MODE=="paper":
         from scanner.gold_candidate_challenge import run_once as gold_candidate_once

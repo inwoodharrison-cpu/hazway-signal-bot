@@ -4,7 +4,8 @@ import json
 from desk_forward import metrics
 from strong_policy import TECHNICAL,LOCATION
 
-VERSION="paper-threshold-v1"
+VERSION="paper-threshold-v2-causal-tech"
+LEGACY_VERSION="paper-threshold-v1"
 CONFIGS={"strict_8_80":(8,80),"balanced_7_75":(7,75),"score8_support70":(8,70),"score7_support70":(7,70),"score6_support70":(6,70),"score6_support75":(6,75),"score9_support80":(9,80)}
 
 OPPOSITION_CONFIGS={"majority_8_80":(8,80),"majority_7_75":(7,75),"majority_7_70":(7,70)}
@@ -45,10 +46,12 @@ def compare(sig,votes,reg,accuracy,score,plan,baseline_min=8):
 def report(rows):
     from collections import Counter
     groups=defaultdict(list); blocked=defaultdict(Counter); extra=defaultdict(list)
-    observed=0
+    observed=0;legacy=0
     coverage=defaultdict(int)
     for study,result in rows:
-        if study.get("version")!=VERSION: continue
+        if study.get("version")!=VERSION:
+            if study.get("version")==LEGACY_VERSION:legacy+=1
+            continue
         observed+=1
         configs=study.get("configs",{})
         baseline=configs.get("configured_baseline",{}).get("eligible")
@@ -58,7 +61,7 @@ def report(rows):
                 groups[k].append(result)
                 if not baseline: extra[k].append(result)
             else: blocked[k].update(c["reasons"])
-    return {"version":VERSION,"observed":observed,"groups":{k:{"observed":coverage[k],"eligible":len(groups[k]),**metrics(groups[k]),"tp2_rate":sum(r["status"]=="TP2" for r in groups[k])/sum("R" in r for r in groups[k]) if any("R" in r for r in groups[k]) else None,"additional_vs_configured":metrics(extra[k]),"blocked":dict(blocked[k])} for k in [*CONFIGS,*OPPOSITION_CONFIGS,*FAMILY_CONFIGS,*OVERLAP_CONFIGS,"configured_baseline"]},"scope":"Same observed candidates and fixed original paper entry; overlapping cohorts, not portfolio returns. Safety vetoes and entry-location requirements retained; majority variants test moderate technical disagreement. No automatic promotion."}
+    return {"version":VERSION,"observed":observed,"legacy_observed_excluded":legacy,"groups":{k:{"observed":coverage[k],"eligible":len(groups[k]),**metrics(groups[k]),"tp2_rate":sum(r["status"]=="TP2" for r in groups[k])/sum("R" in r for r in groups[k]) if any("R" in r for r in groups[k]) else None,"additional_vs_configured":metrics(extra[k]),"blocked":dict(blocked[k])} for k in [*CONFIGS,*OPPOSITION_CONFIGS,*FAMILY_CONFIGS,*OVERLAP_CONFIGS,"configured_baseline"]},"scope":"Same observed candidates and fixed original paper entry; overlapping cohorts, not portfolio returns. Safety vetoes and entry-location requirements retained; majority variants test moderate technical disagreement. No automatic promotion."}
 
 def official_report(con):
     from desk_forward import VERSION as FORWARD

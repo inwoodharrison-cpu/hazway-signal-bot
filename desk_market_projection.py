@@ -337,10 +337,10 @@ def _public_technical_intel(out):
     if isinstance(out.get("sdp_v4"),dict):result["sdp_v4"]=public_sdp(out["sdp_v4"])
     if isinstance(out.get("structure"),dict):
         v=out["structure"]
-        result["structure"]={**_only(v,("bias","aligned")),"tfs":{k:_only(t,("trend","event")) for k,t in (v.get("tfs") or {}).items()},"prices_private":True}
+        result["structure"]={**_only(v,("version","bias","aligned","available")),"tfs":{k:_only(t,("trend","event","source","completed_through")) for k,t in (v.get("tfs") or {}).items()},"prices_private":True}
     if isinstance(out.get("liquidity"),dict):
         v=out["liquidity"]
-        result["liquidity"]={**_only(v,("bias",)),"levels":[],"sweeps":[],"level_count":len(v.get("levels") or []),"sweep_count":len(v.get("sweeps") or []),"prices_private":True}
+        result["liquidity"]={**_only(v,("version","bias")),"levels":[],"sweeps":[],"level_count":len(v.get("levels") or []),"sweep_count":len(v.get("sweeps") or []),"prices_private":True}
     if isinstance(out.get("smc"),dict):
         v=out["smc"]
         result["smc"]={**_only(v,("bias",)),"zones":[],"zone_count":len(v.get("zones") or []),"prices_private":True}

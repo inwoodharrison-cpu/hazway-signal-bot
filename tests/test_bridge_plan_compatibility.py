@@ -71,12 +71,16 @@ class Compatibility(unittest.TestCase):
         con.execute("CREATE TABLE scanner_paper(id INTEGER PRIMARY KEY,status TEXT,origin TEXT,sym TEXT,side TEXT,entry REAL,stop REAL,target REAL,rr REAL,trail REAL,lock REAL,manual_target REAL,partial_at REAL,partial_profile TEXT,source TEXT,partial_be REAL,partial_tiers REAL,opened REAL,close_by REAL,best REAL,mark_at REAL)")
         r=auto(B.GOLD_PARTIAL_PROFILE,partial_at=now-60)
         con.execute("INSERT INTO scanner_paper VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(1,*r.values(),"oanda",1.,0.,now-120,now+3600,None,now-1))
-        agents=types.SimpleNamespace(get_settings=lambda s:{"min_score":8},SCAN_TIMING={"last":{"at":now}},NEWS={},INTEL={},market_status=lambda:(True,""))
+        agents=types.SimpleNamespace(get_settings=lambda s:{"min_score":8},SCAN_TIMING={"last":{"at":now,"newest_confirmed_minute_age_s":1}},NEWS={},INTEL={},market_status=lambda:(True,""))
         roster={"roles":{"notifier":{"worker_state":"running","evidence":{"state":"connection verified"}}}}
         sc=types.SimpleNamespace(live_bridge=lambda now:{"login_hash":"PRIVATE_ACCOUNT_X","currency":"PRIVATE_CURRENCY","balance":98765.4321,"symbols":{"XAUUSD":{"bid":98765.4321}}})
         with patch.object(server,"db",return_value=con),patch.object(server,"SCANNER",sc),patch.object(server,"agents",agents),patch.object(server,"desk_roster",return_value=roster),patch.object(server,"shared_quote",return_value={"status":"STREAMING","streaming":True,"age_s":1}),patch.object(TC,"calendar_block",return_value=None),patch.object(server,"broker_display_enabled",return_value=False),patch.object(server,"SIGNAL_MODE","paper"),patch.dict("os.environ",{"HAZWAY_BE80":"0"}):
             client=TestClient(server.app)
             reply=client.get("/api/desk/readiness")
+            with patch.dict(agents.SCAN_TIMING,{"last":{"at":now,"newest_confirmed_minute_age_s":120}}):
+                stale=client.get("/api/desk/readiness").json()
+            self.assertFalse(stale["ready"])
+            self.assertFalse(next(x for x in stale["checks"] if x["name"]=="Confirmed scanner")["ok"])
             with patch.object(C,"report",side_effect=RuntimeError("test diagnostic failure")):
                 unavailable=client.get("/api/desk/readiness")
         self.assertEqual(unavailable.status_code,200)

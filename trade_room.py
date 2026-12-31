@@ -263,8 +263,10 @@ def build(S,now):
             b=technical_window(snap,tf,now)
             if b:
                 import smc
-                st=smc.structure_tf(b)
-                tech.append({"tf":tf,"state":"observed","trend":st.get("trend"),"as_of":b[-1]["time"]+tf*60})
+                st=smc.structure_tf(b,tf)
+                tech.append({"tf":tf,"state":"observed" if st.get("trend")!="?" else "unavailable",
+                             "trend":st.get("trend") if st.get("trend")!="?" else None,"as_of":b[-1]["time"]+tf*60,
+                             "evidence_version":smc.TECHNICAL_VERSION})
                 continue
         tech.append({"tf":tf,"state":"unavailable","trend":None})
     watch=getattr(getattr(getattr(S,"SCANNER",None),"zone_watch",None),"zone_snapshot",{})
@@ -348,4 +350,5 @@ def install(S):
         return JSONResponse(shared_snapshot(S)["shared_plan"],headers=hdr)
     @S.app.on_event("startup")
     async def _fed():
-        S.app.state.trade_room_fed_task=asyncio.create_task(fed_loop())
+        from scanner.worker_supervisor import start as continuous_start
+        continuous_start(S,"trade_room_fed_task",fed_loop)
