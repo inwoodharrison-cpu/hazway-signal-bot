@@ -12,7 +12,7 @@ NOW=int(time.time())
 FIXTURE={"version":"trade-room-v1","as_of":NOW,"mode":"paper research only","quote":{"state":"streaming","price":3500.0,"at":NOW-1,"source":"test feed"},
     "sessions":[],"market_open":True,"scanner_context":{"status":"fresh","scan_at":NOW,"signal_coverage":{"state":"unarmed","session":"NEW YORK","sampled_at":NOW,"armed":0,"detected":0},"auto":True,"paused":False,"gold_mode":True,"news_ok":True,"candidates":[{"side":"BUY","setup":"zone retest","origin":"scanner","pass":False,"reason":"Waiting for confirmation"}]},"analysis":{"amd":{"phase":"accumulation"},"liquidity":[],"targets":{"observed_above":[],"observed_below":[],"projected":[]}},
     "poi":{"next":"Observe","zones":[{"kind":"M5 supply/demand","side":"demand","top":3501,"bottom":3499,"at_zone":True,"color":"orange"}]},
-    "technicals":[],"fib":[],"previous_levels":[],"verdict":"mixed","charts":{str(t):[{"time":NOW-t*60*i,"open":3500,"high":3501,"low":3499,"close":3500} for i in range(40,0,-1)] for t in (1,5,15,30,60,120,240,1440)},
+    "technicals":[{"tf":60,"state":"observed","trend":"UP","as_of":NOW-60}],"fib":[],"previous_levels":[],"verdict":"mixed","charts":{str(t):[{"time":NOW-t*60*i,"open":3500,"high":3501,"low":3499,"close":3500} for i in range(40,0,-1)] for t in (1,5,15,30,60,120,240,1440)},
     "fundamentals":{"available":0,"possible":6,"score":None,"bias":"insufficient data","factors":[{"label":n,"value":None,"score":None,"source":"test fixture"} for n in ("Dollar index","Silver","US nominal 10Y","10Y real yield","Effective Fed funds rate","GLD holdings")]},
     "news":{"events":[],"primary_fresh":False,"official_sources":{}}}
 FIXTURE["poi"]["state"]="observed"
@@ -152,7 +152,23 @@ def run():
                 page.get_by_role("button",name="Analysis",exact=True).click()
                 page.get_by_role("button",name="Pause",exact=True).click()
                 assert "Paused" in page.locator("#notice").inner_text()
+                expect(page.locator("#rating-verdict")).to_have_text("Paused")
+                expect(page.locator("#rating-source")).to_contain_text("Paused")
+                assert page.locator('[data-panel-freshness][data-state=paused]').count()>=15
                 page.get_by_role("button",name="Resume",exact=True).click()
+                expect(page.locator("#rating-verdict")).to_have_text("Bullish")
+                expect(page.locator("#rating-source")).to_contain_text("confirmed close")
+                if width==390:
+                    route_pattern="**/api/desk/trade-room"
+                    page.route(route_pattern,lambda route:route.fulfill(json={**FIXTURE,"as_of":time.time()-90}))
+                    page.locator("#refresh").click()
+                    expect(page.locator("#rating-verdict")).to_contain_text("Stale")
+                    expect(page.locator("#notice")).to_contain_text("stale")
+                    page.unroute(route_pattern)
+                    page.route(route_pattern,lambda route:route.fulfill(json={**FIXTURE,"as_of":time.time(),"technicals":[{"tf":60,"state":"observed","trend":"DOWN","as_of":time.time()-1}],"quote":{**FIXTURE["quote"],"at":time.time()-1}}))
+                    page.locator("#refresh").click()
+                    expect(page.locator("#rating-verdict")).to_have_text("Bearish")
+                    page.unroute(route_pattern)
                 page.get_by_role("button",name="Desk",exact=True).click()
                 page.wait_for_function("document.querySelector('#price').textContent === '$3500.00'")
                 assert not errors,errors
