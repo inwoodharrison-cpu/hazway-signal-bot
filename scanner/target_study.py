@@ -4,7 +4,7 @@ Read-only with respect to orders, signals, strategy selection and accounts.
 Candidate stops are frozen by actual Trade Quality at observation, and every
 exit variant uses the same next-open fill approximation. No historical import.
 """
-import hashlib,json,math,time
+import hashlib,json,math,time,sqlite3
 from collections import Counter,defaultdict
 from strong_policy import confirmed_at,closed_minutes,CHASE_PCT
 import trade_quality as Q
@@ -216,4 +216,9 @@ def report(con,now=None):
                       "known_outcomes":sum(number(r.get("net_R")) for r in rows),
                       "wilson_lower_95":wilson_lower(sum(r.get("tp1_hit") is True for r in rows),len(rows))}
                      for (cap,variant),rows in sorted(combined.items())]
+    try:
+        from .entry_timing import report as entry_report
+        out["entry_timing"]=entry_report(con,now)
+    except (ValueError,TypeError,KeyError,OverflowError,sqlite3.Error):
+        out["entry_timing"]={"state":"unavailable","activation":False}
     return out

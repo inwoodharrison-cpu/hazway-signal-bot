@@ -138,6 +138,18 @@ def save(S, rows, hits, observed, scan=None, target_prepared=None):
                 con.execute("ROLLBACK TO target_study")
                 con.execute("RELEASE target_study")
                 print("TARGET_STUDY_SAVE_ERROR",type(exc).__name__,flush=True)
+            # A separate savepoint keeps a research fault from changing the
+            # existing target study, call book or scan receipt.
+            con.execute("SAVEPOINT entry_timing")
+            try:
+                from scanner import entry_timing as E
+                E.save(con,target_prepared,observed)
+                E.advance(con,rows,observed)
+                con.execute("RELEASE entry_timing")
+            except Exception as exc:
+                con.execute("ROLLBACK TO entry_timing")
+                con.execute("RELEASE entry_timing")
+                print("ENTRY_TIMING_SAVE_ERROR",type(exc).__name__,flush=True)
         if scan is not None:
             con.execute("UPDATE all_session_scan_audit SET evidence=? WHERE checkpoint=?", (json.dumps({**scan,"saved":count}),scan["checkpoint"]))
             con.execute("DELETE FROM all_session_scan_audit WHERE checkpoint<?",(observed-35*86400,))
