@@ -28,7 +28,7 @@ class Knowledge(unittest.TestCase):
 
     def test_exact_bar_no_forming_candle(self):
         bars=[[i*60,2700+i,2701+i,2699+i,2700.5+i,1] for i in range(101)]
-        m=SimpleNamespace(bars={1:bars},quote={})
+        m=SimpleNamespace(bars={1:bars},quote={},source="oanda")
         sc=SimpleNamespace(src=SimpleNamespace(markets={"XAUUSD":m}),digits=lambda s:2)
         d=K.technical(sc,{"market":"XAUUSD","timeframe":1},now=6001)
         self.assertEqual(d["last_bar_t_open_high_low_close"][0],5940)

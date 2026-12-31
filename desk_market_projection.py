@@ -173,6 +173,11 @@ def public_snapshot(out):
                          "levels":[_only(x,("name","kind")) for x in raw.get("levels") or []],
                          "ranges":{k:_only(v,("name",)) for k,v in (raw.get("ranges") or {}).items()},
                          "opportunities":[_public_candidate(x) for x in raw.get("opportunities") or []]}
+    if isinstance(out.get("radar"),dict) and isinstance(out.get("risk"),dict) and "spread_state" in out["risk"]:
+        risk=dict(out["risk"])
+        risk.pop("spread_usd",None)
+        risk["spread"]="OANDA two-sided quote observed; exact spread owner-only" if risk.get("spread_state")=="observed" else "Fresh two-sided OANDA quote unavailable"
+        result["risk"]=risk
     if "tracks" in out:result["tracks"]=_public_tracks(out["tracks"])
     if "groups" in out and "promotion" in out and "recent" in out:
         result["recent"]=_public_study(out)["recent"]

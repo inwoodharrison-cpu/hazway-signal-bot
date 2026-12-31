@@ -13,23 +13,38 @@ NY=ZoneInfo("America/New_York")
 UK=ZoneInfo("Europe/London")
 VERSION="training-centre-v1"
 
+def _trading_day(d):
+    from agent_market_data import gold_holiday
+    return d.weekday()<5 and not gold_holiday(d)
+
 def bounds(day):
-    from agent_market_data import OANDA_GOLD_OPEN
+    """Expected OANDA market-open minutes for the New York trading date.
+    Holiday/weekend dates have an empty window; do not retry nonexistent bars.
+    Existing stored reports are never rewritten by changing this calendar.
+    """
+    from agent_market_data import OANDA_GOLD_OPEN, OANDA_GOLD_CLOSE, OANDA_GOLD_EARLY_CLOSES
     d=dt.date.fromisoformat(day)
-    return (int(dt.datetime.combine(d-dt.timedelta(days=1),OANDA_GOLD_OPEN,NY).timestamp()),
-            int(dt.datetime.combine(d,dt.time(17),NY).timestamp()))
+    end=int(dt.datetime.combine(d,OANDA_GOLD_EARLY_CLOSES.get(d,OANDA_GOLD_CLOSE),NY).timestamp())
+    if not _trading_day(d):return end,end
+    start=int(dt.datetime.combine(d-dt.timedelta(days=1),OANDA_GOLD_OPEN,NY).timestamp())
+    return start,end
 
-def current_day():
-    now=dt.datetime.now(NY)
-    day=now.date()+dt.timedelta(days=1) if now.hour>=18 else now.date()
-    while day.weekday()>=5: day+=dt.timedelta(days=1)
-    return day.isoformat()
+def current_day(now=None):
+    ny=(now or dt.datetime.now(NY)).astimezone(NY)
+    d=ny.date()
+    # Once the session ends, prepare the next actual trading day.
+    if _trading_day(d) and ny.timestamp()>=bounds(d.isoformat())[1]:
+        d+=dt.timedelta(days=1)
+    while not _trading_day(d):d+=dt.timedelta(days=1)
+    return d.isoformat()
 
-def latest_day():
-    d=dt.datetime.now(NY)
-    day=d.date() if d.hour>=17 else d.date()-dt.timedelta(days=1)
-    while day.weekday()>=5: day-=dt.timedelta(days=1)
-    return day.isoformat()
+def latest_day(now=None):
+    ny=(now or dt.datetime.now(NY)).astimezone(NY)
+    d=ny.date()
+    if _trading_day(d) and ny.timestamp()<bounds(d.isoformat())[1]:
+        d-=dt.timedelta(days=1)
+    while not _trading_day(d):d-=dt.timedelta(days=1)
+    return d.isoformat()
 
 def schema(con):
     con.execute("CREATE TABLE IF NOT EXISTS training_days(day TEXT PRIMARY KEY, report TEXT NOT NULL)")
@@ -80,10 +95,12 @@ def readiness(S):
 
 def freeze_briefing(S,day):
     # Record the real configuration at capture time, never claim a retroactive freeze.
+    start,end=bounds(day)
+    if start>=end:return
     with S.db() as con:
         schema(con)
         if con.execute("SELECT 1 FROM training_briefings WHERE day=?",(day,)).fetchone(): return
-    st=S.agents.get_settings(S); at=time.time(); start,end=bounds(day)
+    st=S.agents.get_settings(S); at=time.time()
     data={"day":day,"captured_at":at,"before_session":at<=start,"settings":{k:st.get(k) for k in ("by_session","entry_mode","dropped","min_score","max_per_day")},
           "max_stop_pips":S.MAX_SL_PIPS,"legacy_replay_stop_cap":S.MAX_SL_PIPS,"agent_accuracy":st.get("agent_accuracy") or {},"readiness":readiness(S),"scope":"Configuration snapshot; live changes are not disabled by this record"}
     with S.db() as con:
@@ -171,9 +188,10 @@ def stored(S):
         from opportunity_review import report as opportunity_report
         opportunity=opportunity_report(con)
     from asia_paper import research_report
-    start,end=bounds(current_day())
+    day=current_day()
+    start,end=bounds(day)
     paper_research=research_report(S,start,end)
-    return {"session_paper_research":paper_research,"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,current_day()),"intelligence_study":study(S),"head_challenge":head,"opportunity_review":opportunity,"decision_audit":forward.get("decision_audit"),"entry_comparison":forward.get("entry_comparison"),"precision_entry_timing":{"pairs":timing,"scope":"Newly frozen published standard candidates, prospective next feasible open vs original; fixed modeled cost and same stop/targets; no strategy promotion."}}
+    return {"session_paper_research":paper_research,"version":VERSION,"reports":reports,"briefings":briefings,"attempts":attempts,"readiness":readiness(S),"current_cohort":cohort(S,day),"intelligence_study":study(S),"head_challenge":head,"opportunity_review":opportunity,"decision_audit":forward.get("decision_audit"),"entry_comparison":forward.get("entry_comparison"),"precision_entry_timing":{"pairs":timing,"scope":"Newly frozen published standard candidates, prospective next feasible open vs original; fixed modeled cost and same stop/targets; no strategy promotion."}}
 
 # Actual paper-workflow milestones. Never mark a live agent as training independently.
 CITY_PHASE={"day":None,"phase":"idle","at":None}
@@ -318,7 +336,7 @@ def recover_training_gaps(raw,start,end,fetch=None):
 async def run_day(S,day):
     from sweep_displacement import report
     start,end=bounds(day)
-    if time.time()<end: return
+    if start>=end or time.time()<end:return
     with S.db() as con:
         schema(con)
         # Atomic bounded retry for a failed or interrupted report, not a second live strategy run.
@@ -393,12 +411,11 @@ async def run_day(S,day):
 
 async def _training_iteration(S,last_review,now=None):
     now=now or dt.datetime.now(NY)
-    day=now.date()+dt.timedelta(days=1) if now.hour>=17 else now.date()
-    while day.weekday()>=5: day+=dt.timedelta(days=1)
+    day=current_day(now)
     # A scheduled debrief must not depend on briefing or periodic diagnostics succeeding.
     try:
         uk=now.astimezone(UK)
-        completed_day=latest_day()
+        completed_day=latest_day(now)
         close_time=dt.datetime.fromtimestamp(bounds(completed_day)[1],UK)
         due=dt.datetime.combine(close_time.date(),dt.time(23,30),UK)
         if 0<=(uk-due).total_seconds()<21600:
@@ -406,14 +423,14 @@ async def _training_iteration(S,last_review,now=None):
     except Exception as e:
         print("TRAINING_DAY_ERROR",type(e).__name__,str(e)[:100],flush=True)
     try:
-        await asyncio.to_thread(freeze_briefing,S,day.isoformat())
+        await asyncio.to_thread(freeze_briefing,S,day)
     except Exception as e:
         print("TRAINING_BRIEFING_ERROR",type(e).__name__,str(e)[:100],flush=True)
     bucket=int(time.time()//300)
     if bucket!=last_review:
         try:
             from asia_paper import research_report
-            start,end=bounds(day.isoformat())
+            start,end=bounds(day)
             paper=await asyncio.to_thread(research_report,S,start,end)
             if paper["coverage"]:
                 scans=sum(x["scans"] for x in paper["coverage"].values())

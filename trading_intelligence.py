@@ -165,8 +165,37 @@ def historical(minutes,start,end):
             results[x["family"]+" "+str(x["tf"])+"m"].append(r)
     return {"version":VERSION,"scope":"Historical radar benchmark at five-minute checkpoints; correlated candidates, not a portfolio or full historical council.","groups":{k:metrics(v) for k,v in results.items()}}
 
+def _fresh_oanda(quote,at):
+    try:
+        price,stamp=quote["price"],quote["timestamp"]
+        return (quote.get("provider")=="oanda" and quote.get("status")=="STREAMING" and
+                quote.get("streaming") is True and all(isinstance(x,(int,float)) and not isinstance(x,bool) and math.isfinite(x) for x in (price,stamp))
+                and price>0 and -3<=at-stamp<=15)
+    except (KeyError,TypeError,ValueError,OverflowError):
+        return False
+
+def _observed_spread(quote,at):
+    """Two-sided executable quote metadata, never a fill or execution guarantee."""
+    try:
+        stamp,bid,ask=(quote[k] for k in ("timestamp","bid","ask"))
+        if any(isinstance(x,bool) or not isinstance(x,(int,float)) or not math.isfinite(x) for x in (stamp,bid,ask)):
+            raise ValueError("malformed quote")
+        if not _fresh_oanda(quote,at) or not 0<bid<=ask:
+            raise ValueError("not fresh two-sided OANDA")
+        spread=round(ask-bid,5)
+        return {"spread":f"{spread:g} USD · {round(spread/.1,3):g} Gold pips (OANDA quote)",
+                "spread_state":"observed","spread_source":"OANDA XAU_USD bid/ask",
+                "spread_usd":spread,"spread_age_s":round(max(0,at-stamp),2)}
+    except (TypeError,KeyError,ValueError,OverflowError):
+        return {"spread":"Fresh two-sided OANDA quote unavailable","spread_state":"unavailable",
+                "spread_source":"OANDA XAU_USD bid/ask","spread_usd":None,"spread_age_s":None}
+
 def status(S):
-    q=S.shared_quote(); at=time.time()
+    # Read the existing quote once. Strip the private bid/ask before returning
+    # even to an owner; only the derived spread is displayed in owner risk.
+    raw=S.shared_quote(include_spread=True); at=time.time()
+    q={k:v for k,v in raw.items() if k not in ("bid","ask")}
+    spread=_observed_spread(raw,at)
     roster=S.desk_roster()
     from desk_accountability import calendar_block
     gate=calendar_block(S.agents.NEWS,at)
@@ -175,13 +204,22 @@ def status(S):
         from opportunity_review import report as opportunity_report
         tracks=opportunity_report(con,at)["tracks"]
     view=dict(LATEST)
-    if view.get("at") is not None and at-view["at"]>180:
-        view={**view,"state":"stale","opportunities":[]}
+    stamp=view.get("at")
+    if view.get("state")=="observed":
+        # Do not retain a current-looking research confirmation during a feed
+        # failure, market closure or stale observation. Stored tracks and
+        # prior model outcomes remain available through their separate records.
+        status=q.get("status")
+        problem=("market closed" if status=="MARKET CLOSED" else
+                 "feed unavailable" if not _fresh_oanda(raw,at) else
+                 "stale" if not isinstance(stamp,(int,float)) or isinstance(stamp,bool) or not math.isfinite(stamp) or not 0<=at-stamp<=150 else None)
+        if problem:
+            view={**view,"state":problem,"opportunities":[],"levels":[],"ranges":{},"trends":{},"price":None}
     return {"version":VERSION,"radar":view,"tracks":tracks,"quote":q,"calendar":gate or "clear",
             "telegram":(roster["roles"]["notifier"].get("evidence") or {}).get("state"),
             "stream_validation":S.STREAM.shadow_report(),"scanner":dict(S.agents.SCAN_TIMING),
             "regime":S.agents.INTEL.get("regime"),"risk":{"open_buy":sum(x[0]=="BUY" for x in open_rows),"open_sell":sum(x[0]=="SELL" for x in open_rows),
-            "spread":"not supplied by spot feed","slippage":"no broker fills connected","exposure":"paper calls, not actual positions"},
+            **spread,"slippage":"no broker fills connected","exposure":"paper calls, not actual positions"},
             "policy":"All live signal gates unchanged; research radar cannot publish."}
 
 async def loop(S):
