@@ -3,6 +3,7 @@
 Read only. Answers stay short enough to speak. No keys are returned to the page.
 """
 import json
+import math
 import os
 import re
 import subprocess
@@ -21,26 +22,14 @@ _REPO = None
 ROOT = Path(__file__).resolve().parent.parent
 
 
-DOSSIER = """Hazway is one person's trading desk at /scanner.
-It scans about 120 markets every 60 seconds on M15, H1, H4 and D1.
-OANDA supplies FX, metals, indices and energy. Kraken supplies crypto 24/7 and fills gaps. Yahoo is delayed ranking only if OANDA is down.
-Scores rank trend 35, momentum 30, structure 20, volume 15. A score is not a win chance.
-Five gates sit between an idea and an order:
-Gate 1 AI ranks: scanner setups need score 70+, Lab strategies must still be in favour.
-Gate 2 code checks: candles valid, trend and volatility recomputed, live price, spread under 12% of hourly ATR, no high-impact news in that currency, clean entry, at least 1:2 on scanner setups. When MT5 is connected, only symbols the broker offered can take an order slot. Unmatched symbols stay on paper.
-Gate 3 risk caps: 1.0% risk a trade, 2% daily stop that latches the kill switch, 4 open trades, no duplicate or same-bet exposure. Correlation heat counts an MT5 position, its idea and matching paper row once, and caps combined correlated risk at 1.25% of the account.
-Gate 4 paper first: real money needs paper proof. A Lab strategy may go first at half size. Live money also needs a net profit over the last five years.
-Gate 5 your yes: Auto sends a cleared demo idea. With Auto off it waits for a tap. Real money also needs SCANNER_LIVE, SCANNER_AUTO_LIVE and InpAllowRealAccount.
-size_factor scales the 1% risk by recent paper expectancy and the current drawdown from the peak, never above 1.
-Paper and MT5 scanner trades have a 5-day close_by time limit.
-Hazway_Bridge_EA.mq5 version 1.25 joins MT5 to the scanner, reports the account, sizes from the stop, includes commission-aware checks, and refuses real accounts unless InpAllowRealAccount is on.
-SQLite lives at DB_PATH, and on Railway that should be /data/signals.db so a restart does not wipe the record.
-The kill switch latches on a 2% day, the red button, or /kill. Scanner pauses, Auto turns off, gold and SAR are told to close.
-The Strategy Lab tests published strategies on years of prices and keeps the few that hold up. Failed or pruned strategies are dropped. Nothing is a promise of future profit.
-UI views: Live/Brain, Auto trader and Ideas, Results, Strategy lab, Bots, Markets and news, Settings.
-Hazway City is the 3D trading city at /city (city_v8.html and later city routes). /api/city/desk feeds Command and the City. City agent reports show on the scanner Bots tab. city_desk.py, city_trade_events.py, city_v8_brain.js, mainframe.py and the gold signal bridge are City systems. "The city" means Hazway City, not London.
-The gold signal bridge is server.py plus sdp_bridge.py, agents.py, council.py and the TradingView webhook. It never places City trades by itself.
-Jarvis can open those views, the City, and charts, answer from live state, and draw support and resistance. It cannot place trades or turn on real money.
+DOSSIER = """Hazway is an integrated trading desk with charting, Signal Bot, Auto paper trading, Strategy Lab, Training, replay, risk, City and Jarvis.
+The XAUUSD Signal Bot uses one authoritative native OANDA source and confirmed candles. Strategy Direct publishes only paper calls when the selected current-session strategy's mandatory predicates and independent safety checks pass; the council and score are advisory, not a universal approval threshold.
+Signal Bot arming, Auto Gold strategy rules, historical Lab results, and prospective research candidates are distinct. A watched or owner-reviewed research candidate is not an armed strategy or an executed trade. Detection is not publication or a fill. Never portray backtest returns or an evidence score as a win probability.
+The Auto scanner has its own five gates: ranking, Gate 2 code checks (data, spread, calendar, entry geometry), risk/exposure, paper evidence and approval/execution safety. Read the actual current risk and rule fields; do not assume a static open limit, score, or account settings. Correlation heat counts matching records once, with a configurable protection (reference default 1.25%); report the active evidence, not an invented threshold.
+The deployment is paper-only. Demo/MT5 bridge connectivity does not establish broker execution parity or readiness for real money. The reference bridge EA is v1.28; installed terminal version, native broker specs and multi-target fill parity require separate verification. Jarvis cannot place trades or enable real execution.
+OANDA is authoritative for Gold; separate Kraken crypto, Yahoo ranking and separate venue flow are not substitutes for its Gold tape. Quote samples and quoted liquidity are not executed volume. Read freshness, exact timeframe, source and owner access before describing prices, account figures or charts. Never infer a live quote or another timeframe when the requested one is missing.
+Hazway City and Core Command show operational roles and recorded evidence; a worker heartbeat does not prove an independent agent made a profitable decision. Paper/demo and broker account money are reported in GBP. Market quote prices keep their actual quoted denomination. The kill switch prevents new entries according to the current configured safety rules.
+Jarvis can navigate the integrated views, show records and draw chart levels; if unavailable it says what is missing. The repository index describes components, not runtime health. No fake results or automatic research promotion.
 """
 
 
@@ -51,7 +40,7 @@ def analyze_bars(bars, price=None):
     closes = [float(b[4]) for b in rows]
     last = float(price if price is not None else closes[-1])
     ema20 = _ema(closes, 20)[-1]
-    ema50 = _ema(closes, min(50, len(closes)))[-1]
+    ema50 = _ema(closes, 50)[-1] if len(closes)>=50 else None
     highs, lows = _swings(rows, 3)
     window = rows[-40:]
     span = max(b[2] for b in window) - min(b[3] for b in window)
@@ -60,7 +49,9 @@ def analyze_bars(bars, price=None):
     resistance = sorted(p for p in _cluster([x for x in highs if x > last], tol))[:3]
     look = closes[max(0, len(closes) - 16)]
     move = ((last - look) / look) * 100 if look else 0
-    if last > ema20 and ema20 > ema50 and move >= 0:
+    if ema50 is None:
+        bias = "bullish" if last>ema20 and move>=0 else "bearish" if last<ema20 and move<=0 else "ranging"
+    elif last > ema20 and ema20 > ema50 and move >= 0:
         bias = "bullish"
     elif last < ema20 and ema20 < ema50 and move <= 0:
         bias = "bearish"
@@ -83,9 +74,14 @@ def chart_say(analysis, name, tf_name):
         return "I don't have enough candles on that chart yet."
     s = analysis["support"][0] if analysis["support"] else None
     r = analysis["resistance"][0] if analysis["resistance"] else None
-    side = "above" if analysis["price"] > analysis["ema20"] else "below"
+    price=analysis["price"]
+    if analysis["ema50"] is None:
+        side=("above" if price>analysis["ema20"] else "below" if price<analysis["ema20"] else "at")+" EMA20; EMA50 needs 50 completed bars"
+    else:
+        low,high=sorted((analysis["ema20"],analysis["ema50"]))
+        side=("above both" if price>high else "below both" if price<low else "between")+" the 20 and 50 EMA"
     return (
-        f"{name} on the {tf_name} is {analysis['bias']} {side} the 20 and 50 EMA. "
+        f"{name} on the {tf_name} is {analysis['bias']} on closed candles, {side}. "
         f"Nearest support is at {_px(s) if s is not None else 'not clear'}, resistance around {_px(r) if r is not None else 'not clear'}."
     )
 
@@ -124,20 +120,36 @@ def build_context(sc, role, active_view=None, active_symbol=None, active_timefra
     # The public/collab scanner view deliberately offers shapes and scores,
     # not raw prices. Never bypass that boundary for the assistant/provider.
     markets = (getattr(getattr(sc, "src", None), "markets", {}) or {}) if private else {}
-    quotes = []
-    for sym, m in list(markets.items())[:120]:
-        q = getattr(m, "quote", None) or {}
-        if not q:
-            continue
-        bid, ask = q.get("bid"), q.get("ask")
-        mid = q.get("mid")
-        if mid is None and bid and ask:
-            mid = (bid + ask) / 2
-        spread = (ask - bid) if bid and ask else None
-        quotes.append({"s": sym, "bid": bid, "ask": ask, "mid": mid, "spread": spread, "feed": getattr(m, "source", None)})
     symbol = (active_symbol or "").upper() or None
     tf = int(active_timeframe or 60)
-    chart = _chart_pack(markets, symbol, tf) if symbol else None
+    stamp=time.time()
+    quotes=[]
+    # Only requested relevant symbols, not the entire owner's market book.
+    requested={symbol} if symbol else set()
+    if view.get("gold_mode"):requested.add("XAUUSD")
+    for sym in sorted(x for x in requested if x):
+        if not private:break
+        if sym=="XAUUSD":
+            try:
+                raw=sc.S.shared_quote(include_spread=True)
+                q_at=raw["timestamp"]
+                if (raw.get("provider")=="oanda" and raw.get("status")=="STREAMING" and raw.get("streaming") is True and
+                        _positive(raw.get("price")) and _finite(q_at) and -3<=stamp-q_at<=15):
+                    bid,ask=raw.get("bid"),raw.get("ask")
+                    pair=_positive(bid) and _positive(ask) and ask>=bid
+                    quotes.append({"s":sym,"bid":bid if pair else None,"ask":ask if pair else None,"mid":raw["price"],
+                                   "spread":round(ask-bid,5) if pair else None,"feed":"OANDA XAU_USD","at":q_at,"state":"current"})
+            except (AttributeError,KeyError,TypeError,ValueError):pass
+            continue
+        m=markets.get(sym)
+        q=getattr(m,"quote",None) or {}
+        from .sources import quote_live
+        bid,ask,at=q.get("bid"),q.get("ask"),q.get("ts")
+        if (_positive(bid) and _positive(ask) and ask>=bid and _finite(at) and
+                -3<=stamp-at<=15 and quote_live(q,stamp,rest_age=15)):
+            quotes.append({"s":sym,"bid":bid,"ask":ask,"mid":(bid+ask)/2,"spread":round(ask-bid,8),
+                           "feed":getattr(m,"source",None),"at":at,"state":"current"})
+    chart = _chart_pack(markets, symbol, tf, now=stamp) if symbol else None
     lab = view.get("lab") or {}
     strategies = []
     for s in (lab.get("strategies") or [])[:16]:
@@ -157,6 +169,12 @@ def build_context(sc, role, active_view=None, active_symbol=None, active_timefra
                        **{k:gbp_display.amount(risk["mt5"].get(k),fx) for k in ("equity","balance","today_pnl","open_pnl")}}
     return {
         "ready": bool(view.get("ready")),
+        "auto_live": view.get("auto_live") is True,
+        "gold_mode": view.get("gold_mode") is True,
+        "signal_coverage": view.get("signal_coverage") or {},
+        "candidate_registry": {**{k:(view.get("candidate_registry") or {}).get(k) for k in ("count","state","last_due_receipt","activation")},
+                               "names":[x.get("name") for x in ((view.get("candidate_registry") or {}).get("candidates") or [])[:5]]},
+        "gold_auto":[{k:x.get(k) for k in ("name","wait","n","total")} for x in ((view.get("gold") or {}).get("core") or [])[:6]],
         "role": role,
         "view": active_view,
         "auto": "paused" if view.get("paused") else "on" if view.get("auto") else "off",
@@ -214,17 +232,18 @@ def answer_local(question, ctx, headlines=None):
             extra = ""
             if re.search(r"\boverbought|oversold|rsi|momentum\b", q):
                 extra = f" Momentum looks {analysis['momentum']}."
-            return {"answer": chart_say(analysis, name if chart.get("sym") else "This chart", tf_name) + extra, "action": {"type": "chart", "sym": chart.get("sym"), "tf": chart.get("tf")}}
-        return {"answer": "Sign in to analyse private chart prices." if ctx.get("role") in ("public", "collab") else "Open a chart first, then ask if it is bullish or bearish.", "action": None}
+            freshness=" Last available completed candle is historical, not a current market reading." if chart.get("state")=="historical" else ""
+            return {"answer": chart_say(analysis, name if chart.get("sym") else "This chart", tf_name) + extra + freshness, "action": {"type": "chart", "sym": chart.get("sym"), "tf": chart.get("tf")}}
+        return {"answer": "Sign in to analyse private chart prices." if ctx.get("role") in ("public", "collab") else (chart.get("reason") or "Open a chart first, then ask if it is bullish or bearish."), "action": None}
 
     if re.search(r"\b(?:p and l|pnl|profit|loss|balance|equity|trades today|my trades)\b", q):
         return {"answer": _pnl(ctx), "action": {"type": "trades"}}
 
     if re.search(r"\b(?:why|no trade|haven.?t|watching|rejection|blocked|taken a trade)\b", q):
-        return {"answer": _why_no_trade(ctx), "action": {"type": "nav", "go": "live"}}
+        return {"answer": _why_no_trade(ctx,q), "action": {"type": "nav", "go": "live"}}
 
     if re.search(r"\b(?:strateg(?:y|ies)|lab|running|pruned|best|worst)\b", q):
-        return {"answer": _strategies(ctx), "action": {"type": "nav", "go": "lab"}}
+        return {"answer": _strategies(ctx,q), "action": {"type": "nav", "go": "lab"}}
 
     if re.search(r"\b(?:price|spread|bitcoin|gold|euro|at right now|quote)\b", q) or J.market(q):
         got = _price(q, ctx)
@@ -232,7 +251,7 @@ def answer_local(question, ctx, headlines=None):
             return got
 
     if re.search(r"\b(?:how does|how do|how it works|what is hazway|gate|size factor|close by|bridge|kraken|oanda|jarvis)\b", q):
-        return {"answer": _how(q), "action": None}
+        return {"answer": _how(q,ctx), "action": None}
 
     if re.search(r"\b(?:mt5|connected|auto|kill switch|risk|heat|drawdown|how much am i risking)\b", q):
         return {"answer": _status(ctx), "action": {"type": "nav", "go": "auto"}}
@@ -288,15 +307,18 @@ async def ask(sc, role, question, past=None, active_view=None, active_symbol=Non
     if draw:
         if role != "owner" and draw["mode"] != "clear":
             return {"answer": "Sign in to draw levels from private chart prices.", "action": None}
-        analysis = (ctx.get("chart") or {}).get("analysis")
-        name = _nice((ctx.get("chart") or {}).get("sym") or "the chart")
+        chart=ctx.get("chart") or {}
+        analysis=chart.get("analysis")
+        if not analysis and draw["mode"]!="clear":
+            return {"answer":chart.get("reason") or "I don't have enough exact completed chart candles to draw levels.","action":None}
+        name = _nice(chart.get("sym") or "the chart")
         return {
             "answer": draw_say(analysis, draw["mode"], name),
             "action": {"type": "draw_levels", "mode": draw["mode"], "levels": level_marks(analysis, draw["mode"]), "sym": (ctx.get("chart") or {}).get("sym")},
         }
     # An unauthorized request for exact prices or account figures needs an
     # honest access message, not a model improvising unavailable values.
-    if role != "owner" and (local.get("answer") or "").startswith("Sign in"):
+    if (role != "owner" and (local.get("answer") or "").startswith("Sign in")) or (local.get("answer") or "").startswith("No fresh verified"):
         return local
     if shared_attempted:
         return local
@@ -392,18 +414,68 @@ def _cluster(levels, tol):
     return [x[0] for x in out]
 
 
-def _chart_pack(markets, symbol, tf):
-    if not symbol:
-        return None
-    m = markets.get(symbol) or markets.get(str(symbol).upper())
-    if not m:
-        return None
-    tf = int(tf or 60)
-    bars = (m.bars or {}).get(tf) or (m.bars or {}).get(15 if tf == 5 else 60) or (m.bars or {}).get(60) or []
-    q = m.quote or {}
-    price = q.get("mid")
-    analysis = analyze_bars(bars, price)
-    return {"sym": m.sym, "tf": tf if (m.bars or {}).get(tf) else (15 if tf == 5 else 60), "price": price, "analysis": analysis, "bars": len(bars)}
+def _finite(v):
+    return isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v)
+
+def _positive(v):
+    return _finite(v) and v>0
+
+def _exact_bars(m,tf,now):
+    # A 30-minute candle is valid only if both exact 15m constituents exist.
+    native=15 if tf==30 else tf;step=native*60
+    rows=(getattr(m,"bars",None) or {}).get(native) or []
+    out={}; conflicts=set()
+    for row in rows:
+        try:
+            t,o,h,l,c=row[:5]
+            if not _finite(t) or int(t)!=t or t%step or t+step>now or not all(_positive(x) for x in (o,h,l,c)) or not l<=min(o,c)<=max(o,c)<=h:continue
+            normalized=(int(t),o,h,l,c)
+            if int(t) in out and out[int(t)]!=normalized:conflicts.add(int(t))
+            out[int(t)]=normalized
+        except (TypeError,ValueError,IndexError):continue
+    for t in conflicts:out.pop(t,None)
+    if tf!=30:return [out[t] for t in sorted(out)]
+    result=[]
+    for t in sorted(out):
+        if t%1800 or t+1800>now or t+900 not in out:continue
+        a,b=out[t],out[t+900]
+        result.append((t,a[1],max(a[2],b[2]),min(a[3],b[3]),b[4]))
+    return result
+
+def _recent_contiguous(rows,tf,symbol):
+    # Restrict indicator context to the most recent uninterrupted open-market
+    # segment. Scheduled Gold closures are allowed, never invented candles.
+    if not rows:return [],False
+    step=tf*60
+    gap=False;start=0
+    from agent_market_data import scheduled_closed
+    for i in range(len(rows)-1,0,-1):
+        a,b=rows[i-1][0],rows[i][0]
+        if b-a==step:continue
+        if (symbol!="XAUUSD" or b-a>4*86400 or b-a<step or
+            any(not scheduled_closed(t,"oanda") for t in range(a+step,b,60))):
+            start=i;gap=True;break
+    return rows[start:],gap
+
+def _chart_pack(markets, symbol, tf, *, now=None):
+    if not symbol:return None
+    m=markets.get(symbol) or markets.get(str(symbol).upper())
+    if not m:return None
+    tf=int(tf or 60)
+    if tf not in (1,5,15,30,60,240,1440):return None
+    stamp=time.time() if now is None else now
+    source=getattr(m,"source",None)
+    pack={"sym":m.sym,"tf":tf,"price":None,"analysis":None,"bars":0,"source":source,
+          "reason":f"No completed {tf}m candles available for {_nice(m.sym)}; I won't substitute another timeframe.","state":"unavailable"}
+    if symbol=="XAUUSD" and source!="oanda":return {**pack,"reason":"No native OANDA Gold candles available for that timeframe."}
+    exact=_exact_bars(m,tf,stamp);valid,gap=_recent_contiguous(exact,tf,symbol)
+    if len(valid)<20:return {**pack,"bars":len(valid),"reason":f"Only {len(valid)} contiguous completed {tf}m candles are available for {_nice(m.sym)}; at least 20 are needed. I won't substitute another timeframe.","gap_before_window":gap}
+    analysis=analyze_bars(valid)
+    closed_at=valid[-1][0]+tf*60
+    return {**pack,"analysis":analysis,"price":valid[-1][4],"bars":len(valid),
+            "closed_at":closed_at,"state":"observed" if 0<=stamp-closed_at<=tf*60+60 else "historical",
+            "reason":None,"gap_before_window":gap,
+            "basis":"Exact completed native candles" if tf!=30 else "Two complete 15m constituents per 30m candle"}
 
 
 def _px(n):
@@ -437,7 +509,17 @@ def _pnl(ctx):
     return f"MT5 isn't connected. {len(opened)} paper trade{'s' if len(opened) != 1 else ''} open.{paper}"
 
 
-def _why_no_trade(ctx):
+def _why_no_trade(ctx,question=""):
+    if re.search(r"\bauto\b",question) and ctx.get("gold_mode"):
+        plans=ctx.get("gold_auto") or []
+        why="; ".join(f"{p.get('name')}: {str(p.get('wait') or 'No current decision')[:130]}" for p in plans[:2])
+        return "Gold Auto's reported wait conditions: "+why if why else "Gold Auto's current wait conditions are unavailable. Signal Bot is separate."
+    coverage=ctx.get("signal_coverage") or {}
+    if ctx.get("gold_mode") and coverage:
+        state=coverage.get("state")
+        if state=="unavailable":return "No fresh completed Gold Signal Bot arming receipt is available; that is not proof there was no setup. Gold Auto is separate."
+        if state=="unarmed":return f"Gold Signal Bot recorded zero armed strategies for {coverage.get('session') or 'this session'}. This does not mean no market opportunity. Gold Auto is separate."
+        if state=="armed":return f"Gold Signal Bot's latest {coverage.get('session') or 'session'} scan recorded {coverage.get('armed')} armed strategies and {coverage.get('detected')} detections. Detection is not publication; Gold Auto is separate."
     checks = ctx.get("checks") or {}
     why = checks.get("why") or []
     close = checks.get("close") or []
@@ -458,14 +540,25 @@ def _why_no_trade(ctx):
     return "Nothing has cleared every gate on this scan."
 
 
-def _strategies(ctx):
+def _strategies(ctx,question=""):
+    if re.search(r"\bauto\b",question) and ctx.get("gold_mode"):
+        plans=ctx.get("gold_auto") or []
+        return "Gold Auto has separate rules: "+", ".join(str(x.get("name") or "Unnamed rule") for x in plans)+". These are configured rule records, not proof of a current qualifying signal." if plans else "Current Gold Auto rule records are unavailable."
+    coverage=ctx.get("signal_coverage") or {}
+    if ctx.get("gold_mode") and coverage and not re.search(r"\b(?:lab|best|worst|pruned)\b",question):
+        names=coverage.get("strategies") or []
+        registry=ctx.get("candidate_registry") or {};count=registry.get("count")
+        detail=f" Armed: {', '.join(names[:5])}." if names else ""
+        watch=f" Separately, {count} research candidates are listed; research watch is not execution." if isinstance(count,int) and not isinstance(count,bool) else ""
+        if coverage.get("state")=="unavailable":return "Current Gold Signal Bot arming evidence unavailable."+watch+" Gold Auto is separate."
+        return f"Gold Signal Bot: {coverage.get('armed')} armed in {coverage.get('session') or 'the latest session'}."+detail+watch+" Gold Auto has separate rules."
     rows = ctx.get("strategies") or []
     if not rows:
         return "The Strategy Lab has no live strategy list on this scan yet."
     live = [s for s in rows if s.get("status") not in ("pruned", "dropped", "failed")]
     names = ", ".join(s.get("name") or "strategy" for s in (live or rows)[:4])
     best = max(rows, key=lambda s: (s.get("train_avg") is not None, s.get("train_avg") or -99))
-    return f"Running or on trial: {names}. Best Lab average is {best.get('name')} at {best.get('train_avg')} R."
+    return f"Lab entries marked running or on trial: {names}. Best recorded historical Lab average is {best.get('name')} at {best.get('train_avg')} R; this is not live arming or a profitability guarantee."
 
 
 def _price(q, ctx):
@@ -475,9 +568,13 @@ def _price(q, ctx):
     if not row or row.get("mid") is None:
         if ctx.get("role") in ("public", "collab") and re.search(r"\b(?:price|spread|quote|at right now)\b", q):
             return {"answer": "Sign in to see private live market prices and spreads.", "action": None}
+        if sym and ctx.get("role")=="owner":
+            return {"answer":f"No fresh verified {_nice(sym)} quote is available. I won't quote a stale price.","action":None}
         return None
+    if row.get("state")!="current":
+        return {"answer":f"No fresh verified {_nice(sym)} quote is available. I won't quote a stale price.","action":None}
     spread = f", spread {_px(row['spread'])}" if row.get("spread") is not None else ""
-    return {"answer": f"{_nice(sym)} is {_px(row['mid'])}{spread} on the {row.get('feed') or 'live'} feed.", "action": {"type": "chart", "sym": sym}}
+    return {"answer": f"{_nice(sym)} is {_px(row['mid'])}{spread} on the {row.get('feed') or 'verified'} feed.", "action": {"type": "chart", "sym": sym}}
 
 
 def _status(ctx):
@@ -485,12 +582,14 @@ def _status(ctx):
     link = "MT5 connected" if mt5 and mt5.get("live") else "MT5 not connected"
     if ctx.get("role") in ("public", "collab"):
         link = "Sign in to check MT5 connection status"
-    risk = (ctx.get("rules") or {}).get("risk_pct", 1)
+    risk = (ctx.get("rules") or {}).get("risk_pct")
+    risk_s=f" Configured risk is {risk}% a trade." if _finite(risk) else " Current configured risk is unavailable."
     kill = ctx.get("kill") or {}
-    kill_s = " Kill switch is on." if kill.get("on") else " Kill switch is off."
+    kill_s = " Kill switch is on." if kill.get("on") is True else " Kill switch is off." if kill.get("on") is False else " Kill switch status unavailable."
     feed = ctx.get("feed") or {}
-    mode = feed.get("mode") or feed.get("source") or "live feeds"
-    return f"Auto is {ctx.get('auto')}. {link}. Risk is {risk}% a trade.{kill_s} Prices are coming from {mode}."
+    mode = feed.get("mode") or feed.get("source")
+    source_s=f" Reported feed: {mode}." if mode else " Feed source unavailable."
+    return f"Auto is {ctx.get('auto') or 'unreported'}. {link}.{risk_s}{kill_s}{source_s} Real-money execution is not enabled in this paper deployment."
 
 
 def _calendar(ctx):
@@ -505,20 +604,23 @@ def _calendar(ctx):
     return "The news calendar is not confirmed."
 
 
-def _how(q):
+def _how(q,ctx=None):
+    ctx=ctx or {}
+    rules=ctx.get("rules") or {}
     if "gate 2" in q or "gate two" in q:
-        return "Gate 2 checks live price, spread, news, candles and a clean entry. If MT5 is connected, the broker must also offer that symbol."
+        return "Auto's Gate 2 checks live price, spread, news, candles and a clean entry. Signal Bot's confirmed strategy and independent safety rules are separate."
     if "size" in q or "risk" in q:
-        return "Each trade risks 1 percent, then size_factor cuts that when paper expectancy is weak or current drawdown is using the daily stop."
+        risk=rules.get("risk_pct")
+        return ("Current Auto configured risk is "+str(risk)+" percent per trade. Size can be reduced." if _finite(risk) else "The current Auto position risk setting is unavailable.")+" Paper sizing is not verified broker sizing."
     if "heat" in q or "correlation" in q:
-        return "Correlation heat counts the same MT5 trade once and caps combined correlated risk at 1.25 percent of the account."
+        return "Correlation checks protect against repeated exposure. Read the current risk report; don't infer a broker fill or available risk from a static threshold."
     if "close" in q or "five day" in q or "5 day" in q:
-        return "Scanner trades carry a five-day close_by limit, and the Bridge EA closes them when that time is up."
-    if "bridge" in q or "ea" in q:
-        return "Hazway Bridge EA version 1.25 reports the MT5 account, places cleared trades, and stays demo-only unless real accounts are allowed in the EA."
+        return "Some Auto paper plans have time limits; use the recorded plan and verified terminal settings, not a universal exit assumption."
+    if "bridge" in q or re.search(r"\bea\b",q):
+        return "The reference Hazway Bridge EA is version 1.28. The installed version, broker contract settings and actual demo fill and exit parity still require verification."
     if "kill" in q:
-        return "The kill switch latches on a 2 percent day or the red button. New trades stop until you resume."
-    return "Hazway scans 120 markets, scores them, runs five gates, then Auto or your yes can send a cleared demo trade to MT5. Real money stays locked unless every live switch is on."
+        return "The kill switch prevents new entries according to the current risk controls. Check the displayed status; it does not prove all broker positions have closed."
+    return "Hazway Auto ranks ideas and runs five gates before any permitted paper or demo action; Gold Signal Bot uses Strategy Direct's mandatory strategy and safety checks instead of a universal score veto. Research monitoring is separate. Real-money execution remains locked."
 
 
 def city_state(sc, private=False):
@@ -683,15 +785,26 @@ async def _llm(question, ctx, past, headlines):
     provider = llm_provider()
     if not provider:
         return None
-    slim = {k: ctx.get(k) for k in ("auto", "rules", "kill", "risk", "news", "mt5", "paper_open", "today_r", "checks", "strategies", "chart", "feed", "count", "city")}
-    slim["repo"] = (ctx.get("repo") or {}).get("summary")
+    # Preserve the authoritative current arming and source facts before optional
+    # detail; don't truncate serialized JSON mid-object or submit 120 quotes.
+    slim={k:ctx.get(k) for k in ("auto","auto_live","gold_mode","signal_coverage","candidate_registry","gold_auto","session","rules","kill","risk","news","mt5","today_r","chart","feed","count","quotes")}
+    slim["paper_open"]=(ctx.get("paper_open") or [])[:4]
+    slim["strategies"]=(ctx.get("strategies") or [])[:5]
+    checks=ctx.get("checks") or {}
+    slim["checks"]={k:(checks.get(k) or [])[:4] for k in ("why","close")}
+    city=ctx.get("city") or {}
+    slim["city"]={k:city.get(k) for k in ("risk","health")}
+    slim["repo"]=str((ctx.get("repo") or {}).get("summary") or "")[:900]
+    for k in ("repo","city","strategies","paper_open","gold_auto","mt5","checks"):
+        if len(json.dumps(slim,default=str))<=6000:break
+        slim.pop(k,None)
     access = "\nThis is not an owner session. No private live prices, chart levels or MT5 account numbers were supplied. Never guess these; say sign-in is required.\n" if ctx.get("role") != "owner" else ""
     system = (
         "You are Jarvis, Hazway's British trading teammate. Speak 1 to 3 plain sentences. "
         "No markdown, no bullet lists. Use the dossier, live telemetry and headlines. Never invent a live figure. "
         "All monetary balances, risk and P&L in GBP; price quotes and R unchanged. If conversion unavailable say so; indicative FX is approximate, not booked GBP. Never tell the user to buy, sell, or turn on real money. "
         "If a screen would help, you may end with ACTION news, trades, lab, auto, city, chart SYMBOL, or draw support|resistance|both|clear.\n\n"
-        + access + DOSSIER + "\nLIVE:\n" + json.dumps(slim, default=str)[:6000]
+        + access + DOSSIER + "\nLIVE:\n" + json.dumps(slim, default=str)
         + ("\nHEADLINES:\n" + " | ".join(headlines) if headlines else "")
     )
     messages = [{"role": "system", "content": system}]

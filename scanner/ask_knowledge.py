@@ -140,10 +140,9 @@ def technical(sc, a, now=None):
     except (ValueError, TypeError): tf=60
     if tf not in (1,5,15,30,60,240,1440):return {"error":"Unsupported scanner timeframe"}
     if not m:return {"error":"Market not in scanner"}
-    bars = chart.bars_for(m,tf,now)
-    # Tool queries do not assume a forming candle is closed.
-    rows = [b for b in bars if len(b)>=5 and b[0]+tf*60<=now and all(isinstance(x,(int,float)) and math.isfinite(x) for x in b[:5])]
-    if not rows:return {"error":"Scanner has no confirmed bars for that timeframe; use the displayed HazView chart when supplied."}
+    if sym=="XAUUSD" and getattr(m,"source",None)!="oanda":return {"error":"Native OANDA Gold bars are unavailable; no alternate source substituted."}
+    rows=jarvis_brain._exact_bars(m,tf,now)
+    if not rows:return {"error":"Scanner has no exact confirmed bars for that timeframe; use the displayed HazView chart when supplied."}
     exact = a.get("bar_utc")
     if exact:
         try:
@@ -153,7 +152,20 @@ def technical(sc, a, now=None):
         except (ValueError,TypeError,OverflowError):return {"error":"Invalid candle time"}
         row=next((r for r in reversed(rows) if r[0]==ts),None)
         return {"market":sym,"timeframe_minutes":tf,"source":"confirmed scanner bars","bar_t_open_high_low_close":list(row[:5]) if row else None}
-    q=m.quote or {}; analysis=jarvis_brain.analyze_bars(rows[-160:])
+    contiguous,gap=jarvis_brain._recent_contiguous(rows,tf,sym)
+    analysis=jarvis_brain.analyze_bars(contiguous[-160:])
+    q=m.quote or {}
+    if sym=="XAUUSD":
+        try:
+            from trading_intelligence import _fresh_oanda
+            native=sc.S.shared_quote()
+            quote_fresh=_fresh_oanda(native,now);quote_timestamp=native.get("timestamp") if quote_fresh else None
+        except (AttributeError,TypeError,KeyError,ValueError):
+            quote_fresh=False;quote_timestamp=None
+    else:
+        qts=q.get("ts")
+        quote_fresh=bool(jarvis_brain._finite(qts) and -3<=now-qts<=15 and chart.quote_live(q,now))
+        quote_timestamp=qts if quote_fresh else None
     def rounded(x):
         if isinstance(x,float):return round(x, sc.digits(sym)+1)
         if isinstance(x,list):return [rounded(z) for z in x]
@@ -162,7 +174,11 @@ def technical(sc, a, now=None):
             "last_bar_t_open_high_low_close":list(rows[-1][:5]),"last_closed_at":rows[-1][0]+tf*60,
             "technical":{k:rounded(x) for k,x in (analysis or {}).items()},
             "key_levels":chart.levels(m.bars.get(1440) or [],now),
-            "quote_is_live":chart.quote_live(q,now),"quote_timestamp":q.get("ts")}
+            "quote_is_live":quote_fresh,"quote_timestamp":quote_timestamp,
+            "coverage":{"contiguous_completed_bars":len(contiguous),"gap_before_window":gap,
+                        "state":"historical" if now-(rows[-1][0]+tf*60)>tf*60+60 else "observed"},
+            "basis":"Two complete 15m constituents per 30m candle" if tf==30 else "Native completed candles",
+            "note":"EMA50 is unavailable until 50 complete bars exist; technical indicators are advisory."}
 
 def native_heatmap_status(sc, stamp):
     """Only aggregate availability from the existing broker stream, never buckets."""

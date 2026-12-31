@@ -187,7 +187,7 @@ class Brain(unittest.TestCase):
             "checks": {"why": [[2, "spread too wide", 4]], "close": [{"s": "EURUSD", "side": "BUY", "why": "spread too wide"}]},
             "verdicts": [{"s": "EURUSD", "side": "BUY", "pass": False, "why": "spread too wide"}],
             "strategies": [{"name": "Breakout retest 50", "status": "trial", "train_avg": 0.16}],
-            "quotes": [{"s": "BTCUSD", "mid": 64000.5, "spread": 12.0, "feed": "kraken"}],
+            "quotes": [{"s": "BTCUSD", "mid": 64000.5, "spread": 12.0, "feed": "kraken", "state": "current"}],
             "feed": {"mode": "oanda"},
             "chart": {"sym": "XAUUSD", "tf": 5, "analysis": B.analyze_bars(_bars([2600 + i * 1.1 + __import__("math").sin(i / 3) * 8 for i in range(72)]))},
         }

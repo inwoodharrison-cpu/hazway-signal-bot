@@ -69,10 +69,14 @@ def session(now):
 
 
 def gold_session(now):
-    """Gold mode: gold trades from Sunday evening to Friday, Asia included, so say what is true for gold."""
+    """Display the same UK strategy-session name as Gold Signal Bot.
+    Broker market-open state remains separately authoritative. Non-gold
+    exchange session eligibility and all strategy execution rules are unchanged.
+    """
     from agents import market_status
-    ses = session(now); on = market_status(dt.datetime.fromtimestamp(now, dt.timezone.utc))[0]
-    return {"open": on, "label": ("GOLD OPEN · " + (ses["label"] if ses["open"] else "ASIA")) if on else "GOLD CLOSED"}
+    from strategies import session_of
+    on = market_status(dt.datetime.fromtimestamp(now, dt.timezone.utc))[0]
+    return {"open": on, "label": ("GOLD OPEN · " + session_of(now)) if on else "GOLD CLOSED"}
 
 
 def session_allows(m, now):

@@ -51,6 +51,12 @@ class Recovery(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(record["session_paper_error"])
         self.assertEqual(attempts,1)
         self.sweep.assert_called_once()
+    async def test_closed_day_never_fetches_or_inserts_failed_report(self):
+        with patch.object(TC,"bounds",return_value=(END,END)):
+            await TC.run_day(self.S,"2027-01-01")
+        self.S._history.assert_not_awaited()
+        with self.S.db() as con:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM training_attempts").fetchone()[0],0)
     async def test_session_error_preserves_completed_replay(self):
         self.paper.side_effect=RuntimeError("storage unavailable")
         await TC.run_day(self.S,DAY)

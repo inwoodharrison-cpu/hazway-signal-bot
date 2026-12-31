@@ -1,6 +1,7 @@
 """Role boundary for read-only Jarvis: provider/context/action never leak prices."""
 import asyncio
 import json
+import time
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch, AsyncMock
@@ -9,9 +10,10 @@ from scanner import jarvis_brain as J
 
 class JarvisPrivacy(unittest.TestCase):
     def setUp(self):
-        bars=[[i*3600,3137.125+i,3138.125+i,3136.125+i,3137.125+i] for i in range(72)]
+        end=int(time.time())//3600*3600
+        bars=[[end-(72-i)*3600,3137.125+i,3138.125+i,3136.125+i,3137.125+i] for i in range(72)]
         self.market=NS(sym="XAUUSD",source="oanda",quote={"bid":3137.125,"ask":3137.475,"mid":3137.3},bars={60:bars})
-        self.sc=NS(src=NS(markets={"XAUUSD":self.market}),S=NS(agents=NS(NEWS={})),
+        self.sc=NS(src=NS(markets={"XAUUSD":self.market}),S=NS(agents=NS(NEWS={}),shared_quote=lambda **_: {"provider":"oanda","status":"STREAMING","streaming":True,"price":3137.3,"bid":3137.125,"ask":3137.475,"timestamp":time.time()}),
                    crew=lambda:{"head":{"s":"ok"}},desk_health=lambda:[])
         def view(private,role):
             out={"ready":True,"rules":{"risk_pct":1},"paper_open":[],"today_r":.5,
