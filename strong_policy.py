@@ -53,6 +53,11 @@ def complete_fives(minutes):
     return [dict(time=t,open=xs[0]['open'],high=max(b['high'] for b in xs),low=min(b['low'] for b in xs),close=xs[-1]['close']) for t,xs in sorted(groups.items()) if [b['time'] for b in xs]==list(range(t,t+300,60))]
 
 def timing_block(sig, minutes, now, quote, zone_pct, *, max_signal_age=MAX_SIGNAL_AGE):
+    """Original entry gate: strict 2-target geometry and original confirmation."""
+    return _timing_block(sig, minutes, now, quote, zone_pct, max_signal_age=max_signal_age)
+
+
+def _timing_block(sig, minutes, now, quote, zone_pct, *, max_signal_age=MAX_SIGNAL_AGE, allow_single=False, fill_bar=None):
     # Signal timestamps use the start of the final constituent bar (1m or 5m).
     # Do not confuse a higher-timeframe bucket start with this timestamp.
     try:
@@ -68,8 +73,16 @@ def timing_block(sig, minutes, now, quote, zone_pct, *, max_signal_age=MAX_SIGNA
         if raw_time != int(raw_time) or t % (tf*60):
             return 'misaligned confirmation candle'
         buy = sig['side'] == 'BUY'
-        if not (0 < sl < e < tp < tp2 if buy else 0 < tp2 < tp < e < sl):
+        valid = (0 < sl < e < tp < tp2 if buy else 0 < tp2 < tp < e < sl)
+        if allow_single and tp == tp2:
+            valid = (0 < sl < e < tp if buy else 0 < tp < e < sl)
+        if not valid:
             return 'invalid stop or target geometry'
+        if fill_bar is not None:
+            from paper_v2 import PULLBACK_WINDOW
+            if not isinstance(fill_bar,int) or fill_bar%60 or not t<=fill_bar<t+PULLBACK_WINDOW:
+                return 'invalid committed limit fill'
+            t,tf=fill_bar+60,1
     except (KeyError, TypeError, ValueError, OverflowError):
         return 'invalid candidate or clock'
     if not 0<=now-t<=max_signal_age: return 'confirmation unclosed or expired'
@@ -86,6 +99,15 @@ def timing_block(sig, minutes, now, quote, zone_pct, *, max_signal_age=MAX_SIGNA
     confirmation=[b['time'] for b in rows if t-tf*60<=b['time']<t]
     if confirmation!=list(range(t-tf*60,t,60)):
         return 'confirmation candle data incomplete'
+    if fill_bar is not None:
+        # Revalidate the committed fill minute; do not notify a trade that
+        # might already have stopped/targeted in that same OHLC bucket.
+        from paper_v2 import FILL_THROUGH
+        b=next(b for b in rows if b['time']==fill_bar)
+        if not (b['low']<=e-FILL_THROUGH if buy else b['high']>=e+FILL_THROUGH):
+            return 'committed limit fill evidence unavailable'
+        if ((b['low']<=sl or b['high']>=tp) if buy else (b['high']>=sl or b['low']<=tp)):
+            return 'stop or TP1 already touched in fill minute'
     end=rows[-1]['time']+60
     post=[b for b in rows if b['time']>=t]
     if [b['time'] for b in post]!=list(range(t,end,60)) or now-end>75: return 'post-confirmation candle data incomplete'
@@ -94,11 +116,45 @@ def timing_block(sig, minutes, now, quote, zone_pct, *, max_signal_age=MAX_SIGNA
     lo,hi=(e-width,e) if buy else (e,e+width)
     try: lim=float(sig.get('chase_limit'))
     except (TypeError, ValueError): lim=None
-    if lim is not None and math.isfinite(lim):
+    # Original signal chase allowance is not the committed limit.
+    if fill_bar is None and lim is not None and math.isfinite(lim):
         if buy: hi=max(hi,lim)
         else: lo=min(lo,lim)
     if not lo<=px<=hi: return 'price outside original entry zone'
     return None
+
+
+def published_timing_block(row, minutes, now, quote, zone_pct):
+    """Delivery-only guard for a committed OPEN signal, not an entry authority.
+
+    Limit fills use the persisted ledger publication minute and admission
+    version. Equal targets are valid only for stored explicit single/eod exits.
+    Returns (reason, age) for consistent Telegram/phone delivery diagnostics.
+    """
+    import json
+    import datetime as dt
+    try:
+        if not row or row["status"]!="OPEN":
+            return "committed paper entry no longer open", None
+        sig=json.loads(row["raw"])
+        plan=sig.get("paper_v2") or {}
+        fill=None
+        if plan.get("pending"):
+            from paper_v2 import FILL_VERSION
+            if sig.get("pending_fill_version")!=FILL_VERSION:
+                return "committed fill evidence unavailable", None
+            stamp=dt.datetime.fromisoformat(row["received"])
+            if stamp.tzinfo is None: return "invalid committed fill timestamp",None
+            unix=stamp.timestamp()
+            fill=int(unix)//60*60
+            if unix!=fill+59: return "invalid committed fill timestamp",None
+        age=max(0,now-(fill+60 if fill is not None else confirmed_at(sig)))
+        allow_single=plan.get("exit") in ("single","eod")
+        if allow_single and float(sig["tp1"])!=float(sig["tp2"]):
+            return "invalid committed single-exit geometry",age
+        return _timing_block(sig,minutes,now,quote,zone_pct,allow_single=allow_single,fill_bar=fill),age
+    except (KeyError,TypeError,ValueError,OverflowError,AttributeError):
+        return "committed entry evidence unavailable",None
 
 def strong_review(sig,votes,decision,score,min_score):
     side=sig['side']; technical={v['agent'] for v in votes if v['agent'] in TECHNICAL and v['dir']==side and v['conf']>=55 and not v['veto']}

@@ -505,6 +505,22 @@ def rating_lines(sig):
     dot = "🟢" if n >= 7 else "🟡" if n >= 5 else "🟠"
     return ["", f"{dot} <b>Trade strength: {n}/10</b> · {label(n)}"]
 
+def signal_exit_lines(sig, *, html=False):
+    """Describe stored target geometry and only enabled stop management."""
+    from signal_tracking import be80_on
+    plan=sig.get("paper_v2") or {}
+    mode=plan.get("exit")
+    single=mode in ("single","eod") and sig["tp1"]==sig["tp2"]
+    def target(label,price):
+        return f"<b>{label}:</b> <code>{fmt(price)}</code>" if html else f"{label} {fmt(price)}"
+    if single:
+        lines=[target("TP (full)",sig["tp2"])]
+        if mode=="eod":lines.append("Timed exit: 21:00 UTC rule.")
+    else:
+        lines=[target("TP1",sig["tp1"]),target("TP2",sig["tp2"]),"After TP1: stop to entry."]
+    if be80_on():lines.append("At +80 pips: stop to entry.")
+    return lines
+
 def group_msg(sig, ai, sid=None):
     """One compact alert; full analysis stays on the dashboard."""
     from html import escape
@@ -517,8 +533,7 @@ def group_msg(sig, ai, sid=None):
              *rating_lines(sig),
              "", f"<b>Entry:</b> <code>{fmt(lo)}–{fmt(hi)}</code>",
              f"<b>SL:</b> <code>{fmt(sig['sl'])}</code>",
-             f"<b>TP1:</b> <code>{fmt(sig['tp1'])}</code>",
-             f"<b>TP2:</b> <code>{fmt(sig['tp2'])}</code>"]
+             *signal_exit_lines(sig,html=True)]
     risk = sig.get("risk_pct")
     if risk is not None:
         lines.append(f"Risk: {float(risk):g}%")
@@ -540,7 +555,6 @@ def group_msg(sig, ai, sid=None):
     q=sig.get("quality_policy") or {}
     if q.get("state")=="passed":
         lines.extend([f"Stop distance: {sig['risk_pips']:g} pips · R:R {q['rr1']:g} / {q['rr2']:g}","Stop basis: "+escape(q["reason"])])
-    lines.append("At +80 pips: stop to entry.")
     return "\n".join(lines)
 
 def details_msg(sig, ai):
@@ -568,13 +582,19 @@ def admin_msg(sig, ai, posted):
     arrow = "🟢 BUY" if sig["side"] == "BUY" else "🔴 SELL"
     return (f"<b>{arrow} {sig['symbol']} · {sig['tf']}m</b>\n"
             f"Entry <code>{sig['entry']}</code> · zone <code>{fmt(entry_zone(sig)[0])}–{fmt(entry_zone(sig)[1])}</code>\nSL <code>{sig['sl']}</code> ({sig['risk_pips']} pips)\n"
-            f"TP1 <code>{sig['tp1']}</code>\nTP2 <code>{sig['tp2']}</code>\n\n"
+            f"{chr(10).join(signal_exit_lines(sig,html=True))}\n\n"
             f"{''.join(x + chr(10) for x in rating_lines(sig)[1:])}"
             f"🤖 <b>{ai.get('verdict')}</b> · score {ai.get('score') if ai.get('score') is not None else 'unavailable'}/10\n{ai.get('review')}\n\n"
             f"Group: {posted}\n<i>Hazway SDP Bot</i>")
 
+def published_alert_timing(sid, stamp, quote):
+    from strong_policy import published_timing_block
+    with db() as con:
+        row=con.execute("SELECT status,received,raw FROM signals WHERE id=?",(sid,)).fetchone()
+    return published_timing_block(dict(row) if row else None, agents.LAST.get("c1") or [],stamp,quote,ZONE_PCT)
+
+
 async def timed_signal_send(sig, sid, channel, chat, message):
-    from strong_policy import confirmed_at, timing_block
     from desk_accountability import calendar_block
     from desk_forward import delivery
     age=None; quote_age=None
@@ -584,9 +604,9 @@ async def timed_signal_send(sig, sid, channel, chat, message):
         nonlocal age,quote_age,state
         q=shared_quote()
         stamp=_time.time()
-        age=max(0,stamp-confirmed_at(sig))
+        timing,age=published_alert_timing(sid,stamp,q)
         quote_age=q.get("age_s") if q.get("streaming") else None
-        block=calendar_block(agents.NEWS,stamp) or timing_block(sig,agents.LAST.get("c1") or [],stamp,q,ZONE_PCT)
+        block=calendar_block(agents.NEWS,stamp) or timing
         if agents.LAST.get("source")!="spot" or not agents.market_status()[0]:
             block="live spot market unavailable"
         if block:
@@ -605,17 +625,16 @@ async def timed_signal_send(sig, sid, channel, chat, message):
 
 async def push_signal(sig,ai,sid):
     import hazway_push as P
-    from strong_policy import timing_block
     from desk_accountability import calendar_block
-    import trade_quality as TQ
     def preflight():
         stamp=_time.time()
-        block=calendar_block(agents.NEWS,stamp) or timing_block(sig,agents.LAST.get("c1") or [],stamp,shared_quote(),ZONE_PCT)
+        timing,_=published_alert_timing(sid,stamp,shared_quote())
+        block=calendar_block(agents.NEWS,stamp) or timing
         if agents.LAST.get("source")!="spot" or not agents.market_status()[0] or block:
             raise RuntimeError("entry no longer valid")
     lo,hi=entry_zone(sig)
     title=("PAPER · " if SIGNAL_MODE!="live" else "")+f"XAUUSD {sig['side']} #{sid}"
-    body=f"Entry {fmt(lo)}–{fmt(hi)} | SL {fmt(sig['sl'])} | TP1 {fmt(sig['tp1'])} | TP2 {fmt(sig['tp2'])}"+(f" | Strength {sig['rating']}/10" if sig.get("rating") else "")
+    body=" | ".join([f"Entry {fmt(lo)}–{fmt(hi)}",f"SL {fmt(sig['sl'])}",*signal_exit_lines(sig)])+(f" | Strength {sig['rating']}/10" if sig.get("rating") else "")
     return await P.publish(db,f"signal:{sid}:entry",title,body,preflight=preflight,ttl=30)
 
 async def send_signal_chart(sig, sid):

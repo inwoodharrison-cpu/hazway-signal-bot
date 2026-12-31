@@ -91,7 +91,9 @@ async def _with_cross_markets(c):
         await asyncio.wait_for(asyncio.to_thread(CM.refresh, time.time()), timeout=8)
         return CM.enrich(c)
     except Exception:
-        return c
+        # Even a timeout/import failure must keep the explicit missing-data
+        # fields. Bare candles select legacy price-only strategy rules.
+        return [{**row, "dxy": math.nan, "xag": math.nan, "vol": math.nan} for row in c or []]
 
 async def live_candles(S):
     global TD_SCAN_ATTEMPT

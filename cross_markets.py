@@ -1,11 +1,11 @@
-"""Dollar index (DXY), silver and gold volume on every 5-minute candle.
+"""Dollar index (DXY), silver and gold quote activity on every 5-minute candle.
 
 The Hazway SDP V4/V7 indicator scores each setup on three things the bot's price feed does not carry:
 the dollar index trend, the silver trend and whether volume is above average. This module fetches them
 from OANDA (the same source as the live feed; the dollar index is computed from its six pairs) and
 attaches them to the candles the strategies read:
 
-    xag  silver 5-minute close          dxy  dollar index 5-minute close        vol  gold 5-minute volume
+    xag  silver 5-minute close          dxy  dollar index 5-minute close        vol  gold 5-minute broker quote activity
 
 Rules that keep it honest:
   * Values are matched on the 5-minute bar start, never from a bar that has not closed yet.
@@ -20,7 +20,8 @@ import threading
 import time
 
 SYMBOLS = {"vol": "XAU_USD", "xag": "XAG_USD", "dxy": "six dollar pairs"}
-REFRESH_S = 240          # re-download at most every four minutes
+REFRESH_S = 300          # one successful fetch per newly closed five-minute candle
+SETTLE_S = 6             # give the provider time to mark the previous candle complete
 HISTORY_DAYS = 4         # enough 5-minute bars to warm up a 20-bar average with room to spare
 FILL_BARS = 3            # a gap of up to three bars (15 minutes) reuses the last known value
 
@@ -35,7 +36,16 @@ def fetch(now=None, days=HISTORY_DAYS):
     now = time.time() if now is None else now
     start = now - days * 86400
     def series(pair):
-        return {c["time"]: (c["close"], c["volume"]) for c in OD.candles(pair, 5, start, now + 3600, price="B")}
+        # A forming snapshot must never be cached under a timestamp which
+        # will later be treated as confirmed. Trust the provider flag AND
+        # the frozen decision clock; don't ask for future candles.
+        return {c["time"]: (c["close"], c["volume"])
+                for c in OD.candles(pair, 5, start, now, price="B")
+                if c.get("complete") is True and c["time"] % REFRESH_S == 0
+                and c["time"] + REFRESH_S <= now
+                and math.isfinite(c["close"]) and c["close"] > 0
+                and math.isfinite(c["volume"]) and c["volume"] >= 0
+                and (pair!="XAU_USD" or c["volume"]>0)}
     out = {"vol": series("XAU_USD"), "xag": series("XAG_USD")}
     legs = {p: series(p) for p in DXY_PAIRS}
     dxy = {}
@@ -49,12 +59,17 @@ def fetch(now=None, days=HISTORY_DAYS):
 def refresh(now=None, force=False, fetcher=fetch):
     """Update the cache if it is older than REFRESH_S. Safe to call from a worker thread."""
     now = time.time() if now is None else now
-    if not force and now - STATE["at"] < REFRESH_S:
-        return STATE["ok"]
+    # Align refreshes with actual M5 closes instead of arbitrary wall-clock
+    # intervals. At most one successful fetch per settled M5 boundary, with
+    # the same 30-second retry throttle after failures.
+    boundary = int((now - SETTLE_S) // REFRESH_S)
+    if not force and STATE["ok"] and int((STATE["at"] - SETTLE_S) // REFRESH_S) == boundary:
+        return True
     if not _LOCK.acquire(blocking=False):      # another refresh is already running
         return STATE["ok"]
     try:
-        if not force and now - STATE["attempt"] < 30:
+        if not force and (STATE["ok"] and int((STATE["at"] - SETTLE_S) // REFRESH_S) == boundary
+                          or now - STATE["attempt"] < 30):
             return STATE["ok"]
         STATE["attempt"] = now
         bars = fetcher(now)
@@ -85,7 +100,10 @@ def enrich(c, bars=None):
         y = dict(x)
         t = int(x["time"])
         for key in SYMBOLS:
-            v = _lookup(bars.get(key) or {}, t)
+            source = bars.get(key) or {}
+            # Prior observed prices may bridge the existing short context
+            # gap, but each volume count belongs to its exact candle only.
+            v = source.get(t) if key == "vol" else _lookup(source, t)
             if v is None:
                 y[key] = math.nan
             else:

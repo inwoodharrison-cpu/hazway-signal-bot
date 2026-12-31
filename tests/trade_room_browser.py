@@ -240,7 +240,7 @@ def run():
                 assert page.locator("#homeEvidenceRows").inner_text()==""
                 assert page.locator("#homeEvidence").is_hidden()
                 # Actual Strategies card, separate from validated/armed rows.
-                reg={"count":5,"candidates":[{"id":f"{i:020x}","name":f"Fixture watch {i}","rules":"fixture only","watch_eligible":True,"review":"awaiting owner review","profile":{"known":13,"entered":16,"tp1_lower_bound":.375,"stressed_R_known":1.887}} for i in range(5)],"watch_receipt":{"available":5,"checkpoint":time.time(),"due":5,"checked":5,"errors":0}}
+                reg={"count":5,"candidates":[{"id":f"{i:020x}","name":f"Fixture watch {i}","rules":"fixture only","tf":5,"last_check":{"at":time.time(),"detected":False},"watch_eligible":True,"review":"awaiting owner review","profile":{"known":13,"entered":16,"tp1_lower_bound":.375,"stressed_R_known":1.887}} for i in range(5)],"watch_receipt":{"available":5,"checkpoint":time.time(),"due":5,"checked":5,"errors":0}}
                 page.evaluate("(g)=>{D.ready=true;D.candidate_registry=g;show('lab')}",reg)
                 expect(page.locator("#labGoldWatch tbody tr")).to_have_count(5)
                 expect(page.locator("#labGoldWatch .candidate-watch")).to_have_count(5)

@@ -47,14 +47,16 @@ class PaperMarkIntegrity(unittest.TestCase):
         self.assertEqual(self.tick(2512,T+12)[0]["status"],"STOP")
     def test_incomplete_bar_not_used_for_quote_ordering(self):
         self.activate()
+        # Supply the earlier completed candle: this test is about quote ordering,
+        # not the separate missing-open-session interval protection.
         # A not-yet-completed candle must not settle or prevent an actual quote.
-        self.m.bars={15:[(T+900,2499,2512,2497,2499)]}
+        self.m.bars={15:[(T,2499,2500,2497,2499),(T+900,2499,2512,2497,2499)]}
         self.tick(2488,T+1799,T+1799)
         self.assertEqual(self.row()["partial_tiers"],1)
         self.assertEqual(self.row()["status"],"OPEN")
     def test_completed_bar_blocks_older_partial_quote(self):
         self.activate()
-        self.m.bars={15:[(T+900,2499,2500,2497,2499)]}
+        self.m.bars={15:[(T,2499,2500,2497,2499),(T+900,2499,2500,2497,2499)]}
         self.tick(2488,T+1799,T+1800)
         self.assertEqual(self.row()["partial_tiers"],0)
         self.assertEqual(self.row()["mark_at"],T+1800)

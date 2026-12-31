@@ -46,3 +46,13 @@ assert.deepEqual([...h4.t],[june,june+14400]);assert.deepEqual([...h4.o],[100,10
 assert.deepEqual([...h4.c],[104,105]);assert.deepEqual([...h4.h],[106,107]);assert.deepEqual([...h4.l],[99,103]);
 assert.deepEqual([...h4.v],[40,10]);assert.deepEqual([...h4.complete],[true,false]);
 console.log('PASS: midpoint, out-of-order/duplicate detection, honest freshness, provisional/confirmed reconciliation, missing candle recovery, UTC H4/calendar buckets');
+
+// Historical aggregate gaps are not completed candles. Preserve partial
+// price visualization so forming charts do not disappear.
+const m30=H.parse('time,open,high,low,close,volume\n900,100,102,99,101,1\n1800,101,103,100,102,2\n2700,102,104,101,103,2\n3600,103,105,102,104,2\n',3600);
+assert.deepEqual([...H.aggregate(m30,30,'30m',15).complete],[false,true,false]);
+const m20=H.parse('time,open,high,low,close,volume\n0,100,102,99,101,1\n600,101,103,100,102,2\n900,102,104,101,103,2\n1200,103,105,102,104,2\n1500,104,106,103,105,2\n1800,105,107,104,106,2\n2100,106,108,105,107,2\n',2100);
+assert.deepEqual([...H.aggregate(m20,20,'20m',5).complete],[false,true]);
+const m30forming=H.parse('time,open,high,low,close,volume\n0,100,102,99,101,1\n900,101,103,100,102,2\n',0);
+assert.deepEqual([...H.aggregate(m30forming,30,'30m',15).complete],[false]);
+console.log('PASS: missing aligned intraday constituents and forming bars remain unconfirmed');

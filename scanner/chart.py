@@ -2,7 +2,7 @@
 import datetime as dt
 
 from . import book as B
-from .sources import quote_live, resample
+from .sources import quote_live, strict_30m
 
 TFS = (15, 30, 60, 240, 1440)
 SHOW = 300
@@ -41,7 +41,7 @@ def vwap(m15, now):
 
 def bars_for(m, tf, now):
     """Native scanner candles, or 30-minute bars built from the 15-minute history."""
-    if tf == 30: return resample(m.bars.get(15) or [], 30, now)
+    if tf == 30:return strict_30m(m.bars.get(15) or [],now)
     return m.bars.get(tf) or []
 
 
