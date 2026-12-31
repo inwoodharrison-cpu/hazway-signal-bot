@@ -143,7 +143,7 @@ function roomIntent(intent){
  if(intent.do==="city")return roomNavigate("workspace-city")?"Opening Hazway City.":"City unavailable.";
  if(["kill","pause","resume"].includes(intent.do))return "Use the full Scanner for that screen or control. No settings changed.";
  if(intent.do==="trades"&&intent.visual){
-   const scope=["today","open"].includes(intent.scope)?intent.scope:"all";
+   const scope=typeof intent.scope==="string"&&/^(?:gold-)?(?:all|open|closed|today|today-open|today-closed)$/.test(intent.scope)?intent.scope:"all";
    if(embedded){window.parent.postMessage({type:"hazway-workspace-nav",target:"results",tradeBook:scope},location.origin);}
    else{try{sessionStorage.setItem("hazwayJarvisTradeBook",scope)}catch{}location.assign("/scanner#results");}
    return "Opening the recorded paper trade book.";
