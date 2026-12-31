@@ -958,10 +958,12 @@ function updateScanPulse(){
  const n=Number.isInteger(D.risk?.open)&&D.risk.open>=0?D.risk.open:D.private&&Array.isArray(D.paper_open)?D.paper_open.length:null;
  setPulse('paper',n==null?'—':n,'Auto open · simulated',0);
 }
-function updateWorkerPulse(roles){
+function updateWorkerPulse(roles,jobs){
  if(!roles||typeof roles!=='object'){setPulse('worker','—','Worker evidence unavailable',0);return}
- const values=Object.values(roles),known=values.filter(x=>['running','stopped'].includes(x?.worker_state)),running=known.filter(x=>x.worker_state==='running').length;
- setPulse('worker',known.length?running+'/'+known.length:'—',known.length?'Roles report running workers':'Worker evidence unavailable',HazwayTelemetry.fraction(running,known.length));
+ const values=Object.values(roles),known=values.filter(x=>['running','stopped'].includes(x?.worker_state)),running=known.filter(x=>x.worker_state==='running').length,loops=new Set(values.map(x=>x?.worker).filter(x=>typeof x==='string')).size;
+ const extra=Number.isInteger(jobs?.registered)&&Number.isInteger(jobs?.running)&&jobs.registered>0?' · '+jobs.running+'/'+jobs.registered+' app tasks':'';
+ const caption=known.length?(loops?loops+' shared loops':'Shared loops unverified')+extra+(known.length<values.length?' · unknown role':''):'Worker evidence unavailable';
+ setPulse('worker',known.length?running+'/'+values.length:'—',caption,HazwayTelemetry.fraction(running,values.length));
 }
 function clearHomeQuote(){
  homeTick=null;homeTicks=[];homePaintedTick=null;
@@ -1003,7 +1005,7 @@ setInterval(()=>{if(homeTick&&!HazwayTelemetry.fresh(homeTick,Date.now()/1000))c
 const pulseAllowed=()=>!!D?.ready&&!RP&&!SNAP&&!deskOffline&&!document.hidden&&tab==='live'&&overviewOn();
 const homeAllowed=()=>pulseAllowed()&&D.private;
 let publicPulseAt=0,publicPulseBusy=false;
-async function publicPulseRefresh(){if(!pulseAllowed()||D.private||publicPulseBusy||Date.now()-publicPulseAt<60000)return;publicPulseBusy=true;publicPulseAt=Date.now();try{const d=await deskGetJSON('/api/desk/readiness');if(pulseAllowed()&&!D.private)updateWorkerPulse(d.roles)}catch{if(pulseAllowed()&&!D.private)updateWorkerPulse(null)}finally{publicPulseBusy=false}}
+async function publicPulseRefresh(){if(!pulseAllowed()||D.private||publicPulseBusy||Date.now()-publicPulseAt<60000)return;publicPulseBusy=true;publicPulseAt=Date.now();try{const d=await deskGetJSON('/api/desk/readiness');if(pulseAllowed()&&!D.private)updateWorkerPulse(d.roles,d.continuous_workers)}catch{if(pulseAllowed()&&!D.private)updateWorkerPulse(null)}finally{publicPulseBusy=false}}
 function homeClear(message){
  homeEpoch++;homeChartAt=homeEvidenceAt=0;closeHomeStream();updateWorkerPulse(null);updateScanPulse();
  if(homeChartApi){homeChartApi.remove();homeChartApi=null}
@@ -1062,7 +1064,7 @@ async function homeRefresh(){
   if(!evidenceDue)return;homeEvidenceAt=now;
   try{const j=await deskGetJSON('/api/desk/tracking');if(valid()){showTp1(j.tp1_audit);showGoldChallenge(j.candidate_challenge);if(j.candidate_registry){D.candidate_registry=j.candidate_registry;showCandidateRegistry(j.candidate_registry)}const t=j.prospective_target_study,n=t?.state==='recorded'&&Number.isInteger(t.candidates)&&Number.isInteger(t.entered);$('homeTargetStudy').textContent=n?'Separate prospective target study · '+t.candidates+' observed · '+t.entered+' modeled entries · '+(t.pending||0)+' pending. '+(t.entry_timing?.state==='recorded'?'Paired entry timing: '+t.entry_timing.opportunities+' unique setups · '+t.entry_timing.paired_known+' paired outcomes'+(Number.isFinite(t.entry_timing.paired_delta_R)?' · retest vs next open '+(t.entry_timing.paired_delta_R>=0?'+':'')+t.entry_timing.paired_delta_R.toFixed(2)+'R':'')+'. ':'')+(t.stop_path_study?.state==='recorded'?'Stop-path diagnosis: '+t.stop_path_study.stops+' recorded · '+t.stop_path_study.later_tp1_observed+' later TP1 · '+t.stop_path_study.indeterminate+' indeterminate. ':'')+'No automatic promotion.':'Forward target research awaiting versioned observations; no trade results inferred.'}}
   catch{if(valid()){showTp1(null);showGoldChallenge(null);$('homeTargetStudy').textContent='Forward target evidence unavailable.'}}
-  try{const j=await deskGetJSON('/api/desk/readiness'),q=j.quant_readiness;if(valid()){updateWorkerPulse(j.roles);$('homeQuantReadiness').textContent=q?.version==='quant-readiness-v1'?'Real money: NOT CLEARED · '+q.checks.filter(x=>x.ok!==true).map(x=>x.name).join(' · '):'Real-money readiness evidence unavailable.'}}
+  try{const j=await deskGetJSON('/api/desk/readiness'),q=j.quant_readiness;if(valid()){updateWorkerPulse(j.roles,j.continuous_workers);$('homeQuantReadiness').textContent=q?.version==='quant-readiness-v1'?'Real money: NOT CLEARED · '+q.checks.filter(x=>x.ok!==true).map(x=>x.name).join(' · '):'Real-money readiness evidence unavailable.'}}
   catch{if(valid()){updateWorkerPulse(null);$('homeQuantReadiness').textContent='Real-money readiness evidence unavailable.';}}
  };
  try{await Promise.all([chart(),evidence()])}finally{homeBusy=false}

@@ -1544,10 +1544,12 @@ def install(S):
     @app.on_event("startup")
     async def scanner_start():
         if os.getenv("SCANNER_ENABLED", "1") != "0":
-            app.state.scanner_task = asyncio.create_task(sc.loop())
-            app.state.gold_watch = asyncio.create_task(sc.watch_gold())
-            app.state.scanner_mark_task = asyncio.create_task(sc.mark_loop())
-            app.state.scanner_zone_task = asyncio.create_task(sc.zone_loop())
+            from .worker_supervisor import start as continuous_start
+            enabled=lambda:os.getenv("SCANNER_ENABLED","1")!="0"
+            continuous_start(S,"scanner_task",sc.loop,enabled)
+            continuous_start(S,"gold_watch",sc.watch_gold,enabled)
+            continuous_start(S,"scanner_mark_task",sc.mark_loop,enabled)
+            continuous_start(S,"scanner_zone_task",sc.zone_loop,enabled)
         app.state.jarvis_tts_task = asyncio.create_task(jarvis.prewarm())
         app.state.voice_probe_task = asyncio.create_task(voice_probe.run())
         app.state.model_probe_task = asyncio.create_task(model_probe.run())

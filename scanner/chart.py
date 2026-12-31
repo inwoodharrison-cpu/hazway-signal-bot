@@ -14,7 +14,7 @@ def zones(h1):
     rows = h1[-900:]
     if len(rows) < 60: return []
     k = 10000 / rows[-1][4]; c = [{"time": r[0], "open": r[1] * k, "high": r[2] * k, "low": r[3] * k, "close": r[4] * k} for r in rows]
-    return [{"kind": z["type"], "top": z["top"] / k, "bottom": z["bottom"] / k, "from": z["start"], "tf": z["tf"], "fresh": z["fresh"], "tests": z["tests"]} for z in smc.supply_demand(c, (60, 240), 3)]
+    return [{"kind": z["type"], "top": z["top"] / k, "bottom": z["bottom"] / k, "from": z["start"], "known_at":z.get("known_at"), "tf": z["tf"], "fresh": z["fresh"], "tests": z["tests"]} for z in smc.supply_demand(c, (60, 240), 3)]
 
 
 def levels(d1, now):

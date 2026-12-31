@@ -23,12 +23,50 @@ def _summary(vals):
     except (OverflowError,ValueError):mean=None
     return {"resolved":n,"candidate_mean_R":round(mean,4) if mean is not None and math.isfinite(mean) else None}
 
+def pipeline_receipts(con,now):
+    """Bounded durable work counts, separate from role votes and heartbeat."""
+    from scanner.scan_funnel import _funnel
+    scope="Recent persisted shared-pipeline receipts, not independent agent activity, unique trades or P&L."
+    out={"window_hours":3,"scope":scope,"signal_scan":{"state":"unavailable"},"research_scan":{"state":"unavailable"}}
+    exists=lambda table: bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone())
+    def rows(table,clock):
+        # Table/clock names are fixed below; no external SQL input.
+        return con.execute(f"SELECT {clock},CASE WHEN length(CAST(evidence AS BLOB))<=65536 THEN evidence END FROM {table} WHERE {clock}>=? AND {clock}<=? ORDER BY {clock} DESC LIMIT 500",(now-10800,now))
+    if exists("training_scan_audit"):
+        c=Counter();latest=None
+        for at,raw in rows("training_scan_audit","at"):
+            c["inspected"]+=1;d=_object(raw);f=_funnel(d.get("funnel"))
+            if not f:c["unknown_or_legacy"]+=1;continue
+            c["verified_scan_receipts"]+=1
+            c["armed_cycles"]+=int(f["armed"]>0)
+            c["detected_candidate_cycles"]+=f["detected"]
+            c["timing_held"]+=f["timing_held"]
+            if f["mode"]=="strategy_direct":
+                c["direct_attempts"]+=f["attempted"];c["published"]+=f["published"];c["pending"]+=f["pending"]
+            if latest is None:latest=at
+        out["signal_scan"]={"state":"recorded","latest_at":latest,**{k:c[k] for k in ("inspected","unknown_or_legacy","verified_scan_receipts","armed_cycles","detected_candidate_cycles","timing_held","direct_attempts","published","pending")}}
+    if exists("all_session_scan_audit"):
+        c=Counter();latest=None
+        for at,raw in rows("all_session_scan_audit","checkpoint"):
+            c["inspected"]+=1;d=_object(raw)
+            if d.get("provider")!="oanda" or not isinstance(d.get("checked"),list):
+                c["unknown_or_legacy"]+=1;continue
+            c["oanda_research_receipts"]+=1;c["strategy_checks"]+=len({x for x in d["checked"] if isinstance(x,str)})
+            w=d.get("candidate_watch")
+            w=w if isinstance(w,dict) else {}
+            ids=w.get("checked_ids")
+            if isinstance(ids,list) and all(isinstance(x,str) for x in ids) and len(set(ids))==len(ids)==w.get("checked"):
+                c["candidate_watch_checks"]+=len(ids)
+            if latest is None:latest=at
+        out["research_scan"]={"state":"recorded","latest_at":latest,**{k:c[k] for k in ("inspected","unknown_or_legacy","oanda_research_receipts","strategy_checks","candidate_watch_checks")}}
+    return out
+
 def report(con, transfers=(), now=None):
     rows={k:{"department":v[0],"job":v[1],"votes_recorded":0,"agreement_outcomes":[],"opposition_outcomes":[],
         "legacy_agreement_outcomes":[],"legacy_opposition_outcomes":[],"vetoes":0,
         "veto_outcomes":[],"legacy_veto_outcomes":[],"neutral_votes":0,"conflicting_votes":0,"unresolved_votes":0,
         "transfers":{"sent":0,"received":0,"kinds":Counter(),"last_age_s":None}} for k,v in ROLES.items()}
-    total=0; excluded=Counter()
+    total=0; excluded=Counter();technical_versions=Counter()
     exists=lambda table: bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone())
     if exists("desk_cases"):
         if exists("desk_forward"):
@@ -44,6 +82,11 @@ def report(con, transfers=(), now=None):
             sig=d.get("signal")
             sig=sig if isinstance(sig,dict) else {}
             total+=1; recorded={}
+            from smc import TECHNICAL_VERSION
+            versions=sig.get("technical_evidence_versions") or {}
+            if not isinstance(versions,dict):versions={}
+            category="current verified context version" if all(versions.get(k)==TECHNICAL_VERSION for k in ("structure","liquidity","smc")) else "missing or mixed technical context version"
+            technical_versions[category]+=1
             cohort="current" if result.get("integrity_version")==BAR_INTEGRITY_VERSION else "legacy"
             if not result: excluded["unresolved_or_malformed_outcome"]+=1
             elif not _finite_R(result): excluded["no_finite_resolved_R"]+=1
@@ -108,6 +151,7 @@ def report(con, transfers=(), now=None):
                    "scope":"Observed candidate-role pairs, not independent roles' P&L, not attribution or proof of incremental benefit."}
     return {"cases_examined":total,"roles":rows,"role_coverage":role_coverage,"forward_integrity":{"version":BAR_INTEGRITY_VERSION,"counts":dict(excluded),
         "scope":"Current-version finite original paper R in unprefixed assessments; legacy results are separately descriptive."},
+        "technical_context_versions":dict(technical_versions),"operational_receipts":pipeline_receipts(con,now),"learning":"Research associations only. Opposing stopped calls is not evidence of profitable reverse trades; no automatic weight promotion.",
         "transfer_coverage":{"recorded_events":transfer_count,"scope":"Up to 240 valid recent transfers from the current process; not persistent history or causal proof."},
         "scope":"Latest 500 recorded council cases, forward original paper outcomes only. Veto R describes the original hypothetical candidate, not a trade taken or prevented by the role. No reverse hypothetical trades, causal scores or agent promotion."}
 

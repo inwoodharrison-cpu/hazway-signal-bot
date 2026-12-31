@@ -6,7 +6,7 @@ import datetime as dt
 from collections import Counter
 from strong_policy import closed_minutes,complete_fives,confirmed_at,strong_review
 from desk_forward import COST_PRICE,ENTRY_WINDOW,HORIZON,metrics
-VERSION="chronological-council-v1"
+VERSION="chronological-council-v2-causal-tech"
 
 def advance(p,b):
     """Advance exactly one closed minute; never credit targets on the entry bar."""
@@ -126,7 +126,7 @@ def simulate(minutes,start,end,brief,quant_score,scan_candidates):
     for k,(_,job,_,_) in ROLES.items():
         roles[k]={"job":job,"evaluations":role_counts[k],"state":"replayed with available evidence" if role_counts[k] else "no replay evidence or operational role"}
     result=[outcome(p) for p in calls]
-    return {"version":VERSION,"state":"partial evidence" if errors or not brief.get("before_session") else "technical replay complete",
+    return {"version":VERSION,"technical_evidence_version":SM.TECHNICAL_VERSION,"state":"partial evidence" if errors or not brief.get("before_session") else "technical replay complete",
             "scope":"Technical council paper replay only. No historical executable quotes, news calendar, macro, external positioning or actual alert delivery. Not a full live-policy or 24-independent-agent simulation.",
             "configuration_before_session":bool(brief.get("before_session")),"armed":eligible,"excluded":sorted(names-set(eligible)),
             "checkpoints":checks,"cases":len(cases),"errors":errors,"roles":roles,"metrics":metrics(result),

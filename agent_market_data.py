@@ -70,7 +70,7 @@ def validated_snapshot(source,quote,minutes,daily,now):
             "daily":list(daily or []),"observed_at":now,"bar_close":end+60}
 
 def select_snapshot(broker,primary,now):
-    """Broker preferred for paper observation; never combine provider histories."""
+    """OANDA-only paper observation, native stream or explicitly proven same-source cache."""
     b=broker.snapshot(now)
     if b["fresh"]:
         q={**b["quote"],"status":"STREAMING","streaming":True}
@@ -79,9 +79,12 @@ def select_snapshot(broker,primary,now):
             [x for x in broker.history.get(1440,[]) if x.get("complete") is True],now)
         if result:
             return result
-    if primary:
-        return validated_snapshot("Twelve Data",primary["quote"],primary["minutes"],
-                                  primary.get("daily"),now)
+    # The same provider's scanner cache may be used if its provenance is
+    # explicit. Never label an OANDA cache as Twelve Data, or substitute a
+    # different provider during an OANDA interruption.
+    if isinstance(primary,dict) and primary.get("provider")=="oanda" and (primary.get("quote") or {}).get("provider")=="oanda":
+        return validated_snapshot("OANDA practice",primary.get("quote"),primary.get("minutes"),
+                                  primary.get("daily") or [],now)
     return None
 
 def public_status():
@@ -106,7 +109,8 @@ async def loop(S):
             else:
                 primary=None
                 if A.LAST.get("source")=="spot" and not A.LAST.get("err") and now-A.LAST.get("at",0)<=180:
-                    primary={"quote":S.shared_quote(),"minutes":A.LAST.get("c1") or []}
+                    primary={"provider":A.LAST.get("provider"),"quote":S.shared_quote(),
+                             "minutes":A.LAST.get("c1") or [],"daily":A.LAST.get("daily") or []}
                 # Snapshot refresh is lightweight; strategy analysis only runs on a new closed minute.
                 CURRENT=select_snapshot(S.BROKER,primary,now)
                 if CURRENT is None:
@@ -128,7 +132,7 @@ async def loop(S):
                         for k in ("structure","liquidity","smc","atlas","regime"):
                             context.pop(k,None)
                         structure,liquidity,smc,regime=await asyncio.to_thread(
-                            lambda:(SM.structure(c),SM.liquidity(c),SM.smc(c),CO.regime(c)))
+                            lambda:(SM.structure(c,getattr(S.BROKER,"history",None)),SM.liquidity(c),SM.smc(c),CO.regime(c)))
                         context.update(structure=structure,liquidity=liquidity,smc=smc,regime=regime)
                         if len(snap["daily"])>=201:
                             context["atlas"]=await asyncio.to_thread(IN.atlas_scan,c,snap["daily"])

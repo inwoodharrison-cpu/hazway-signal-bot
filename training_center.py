@@ -61,20 +61,26 @@ def readiness(S):
     st=S.agents.get_settings(S)
     scan=S.agents.SCAN_TIMING.get("last") or {}
     age=age_of(scan.get("at"),now)
+    raw_bar_age=scan.get("newest_confirmed_minute_age_s")
+    bar_age=max(0,age)+raw_bar_age if age is not None and type(raw_bar_age) in (int,float) and math.isfinite(raw_bar_age) and raw_bar_age>=0 else None
     calendar=calendar_block(S.agents.NEWS,now)
     market,why=S.agents.market_status()
     from strategy_direct import enabled as direct_enabled
     direct=direct_enabled(getattr(S,"SIGNAL_MODE",None))
+    from scanner.worker_supervisor import status as continuous_status
+    continuous=continuous_status(S)
     checks=[
       {"name":"Market","ok":market,"detail":why or "Market hours open"},
       {"name":"Live spot","ok":quote.get("status")=="STREAMING" and quote.get("streaming") is True and (quote.get("age_s") if quote.get("age_s") is not None else 999)<=15,"detail":quote.get("status","Unknown")},
-      {"name":"Confirmed scanner","ok":age is not None and age<=180,"detail":f"Last scan age {age:.1f}s" if age is not None else "Not measured"},
+      {"name":"Confirmed scanner","ok":age is not None and age<=180 and bar_age is not None and bar_age<=90,
+       "detail":(f"Last scan age {age:.1f}s · confirmed M1 age {bar_age:.1f}s" if bar_age is not None else "Fresh confirmed M1 evidence not measured")},
       {"name":"Calendar","ok":calendar is None,"detail":calendar or "Calendar gate clear"},
       {"name":"Telegram","ok":(roster["roles"]["notifier"].get("evidence") or {}).get("state")=="connection verified","detail":"Connection health, not proof of alert delivery"},
       {"name":"Strong signal policy","ok":direct or st["min_score"]>=8,"detail":"Strategy Direct: mandatory strategy, structure and safety checks; council score advisory" if direct else f"Quant floor {st['min_score']}/10; council and risk gates unchanged"},
-      {"name":"Workers","ok":all(x["worker_state"]=="running" for x in roster["roles"].values()),"detail":"Worker task state; not proof of profitable decisions"}
+      {"name":"Workers","ok":all(x["worker_state"]=="running" for x in roster["roles"].values()) and not continuous["faults"],
+       "detail":f"{continuous['running']}/{continuous['registered']} continuous app tasks running; registered role workers checked separately. Task state, not outcome proof"}
     ]
-    result={"at":now,"checks":checks,"ready":all(x["ok"] for x in checks),"scope":"Operational readiness, not a trade recommendation","roles":roster["roles"]}
+    result={"at":now,"checks":checks,"ready":all(x["ok"] for x in checks),"scope":"Operational readiness, not a trade recommendation","roles":roster["roles"],"continuous_workers":continuous}
     from scanner.signal_coverage import current as signal_coverage
     result["signal_coverage"]=signal_coverage(S,now)
     if getattr(S,"SIGNAL_MODE",None)=="paper":

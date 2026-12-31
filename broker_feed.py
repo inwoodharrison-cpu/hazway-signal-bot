@@ -70,6 +70,10 @@ class BrokerFeed:
         self.bars = {}
         self.history = {}
         self.history_at = {}
+        # Completed contradictory observations are temporarily unavailable.
+        # A later matching authoritative observation can resolve the correction.
+        self.history_pending = {}
+        self.history_conflict_count = 0
         self.history_state = "not loaded"
         self.auth_status = None
         self.stream_http_status = None
@@ -201,28 +205,52 @@ class BrokerFeed:
 
     def ingest_history(self,tf,payload,now=None):
         now=time.time() if now is None else now
-        rows={}
+        rows={};conflicts=set()
         for x in payload.get("candles",[]):
             try:
-                t=int(dt.datetime.fromisoformat(x["time"].replace("Z","+00:00")).timestamp())
+                stamp=dt.datetime.fromisoformat(x["time"].replace("Z","+00:00"))
+                if stamp.tzinfo is None:continue
+                raw=stamp.timestamp()
+                if not math.isfinite(raw) or raw!=int(raw):continue
+                t=int(raw)
                 o,h,l,c=(float(x["mid"][k]) for k in ("o","h","l","c"))
-                if not all(math.isfinite(v) and v>0 for v in (o,h,l,c)) or not l<=min(o,c)<=max(o,c)<=h:
-                    continue
-                if t%(tf*60) or t>now+3:
-                    continue
-                rows[t]=dict(time=t,open=o,high=h,low=l,close=c,complete=x.get("complete") is True)
-            except (KeyError,TypeError,ValueError,OverflowError):
-                continue
-        if not rows:
-            return False
-        # Preserve the same-provider closed history across incremental refreshes.
+                if not all(math.isfinite(v) and v>0 for v in (o,h,l,c)) or not l<=min(o,c)<=max(o,c)<=h:continue
+                if t%(tf*60) or t>now+3:continue
+                value=dict(time=t,open=o,high=h,low=l,close=c,complete=x.get("complete") is True and t+tf*60<=now)
+                prior=rows.get(t)
+                if prior and prior["complete"] and value["complete"] and prior!=value:conflicts.add(t)
+                # A completed observation takes precedence over a forming update;
+                # the latter can never downgrade an established closed candle.
+                if not prior or not prior["complete"] or value["complete"]:rows[t]=value
+            except (KeyError,TypeError,ValueError,OverflowError,AttributeError):continue
+        if not rows:return False
         merged={x["time"]:x for x in self.history.get(tf,[])}
-        merged.update(rows)
+        pending=self.history_pending.setdefault(tf,{})
+        for t,value in rows.items():
+            old=merged.get(t)
+            if t in conflicts:
+                merged.pop(t,None);pending[t]=None;self.history_conflict_count+=1;continue
+            if t in pending:
+                if not value["complete"]:continue
+                if pending[t]==value:
+                    merged[t]=value;pending.pop(t,None)
+                else:pending[t]=value
+                continue
+            if old and old["complete"]:
+                if not value["complete"]:continue
+                if old!=value:
+                    # Do not choose conflicting completed revisions from a
+                    # single refresh; wait for a repeated clean provider row.
+                    merged.pop(t,None);pending[t]=value;self.history_conflict_count+=1;continue
+            merged[t]=value
         self.history[tf]=[merged[t] for t in sorted(merged)][-5000:]
+        # Bound unresolved evidence to the actual retained chart history window.
+        latest=max([*merged,*pending],default=0)
+        self.history_pending[tf]={t:v for t,v in pending.items() if t>=latest-5000*tf*60}
         self.history_at[tf]=now
         if tf==1:
-            try: self.sample_shadow.compare(self.history[tf],now)
-            except Exception: pass
+            try:self.sample_shadow.compare(self.history[tf],now)
+            except Exception:pass
         return True
 
     async def history_loop(self,token,market_open):

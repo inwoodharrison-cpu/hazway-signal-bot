@@ -158,9 +158,11 @@ def get_settings(S):
         rows = dict(con.execute("SELECT k, v FROM settings").fetchall())
     out = dict(DEFAULTS)
     out.update({k: json.loads(v) for k, v in rows.items()})
-    # The Head Trader weights votes by each agent's graded record (see review_trades).
-    if os.getenv("HAZWAY_AGENT_LEARNING", "1") == "1":
-        out["agent_accuracy"] = {**(out.get("agent_accuracy") or {}), **(out.get("research_agent_accuracy") or {})}
+    # Existing explicitly configured weights remain intact. Legacy direction
+    # grading treated a stopped trade as proof of the opposite side; that is
+    # not independent evidence and must never silently modify vote weights.
+    out["agent_accuracy"] = dict(out.get("agent_accuracy") or {})
+    out["agent_learning_state"] = "research associations only; no automatic weight promotion"
     # Provisional strong-only floor; promotion needs separate held-out research.
     try: out["min_score"] = max(8, min(10, int(out["min_score"])))
     except (ValueError, TypeError, OverflowError): out["min_score"] = 8
@@ -884,7 +886,8 @@ async def technical_loop(S):
                     except Exception: pass
                 if source!="spot":
                     raise RuntimeError("no fresh completed spot candles for technical specialists")
-                stc = await asyncio.to_thread(SM.structure, c); INTEL["structure"] = stc
+                native=getattr(getattr(S,"BROKER",None),"history",None) if LAST.get("provider")=="oanda" else None
+                stc = await asyncio.to_thread(SM.structure, c,native); INTEL["structure"] = stc
                 lq = await asyncio.to_thread(SM.liquidity, c); INTEL["liquidity"] = lq
                 sm = await asyncio.to_thread(SM.smc, c); INTEL["smc"] = sm
                 last["pa"] = time.time()
@@ -1434,6 +1437,8 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
     sig["timing_study"] = timing_study(sig, minutes, reviewed_at, quote, S.ZONE_PCT)
 
     sig["evidence_sources"]={k:dict(EVIDENCE_STAMPS[k]) for k in current}
+    sig["technical_evidence_versions"]={k:current[k].get("version","legacy or unversioned")
+        for k in ("structure","liquidity","smc") if isinstance(current.get(k),dict)}
     INTEL["strong_review"] = review
     if not review["approved"]:
         d = {**d, "verdict":"SKIP","risk_pct":0,"headline":"NO TRADE · "+"; ".join(review["reasons"])}
@@ -1498,34 +1503,27 @@ async def council_round(S, sig, strat, c, daily_above, st, announce=True, assess
     published=await S.process(sig, json.dumps(sig), quant=(sc, parts))
     return "TAKE" if published else "SKIP"
 
+_AGENT_REVIEW={"at":0.,"last":None}
 def review_trades(S):
-    """After a call closes, grade every agent's vote fairly (backed the winners AND opposed the losers),
-    overall and per market regime. The Head Trader uses these records as weights."""
-    st = get_settings(S); done = set(st.get("reviewed") or []); raw = dict(st.get("agent_votes_raw") or {}); new = []
-    with S.db() as con:
-        rows = con.execute("SELECT id, side, status, raw FROM signals WHERE status IN ('TP2','BE','SL')").fetchall()
-    for sid, side, status, rj in rows:
-        if sid in done: continue
-        done.add(sid)
-        try: cj = json.loads(rj or "{}").get("council") or {}
-        except Exception: cj = {}
-        votes = cj.get("votes") or []; reg = (cj.get("regime") or {}).get("regime") if isinstance(cj.get("regime"), dict) else cj.get("regime")
-        win = R_OF[status] > 0
-        for v in votes:
-            if v.get("dir") == "NEUTRAL" or v.get("veto") or not v.get("conf"): continue
-            for key in ([v["agent"]] + ([f'{v["agent"]}@{reg}'] if reg else [])):
-                a = raw.setdefault(key, [0, 0, 0, 0]); with_ = v["dir"] == side
-                if win: a[0] += 1; a[1] += with_
-                else: a[2] += 1; a[3] += not with_
-        if votes: new.append(sid)
-    if new:
-        acc = {}
-        for k, (w, wr, l, lr) in raw.items():
-            if w >= 3 and l >= 3:
-                n = w + l; acc[k] = {"n": n, "right": round((wr / w + lr / l) / 2 * n)}
-        set_setting(S, "agent_votes_raw", raw); set_setting(S, "research_agent_accuracy", acc)
-        S.mark("archive", "ok", f"reviewed {len(new)} closed call(s): every agent's vote graded")
-    set_setting(S, "reviewed", sorted(done)[-2000:])
+    """Review recorded current/legacy associations, never infer reverse profit.
+
+    Bounded read-only evaluation of the existing council case ledger. Keep
+    prior settings/grades as historical records, but never auto-promote them.
+    """
+    stamp=time.time()
+    if stamp-_AGENT_REVIEW["at"]<300:return
+    _AGENT_REVIEW["at"]=stamp
+    from agent_evidence import report
+    from contextlib import closing
+    with closing(S.db()) as con:
+        con.execute("PRAGMA query_only=ON")
+        evidence=report(con,now=stamp)
+    coverage=evidence["role_coverage"];integrity=evidence["forward_integrity"]["counts"]
+    current=integrity.get("current_resolved",0);legacy=integrity.get("legacy_resolved",0)
+    key=(current,legacy,coverage["roles_with_current_directional_outcomes"])
+    if _AGENT_REVIEW["last"]!=key:
+        _AGENT_REVIEW["last"]=key
+        S.mark("archive","ok",f"Council evidence: {current} current resolved / {legacy} legacy model cases; associations only, weights unchanged",feed=False)
 
 # ── WHY: plain-English reasons for every call ──────────────
 NICE = {"Trend": "1h trend", "Daily trend": "daily trend", "Session": "session", "Stop size": "stop size", "Volatility": "volatility",
@@ -1882,7 +1880,8 @@ async def run(S):
             if fresh:
                 # Technical votes must use the same completed spot snapshot as the scanner.
                 import smc as SM
-                INTEL.update(structure=SM.structure(c),liquidity=SM.liquidity(c),smc=SM.smc(c))
+                native=getattr(getattr(S,"BROKER",None),"history",None) if LAST.get("provider")=="oanda" else None
+                INTEL.update(structure=SM.structure(c,native),liquidity=SM.liquidity(c),smc=SM.smc(c))
                 for key in ("structure","liquidity","smc"): stamp_evidence(key,"spot",bar_close=c[-1]["time"]+300)
             if fresh:
                 rs_ = (st.get("recent_setups") or []) + [{"side": x["side"], "time": x["time"], "strat": x["strat"]} for x in fresh]

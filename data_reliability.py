@@ -164,7 +164,7 @@ def merge_repair(broker,payload,window,now):
     count=0
     for b in scratch.history[1]:
         t=b["time"]
-        if window[0]<=t<window[1] and b["complete"] and t+60<=now and not existing.get(t,{}).get("complete"):
+        if window[0]<=t<window[1] and b["complete"] and t+60<=now and t not in getattr(broker,"history_pending",{}).get(1,{}) and not existing.get(t,{}).get("complete"):
             existing[t]=b; count+=1
     if count: broker.history[1]=[existing[t] for t in sorted(existing)][-5000:]
     return count
@@ -200,12 +200,17 @@ def install(S):
     async def start():
         if S.SIGNAL_MODE!="paper": return
         S.BROKER.audit_capture=archive.capture
-        S.app.state.quote_archive_task=asyncio.create_task(archive.run())
-        S.app.state.history_repair_task=asyncio.create_task(repair_loop(S))
-        S.app.state.quote_replay_task=asyncio.create_task(replay_loop(S,archive))
+        from scanner.worker_supervisor import start as continuous_start
+        enabled=lambda:S.SIGNAL_MODE=="paper"
+        continuous_start(S,"quote_archive_task",archive.run,enabled)
+        continuous_start(S,"history_repair_task",lambda:repair_loop(S),enabled)
+        continuous_start(S,"quote_replay_task",lambda:replay_loop(S,archive),enabled)
     @S.app.get("/api/desk/data-reliability")
     def status():
         n=S.agents.NEWS
         return JSONResponse({"quote_archive":archive.status(),"history_repair":dict(REPAIR),"quote_replay":dict(REPLAY_STATE),
             "calendar":{"source":n.get("calendar_source"),"at":n.get("calendar_at"),"valid":n.get("calendar_valid"),"providers":n.get("calendar_health")},
+            "history_integrity":{"conflicting_completed_observations":getattr(S.BROKER,"history_conflict_count",0),
+                "pending_timeframes":{str(k):len(v) for k,v in getattr(S.BROKER,"history_pending",{}).items() if v},
+                "scope":"Conflicts withheld until matching completed provider observations; no raw prices."},
             "scope":"aggregate diagnostics only; no raw broker prices, no trading permissions"},headers={"Cache-Control":"no-store"})

@@ -22,8 +22,12 @@ class AgentMarketDataTests(unittest.TestCase):
         self.assertEqual(s["source"],"OANDA practice")
         self.assertEqual(s["minutes"][-1]["close"],2501)
         b.fresh=False
+        self.assertIsNone(select_snapshot(b,primary,NOW))  # unlabeled cache is not OANDA evidence
+        primary["provider"]="twelve_data";primary["quote"]["provider"]="twelve_data"
+        self.assertIsNone(select_snapshot(b,primary,NOW))
+        primary["provider"]="oanda";primary["quote"]["provider"]="oanda"
         s=select_snapshot(b,primary,NOW)
-        self.assertEqual(s["source"],"Twelve Data")
+        self.assertEqual(s["source"],"OANDA practice")
         self.assertEqual(s["minutes"][-1]["close"],2500)
         self.assertIsNone(select_snapshot(b,None,NOW))
 

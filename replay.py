@@ -192,7 +192,8 @@ def run(c, day, by_session, entry_mode, quant_score, min_score=3, max_sl=80, dai
                     last_h = h; zsnap.append({"t": c[k]["time"], "zones": SM.supply_demand(c[max(0, k - 1700):k + 1])})
         except Exception:
             zsnap = []
-    return {"ok": True, "day": day, "zones": zsnap, "candles": c[max(0, i0 - 120):i1 + 1], "start": c[i0]["time"], "end": c[i1]["time"],
+    from smc import TECHNICAL_VERSION
+    return {"ok": True, "day": day, "technical_evidence_version":TECHNICAL_VERSION, "zones": zsnap, "candles": c[max(0, i0 - 120):i1 + 1], "start": c[i0]["time"], "end": c[i1]["time"],
             "events": events, "calls": calls, "rejected": rejected, "councils": councils, "summary": summary, "strategies": names,
             "evaluation_coverage": {"attempted": evaluation_attempts, "failed": evaluation_failures, "unsupported_strategies": unsupported},
             "note": "Exploratory five-minute visual replay uses current strategy selection and weights; not independent validation. Missing historical news, macro, executable quotes and positioning. See Training Centre for chronological one-minute technical replay."}

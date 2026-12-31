@@ -65,3 +65,25 @@ class AgentEvidenceTests(unittest.TestCase):
         self.assertEqual(r["roles"]["dappa"]["transfers"]["received"],1)
         self.assertEqual(r["roles"]["dappa"]["transfers"]["last_age_s"],5)
         self.assertNotIn("private price",json.dumps(r))
+
+class OperationalReceiptTests(unittest.TestCase):
+    def test_persisted_work_is_separate_from_individual_votes(self):
+        c=sqlite3.connect(":memory:")
+        c.execute("CREATE TABLE training_scan_audit(at REAL PRIMARY KEY,evidence TEXT)")
+        c.execute("CREATE TABLE all_session_scan_audit(checkpoint INTEGER PRIMARY KEY,evidence TEXT)")
+        now=20000
+        f={"version":"scan-funnel-v1","mode":"strategy_direct","armed":1,"detected":1,"timing_held":0,"timing_eligible":1,"conflict_held":0,"attempted":1,"published":0,"pending":1,"held_or_error":0}
+        c.execute("INSERT INTO training_scan_audit VALUES(?,?)",(now-60,json.dumps({"funnel":f})))
+        c.execute("INSERT INTO training_scan_audit VALUES(?,?)",(now-30,json.dumps({"funnel":{**f,"published":1}})))  # inconsistent
+        c.execute("INSERT INTO training_scan_audit VALUES(?,?)",(now+1,json.dumps({"funnel":f})))
+        c.execute("INSERT INTO all_session_scan_audit VALUES(?,?)",(now-60,json.dumps({"provider":"oanda","checked":["a","a","b"],"candidate_watch":{"checked":2,"checked_ids":["x","y"]}})))
+        c.execute("INSERT INTO all_session_scan_audit VALUES(?,?)",(now-120,json.dumps({"provider":"other","checked":["a"]})))
+        r=report(c,now=now)
+        w=r["operational_receipts"]
+        self.assertEqual(w["signal_scan"]["verified_scan_receipts"],1)
+        self.assertEqual(w["signal_scan"]["unknown_or_legacy"],1)
+        self.assertEqual(w["signal_scan"]["pending"],1)
+        self.assertEqual(w["signal_scan"]["published"],0)
+        self.assertEqual(w["research_scan"]["strategy_checks"],2)
+        self.assertEqual(w["research_scan"]["candidate_watch_checks"],2)
+        self.assertEqual(r["role_coverage"]["roles_with_recorded_votes"],0)
