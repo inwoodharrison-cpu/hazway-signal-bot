@@ -750,7 +750,9 @@ class Scanner:
                         self.trade_events = []
                         await go_live.flush(self.S)
                         cfg = self.src.oanda_cfg() if self.src.mode == "oanda" else None
-                        if cfg and self.lab.due(t0) and (self.lab_task is None or self.lab_task.done()): self.lab_task = asyncio.create_task(self.lab.run(client, cfg, dict(self.src.markets), t0))
+                        if cfg and (self.lab_task is None or self.lab_task.done()):
+                            if self.lab.due(t0): self.lab_task = asyncio.create_task(self.lab.run(client, cfg, dict(self.src.markets), t0))
+                            elif self.lab.gold_due(t0): self.lab_task=asyncio.create_task(self.lab.run_gold(client,cfg,dict(self.src.markets),t0))
                         if os.getenv("SCANNER_SHARES", "1") != "0" and (self.shares_task is None or self.shares_task.done()):          # one country at a time
                             book = next((b for b in (self.shares, *self.abroad.values()) if b.due(t0)), None)
                             if book: self.shares_task = asyncio.create_task(book.refresh(client, t0))
