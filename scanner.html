@@ -6,7 +6,7 @@
 <title>Hazway Trading Bot</title>
 <style>
 @font-face{font-family:Geist;src:url(/scanner-file/geist.woff2) format('woff2');font-weight:100 900;font-display:swap}
-:root{--bg:#081525;--panel:#102436;--line:#25465a;--ink:#e6f4f8;--mute:#9eb8c9;--up:#3be5b0;--dn:#ff708c;--cy:#4da3ff;--bl:#4da3ff;--am:#43e5bc;--pu:#b98cff;--mono:Plex,system-ui,sans-serif;--sans:Plex,system-ui,-apple-system,"Segoe UI",sans-serif;color-scheme:dark}
+:root{--bg:#1c100d;--panel:#291d15;--line:#684c3b;--ink:#faf0e9;--mute:#d0beb2;--up:#3be5b0;--dn:#ff708c;--cy:#4da3ff;--bl:#4da3ff;--am:#43e5bc;--pu:#b98cff;--mono:Plex,system-ui,sans-serif;--sans:Plex,system-ui,-apple-system,"Segoe UI",sans-serif;color-scheme:dark}
 *{box-sizing:border-box;min-width:0}html{background:var(--bg)}
 body{margin:0;background:radial-gradient(1100px 520px at 50% -120px,#161618 0,transparent 70%),var(--bg);color:var(--ink);font:15px/1.45 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:clip;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 button,input{font:inherit;color:inherit}button{cursor:pointer}[hidden]{display:none!important}:focus-visible{outline:2px solid var(--cy);outline-offset:3px}
@@ -376,7 +376,7 @@ html[data-view=overview]{--bg:#081525;--panel:#102436;--line:#25465a;--ink:#e6f4
 <div id="liveDesk" hidden aria-live="polite"></div>
 <section id="live" class="live" role="tabpanel" aria-label="Live">
 <div id="viewModes" role="group" aria-label="Optional scanner visualisation"><button data-lookmode="overview" type="button">Home</button><button data-lookmode="new" type="button">Brain</button><button data-lookmode="old" type="button">Flow</button></div><section id="overview" aria-label="Trading desk">
-<div id="overviewSummary"></div><div class="homeCall"><button type="button" id="homeCallJarvis" aria-label="Call Jarvis from Home"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Call Jarvis</span></button><label class="accent-select">Accent <select id="terminalTheme" aria-label="Accent palette"><option value="emerald">Ion Green</option><option value="blue">Electric Blue</option><option value="violet">Ultraviolet</option><option value="crimson">Crimson</option></select></label></div>
+<div id="overviewSummary"></div><div class="homeCall"><button type="button" id="homeCallJarvis" aria-label="Call Jarvis from Home"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Call Jarvis</span></button><label class="accent-select">Accent <select id="terminalTheme" aria-label="Accent palette"><option value="ember">Ember</option><option value="emerald">Ion Green</option><option value="blue">Electric Blue</option><option value="violet">Ultraviolet</option><option value="crimson">Crimson</option></select></label></div>
 <section class="terminalTelemetry" aria-label="Recorded desk activity"><div class="terminalTelemetryHead"><div><small class="terminalEyebrow">HAZWAY // LIVE SYSTEM</small><h2>Market pulse</h2></div><a href="#brain" data-tab="brain" class="ovText">3D Brain ↗</a></div><div class="terminalTelemetryGrid">
 <div class="pulseCell" id="scanPulse"><span>Scanner</span><strong id="pulseScanned">—</strong><small id="pulseScanText">Awaiting confirmed scan</small><div class="pulseMeter"><i id="pulseScanMeter"></i></div></div>
 <div class="pulseCell" id="workerPulse"><span>Workers</span><strong id="pulseWorkers">—</strong><small id="pulseWorkersText">Awaiting worker status</small><div class="pulseMeter"><i id="pulseWorkerMeter"></i></div></div>
@@ -932,13 +932,13 @@ function setPulse(id,val,note,ratio){
  label.textContent=note;meter.style.width=(Number.isFinite(ratio)?ratio:0)+'%';
 }
 function updateScanPulse(){
- if(!homeAllowed()){setPulse('scan','—','Awaiting confirmed scan',0);setPulse('paper','—','Paper book unavailable',0);return}
+ if(!pulseAllowed()){setPulse('scan','—','Awaiting confirmed scan',0);setPulse('paper','—','Paper book unavailable',0);return}
  const total=D.count?.total,scored=D.count?.scored;
  const valid=Number.isInteger(scored)&&scored>=0&&Number.isInteger(total)&&total>=scored&&Number.isFinite(D.ts)&&Date.now()/1000-D.ts<=Math.max(90,2*(Number(D.every)||60)+15);
  const passed=Array.isArray(D.verdicts)?D.verdicts.filter(x=>x.pass===true).length:null;
  setPulse('scan',valid?scored+'/'+total:'—',valid?('Completed scan · '+(passed==null?'gates unknown':passed+' cleared checks')):'Scan evidence unavailable',valid?HazwayTelemetry.fraction(scored,total):0);
  if(valid&&lastScanPulse!==D.ts){lastScanPulse=D.ts;$('scanPulse').classList.remove('pulseChanged');void $('scanPulse').offsetWidth;$('scanPulse').classList.add('pulseChanged')}
- const n=Array.isArray(D.paper_open)?D.paper_open.length:null;
+ const n=Number.isInteger(D.risk?.open)&&D.risk.open>=0?D.risk.open:D.private&&Array.isArray(D.paper_open)?D.paper_open.length:null;
  setPulse('paper',n==null?'—':n,'Auto open · simulated',0);
 }
 function updateWorkerPulse(roles){
@@ -983,7 +983,10 @@ function startHomeStream(){
 }
 setInterval(()=>{if(homeTick&&!HazwayTelemetry.fresh(homeTick,Date.now()/1000))clearHomeQuote()},1000);
 
-const homeAllowed=()=>!!D?.ready&&D.private&&!RP&&!SNAP&&!deskOffline&&!document.hidden&&tab==='live'&&overviewOn();
+const pulseAllowed=()=>!!D?.ready&&!RP&&!SNAP&&!deskOffline&&!document.hidden&&tab==='live'&&overviewOn();
+const homeAllowed=()=>pulseAllowed()&&D.private;
+let publicPulseAt=0,publicPulseBusy=false;
+async function publicPulseRefresh(){if(!pulseAllowed()||D.private||publicPulseBusy||Date.now()-publicPulseAt<60000)return;publicPulseBusy=true;publicPulseAt=Date.now();try{const d=await deskGetJSON('/api/desk/readiness');if(pulseAllowed()&&!D.private)updateWorkerPulse(d.roles)}catch{if(pulseAllowed()&&!D.private)updateWorkerPulse(null)}finally{publicPulseBusy=false}}
 function homeClear(message){
  homeEpoch++;homeChartAt=homeEvidenceAt=0;closeHomeStream();updateWorkerPulse(null);updateScanPulse();
  if(homeChartApi){homeChartApi.remove();homeChartApi=null}
@@ -1005,7 +1008,7 @@ function showTp1(a){
 async function homeRefresh(){
  if(!homeAllowed()){
   if(homeChartApi||homeStream||homeBusy||!$('homeEvidence').hidden)homeClear(!D?.private?'Sign in to see private market prices.':'Gold chart unavailable.');
-  return;
+  updateScanPulse();if(pulseAllowed()&&!D.private){$('homeTickStatus').textContent='Sign in for live OANDA price';publicPulseRefresh()}return;
  }
  updateScanPulse();startHomeStream();$('homeEvidence').hidden=false;if(homeBusy)return;const now=Date.now(),chartDue=now-homeChartAt>=20000,evidenceDue=now-homeEvidenceAt>=60000;
  if(!chartDue&&!evidenceDue)return;homeBusy=true;const epoch=++homeEpoch,valid=()=>epoch===homeEpoch&&homeAllowed();
