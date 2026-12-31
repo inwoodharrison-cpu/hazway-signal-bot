@@ -97,11 +97,13 @@ def run():
 
                 assert page.locator("#scanner-evidence").get_by_text("Waiting for confirmation",exact=True).is_visible()
                 assert page.locator("#scanner-evidence").get_by_text("No armed strategies",exact=True).is_visible()
-                assert page.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(13, 24, 28)"
+                assert page.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(8, 18, 24)"
                 body_gradient=page.evaluate("getComputedStyle(document.body).backgroundImage")
-                assert "rgb(23, 47, 69)" in body_gradient and "38%" in body_gradient and "84%" in body_gradient
+                assert "rgb(12, 41, 65)" in body_gradient and "38%" in body_gradient and "84%" in body_gradient
                 glow_gradient=page.locator("#desk .card.glow").evaluate("el=>getComputedStyle(el).backgroundImage")
-                assert "125deg" in glow_gradient and "rgb(34, 65, 88)" in glow_gradient
+                assert "125deg" in glow_gradient and "rgb(18, 54, 81)" in glow_gradient
+                glow_shadow=page.locator("#desk .card.glow").evaluate("el=>getComputedStyle(el).boxShadow")
+                assert "inset" in glow_shadow and "0.1" in glow_shadow,glow_shadow
                 assert page.evaluate("document.documentElement.dataset.terminalAccent")== "ice"
                 page.evaluate("document.fonts.ready")
                 assert page.evaluate("getComputedStyle(document.body).fontFamily.startsWith('system-ui')")
@@ -113,9 +115,13 @@ def run():
                 for accent,neon in (("ice","#00f0ff"),("ember","#ffad71"),("blue","#6cb4ff"),("violet","#c399ff"),("crimson","#ff8ca4"),("emerald","#43e5bc")):
                     page.locator("#terminalTheme").select_option(accent)
                     assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--neon').trim()")==neon
-                    expect(page.locator("body")).to_have_css("background-color","rgb(13, 24, 28)")
+                    expect(page.locator("body")).to_have_css("background-color","rgb(8, 18, 24)")
                     assert "radial-gradient" in page.evaluate("getComputedStyle(document.body).backgroundImage")
-                    assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--panel').trim()")=="#152129"
+                    assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--panel').trim()")=="#0f1c26"
+                page.locator("#terminalTheme").select_option("ice")
+                if width==390 and os.getenv("HAZWAY_STYLE_SCREENSHOTS"):
+                    out=Path(os.environ["HAZWAY_STYLE_SCREENSHOTS"]);out.mkdir(parents=True,exist_ok=True)
+                    page.screenshot(path=str(out/"mobile-desk-fixture.png"))
                 page.locator("#workspace-toggle").click()
                 assert page.locator("#workspace-tools").is_visible()
                 for dest in ["live","auto","results","lab","bots","markets","settings"]:
@@ -127,6 +133,9 @@ def run():
                 page.get_by_role("button",name="Analysis",exact=True).click()
                 assert page.locator("#desk").is_visible() and page.locator("#analysis").is_visible() and page.locator("#news").is_visible() and page.locator("#lots").is_visible()
                 assert page.locator("#zones").is_visible()
+                if width==390 and os.getenv("HAZWAY_STYLE_SCREENSHOTS"):
+                    page.locator(".coach").scroll_into_view_if_needed()
+                    page.screenshot(path=str(out/"mobile-analysis-fixture.png"))
                 page.get_by_text("C · Key liquidity zones",exact=True).click()
                 assert page.locator("#zones").is_hidden()
                 page.get_by_text("C · Key liquidity zones",exact=True).click()
@@ -295,8 +304,8 @@ def run():
             for width in (390,1366):
                 page=browser.new_page(viewport={"width":width,"height":844})
                 page.goto(f"http://127.0.0.1:{http.server_port}/scanner#trade-room")
-                expect(page.locator("body")).to_have_css("background-color","rgb(13, 24, 28)")
-                assert "rgb(23, 47, 69)" in page.evaluate("getComputedStyle(document.body).backgroundImage")
+                expect(page.locator("body")).to_have_css("background-color","rgb(8, 18, 24)")
+                assert "rgb(12, 41, 65)" in page.evaluate("getComputedStyle(document.body).backgroundImage")
                 page.wait_for_selector("#tradeRoomFrame",state="visible")
                 frame=page.frame_locator("#tradeRoomFrame")
                 frame.locator("#price").wait_for(state="visible")
@@ -523,7 +532,7 @@ def run():
                 page.goto(base+"/scanner#workspace-os")
                 f=page.frame_locator("#workspaceFrame")
                 f.locator("html.hazway-shell[data-program=os]").wait_for()
-                expect(f.locator("body")).to_have_css("background-color","rgb(13, 24, 28)",timeout=4000)
+                expect(f.locator("body")).to_have_css("background-color","rgb(8, 18, 24)",timeout=4000)
                 f.locator("#nav button[data-i='4']").click()
                 assert f.locator("#s4").is_visible()
                 page.locator("#workspaceSelect").select_option("training")
