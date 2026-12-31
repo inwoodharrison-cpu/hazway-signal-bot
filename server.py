@@ -2982,7 +2982,12 @@ def lab_api():
     import strategies as SG, sys, time, agents
     st = agents.get_settings(sys.modules[__name__])
     S_ = sys.modules[__name__]
-    lb = st.get("leaderboard") or {}
+    # ALPHA writes research_leaderboard; the old leaderboard is only a historical
+    # migration fallback. Neither is the authority for enabled/paper-armed rules.
+    current=st.get("research_leaderboard")
+    current_ok=isinstance(current,dict) and isinstance(current.get("rows"),list)
+    lb=current if current_ok else (st.get("leaderboard") or {})
+    source="current research" if current_ok else "legacy historical snapshot"
     v = agents.VAULT.get("strategies", {})
     from paper_lineup import effective_armed
     armed=effective_armed(st,SG.LINEUP)
@@ -2995,8 +3000,22 @@ def lab_api():
     auto_policy={"profile":B.GOLD_PARTIAL_PROFILE,"targets_r":[1,2,3,4],
                  "fractions":list(B.PARTIAL_FRACTIONS),"be_after_tp1":True,
                  "scope":"New Gold-origin Auto paper positions; existing overrides and grandfathered runners retain stored plans"}
+    review={}
+    for row in lb.get("rows") or []:
+        if not isinstance(row,dict): continue
+        name=row.get("strategy")
+        if name not in SG.LINEUP: continue
+        fn, params, tf=SG.LINEUP[name]
+        sessions=[ses for ses,names in armed.items() if name in names]
+        review[name]={"detector":fn.__name__,"parameters":dict(params),"timeframe_minutes":tf,
+                      "mandatory_conditions":SD.requirements(fn.__name__,params) or [],
+                      "armed_sessions":sessions,"status":"existing paper rule" if sessions else "research only",
+                      "owner_activation_required":not sessions,
+                      "independent_validation":"not established by this exploratory ranking"}
     return {"lab": agents.lab_read(S_, "lab.json", {}), "cloud": agents.lab_read(S_, "sweep_cloud.json"),
             "curves": agents.lab_read(S_, "curves.json", {}), "rows": lb.get("rows") or [], "tested_at": lb.get("at"), "days": lb.get("days", 60),
+            "research_source":source,"research_scope":lb.get("scope") or "Historical research only; not independent validation",
+            "research_by_session":lb.get("by_session") or {}, "rule_review":review,
             "vault": {n: {k: x.get(k) for k in ("trades", "total_R", "avg_R", "years_up", "years_active", "pass", "years", "sessions")} for n, x in v.items()},
             "vault_meta": agents.VAULT.get("meta"), "lineup": {n: SG.tf_of(n) for n in SG.LINEUP}, "by_session": armed,"paper_lineup":st.get("paper_lineup"),"signal_mode":SIGNAL_MODE,
             "session": SG.session_of(time.time()), "sessions": list(SG.SESSIONS), "entry_mode": st.get("entry_mode") or {},
