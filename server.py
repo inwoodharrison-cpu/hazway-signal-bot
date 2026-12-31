@@ -210,9 +210,11 @@ def tracking_api():
         from scanner.target_study import report as target_report
         try:
             research=target_report(con)
-            result["prospective_target_study"]={k:v for k,v in research.items() if k!="groups"}
+            result["prospective_target_study"]={k:v for k,v in research.items() if k not in ("groups","hold_groups")}
             if isinstance(research.get("entry_timing"),dict):
                 result["prospective_target_study"]["entry_timing"]={k:v for k,v in research["entry_timing"].items() if k!="groups"}
+            if isinstance(research.get("stop_path_study"),dict):
+                result["prospective_target_study"]["stop_path_study"]={k:v for k,v in research["stop_path_study"].items() if k!="groups"}
         except Exception:
             result["prospective_target_study"]={"state":"unavailable","activation":False}
     from scanner.gold_candidate_challenge import report as candidate_report

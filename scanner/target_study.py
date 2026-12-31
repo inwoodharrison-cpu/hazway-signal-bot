@@ -45,7 +45,8 @@ def prepare(hits,minutes,quote,observed,history=None,armed=(),budget_s=2):
             at=confirmed_at(sig);name=sig["strat"];side=sig["side"];tf=int(sig["tf"]);key=case_id(sig);session=session_of(at-1)
         except (ValueError,KeyError,TypeError,OverflowError):continue
         base={"observed":observed,"confirmed_at":at,"strategy":name,"side":side,"tf":tf,"session":session,
-              "armed_for_publication":name in armed,"version":VERSION,"quality_version":Q.VERSION,"phase":"held","reason":None}
+              "armed_for_publication":name in armed,"version":VERSION,"quality_version":Q.VERSION,"phase":"held","reason":None,
+              "stop_diagnostic_version":"paper-stop-path-v1"}
         def held(reason):
             out.append((key,{**base,"reason":reason}))
         if time.monotonic()-start>=budget_s:held("research preparation budget");continue
@@ -60,6 +61,9 @@ def prepare(hits,minutes,quote,observed,history=None,armed=(),budget_s=2):
             if sig.get("exit_plan")=="dappa" or "own_R" in sig:
                 held("own-exit strategy excluded from generic target study");continue
             plan,proof=Q.plan(sig,minutes,q)
+            if isinstance(proof.get("stop_binding"),str):
+                base["standard_stop_binding"]=proof["stop_binding"]
+                base["standard_required_pips"]=proof.get("required_pips")
             cap=100; alignment="not_required"
             if plan is None and "requires more than" in proof.get("reason",""):
                 ctx=review(sig,minutes,history or {})
@@ -128,13 +132,23 @@ def advance_state(s,bars,now):
             for v in s["variants"].values():
                 if v["status"]=="open":_finish(v,"data_gap_unknown")
             s.update(phase="finished",reason="missing confirmed minute",cursor=t);return s
-        for v in s["variants"].values():
+        for name,v in s["variants"].items():
             if v["status"]!="open":continue
             stop=v["stop"]; adverse=b["low"] if sign>0 else b["high"]; fav=b["high"] if sign>0 else b["low"]
+            diagnose=(name=="100" and s.get("cap_pips")==100 and s.get("stop_diagnostic_version")=="paper-stop-path-v1" and not v["tp1_hit"])
+            def record_stop():
+                if diagnose:
+                    v["stop_evidence"]={"minute":t,"pre_stop_mfe_pips":v.get("pre_stop_mfe_pips",0.),
+                        "same_minute_target_contact":sign*(fav-sign*cost-v["tp1"])>=0,
+                        "overshoot_pips":round(max(0.,sign*(stop-adverse))/.1,3)}
             if sign*(b["open"]-stop)<=0:
+                record_stop()
                 _finish(v,"BE_or_gap" if v["tp1_hit"] else "SL_or_gap",result(v,b["open"]));continue
             if sign*(adverse-stop)<=0:
+                record_stop()
                 _finish(v,"BE" if v["tp1_hit"] else "SL",result(v,stop));continue
+            if diagnose:
+                v["pre_stop_mfe_pips"]=max(v.get("pre_stop_mfe_pips",0.),round(max(0.,sign*(fav-entry)-cost)/.1,3))
             if not v["tp1_hit"] and sign*(fav-sign*cost-v["tp1"])>=0:
                 v["tp1_hit"]=True
                 v["bank"]=PART*sign*(v["tp1"]-entry)/risk
@@ -153,16 +167,28 @@ def advance_state(s,bars,now):
 def advance(con,minutes,now):
     schema(con)
     bars={b["time"]:b for b in closed_minutes(minutes,now)}
+    stops=[]
     # Fair bounded work. Revisit old rows in FIFO order and preserve expiry/gap state.
     for ident,raw in con.execute("SELECT id,state FROM prospective_target_cases WHERE version=? AND done=0 ORDER BY updated,id LIMIT ?",(VERSION,MAX_PENDING_PER_CYCLE)).fetchall():
         try:
             s=json.loads(raw);new=advance_state(s,bars,now)
             con.execute("UPDATE prospective_target_cases SET state=?,done=?,updated=? WHERE id=?",
                         (json.dumps(new,allow_nan=False),int(new["phase"]=="finished"),now,ident))
+            if new.get("variants",{}).get("100",{}).get("stop_evidence"):stops.append((ident,new))
         except (ValueError,KeyError,TypeError,OverflowError):
             # Malformed evidence stays explicitly unclassifiable, never counted a hit.
             con.execute("UPDATE prospective_target_cases SET done=1,updated=? WHERE id=?",(now,ident))
     con.execute("DELETE FROM prospective_target_cases WHERE observed<? AND done=1",(now-RETENTION,))
+    con.execute("SAVEPOINT stop_paths")
+    try:
+        from . import stop_diagnostics as D
+        D.schema(con)
+        for ident,s in stops:D.capture(con,ident,s,now)
+        D.advance(con,bars,now)
+        con.execute("RELEASE stop_paths")
+    except Exception as exc:
+        con.execute("ROLLBACK TO stop_paths");con.execute("RELEASE stop_paths")
+        print("STOP_PATH_RESEARCH_ERROR",type(exc).__name__,flush=True)
 
 def report(con,now=None):
     """Public-safe counts and R only; no private prices, raw plans, or case IDs."""
@@ -173,18 +199,34 @@ def report(con,now=None):
          "target_pips":list(TARGETS)}
     if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='prospective_target_cases'").fetchone():return out
     out["state"]="recorded"
-    groups=defaultdict(lambda:defaultdict(list)); holds=Counter()
+    groups=defaultdict(lambda:defaultdict(list)); holds=Counter();hold_groups=defaultdict(Counter);stop_bindings=Counter();cap_unknown=0;legacy_stops=instrumented_stops=0
     for raw,done in con.execute("SELECT state,done FROM prospective_target_cases WHERE version=? AND observed>=? AND observed<=?",(VERSION,now-RETENTION,now)):
         out["candidates"]+=1;out["pending"]+=not done
         try:s=json.loads(raw)
         except (TypeError,ValueError):holds["unclassified evidence"]+=1;continue
         if s.get("entered") is not True:
-            holds[s.get("reason") or "awaiting next entry minute"]+=1;continue
+            reason=s.get("reason") or "awaiting next entry minute"
+            holds[reason]+=1
+            if isinstance(s.get("session"),str) and isinstance(s.get("strategy"),str):
+                hold_groups[(s["session"],s["strategy"])][reason]+=1
+            if reason.startswith("over 100-pip structural stop") or reason=="stop outside research cap":
+                binding=s.get("standard_stop_binding")
+                if isinstance(binding,str):stop_bindings[binding]+=1
+                else:cap_unknown+=1
+            continue
         out["entered"]+=1
+        if s.get("cap_pips")==100:
+            stop100=(s.get("variants") or {}).get("100") or {}
+            if stop100.get("status") in ("SL","SL_or_gap"):
+                if isinstance(stop100.get("stop_evidence"),dict):instrumented_stops+=1
+                else:legacy_stops+=1
         k=(s["session"],s["strategy"],s["cap_pips"])
         for v,detail in (s.get("variants") or {}).items():
             groups[k][v].append({**detail,"observed_day":int(s["observed"])//86400,"risk":s.get("risk"),"spread":s.get("spread"),"regime":s.get("regime","unavailable")})
     out["holds"]=dict(holds)
+    out["hold_groups"]=[{"session":k[0],"strategy":k[1],"holds":dict(v)} for k,v in sorted(hold_groups.items())]
+    out["stop_cap_attribution"]={"binding_constraints":dict(stop_bindings),"unknown_legacy_or_missing":cap_unknown,
+        "scope":"Actual standard stop-plan proof only; never clamp protective stop or infer legacy cause."}
     combined=defaultdict(list)
     for (session,strategy,cap),variants in sorted(groups.items()):
         row={"session":session,"strategy":strategy,"cap_pips":cap,"variants":{}}
@@ -217,6 +259,12 @@ def report(con,now=None):
                       "known_outcomes":sum(number(r.get("net_R")) for r in rows),
                       "wilson_lower_95":wilson_lower(sum(r.get("tp1_hit") is True for r in rows),len(rows))}
                      for (cap,variant),rows in sorted(combined.items())]
+    try:
+        from .stop_diagnostics import report as stop_report
+        out["stop_path_study"]={**stop_report(con,now),"legacy_stop_observations_without_exact_minute":legacy_stops,
+                                 "instrumented_stop_observations_before_alias_dedup":instrumented_stops}
+    except (ValueError,TypeError,KeyError,OverflowError,sqlite3.Error):
+        out["stop_path_study"]={"state":"unavailable","activation":False}
     try:
         from .entry_timing import report as entry_report
         out["entry_timing"]=entry_report(con,now)

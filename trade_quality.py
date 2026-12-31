@@ -130,7 +130,11 @@ def _plan(sig, minutes, quote, pip, max_pips, research):
         # Keep the target-room buffer separate from the larger protective buffer.
         buffer=max(spread,.15*atr)
         clearance=max(MIN_CLEARANCE_PIPS*PIP,CLEARANCE_ATR*atr,CLEARANCE_SPREAD_MULTIPLE*spread)
-        required=max(original,sign*(e-reaction)+clearance,1.2*atr,MIN_PIPS*PIP)
+        components={"detector stop":original,"reaction plus clearance":sign*(e-reaction)+clearance,
+                    "ATR floor":1.2*atr,"minimum stop":MIN_PIPS*PIP}
+        required=max(components.values())
+        # Diagnostic only: record which unchanged protection constraint binds.
+        binding=sorted(k for k,v in components.items() if abs(v-required)<=1e-8)
         local_reaction=reaction
         first_required=required
         protected=[]
@@ -156,7 +160,9 @@ def _plan(sig, minutes, quote, pip, max_pips, research):
                      structural_invalidation=reaction,buffer=round(buffer,4),
                      protective_buffer=round(clearance,6),liquidity_search_distance=round(search,6),spread=spread,spread_source=source,
                      initial_required_pips=round(first_required/PIP,3),
-                     nearby_liquidity_protected=protected,required_pips=round(required/PIP,3))
+                     nearby_liquidity_protected=protected,required_pips=round(required/PIP,3),
+                     stop_binding=("nearby liquidity extension" if protected else " + ".join(binding)),
+                     stop_component_pips={k:round(v/PIP,3) for k,v in components.items()})
         if dist>max_pips*PIP: return fail(f"buffered structural/liquidity stop requires more than {max_pips} pips")
         revised=reprice(sig,dist)
         actual_clearance=sign*(reaction-revised["sl"])
