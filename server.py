@@ -2,7 +2,15 @@
 HAZWAY SDP BOT — webhook server
 TradingView alert  ->  /webhook  ->  Quant analyst   ->  Telegram  ->  dashboard
 """
-import os, json, sqlite3, asyncio, datetime as dt, math, hashlib, copy
+import os, json, sqlite3, asyncio, datetime as dt, math, hashlib, copy, sys
+# Cap native numerical pools before importing any numerical/market modules.
+# Child research processes use spawn and inherit the same limits.
+for _native_threads in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS",
+                        "BLIS_NUM_THREADS", "NUMEXPR_NUM_THREADS", "NUMBA_NUM_THREADS"):
+    # Importing server inside a running test or embedded host must not
+    # reconfigure Numba's already-initialized immutable thread pool.
+    if _native_threads != "NUMBA_NUM_THREADS" or "numba" not in sys.modules:
+        os.environ[_native_threads] = "1"
 from collections import deque
 from pathlib import Path
 
@@ -10,7 +18,7 @@ import httpx
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, StreamingResponse
 import time as _time
-import sdp, sys
+import sdp
 import agents
 import strategy_direct as SD
 from spot_stream import STREAM

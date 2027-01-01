@@ -28,6 +28,35 @@ def workers(env="SCANNER_LAB_JOBS", default=None, cap=16):
     return max(1, min(n, cap))
 
 
+def server_limits():
+    """Conservative server limits; offline tools can still use workers()."""
+    return workers(default=1,cap=2), workers("SCANNER_LAB_FETCH",2,2)
+
+
+async def bounded_batches(items, size, one):
+    """Bound the full fetch/score lifecycle; fold results in original order.
+
+    A download permit alone cannot bound queued history while scoring is slower.
+    Cancel and join siblings before the caller shuts down the process pool.
+    """
+    import asyncio
+    for start in range(0,len(items),size):
+        tasks=[asyncio.create_task(one(item)) for item in items[start:start+size]]
+        try:
+            results=await asyncio.gather(*tasks)
+        finally:
+            for task in tasks:
+                if not task.done():task.cancel()
+            await asyncio.gather(*tasks,return_exceptions=True)
+        for result in results:yield result
+
+
+async def close_pool(pool):
+    """Joining numerical worker processes must not block the web event loop."""
+    import asyncio
+    await asyncio.to_thread(pool.shutdown,wait=True,cancel_futures=True)
+
+
 def ba_rows(payload):
     """OANDA bid/ask candles -> (mid rows, spreads)."""
     from .sources import _iso
@@ -157,7 +186,9 @@ class Lab:
         return out
 
     # ── weekly re-pick ────────────────────────────────────────
-    def due(self, now): return not self.running and now - self.data.get("ran", 0) > EVERY
+    def due(self, now):
+        return (not self.running and now-self.data.get("ran",0)>EVERY
+                and now-float(self.data.get("weekly_last_attempt") or 0)>=6*3600)
 
     async def run(self, client, cfg, markets, now):
         """Downloads and scores every OANDA market in parallel, then the same choose() as the study. Old picks stay in charge until it finishes."""
@@ -166,12 +197,19 @@ class Lab:
         import multiprocessing as mp
         self.running = True
         try:
+            # Persist attempt before downloads or process startup. If the host
+            # exits abruptly, reopening does not immediately repeat the job.
+            self.data["weekly_last_attempt"]=now
+            self.save()
             ms = [m for m in markets.values() if m.source == "oanda" and m.group in L.FLOOR]; book, used, missed, book_reg = {}, {}, [], {}; w = self.data["writer"]; batch, notes = W.ideas(1000 + w["round"], W.WEEKLY, {q["id"] for q in w["kept"]+w.get("awaiting_review",[])}), {}
             previous=self.data.get("gold_writer") or {}; seen=previous.get("seen") or []; gold_batch=W.gold_ideas(600000+int(previous.get("round",0)),seen) if self.gold_due(now) else []; gold_result=None
-            ncpu, nfetch, n = workers(), workers("SCANNER_LAB_FETCH", 8, 16), max(1, len(ms))
+            ncpu,nfetch=server_limits()
+            n=max(1,len(ms))
+            print(f"HAZWAY_LAB_BUDGET workers={ncpu} fetch={nfetch} inflight={max(ncpu,nfetch)}",flush=True)
             sem, loop, done = asyncio.Semaphore(nfetch), asyncio.get_running_loop(), 0
             ctx = mp.get_context("spawn")
-            with ProcessPoolExecutor(max_workers=ncpu, mp_context=ctx) as pool:
+            pool=ProcessPoolExecutor(max_workers=ncpu,mp_context=ctx)
+            try:
                 async def one(m):
                     nonlocal done
                     async with sem:
@@ -187,11 +225,13 @@ class Lab:
                             hit = ("ok", m.sym, m.group, scored, mine, regimes)
                     done += 1; self.progress = round(done / n, 3)
                     return hit
-                for hit in await asyncio.gather(*[one(m) for m in ms]):
+                async for hit in bounded_batches(ms,max(ncpu,nfetch),one):
                     if hit[0] == "miss": missed.append(hit[1])
                     elif hit[0] == "ok":
                         fold(book, notes, used, hit[2], hit[3], hit[4], hit[5], book_reg)
                         if hit[1]=="XAUUSD" and len(hit)>6: gold_result=hit[6]
+            finally:
+                await close_pool(pool)
             if gold_batch:
                 self.record_gold(gold_result or {"state":"unavailable","reason":"XAUUSD native history not returned; no Gold test"},gold_batch,now)
             count = sum(used.values())
@@ -255,8 +295,11 @@ class Lab:
                 rows,sp,miss=await asyncio.wait_for(candles(client,cfg,market,now),timeout=300)
                 if not miss and len(rows)>=NEED_BARS:
                     ctx=mp.get_context("spawn")
-                    with ProcessPoolExecutor(max_workers=1,mp_context=ctx) as pool:
+                    pool=ProcessPoolExecutor(max_workers=1,mp_context=ctx)
+                    try:
                         result=await asyncio.get_running_loop().run_in_executor(pool,W.gold_screen,rows,sp,batch,START,now)
+                    finally:
+                        await close_pool(pool)
         except Exception as exc:
             result={"state":"unavailable","reason":"Gold historical screen failed: "+type(exc).__name__,"activation":False}
         finally:

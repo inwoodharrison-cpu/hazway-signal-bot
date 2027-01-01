@@ -1,1 +1,1 @@
-web: uvicorn server:app --host 0.0.0.0 --port ${PORT:-8000}
+web: env OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 BLIS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 NUMBA_NUM_THREADS=1 uvicorn server:app --host 0.0.0.0 --port ${PORT:-8000}
